@@ -65,6 +65,7 @@ namespace nfs3hp
 /* Whether the track it names rains or snows (nfs3hp_main.cpp, the weather's
  * "type" in its 3trNNw.hrz: 1 rain, 2 snow). */
 bool trackRains(x86::reg32 track);
+void wheelContact(win32::WinApplication* app, x86::reg32 car, int wheel, float at[3]);   // below
 
 namespace
 {
@@ -86,12 +87,12 @@ struct Particle
     int type;              // EffectParticle::Type
 };
 
-constexpr std::size_t kMost = 2400;
+constexpr std::size_t kMost = 3600;
 std::vector<Particle> s_particles;
 /* How many flakes and drops are in the air: a storm makes a great many, and
  * they are not to crowd the dust, the smoke and the sparks out of the pool. */
 std::size_t s_weatherCount = 0;
-constexpr std::size_t kMostWeather = 900;
+constexpr std::size_t kMostWeather = 2200;   // enough for the heaviest shower (NFS_WEATHER_MAX)
 
 /* An exhaust flame: which of the car's exhausts it burns at, in the car's own
  * space, and how far through its second of life it is.  It does not move --
@@ -384,6 +385,10 @@ void throwWeather(win32::WinApplication* app, const float at[3], const float vel
     }
     w.seed = random01();
     w.noGround = true;
+    /* Its floor is its caller's to say (fallWeather); left at 0, a drop on a
+     * track lying below the world's 0 was under it as soon as it was made, and
+     * was put up there and bounced: the rain gone from those tracks. */
+    w.floor = at[1] - 40.0f;
     w.alpha = rains ? randomRange(0.5f, 0.85f) : randomRange(0.6f, 0.95f);
     if (rains)
     {
@@ -404,6 +409,147 @@ void throwWeather(win32::WinApplication* app, const float at[3], const float vel
         w.type = EffectParticle::Flake;
     }
     add(w);
+}
+
+
+x86::reg32 playerCar(win32::WinApplication* app);   // below
+
+/* The weather the port makes itself (fallWeather): rain or snow falling round
+ * the camera, as much on average as the game threw -- the game's own drops and
+ * flakes (kinds 7 and 8) are counted, not drawn, and their rate is the mean --
+ * and no longer the same all race long: a slow noise brings showers and lulls,
+ * from a little of it up to NFS_WEATHER_MAX times the mean (2.5).  Where the
+ * game throws none to measure, kFallbackRain or kFallbackSnow a second is the
+ * mean.  Each starts somewhere in a cylinder round where the camera will be in
+ * a moment and falls until it reaches the ground under the player's car. */
+namespace weather
+{
+constexpr float kMaxDefault = 2.5f;          // NFS_WEATHER_MAX: the heaviest, against the mean
+constexpr float kNoiseMean = 0.3124f;        // the mean of the squared noise below, worked out
+constexpr float kNoiseSeconds = 9.0f;        // between two of the noise's knots: a shower over half a minute or so
+constexpr float kMeasureSeconds = 3.0f;      // the game's rate, averaged over
+constexpr float kFewest = 20.0f;             // a second: the game throwing fewer than this is not a rate
+constexpr float kFallbackRain = 700.0f;      // drops a second, where the game throws none
+constexpr float kFallbackSnow = 120.0f;      // flakes a second
+/* The game's rate, as many in the air at once as the game's had: its drops
+ * lived about half a second, as these take to reach the ground; its flakes
+ * under two seconds, where these drift down for six. */
+constexpr float kRainMatch = 1.0f, kSnowMatch = 0.3f;
+constexpr float kRadius = 14.0f;             // m round the camera they start in
+constexpr float kAhead = 0.5f;               // s along the camera's way the cylinder is centred
+constexpr float kLowest = -1.0f, kHighest = 7.0f;   // m: where they start, against the camera's height
+constexpr float kRainFall = 9.0f, kSnowFall = 1.0f; // m/s down as they start
+constexpr float kRainSize = 0.012f, kSnowSize = 0.03f;
+constexpr float kRainLife = 1.6f, kSnowLife = 9.0f; // s at most, if no ground stops them first
+}  // namespace weather
+
+float s_gameWeather = 0.0f;       // the game's drops and flakes thrown since the last frame
+float s_gameWeatherRate = 0.0f;   // and a second, averaged
+float s_weatherOwed = 0.0f;       // this frame's share of one not yet made
+float s_camera[3] = {};           // where the main view's camera is (particlesFrame)
+bool s_cameraKnown = false;
+
+/* NFS_WEATHER_MAX: the heaviest the weather comes, against the mean (2.5); 1
+ * keeps it as the game had it, steady. */
+float weatherMax()
+{
+    static const float value = [] {
+        const char* text = SDL_getenv("NFS_WEATHER_MAX");
+        const float parsed = text && *text ? float(SDL_atof(text)) : weather::kMaxDefault;
+        return parsed >= 1.0f && parsed <= 10.0f ? parsed : weather::kMaxDefault;
+    }();
+    return value;
+}
+
+/* How much is falling now, against the mean: lo + (max - lo) n^2, n a smooth
+ * noise from 0 to 1 over the race's time, lo chosen so the mean is 1. */
+float weatherDensity(float seconds)
+{
+    auto knot = [](int k) {
+        std::uint32_t h = std::uint32_t(k) * 0x9e3779b1u;
+        h ^= h >> 15;
+        h *= 0x85ebca6bu;
+        h ^= h >> 13;
+        return float(h & 0xffffff) / float(0x1000000);
+    };
+    const float at = seconds / weather::kNoiseSeconds;
+    const int k = int(std::floor(at));
+    const float u = smoothStep(0.0f, 1.0f, at - float(k));
+    const float n = knot(k) + (knot(k + 1) - knot(k)) * u;
+    const float most = weatherMax();
+    const float least = SDL_max(0.0f, (1.0f - most * weather::kNoiseMean) / (1.0f - weather::kNoiseMean));
+    return least + (most - least) * n * n;
+}
+
+bool weatherTracing()
+{
+    static const bool on = SDL_getenv("NFS_WEATHER_TRACE") != nullptr;
+    return on;
+}
+
+void fallWeather(win32::WinApplication* app, float dt)
+{
+    const float measured = s_gameWeather / dt;
+    s_gameWeather = 0.0f;
+    s_gameWeatherRate += (measured - s_gameWeatherRate) * (1.0f - std::exp(-dt / weather::kMeasureSeconds));
+    if (!s_cameraKnown || app->getMemory<x86::reg32>(0x6fd4cc) == 0)
+        return;   // no weather, or no view to make it round
+    bool rains = true;
+    if (const x86::reg32 track = app->getMemory<x86::reg32>(0x6fd4ac))
+        rains = trackRains(track);
+    const float mean = s_gameWeatherRate >= weather::kFewest
+                           ? s_gameWeatherRate * (rains ? weather::kRainMatch : weather::kSnowMatch)
+                       : rains ? weather::kFallbackRain
+                               : weather::kFallbackSnow;
+    const float seconds = float(app->getMemory<x86::reg32>(0x7d3684)) / 64.0f;
+    const float density = weatherDensity(seconds);
+    s_weatherOwed += mean * density * dt;
+    // The ground: the lowest of the player's wheels; and where the camera is going.
+    const x86::reg32 car = playerCar(app);
+    float ground = s_camera[1] - 3.0f, ahead[3] = { 0.0f, 0.0f, 0.0f };
+    if (car)
+    {
+        float low = 1e9f;
+        for (int w = 0; w < 4; ++w)
+        {
+            float contact[3];
+            wheelContact(app, car, w, contact);
+            low = SDL_min(low, contact[1]);
+        }
+        if (low < 1e8f)
+            ground = low;
+        for (int i = 0; i < 3; ++i)
+            ahead[i] = app->getMemory<float>(car + 0xa4 + 4 * x86::reg32(i)) * weather::kAhead;
+    }
+    int made = 0;
+    for (; s_weatherOwed >= 1.0f && s_weatherCount < kMostWeather; s_weatherOwed -= 1.0f, ++made)
+    {
+        const float angle = randomRange(0.0f, 6.2832f);
+        const float r = weather::kRadius * std::sqrt(random01());   // even over the disc
+        const float at[3] = { s_camera[0] + ahead[0] + r * std::cos(angle),
+                              s_camera[1] + randomRange(weather::kLowest, weather::kHighest),
+                              s_camera[2] + ahead[2] + r * std::sin(angle) };
+        const float fall = rains ? weather::kRainFall : weather::kSnowFall;
+        const float velocity[3] = { randomRange(-0.3f, 0.3f), -fall * randomRange(0.85f, 1.15f), randomRange(-0.3f, 0.3f) };
+        throwWeather(app, at, velocity, rains ? weather::kRainSize : weather::kSnowSize);
+        Particle& w = s_particles.back();
+        w.floor = ground;
+        w.life = rains ? randomRange(0.6f, 1.0f) * weather::kRainLife : randomRange(0.6f, 1.0f) * weather::kSnowLife;
+    }
+    s_weatherOwed = SDL_min(s_weatherOwed, 1.0f);   // what the pool had no room for is not owed
+    if (weatherTracing())
+    {
+        static float said = 0.0f;
+        if (seconds - said >= 1.0f || seconds < said)
+        {
+            said = seconds;
+            SDL_Log("[WEATHER] %s: the game throws %.0f a second%s, now %.2f of the mean (most %.1f): %d this "
+                    "frame, %zu in the air",
+                    rains ? "rain" : "snow", double(s_gameWeatherRate),
+                    s_gameWeatherRate >= weather::kFewest ? "" : " (too few: the port's own mean)", double(density),
+                    double(weatherMax()), made, s_weatherCount);
+        }
+    }
 }
 
 /* One flame out of one of a car's exhausts, where the marking tool put it, in
@@ -627,6 +773,104 @@ void engineFlames(win32::WinApplication* app, float dt)
     }
 }
 
+/* Brake discs that glow at night (NFS_BRAKE_GLOW).  Each car has a glow, 0 to
+ * 1: while it brakes hard it comes up to how fast the car is going (none
+ * below kFromSpeed, all of it from kFullSpeed) in kRiseSeconds, and once it
+ * stops braking it goes out over kFadeSeconds.  The first player's car brakes
+ * hard when its brake byte (0x79c33a, as the tyre marks read it) is past
+ * kPedal; any other car -- no car's pedal is a byte the port can read but the
+ * first player's -- when it slows harder than kDecelMin, past what drag and
+ * the engine do, and not so hard that it is a hit (kDecelMost).  Drawn at
+ * night only ([0x6fd4c8]), at each wheel: a pool of orange light on the road
+ * where the wheel touches it (EffectParticle::Glow, the flames' light) and a
+ * glow at the hub (EffectParticle::BrakeGlow); the fronts brighter than the
+ * rears, as the front brakes do most of the work. */
+namespace brakes
+{
+constexpr float kPedal = 0.55f;             // the first player's brake byte, of 255, that is braking hard
+constexpr float kDecelMin = 6.0f;           // m/s^2: another car slowing harder than this is braking hard
+constexpr float kDecelMost = 18.0f;         // m/s^2: slowing harder than this is a hit
+constexpr float kFromSpeed = 8.0f;          // m/s: no glow braking slower than this
+constexpr float kFullSpeed = 30.0f;         // m/s: braking from this fast or faster, all of it
+constexpr float kRiseSeconds = 0.35f;       // from out to full while braking
+constexpr float kFadeSeconds = 1.25f;       // from full to out once the brake is off
+constexpr float kRearShare = 0.6f;          // a rear wheel's, against a front's
+constexpr float kHubHeight = 0.3f;          // m: the hub above where the wheel touches the road (its radius)
+constexpr float kHubOut = 0.05f;            // m: out from the wheel's middle, towards its face
+constexpr float kDiscRadius = 0.22f;        // m: the hub glow's radius
+constexpr float kFlatMost = 0.3f;           // a disc seen edge on is drawn this wide of round, at the least
+constexpr float kHubAlpha = 0.8f;           // how bright the hub glow is added, at full
+constexpr float kPoolRadius = 0.55f;        // m: the pool on the road
+constexpr float kPoolAlpha = 0.35f;         // and how bright, at full
+constexpr float kCool[3] = { 0.85f, 0.16f, 0.03f };   // dull red, as it starts to show
+constexpr float kHot[3] = { 1.0f, 0.42f, 0.1f };      // orange, at full
+constexpr x86::reg32 kNight = 0x6fd4c8;
+constexpr x86::reg32 kBrakeByte = 0x79c33a;
+}  // namespace brakes
+
+float s_brakeGlow[16];          // each car's, 0 to 1
+float s_brakeVelocity[16][3];   // each car's velocity a frame ago
+bool s_brakeKnown[16];
+
+/* NFS_BRAKE_GLOW: on (1); a number up to 3 for brighter, 0 or off for none. */
+float brakeGlowSetting()
+{
+    static const float value = [] {
+        const char* text = SDL_getenv("NFS_BRAKE_GLOW");
+        if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(text));
+        return parsed > 0.0f ? SDL_min(parsed, 3.0f) : 1.0f;
+    }();
+    return value;
+}
+
+/* Each car's brake glow brought up while it brakes hard and let go out after,
+ * once a frame. */
+void brakeGlowFrame(win32::WinApplication* app, float dt)
+{
+    auto f = [app](x86::reg32 address) { return app->getMemory<float>(address); };
+    const x86::reg32 player = playerCar(app);
+    for (x86::reg32 k = 0; k < 16; ++k)
+    {
+        const x86::reg32 car = 0x5e1120 + k * 0x9ac;
+        const x86::reg32 record = app->getMemory<x86::reg32>(car + 0x220);
+        if (record < 0x6fd52c || record >= 0x6fd52c + 16 * 0x6c || (record - 0x6fd52c) % 0x6c)
+        {
+            s_brakeGlow[k] = 0.0f;   // not in the race
+            s_brakeKnown[k] = false;
+            continue;
+        }
+        const float v[3] = { f(car + 0xa4), f(car + 0xa8), f(car + 0xac) };
+        const float speed = SDL_sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        bool braking = false;
+        if (app->getMemory<uint16_t>(car + 0x164) == 0 && speed > brakes::kFromSpeed)
+        {
+            if (car == player)
+                braking = float(app->getMemory<x86::reg8>(brakes::kBrakeByte)) > brakes::kPedal * 255.0f;
+            else if (s_brakeKnown[k])
+            {
+                float shed = 0.0f;   // speed lost along the way it goes, m/s
+                for (int i = 0; i < 3; ++i)
+                    shed += (s_brakeVelocity[k][i] - v[i]) * v[i] / speed;
+                const float decel = shed / dt;
+                braking = decel > brakes::kDecelMin && decel < brakes::kDecelMost;
+            }
+        }
+        for (int i = 0; i < 3; ++i)
+            s_brakeVelocity[k][i] = v[i];
+        s_brakeKnown[k] = true;
+        float& glow = s_brakeGlow[k];
+        const float target = braking ? smoothStep(brakes::kFromSpeed, brakes::kFullSpeed, speed) : 0.0f;
+        if (glow < target)
+            glow = SDL_min(target, glow + dt / brakes::kRiseSeconds);
+        else
+            glow = SDL_max(target, glow - dt / brakes::kFadeSeconds);
+    }
+}
+
 void throwSpark(const float at[3], const float velocity[3])
 {
     const int count = random01() < 0.35f * setting() ? 2 : 1;
@@ -690,7 +934,9 @@ void move(float dt)
             && q.v[1] < 0.0f)
         {
             q.p[1] = q.floor;
-            if (q.type == EffectParticle::Grain || q.type == EffectParticle::Blade)
+            if (q.type == EffectParticle::Droplet || q.type == EffectParticle::Flake)
+                q.life = q.age;   // a drop or a flake on the ground is gone
+            else if (q.type == EffectParticle::Grain || q.type == EffectParticle::Blade)
             {
                 // Down: it lies there a moment, then is gone.
                 q.settled = true;
@@ -906,7 +1152,7 @@ bool particleTakeOver(win32::WinApplication* app, x86::CPU& cpu)
     if (kind == 10)
         throwSpray(app, at, velocity);
     else if (kind == 7 || kind == 8)
-        throwWeather(app, at, velocity, argument(app, cpu, 3));
+        s_gameWeather += 1.0f;   // counted for the mean; what falls is fallWeather's
     else if (kind == 6)
         throwSmoke(at, velocity);
     else if (kind == 2 || kind == 5)
@@ -1025,6 +1271,7 @@ std::vector<EffectParticle> s_sparks;
 std::vector<std::array<float, 3>> s_teeth;   // Hot Pursuit's spike strips, drawn with them
 bool s_showTrails = false;                  // this frame's slipstream air lines
 bool s_showFlames = false;                  // and its exhaust flames
+bool s_showBrakes = false;                  // and its brake discs' glow
 bool s_frameOn = false;                     // anything to draw at all
 
 bool deeper(const EffectParticle& a, const EffectParticle& b)
@@ -1054,6 +1301,11 @@ void frameParticles(win32::WinApplication* app)
             said = 0.0f;
         for (unsigned& traced : s_traced)
             traced = 0;
+        for (x86::reg32 k = 0; k < 16; ++k)
+        {
+            s_brakeGlow[k] = 0.0f;   // out
+            s_brakeKnown[k] = false;
+        }
         s_clock = clock;   // and nothing is moved by it
     }
     if (clock < 2)
@@ -1067,9 +1319,13 @@ void frameParticles(win32::WinApplication* app)
         noteTrail(app, clock);
     if (flames)
         engineFlames(app, dt);
+    if (s_showBrakes && dt > 0.0f)
+        brakeGlowFrame(app, dt);
     if (dt > 0.0f)
     {
         move(dt);
+        if (setting() > 0.0f && weatherSetting() && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
+            fallWeather(app, dt);
         if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
         {
             grassFromWheels(app, dt);
@@ -1280,6 +1536,91 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view)
         glow.tx = glow.ty = -1.0f;
         s_sparks.push_back(glow);
     }
+    /* The brakes, at night (brakeGlowFrame): at each wheel a pool of their
+     * light on the road where it touches (EffectParticle::Glow, as a flame's)
+     * and a glow at the hub on the wheel's outer side -- round where the disc
+     * faces the view and narrowed as it turns edge on, the renderer told how
+     * much in tx -- dull red as it comes up, orange at full. */
+    const float brakeLight = brakeGlowSetting();
+    if (s_showBrakes && app->getMemory<x86::reg32>(brakes::kNight) != 0)
+    {
+        for (x86::reg32 k = 0; k < 16; ++k)
+        {
+            const float glow = s_brakeGlow[k];
+            if (!(glow > 0.01f))
+                continue;
+            const x86::reg32 car = 0x5e1120 + k * 0x9ac;
+            float centre[3], right[3], up[3], forward[3];
+            for (int i = 0; i < 3; ++i)
+            {
+                const x86::reg32 o = 4 * x86::reg32(i);
+                centre[i] = f(car + 0x98 + o);
+                right[i] = f(car + 0xc0 + o);
+                up[i] = f(car + 0xcc + o);
+                forward[i] = f(car + 0xd8 + o);
+            }
+            auto heated = [glow](int i) { return brakes::kCool[i] + (brakes::kHot[i] - brakes::kCool[i]) * glow; };
+            // The disc's face, the car's right, in the view's axes (no translation).
+            const float face[3] = { right[0] * m[0] + right[1] * m[3] + right[2] * m[6],
+                                    right[0] * m[1] + right[1] * m[4] + right[2] * m[7],
+                                    right[0] * m[2] + right[1] * m[5] + right[2] * m[8] };
+            for (int w = 0; w < 4; ++w)
+            {
+                float at[3];
+                wheelContact(app, car, w, at);
+                float ahead = 0.0f, side = 0.0f;
+                for (int i = 0; i < 3; ++i)
+                {
+                    ahead += (at[i] - centre[i]) * forward[i];
+                    side += (at[i] - centre[i]) * right[i];
+                }
+                const float share = (ahead > 0.0f ? 1.0f : brakes::kRearShare) * glow * brakeLight;
+                // The pool on the road.
+                const float ground[3] = { at[0], at[1] + 0.04f, at[2] };
+                EffectParticle pool{};
+                float poolZ = 0.0f;
+                if (project(ground, pool.x, pool.y, poolZ) && poolZ >= 1.5f)
+                {
+                    pool.depth = poolZ;
+                    pool.size = SDL_min(SDL_max(1.0f, scale * brakes::kPoolRadius / poolZ), 300.0f);
+                    pool.r = heated(0);
+                    pool.g = heated(1);
+                    pool.b = heated(2);
+                    pool.a = SDL_min(1.0f, share * brakes::kPoolAlpha) * smoothStep(1.5f, 3.5f, poolZ);
+                    pool.seed = float(w) * 0.25f;
+                    pool.type = float(EffectParticle::Glow);
+                    pool.tx = pool.ty = -1.0f;
+                    s_sparks.push_back(pool);
+                }
+                // The hub.
+                const float out = side < 0.0f ? -brakes::kHubOut : brakes::kHubOut;
+                float hub[3];
+                for (int i = 0; i < 3; ++i)
+                    hub[i] = at[i] + up[i] * brakes::kHubHeight + right[i] * out;
+                EffectParticle e{};
+                float z = 0.0f;
+                if (!project(hub, e.x, e.y, z) || z < 1.5f)
+                    continue;
+                // How round it is seen: its face against the way from the camera to it.
+                const float view[3] = { hub[0] * m[0] + hub[1] * m[3] + hub[2] * m[6] + t[0],
+                                        hub[0] * m[1] + hub[1] * m[4] + hub[2] * m[7] + t[1], z };
+                const float length = SDL_sqrtf(view[0] * view[0] + view[1] * view[1] + view[2] * view[2]);
+                const float facing = SDL_fabsf(face[0] * view[0] + face[1] * view[1] + face[2] * view[2])
+                                     / SDL_max(length, 1e-3f);
+                e.depth = z;
+                e.size = SDL_min(SDL_max(1.0f, scale * brakes::kDiscRadius / z), 200.0f);
+                e.r = heated(0);
+                e.g = heated(1);
+                e.b = heated(2);
+                e.a = SDL_min(1.0f, share * brakes::kHubAlpha) * smoothStep(1.5f, 3.5f, z);
+                e.seed = float(w) * 0.25f;
+                e.type = float(EffectParticle::BrakeGlow);
+                e.tx = SDL_max(brakes::kFlatMost, facing);
+                e.ty = 0.0f;
+                s_sparks.push_back(e);
+            }
+        }
+    }
     for (std::size_t k = 0; k < s_teeth.size(); ++k)
     {
         EffectParticle e{};
@@ -1412,8 +1753,21 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
     pursuitFrame(app, s_teeth);   // Hot Pursuit's spike strips, their spikes drawn with them
     s_showTrails = trailsOn() && app->getMemory<x86::reg32>(0x6fd3b0) != 1;
     s_showFlames = exhaustFlamesOn();
-    if (setting() <= 0.0f && s_teeth.empty() && !s_showTrails && !s_showFlames)
+    s_showBrakes = brakeGlowSetting() > 0.0f;
+    if (setting() <= 0.0f && s_teeth.empty() && !s_showTrails && !s_showFlames && !s_showBrakes)
         return;
+    /* Where the camera is, for the weather to fall round: the view turns a
+     * point p into p M + t (M at +0x44, t at +0x38), so the camera, at 0 in
+     * the view, is -t M^T. */
+    if (view)
+    {
+        const float* m = &app->getMemory<float>(view + 0x44);
+        const float t[3] = { app->getMemory<float>(view + 0x38), app->getMemory<float>(view + 0x3c),
+                             app->getMemory<float>(view + 0x40) };
+        for (int i = 0; i < 3; ++i)
+            s_camera[i] = -(t[0] * m[i * 3] + t[1] * m[i * 3 + 1] + t[2] * m[i * 3 + 2]);
+        s_cameraKnown = true;
+    }
     // The clock's state and what the cars and the engines make, once a frame.
     frameParticles(app);
     s_frameOn = true;

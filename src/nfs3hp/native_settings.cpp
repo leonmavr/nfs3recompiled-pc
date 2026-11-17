@@ -57,6 +57,7 @@ each one does.
 # NFS_HAZE = 0.8
 # NFS_BLOOM = 0.6
 # NFS_GRADE = on
+# NFS_EXPOSURE = 0.7
 # NFS_AA = on
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
@@ -82,6 +83,7 @@ each one does.
 # NFS_LIGHT_GLOW = 1
 # NFS_LIGHT_TRAILS = 1
 # NFS_TAILLIGHT_TRAILS = 1
+# NFS_BRAKE_GLOW = 1
 # NFS_SPARKS = 2
 
 [The port's own particles]
@@ -89,6 +91,7 @@ each one does.
 # NFS_GAME_SPRITES = off
 # NFS_WHEEL_SPRAY = on
 # NFS_WEATHER_PARTICLES = on
+# NFS_WEATHER_MAX = 2.5
 # NFS_TYRE_SMOKE = 1
 # NFS_TYRE_MARKS = on
 # NFS_TYRE_MARKS_LIFE = 60
@@ -107,7 +110,9 @@ each one does.
 # NFS_KNOCK_RESPAWN = 10
 # NFS_AIR_ROLL_DAMP = 1
 # NFS_AIR_SPEED = on
-# NFS_AIR_STEER = 1
+# NFS_AIR_STEER = 0.2
+# NFS_AIR_PITCH = 0.2
+# NFS_BODY_MOTION = 1
 # NFS_FAST_LOAD = 1
 # NFS_CAMERA_PULL = 1.2
 

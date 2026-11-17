@@ -15,6 +15,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     uneven dust clouds -- more of them and higher the faster, coloured like
     the ground they came from (sand, snow, mud).
 - [ ] Rain on the windscreen/camera: drops and streaks that clear at speed.
+  Independent of the game's own particles that landed on the view (cleared
+  every frame, see The game's own sprites are not drawn): an effect of its own
+  on top of the rendering, in the whole-picture pass, and cheap -- a few
+  procedural drops refracting the picture behind them, sliding and streaking
+  off with speed, none under a roof (the sky test the weather uses).
 - [x] Sun glare by day with no weather: a haze and lens ghosts round the sun,
   dimmed behind what stands in front of it (`NFS_SUN_GLARE`).
 - [x] The weather's own flakes and drops drawn as blocky, translucent squares.
@@ -80,7 +85,17 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     whenever the game lays a tyre mark: sliding sideways, a wheel spun up from a
     standstill, a wheel locked under braking.
 - [ ] Heat haze over the road on desert tracks by day.
-- [ ] Brake discs glowing faintly orange after hard braking at night.
+- [x] Brake discs glowing faintly orange after hard braking at night.
+  - Done (2026-11-17, `NFS_BRAKE_GLOW`): braking hard above 8 m/s, a pool of
+    orange light on the road at each wheel and a glow at its hub, up in 0.35 s
+    and out over 1.25 s after; every car, fronts brighter, night only (Brake
+    discs glowing at night).
+- [x] Two broken shadows behind the rear wheels (2026-11-17): the tail lights'
+  glow squares marked the road as car in the picture's alpha; light leaves it.
+- [x] Wet road dry for frames at a time in the rain (2026-11-17): a flat draw
+  of the game's between the sky and the road was taken for the HUD's start, so
+  the reflection and the whole-picture pass came before the road. The HUD's
+  start now waits for the road.
 - [x] Wider, sharper reflections on the cars from the sky already captured.
 - [x] Camera shake on big impacts and hard landings, by the hit's speed.
   - Done: `NFS_CRASH_SHAKE` (Crashes you feel).
@@ -203,8 +218,20 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [x] Car shadows back (2026-11-17): the ellipse that took the square away left
   them almost unseen -- the car stands over all of it. A rounder rectangle now
   (`kShadowRound`, `kShadowSolid`, `kShadowDarkness`, `thrashrenderer.cpp`).
-- [ ] Auto-exposure. Smooth brightness from the frame's average luminance in 
+- [x] Rain falling again, and showers and lulls (2026-11-17,
+  `NFS_WEATHER_MAX` 2.5): the port makes the rain and snow round the camera,
+  at the game's rate on average.
+- [x] No rain or snow in tunnels and under bridges (2026-11-17): the sky's share
+  of the top of the picture, from the depth buffer.
+- [x] Tyre marks under the brake past half and the handbrake, at once
+  (2026-11-17).
+- [x] Auto-exposure. Smooth brightness from the frame's average luminance in 
   the final blit, next to gamma. Tunnel mouths and dusk stops being a black flash. 
+  - Done (2026-11-17, `NFS_EXPOSURE` 0.7): in the race's whole-picture pass
+    rather than the final blit, so the HUD and menus are untouched. Metered on
+    the GPU, centre-weighted; the picture follows the scene against the
+    track's own usual brightness, so each track keeps its look and only dark
+    or bright stretches are evened out.
 
 
 ### Races/locations
@@ -360,6 +387,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done: letters (and digits, punctuation) reach the Controllers screen as
     on Windows (WM_CHAR), and X is the keyboard's default brake ("Reset to
     Defaults" to get it in a settings file already written).
+- [ ] In performance view/head to head comparison of each car, have an
+  'Advanced...' option which shows acceleration curve, top speed and 0-100
+  acceleration for each car (like car_perf.py tool does but in game's UI).
 
 ### Driving/Gameplay
 - [x] Tire grip by surface: less on snow, sand and grass than on asphalt. Each
@@ -425,13 +455,16 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Partly done (`NFS_SLIPSTREAM`, `NFS_SLIPSTREAM_TRAILS`): the push behind
     another car, for every car, and the air trails beside the player's car.
     Still to do: the icon with the slipstream's time.
-- [ ] More car visual feedback based on actions; e.g. Slight body roll during cornering.
+- [x] More car visual feedback based on actions; e.g. Slight body roll during cornering.
       Front-end compression under hard braking.
       Rear-end compression during acceleration.
       Suspension compression when landing after a jump.
       Small vertical movements when driving over uneven terrain.
       Different suspension responses depending on the vehicle. No need to re-do the
       physics here, just tilt, or vibrate the body kit slightly based on motion.
+  - Done (2026-11-17, `NFS_BODY_MOTION`): discreet roll in corners, tilt on
+    slopes and a settle on landing, every car, as drawn only (Bodies on their
+    springs). Still to do: uneven ground and a response per vehicle.
 - [x] Trees and lamp posts shouldn't be immovable; they should be able to be
   destroyed the same way signposts get destroyed and respawn after 10 sec.
   - Done: knocked down like the signs, falling slower, slowing the car by
@@ -485,6 +518,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done (`NFS_AIR_STEER`, `airSteer` in `native_surface.cpp`): the player's
     car turns about its up axis by the steering while in the air, easing to
     0.9 rad/s at full lock over a third of a second, back to none when let go.
+- [ ] Be able to select any number of laps (1-99), not just 2,4,8.
+- [ ] Opponents choose always: one copy of player's car and game's default cars.
+  They should also be able to choose from added cars (given that class
+  restrivtions are repsected)
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
@@ -522,6 +559,21 @@ Obviously this effect depends on speed.
   the road, add textures, objects, etc with live preview.
 - [ ]  Make a way to convert 3d models .obj files into game environment ones OR 
   directly proceduraly make models and insert them.
+- [x] Car tool: drag the torque curve, rebuild the AI's acceleration table on Save, see the
+  acceleration the tune makes as you drag.
+  - Done: on the editor's torque chart each of the curve's 41 points is a mark to
+    drag (`CurveDrag`), and the box below Save says whether Save rebuilds the
+    game's ACC acceleration table from what was tuned (`derive_tables`), its
+    level anchored on the car's own figures so an add-on's optimistic engine data
+    cannot hand the AI an impossible table. Fixed with it: `car_perf.py derive`
+    refused any car whose ACC section is not 14 numbers long (an add-on's can be
+    a whole 98-sample curve -- `clkg`'s is), so `write_accel` now fills each
+    section to its own length.
+  - The acceleration chart shows the game's table solid and the tune's own curve
+    dashed over it, live while a point is dragged (the two charts are frozen and
+    the moving curves drawn over them -- under 5 ms a step, where drawing the
+    charts again was over 100). Both meet exactly after a rebuild, which is also
+    the check that the preview and Save agree.
 - [x] Peformance curve and other stuff like transmission visualizer based on the data of each car model
   - Done: `tools/car_perf.py report` (`tools/car_report.py`): a sheet per car
     (torque/power, gearbox, push in each gear, acceleration, specs), every car
