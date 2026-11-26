@@ -4,7 +4,6 @@ Features to implement in the future. Generally try to implement them with
 low-cost solutions. We want the game to be playable on low-end CPUs too.
 
 ### Graphics/immersion
-
 - [x] More realistic snow/mud/ground and finer particles that react to speed
   (density/height/profile reaction) and fall with gravity. I tihnk currently the
   game uses static images for it. If you find a cheap procudural approach that
@@ -438,6 +437,45 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     rate) one smooth up-and-down bump of the camera, 1.2 cm times the size at
     150 km/h to twice at 300, 1.5 times as quick there; a shift up above 150 km/h throws
     one at once, twice the size (`speedShake`, `native_effects.cpp`).
+- [ ] BUG: at high FOV, when turning sharply, sometimes parts of the sky are not
+  rendered. Instead, they just have a solid color. Maybe this has to do with one
+  solid frame at beginning of race (before 3,2,1 go) bug.
+  - Done (2026-11-26), to be tested: not the sky but the horizon. Its
+    mountains and clouds are a flat strip of 8 segments in front of the camera,
+    which reaches only ~50 degrees to one side when it slides to keep up with
+    the camera's turning; 16:9 (~53), the speed and the nitro see past it. Now
+    bent round the camera, 22.5 degrees a segment, at least 67.5 each side
+    (`NFS_HORIZON_WRAP`, `horizonStrip`; TECHNICAL.md, "The horizon wrapped
+    round the camera"). The one-colour frame before the countdown is likely
+    another thing: a frame with no sky at all.
+
+- [ ] Distant terrain patches pale and low in detail beside whole terrain as
+  far away (Rocky Pass's cliffs).
+  - Done (2026-11-26), to be tested: the tracks' lists of what each block
+    draws fix some blocks at their lowest or middle detail (levels 0 and 1,
+    ~100 entries over nine tracks) whatever the distance; those are now left to
+    the distance like the rest, so all of it at View Distance Full
+    (`NFS_BLOCK_DETAIL`, `blockDetailTick`; TECHNICAL.md, "Blocks held at less
+    detail").
+
+- [ ] SMAA instead of FXAA, with a switch.
+  - Done (2026-11-26), to be tested: `NFS_AA` = `smaa` (default; `fxaa` on
+    Android), `fxaa` or `off` (`runSmaa`, `thrashrenderer.cpp`; SMAA 2.8 in
+    `third_party/smaa`; TECHNICAL.md, "The whole-picture pass").
+- [ ] A light sharpening after the anti-aliasing and the upscale.
+  - Done (2026-11-26), to be tested: `NFS_SHARPEN` (0.5), CAS in the window's
+    blit, race frames only (`renderer.cpp`; TECHNICAL.md, "The whole-picture
+    pass").
+- [ ] Height fog: thicker in valleys and low ground than on peaks.
+  - Done (2026-11-26), to be tested: `NFS_HEIGHT_FOG` (0.7),
+    `NFS_HEIGHT_FOG_SCALE` (50 m), in the world's shader after the haze
+    (`u_heightFog`; TECHNICAL.md, "Height fog").
+- [ ] Alpha-to-coverage for the trees and fences (needs multisampling): the
+  picture is copied mid-frame three times (the sky for the haze, the wet road's
+  reflection, the post passes) and drawn into from seven places, each of which
+  a multisampled buffer changes; to do with test runs.
+- [ ] Instead of projecting a fixed spherical map on car for reflections, obtain
+  reflections from environment.
 
 ### Races/locations
 - [x] Double the distance that headlights light up when on. Add smoother light,
@@ -450,6 +488,7 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
       the shader (`NFS_HEADLIGHT_OBJECTS`, 1.6).
 - [ ] Emissive light from environmental models that emit light. Note that this
   is partially implementned by the original game but check if it can improved
+  (both performance and look).
 - [ ] High Stakes-only tracks (Park, UK, GT1-3): the road loads now, the race
   then faults in the collision code because the `.col` is another place's.
   Found and fixed on 2026-11-18, in this order, with `tools/port_track.py` and a
@@ -495,7 +534,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [ ] Track editor. Tool to copy, edit, add new tracks with custom terrain and
   environemtn too.
 - [ ] Replace the 3,2,1,GO spinning text when race is beginning with a move race-relaced UI,
-  such as a LED panel with circular lamps lighting 3,2,1,GO.
+  such as a LED panel with circular lamps lighting 3,2,1,GO. You can remove it
+  and add a native one, however keep the 3,2,1 voice sound and the cadence at
+  3,2,1.
 - [ ] When race is beginning, instead of directly panning/zooming into player's
   car, camera moves along the opponents car's, reaching player's car and
   adjusting behing it, in the same duration as before.
@@ -976,6 +1017,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     trees and lamp posts is guessed from their models' size.
 - [ ] More paint types; iridescent, glossy, chrome, matte. However when
   selecting paint > custom, you will need a UI arrow and list to choose it.
+  - Done for now (2026-11-26), to be tested: one paint for every car,
+    `NFS_PAINT` = `gloss` (default) | `chrome` | `matte` | `iridescent` | `candy` | `pearl`
+    (`u_paint`, thrashrenderer.cpp; TECHNICAL.md, "The cars' paint"). The
+    per-car choice in the paint menu is still to do.
 - [x] BUG: some cars like CLK-GTR have 3 entries or duplicates, remove
   duplicates. zip them and move them to /tmp first just in case i wanna
   re-import them. also modify the car import script to list /remove model(s)
@@ -1027,6 +1072,13 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [ ] Opponents choose always: one copy of player's car and game's default cars.
   They should also be able to choose from added cars (given that class
   restrivtions are repsected)
+  - Done (2026-11-25), to be tested: the game's opponents' lists took only
+    retail cars (an ID under 50) and the player's. `NFS_OPPONENT_CARS` (on)
+    takes any car of the class the game lets an opponent drive, added ones
+    too, and the first opponent is always a copy of the player's car
+    (`opponentCarListed`, `opponentCarDrawn` in `native_ai.cpp`; TECHNICAL.md,
+    "The grid"). Added cars still out, by their own data: 35z1, 911t, clio,
+    gt90, peug, attc (no opponent flag), clkg, ftes, tf40 (barred), pmf1 (cop).
 - [ ] misbehavior: since air control got better, now when a car is toppled
   sideways, is still drives but very slow, doesn't reset but keep driving. i
   know it's against physics but when a car is in two sideways wheels, it should
@@ -1105,6 +1157,26 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   (low depletion, smaller acceleration) trade of confugrable via a NFS_ switch.
   Follow up: be able to configure it from a slider in the peformance tuning of
   each car.
+- [ ] Sometimes when i select a car and before starting a race it crashes with:
+[CRASH] signal 6 (SIGABRT) at 0x3e800002695
+[CRASH] 25 native frames (offsets from the binary):
+[CRASH]   ./build/nfs3hp(+0x198fa1) [0x5cea3c128fa1]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libc.so.6(+0x45cb0) [0x7f10a0a45cb0]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libc.so.6(pthread_kill+0x11c) [0x7f10a0aa616c]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libc.so.6(gsignal+0x1e) [0x7f10a0a45b7e]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libc.so.6(abort+0x27) [0x7f10a0a288ec]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libstdc++.so.6(+0xac275) [0x7f10a0eac275]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libstdc++.so.6(+0xc364a) [0x7f10a0ec364a]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libstdc++.so.6(_ZSt10unexpectedv+0) [0x7f10a0eabc6c]
+[CRASH]   /usr/lib/x86_64-linux-gnu/libstdc++.so.6(+0xc3901) [0x7f10a0ec3901]
+[CRASH]   ./build/nfs3hp(+0xb8d47d) [0x5cea3cb1d47d]
+[CRASH]   ./build/nfs3hp(+0xb926f5) [0x5cea3cb226f5]
+[CRASH]   ./build/nfs3hp(+0xbc0893) [0x5cea3cb50893]
+[CRASH]   ./build/nfs3hp(+0x137fe3) [0x5cea3c0c7fe3]
+- [ ] Instead of day night , be able to select time of day via a slider. The
+  time of day modifies sky's color, sun position, etc. Doesn't have to be too
+  complicated but just be impact. You already have day and night so you might be
+  able to figure it out.
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
@@ -1158,6 +1230,9 @@ Obviously this effect depends on speed.
 - [ ] Voice lines for cops to yell from their vehicle when near (loudness based on distance and
   stero). For this you just need to figure out how to extract cop voice and how
   you'd play it in race - I'll generate the lines with elevenlabs.
+- [ ] Expand track limit/figure out how to add new tracks.
+- [ ] Figure out how to copy and modify an existing track (and its .col map) to
+  generate a new one
 
 
 ### Career mode
@@ -1210,7 +1285,9 @@ Obviously this effect depends on speed.
   - Done: `tools/car_perf.py report` (`tools/car_report.py`): a sheet per car
     (torque/power, gearbox, push in each gear, acceleration, specs), every car
     compared, and a CSV.
-
+- [ ] Figure out how a track is made, what its files consist of (partially done)
+  and build a tool in python which can design a track, e.g. build a road, the
+  texture and objects and sounds around it. 
 - [x] Port tracks from Need For Speed: High Stakes (`nfshs/.../data/TRACKS`).
   - Done: `tools/port_track.py NAME [--slot N] [--out DIR] [--borrow N]
     [--force]`. The FRD is converted (High Stakes' layout read, this game's

@@ -38,6 +38,9 @@ SITES = [
     ("nfs3hp", "sub_433e30", "colouredTriangles"),
     # The sky of a view: which of its parts are drawn.
     ("nfs3hp", "sub_47a190", "sky"),
+    # The horizon's strip of nine points a row, bent round the camera so a
+    # wide view has horizon to its sides (NFS_HORIZON_WRAP).
+    ("nfs3hp", "sub_479500", "horizonStrip"),
     # The rest of the sky: a view's sky as a whole, the flat sky as one quad,
     # the dome's grid of quads, and the lightning.
     ("nfs3hp", "sub_47a880", "viewSky"),

@@ -846,11 +846,20 @@ x86::reg8 carFacing(x86::reg32 vertex)
     return 0;
 }
 
+/* A car's vertex: one sub_49da30 lit this frame, or one sub_49db70 gave the
+ * sphere map's coordinates -- the same array (sub_49de20 passes both esi).
+ * sub_49de20 lights a car only while [0x55e69c] is 1 (sub_49d750), which the
+ * menus set as they please; the reflection's ranges keep a car drawn unlit --
+ * the car selection's -- a car's all the same, so it is painted (NFS_PAINT)
+ * and kept out of the world's grain as in a race. */
 bool isCarVertex(x86::reg32 vertex)
 {
     if (!onCarPage(vertex))
         return false;
     for (const CarVertexRange& range : s_carVertices)
+        if (vertex >= range.first && vertex < range.end)
+            return true;
+    for (const CarFacingRange& range : s_carFacing)
         if (vertex >= range.first && vertex < range.end)
             return true;
     return false;

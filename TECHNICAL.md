@@ -273,6 +273,22 @@ it out -- keeps the last sky taken, where it took the cleared picture before
 and the haze round the car went dark blue for as long as it was under (Lost
 Canyons, 2026-11-21). `NFS_HAZE_TRACE=1` says when a frame drew none.
 
+**Height fog** (`NFS_HEIGHT_FOG`, 0.7; up to 1, `0`/`off` none). The game's
+fog goes by distance alone, as if the air were as thick everywhere; now it is
+as thick as the air it looks through, the air thinning by e every
+`NFS_HEIGHT_FOG_SCALE` metres up (50; 5 to 1000). A ray from the eye to a
+point h above it sees (1 - e^-x) / x of the air at the eye, x = h / scale, so
+a valley or the low ground off a pass, below the camera, fogs more and a peak
+above it less. The fog is taken as a depth (1 - fog = e^-depth) and that
+depth scaled, between half and two and a half times, eased towards the game's
+by the setting: what the game fogs whole, the end of the view, stays whole,
+so nothing pops in sooner. The pixel's height comes back from its 1/w through
+the projection, as the headlights' place does, against the world's up in the
+view (`u_level`): which world axis is up, and which way, is found once from
+the player's car standing on its wheels (its up within some 18 degrees of
+the axis) and kept, as the car's own up leans with every slope
+(`noteSun`, `glide2x::level`). The main view's world only, not the mirror's.
+
 **Night.** The game's night tracks are lit by little but the headlights. The
 whole-picture pass lifts the darks at night, a gamma of 1 / (1 +
 `NFS_NIGHT_LIGHT`) (0.6; up to 2, `0`/`off` none), the part it adds a little
@@ -285,8 +301,28 @@ its world -- what writes depth once the HUD has begun -- the same lift
 road's reflection is taken -- the picture is copied and drawn back over itself
 (`postProcess`), before the HUD and the mirror go on top:
 
-- FXAA (Lottes's original): five reads a pixel, and a blur along the edge
-  where it finds one (`NFS_AA`).
+- Anti-aliasing (`NFS_AA`): SMAA by default, FXAA on Android, either by name,
+  `0`/`off` for none. SMAA 2.8 at its High preset (Jimenez et al., from its own
+  shader source in `third_party/smaa`, MIT): three passes before the
+  composite (`runSmaa`) -- the edges found by luma (RG8, cleared first, as the
+  pass leaves a pixel with no edge alone), the weights each edge blends its
+  pixels by, looked up in its two tables (`AreaTex`, 160 x 560 RG8, filtered;
+  `SearchTex`, 64 x 16 R8, not), both uploaded as they are, their first row
+  first, as the shader reads them, and the picture blended by those weights,
+  which the composite reads in place of FXAA. Its shaders are its own source
+  with `SMAA_GLSL_3` behind the preamble, the same under GLSL 4.00 and GLSL ES
+  3.00; should one not compile or link, FXAA instead (`[GFX] SMAA could not be
+  made`). Textures 11 to 15 are its. FXAA (Lottes's original): five reads a
+  pixel, and a blur along the edge where it finds one.
+- Sharpening (`NFS_SHARPEN`, 0.5; up to 1, `0`/`off` none), on the way to the
+  window rather than in this pass: the blit that scales the picture to the
+  window (`renderer.cpp`) runs AMD's contrast-adaptive sharpening (CAS) over
+  the race's frames -- the four neighbours a texel of the picture away, each
+  weighed down to -0.2 times the setting, less where the neighbourhood already
+  spans the range -- so it gives back what the anti-aliasing and the upscale
+  soften without ringing or bringing the jaggies back. `ThrashRenderer` sets
+  it for each frame that had this pass (`Renderer::m_sharpen`), and the blit
+  puts it back to 0 once used, so a menu or a movie is never sharpened.
 - A glow (`NFS_BLOOM`, 0.9): what stands brighter than the sky behind it --
   lamps, headlights, tail lights at night, the sun's disc, but not a pale
   horizon by day -- kept at half size, spread down that texture's levels and
@@ -1026,6 +1062,54 @@ runs out -- times `pull`, and its aim is times `top`: the Pursuit Corvette
 gave it (`[car+0x1e4]`). On Redrock's Hot Pursuit the patrolling cops' top
 speeds went from 34.6-37.3 m/s to 37.4-41.5 m/s.
 
+### Blocks held at less detail
+
+The track is drawn from the list of the block the camera is in (`sub_41cdc0`,
+the block record's `+0xb4`: entries of a 16-bit block and a 16-bit level, -1
+ending it). A level of -1 leaves it to the distance (`sub_41aa60`: 2, all of
+it, nearer than the view's first middle distance `[view+0x40]`; 1 nearer than
+the second, `[+0x44]`; 0 beyond), and at View Distance Full both middle
+distances are the far one, so all of it is drawn. But some entries name a level
+of their own -- across the nine tracks about 100 of them 0 or 1 (and 440 at 2)
+-- and from where those lists are used those blocks were drawn at their least
+detail whatever the distance: coarse, pale terrain beside whole terrain as far
+away. Once a race (`blockDetailTick`, `nfs3hp_main.cpp`) every entry at 0 or 1
+is left to the distance like the rest; 2 is already all of it and stays. Below
+Full the distances still decide. `NFS_BLOCK_DETAIL` (on; `0`/`off` the track's
+own levels); the count raised is logged once a race (`[VIEW]`).
+
+### The horizon wrapped round the camera
+
+The horizon -- the far mountains and their clouds, each layer drawn by
+`sub_479680`, `sub_4799d0` and `sub_479b90` -- is a flat strip standing in front
+of the camera, square to where it looks. `sub_479500` makes its two rows of nine
+points (`sub_4792e0`: two given, the rest a step apart), eight segments of one
+picture each, each segment a sixteenth of a turn of the horizon's picture and
+R x 2pi/16 wide at R (`[0x55d1c8]`) from the camera; the strip slides by up to
+a segment to keep the picture to the world as the camera turns. So one side
+reached as little as three segments out, a half angle of atan(3 x 2pi/16),
+about 50 degrees. The game's 4:3 view is 45; a 16:9 race opens it to about 53
+(`widescreenHalfAngle`), the speed and the nitro wider (`projectionSet`), and
+whenever the slide went the wrong way one side of the picture had no horizon:
+the clear colour behind, a straight edge leaning with the camera's roll (Rocky
+Pass's forks, with or without the port's drawing).
+
+`horizonStrip` (`native_render.cpp`, at the top of `sub_479500`) runs the game's
+own and then bends each row round the camera: every point kept at its distance
+and height, turned from straight ahead by a sixteenth of a turn for each segment
+it stood along the strip. The eight segments then reach round 180 degrees, each
+exactly the sixteenth of the horizon its picture shows, so the short side is at
+least three segments, 67.5 degrees, out. No point is turned past 80 degrees
+(`kTurnMost`), the rest of the strip held there: further round, towards and
+behind the camera, a corner projects through it and its quad -- the trees of a
+layer and all -- was flung across the sky. The points are the camera's own
+(`sub_479370` turns them by the view's rotation alone), so every row is bent
+round the origin in every frame -- an earlier try that searched for the camera
+left the strip flat in some frames and bent in others, and the horizon's sides
+jumped back and forth as it switched; a row that is not level is left flat.
+`NFS_HORIZON_WRAP` (on; `0`/`off` the
+game's flat strip); `NFS_HORIZON_TRACE=1` says once a second how far the rows stand.
+
 ### Speed you can feel
 
 **The camera pulled back.** `sub_422850` turns a camera -- its place, then its
@@ -1148,6 +1232,66 @@ interpolated across each triangle, so the shine follows the body's curves and
 not its facets. `NFS_CAR_SHINE` scales it, 1 by default; 0 is the game's own
 reflection. The models themselves are the game's: their polygon counts are
 what they are.
+
+**Paint types** (`NFS_PAINT`: `gloss`, the above and the default, `chrome`,
+`matte`, `iridescent`, `candy`, `pearl`; for every car, the showroom's included, for now). The
+shader is told which of a car's two passes it draws (`u_paintPass`: the body,
+blended, 1; the reflection, added, 2) and works on each:
+
+- Chrome. The body's texture goes half grey, keeping a little over half its
+  hue, and is lifted (a power of 0.6), so a dark car still shines. The reflection
+  pass cannot see the body under it, so its blend becomes the body *times* a
+  factor (`GL_DST_COLOR`, `GL_ONE_MINUS_SRC_ALPHA`: out = body x (rgb + 1 -
+  a), any factor from 0 to 2): 0.85 + 0.3 r of the sphere map (r taken half
+  towards its grey), and 0.7 more for what of it is over 0.75 (the
+  highlights), a little more towards the edges -- from some 0.8 to 1.4 times
+  the body. The paint leads and the sphere map only shades it and puts its
+  highlights on: 0.2 + 2 r^1.5 at first went from black to white and read as a
+  black-and-white car, and 0.62 + 0.8 r still showed the sphere map more than
+  the paint (2026-11-26); what the body's texture has dark -- the tyres, the
+  glass, the grille -- stays dark, where light added would have chromed them.
+  The factor is worked out after the fog and the gamma and eased towards 1 as
+  the fog takes the car, so a fogged car is fogged as its body was.
+- Matte. The body a shade flatter (12% towards its grey, 4% darker); the
+  reflection's lacquer gone, a faint broad sheen in its place, strongest
+  towards the edges. The glass loses its shine too: the passes do not tell it
+  from the paint.
+- Iridescent. The gloss, coloured by a thin film whose hue turns with the angle
+  (a cosine spectrum, one hue face-on, round to others by the edges), and a
+  little of that colour added at the edges by itself, so a black car shows the
+  film as well as a white one.
+
+- Candy. The body deeper and richer: 40% more saturated about its grey, then
+  darkened in its middle tones (a power of 1.25), as the colour under a
+  candy's clear coat. Its reflection is chrome's blend, the body times a
+  factor -- 0.9 + 0.2 l of the sphere map's brightness, and a sharp rise above
+  0.55 (2.2 (l - 0.55)^2 / 0.2) for the highlights, a third more at the edges,
+  at most 2 -- the same for each channel, so a highlight is the paint made
+  brighter: a red car's burn red, where an added one goes white.
+- Pearl. The body milky: 15% towards its grey and 8% towards white. Its
+  reflection is chrome's blend, the body times a factor that tints it by
+  which way the body there turns from the view: mint (0.5, 1.22, 0.96) where
+  it turns to the screen's left, pink (1.28, 0.58, 0.96) where to its right --
+  each about as bright as the body, so the hue moves and not the brightness
+  -- 30% of that over the flats, where the body faces the eye, rising to all
+  of it by the edges (smoothly, whole from 0.8 of the way to edge-on). Times a soft gloss: 0.95 + 0.12 l of the sphere map's
+  brightness and a rise above 0.6 for its highlights, a little more at the
+  edges. Which way comes from the reflection's own texture coordinate: the
+  sphere map's u is the normal's x in the view times a positive scale, about
+  its centre (`envMapLoop`), so the side is (u - 0.5) x 8, clamped, read per
+  pixel. The tints were added at first, pale, and only whitened a light car;
+  then multiplied, but too faint (0.72/1.14) and strongest on the flats
+  (2026-11-26). A factor shows best on a light
+  car; on a dark one there is little for it to tint.
+
+A car is told by its vertices (`isCarVertex`): those `sub_49da30` lit in the
+frame, and since 2026-11-26 those `sub_49db70` gave the sphere map's
+coordinates as well -- the same array, as `sub_49de20` passes it to both. It
+lights a car only while `[0x55e69c]` is 1 (`sub_49d750`, which the race and
+the menus each set), so a car drawn unlit -- the car selection's, it may be --
+would have been no car's, and left unpainted; by its reflection it is one.
+A car whose reflection the game leaves out (its detail options) gets the
+body's half only. Choosing a paint per car, from the paint menu, is to come.
 
 Every vertex THRASH batches is asked for its facing, and every batch's first
 whether it is a car's (`isCarVertex`, which keeps the road's grain off the
@@ -2039,6 +2183,27 @@ players (`[0x6fd518]`), the opponents (`[0x6fd520]`), the cops
 (`[0x6fd524]`) and the traffic (`[0x6fd528]`), the total in `[0x6fd510]`.
 The opponent screen's Number is `[0x6fd4d0]` (0 none, 1 one, 2 a full grid)
 and its Traffic `[0x6fd4e8]` (0 on, 1 off).
+
+**The opponents' cars, added ones too.** With the opponents set to a class
+(or to any car, `[0x6fd4d4]` 0 to 3), `sub_4734d0` draws each opponent's car
+from that class's list (`kCarGroupTable`, its count at `0x5555f8`), the least
+used of it from a random place (`sub_473360`; the uses at `0x678c00`'s second
+row, cleared each race by `sub_473340`). The lists are built each race by
+`sub_43a580`, a car going in when `sub_43a4f0` says so: not a cop's (`+0x380`
+bit 0x10, or 0x20 in Hot Pursuit), one an opponent may drive (0x40, the word at
+0x14 of the car's text), not barred (1 or 4) -- and a retail car
+(`sub_439610`: its ID under 50, which no added car has), or else the player's
+own. So the opponents were always the retail cars and a copy of the player's.
+`NFS_OPPONENT_CARS` (on; `0`/`off` the game's) drops the retail test
+(`opponentCarListed`, `native_ai.cpp`), so every car the game would let an
+opponent drive goes in, in its own class. And with a longer list the player's
+car need not be drawn at all, so the first opponent drawn in a race is the
+player's own (`opponentCarDrawn`); the rest are the game's draw, least used
+first, so it is not drawn twice before every other car of the class has been.
+Network races are the game's. A car whose text says no opponent may drive it
+(0 at 0x14, as with `35z1`, `911t`, `clio`, `gt90`, `peug`, `attc`), or barred
+(`clkg`, `ftes`, `tf40`), or a cop's (`pmf1`) stays out as before.
+`NFS_AI_TRACE` says when the player's car is given.
 
 **Traffic with a full grid.** In a single race `sub_473bf0` makes the
 opponents eight less the players for a full grid, else one or none, and with
@@ -2965,6 +3130,20 @@ folder a line: the cars named there keep their places, and a folder not named
 yet is added after them, so nothing already chosen changes. The first run
 writes it from the order already in use. Editing it reorders the list.
 
+**The cars chosen, kept when cars come and go.** `config.dat` keeps each
+player's car (`0x6fd2bc`, `0x6fd328`, at 0x177c and 0x17e8 of the file) and the
+opponents' when they are set to one car (`0x6fd4d4`, 4 and up, at 0x1994) as a
+number: the car's place in this order, the `traffic` folder left out (the scan,
+`sub_439d90`, skips it by name). Taking a car out moved every later one down a
+place, so a saved number named another car, or one past the end of the list.
+Before the game reads the file (`keepSavedCars`, `nfs3hp_main.cpp`), each is
+looked up by the folder it named in `carorder.txt` as the last run left it and
+set to where that folder is now, the new order worked out by `carFolderOrder`
+itself; a car that is gone, or a number naming nothing, becomes the first of
+`kFallbackCars` installed (`diab`, `f355`, `cout`, `corv`) and the opponents'
+any car of their class (0). Each change is logged (`[CARS]`). Desktop builds,
+where the order is kept.
+
 One car is always last: Knockout (`knoc`, ID 33), the stand-in the knockout
 races use. The Player Car list is built in place order and stops at it
 (`0x43a435`), so whatever came after it was loaded but could not be chosen —
@@ -3634,8 +3813,11 @@ the next time the game starts.
 | `NFS_HAZE` | on (`0.8`) | `0`/`off`: the fog worked out at the corners and mixed into its flat colour, as the game has it. A number: how far the fog fades towards the sky behind (Haze, glow, colour grade and anti-aliasing). |
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
-| `NFS_AA` | on | `0`/`off`: no FXAA over the race's picture. |
+| `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
+| `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
+| `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
 | `NFS_EXPOSURE` | on (`0.7`) | `0`/`off`: no auto-exposure. A number up to 1: how much of the difference from the track's usual brightness is made up (Haze, glow, colour grade and anti-aliasing). `NFS_EXPOSURE_TRACE=1` prints it once a second. |
+| `NFS_PAINT` | `gloss` | The cars' paint, every car's: `gloss` (the game's lacquer, shaped by `NFS_CAR_SHINE`), `chrome`, `matte`, `iridescent`, `candy` or `pearl` (The cars' paint). |
 | `NFS_CAR_SHINE` | `1` | How much the cars' reflection is shaped by how the body faces the view -- sharper highlights, stronger towards the edges -- 0 to 1; `0` the game's own (The cars' paint). |
 | `NFS_TEXTURE_SHARP` | on | `0`: textures seen larger than they are drawn bilinear, as the GPU does, instead of Catmull-Rom. |
 | `NFS_HEADLIGHT_REACH`, `NFS_HEADLIGHT_WIDTH` | `2`, `1.4` | How far the headlights' patch on the road reaches and how wide it is, against the original's (0.25 to 4; `1` and `1` are the original). |
@@ -3662,6 +3844,9 @@ the next time the game starts.
 | `NFS_NATIVE_AI` | on | `0` runs the generated sub_4064f0 and sub_4070c0 instead of their decompiled C++ (`src/nfs3hp/native_ai.h`). A debug build takes it from a launch: `--ez native_ai_off true`. |
 | `NFS_AI_TUNE` | on | `0`: the opponents drive as the game has them -- no getting unstuck, no looking ahead for splits, no flashing, no characters, no extra pace (The opponents' driving, tuned). |
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
+| `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
+| `NFS_BLOCK_DETAIL` | on | `0`/`off`: the track's own detail levels for the blocks it holds at less detail whatever their distance. On: those left to the distance like the rest, all of it at View Distance Full (Blocks held at less detail). |
+| `NFS_HORIZON_WRAP` | on | `0`/`off`: the horizon's mountains and clouds as the game's flat strip, which a widescreen view, the speed's widening or the nitro can see past at one side. On: the strip bent round the camera (The horizon wrapped round the camera). |
 | `NFS_GRID_TRAFFIC` | on | `0`/`off`: a full grid has no traffic, as the game has it. On, Traffic can be chosen with a full grid, and it is a third of the usual: two cars for one player (The grid). |
 | `NFS_PURSUIT_GRID` | on | `0`/`off`: Hot Pursuit always one opponent, as the game has it. On, its Number can be chosen; a full grid is six opponents, as many as the cops' radio has banks for (The grid). |
 | `NFS_AI_TRACE` | off | `1` logs which car each opponent is at the start of a race, then each opponent once a second (and where the cops and the traffic are), every step it takes to get unstuck, every split it steers round and every time it flashes the player (`[AI]`). |

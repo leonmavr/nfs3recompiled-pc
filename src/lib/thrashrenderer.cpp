@@ -13,6 +13,10 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
+#include "../../third_party/smaa/AreaTex.h"
+#include "../../third_party/smaa/SearchTex.h"
+#include "../../third_party/smaa/smaa_glsl.h"
 
 namespace win32
 {
@@ -96,6 +100,8 @@ static const char g_fragmentShader[] =
 "uniform float u_surface;"
 "uniform bool u_sharpen;"
 "uniform float u_carShine;"
+"uniform int u_paint;"        /* NFS_PAINT: 0 the game's gloss, 1 chrome, 2 matte, 3 iridescent, 4 candy, 5 pearl */
+"uniform int u_paintPass;"    /* 1 a car's body, 2 its reflection, 0 anything else */
 "uniform float u_nightLift;"   /* the mirror's world at night: the composite's lift (u_nightLift there) */
 "uniform float u_haze;"
 "uniform float u_headlight;"
@@ -104,6 +110,8 @@ static const char g_fragmentShader[] =
 "uniform vec3 u_headUp;"
 "uniform vec2 u_projScale;"
 "uniform vec2 u_projCentre;"
+"uniform vec3 u_level;"       /* the world's up in the view (setLevel) */
+"uniform vec2 u_heightFog;"   /* how much (0 for none), metres the fog thins by e over */
 "uniform sampler2D u_sky;"
 "uniform float u_fogW[64];"
 "uniform float u_fogTable[64];"
@@ -330,13 +338,80 @@ static const char g_fragmentShader[] =
  * and streaks instead of a wash over the whole car.  Facing interpolates
  * smoothly across each triangle, so the shine follows the body's curves
  * rather than its facets. */
-"    if (u_carShine > 0.0 && v_facing > 0.5) {"
+"    if (u_carShine > 0.0 && v_facing > 0.5 && (u_paint == 0 || u_paintPass != 2)) {"
 "        float facing = clamp((v_facing - 1.0) / 254.0, 0.0, 1.0);"
 "        float edge = 1.0 - facing;"
 "        float fresnel = 0.3 + 2.2 * edge * edge * edge;"
 "        vec3 r = color.rgb;"
 "        vec3 shaped = (r * 0.45 + r * r * 1.9) * fresnel;"
 "        color.rgb = mix(r, shaped, u_carShine);"
+"    }"
+/* The cars' paint (NFS_PAINT), for every car: what the body puts down
+ * (u_paintPass 1, its texture lit) and what the reflection pass does over it
+ * (2, the sphere map, by how squarely the body faces the view there).  The
+ * reflection pass never sees the paint under it, so chrome changes how it is
+ * blended (drawPending): the body times a factor, 0 to 2, instead of light
+ * added -- the mirror the body becomes, dark where the sphere map is and bright
+ * where it is, and the tyres, the glass and the grille, dark in the body's
+ * texture, dark still.  The factor goes out as rgb + 1 - a (the blend
+ * GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA), after the fog and the gamma below,
+ * eased towards 1 as the fog takes the car (u_chrome).  Matte keeps its colour
+ * a shade flatter and loses the lacquer: only a faint, broad sheen towards the
+ * edges.  Iridescent adds a thin film's colour that turns with the angle --
+ * from one hue face-on round the spectrum to the edges -- over the gloss, so a
+ * dark car shows it as well as a light one.  Candy is chrome's blend over a
+ * deeper, richer body: the highlights times the paint, so they burn in its
+ * own colour rather than white.  Pearl is milky: the body a little paler and
+ * softer, and chrome's blend over it, a factor tinting it by which way the
+ * body there turns from the view: mint where it turns to the left of the
+ * screen, pink where it turns to the right -- the sphere map's u, its normal's
+ * x in the view (envMapLoop), says which -- most towards the edges, where the
+ * body turns from the eye, and softly over the flats; with a soft gloss on it.  Added, the pale tints only
+ * whitened a light car (2026-11-26); a factor recolours it. */
+"    vec3 chrome = vec3(-1.0);"
+"    if (u_paint != 0 && u_paintPass != 0) {"
+"        float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));"
+"        if (u_paintPass == 1) {"
+"            if (u_paint == 1)"
+"                color.rgb = pow(max(mix(vec3(luma), color.rgb, 0.55), vec3(0.0)), vec3(0.6));"
+"            else if (u_paint == 2)"
+"                color.rgb = mix(color.rgb, vec3(luma), 0.12) * 0.96;"
+"            else if (u_paint == 5)"
+"                color.rgb = mix(mix(color.rgb, vec3(luma), 0.15), vec3(1.0), 0.08);"
+"            else if (u_paint == 4)"
+"                color.rgb = pow(clamp(mix(vec3(luma), color.rgb, 1.4), 0.0, 1.0), vec3(1.25));"
+"        } else {"
+"            float facing = v_facing > 0.5 ? clamp((v_facing - 1.0) / 254.0, 0.0, 1.0) : 1.0;"
+"            float edge = 1.0 - facing;"
+"            vec3 r = color.rgb * color.a;"
+"            if (u_paint == 1) {"
+"                float l = dot(r, vec3(1.0 / 3.0));"
+"                vec3 seen = mix(vec3(l), r, 0.5);"
+"                chrome = clamp((0.85 + 0.3 * seen + 0.7 * max(seen - 0.75, 0.0)) * (0.95 + 0.25 * edge * edge), 0.0, 2.0);"
+"                color = vec4(1.0);"
+"            } else if (u_paint == 5) {"
+"                float side = clamp((uv.x - 0.5) * 8.0, -1.0, 1.0);"
+"                vec3 hue = mix(vec3(0.5, 1.22, 0.96), vec3(1.28, 0.58, 0.96), 0.5 + 0.5 * side);"
+"                vec3 tint = mix(vec3(1.0), hue, 0.3 + 0.7 * smoothstep(0.0, 0.8, edge));"
+"                float l = dot(r, vec3(1.0 / 3.0));"
+"                float hot = max(l - 0.6, 0.0);"
+"                float gloss = 0.95 + 0.12 * l + 1.2 * hot * hot / 0.16;"
+"                chrome = clamp(tint * gloss * (1.0 + 0.15 * edge * edge), 0.0, 2.0);"
+"                color = vec4(1.0);"
+"            } else if (u_paint == 4) {"
+"                float l = dot(r, vec3(1.0 / 3.0));"
+"                float hot = max(l - 0.55, 0.0);"
+"                chrome = vec3(clamp((0.9 + 0.2 * l + 2.2 * hot * hot / 0.2) * (1.0 + 0.35 * edge * edge), 0.0, 2.0));"
+"                color = vec4(1.0);"
+"            } else if (u_paint == 2) {"
+"                float l = dot(r, vec3(1.0 / 3.0));"
+"                color = vec4(vec3(l * 0.12 * (0.4 + edge * edge)), 1.0);"
+"            } else {"
+"                vec3 film = 0.5 + 0.5 * cos(6.2832 * (1.3 * edge + 0.15 + vec3(0.0, 0.33, 0.67)));"
+"                vec3 shaped = (r * 0.4 + r * r * 1.6) * (0.35 + 1.8 * edge * edge * edge);"
+"                color = vec4(shaped * mix(vec3(1.0), film * 1.6, 0.7) + film * 0.22 * edge * edge, 1.0);"
+"            }"
+"        }"
 "    }"
 /* Haze (initGl, NFS_HAZE): the fog worked out at each pixel instead of at
  * the corners -- a long polygon no longer fogs in a straight ramp across it --
@@ -353,6 +428,26 @@ static const char g_fragmentShader[] =
 "        sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
 "        fogColor = mix(u_fogColor, sky, u_haze);"
 "    }"
+/* Height fog (NFS_HEIGHT_FOG): the fog as thick as the air it looks through,
+ * the air thinning by e every u_heightFog.y metres up.  The game's fog is by
+ * distance alone, the same air everywhere, so what lies below the camera --
+ * a valley, the low ground off a pass -- is looked at through thicker air and
+ * fogs more, and a peak above it through thinner, less: a ray from the eye
+ * (height 0) to a point h above it sees the air's density times
+ * (1 - e^-x) / x of the eye's, x = h / u_heightFog.y.  Taken as the fog's
+ * depth (1 - fog = e^-depth): 1 - (1 - fog)^m.  The pixel's height comes back
+ * as the headlights' place does (the projection, its 1/w), against the world's
+ * up in the view (u_level).  Kept between half and two and a half times the
+ * depth, and eased towards the game's by u_heightFog.x; what the game fogs
+ * whole -- the end of the view -- stays whole, so nothing pops in sooner. */
+"    if (u_heightFog.x > 0.0 && v_combine.q > 0.5 && fog > 0.0 && fog < 1.0) {"
+"        float z = 1.0 / max(v_texCoord.p, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        float x = clamp(dot(P, u_level) / u_heightFog.y, -4.0, 8.0);"
+"        float m = abs(x) < 1e-3 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;"
+"        m = clamp(mix(1.0, m, u_heightFog.x), 0.5, 2.5);"
+"        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
+"    }"
 "    color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
 "    if (u_gamma != 1.0)"
 "        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
@@ -363,6 +458,11 @@ static const char g_fragmentShader[] =
 "    if (u_nightLift > 0.0) {"
 "        vec3 lifted = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / (1.0 + u_nightLift)));"
 "        color.rgb += (lifted - color.rgb) * vec3(0.92, 0.97, 1.08);"
+"    }"
+"    if (chrome.r >= 0.0) {"
+"        vec3 f = mix(chrome, vec3(1.0), clamp(fog, 0.0, 1.0));"
+"        float over = clamp(max(max(f.r, f.g), f.b) - 1.0, 0.0, 1.0);"
+"        color = vec4(clamp(f - over, 0.0, 1.0), 1.0 - over);"
 "    }"
 "    o_color = color;"
 /* The Voodoo's 16-bit depth steps where the buffer has finer ones
@@ -410,6 +510,7 @@ struct ThrashDraw
     float                               head[14];
     float                               sun[12];
     float                               camera[13];   // setCameraMotion's
+    float                               level[4];     // setLevel's
     bool                                race;
     float                               speed;
     bool                                night;       // a night race: no motion blur, the night lift
@@ -491,6 +592,12 @@ ThrashRenderer::~ThrashRenderer()
         for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_shadowMask })
             if (texture)
                 glDeleteTextures(1, &texture);
+        for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
+            if (texture)
+                glDeleteTextures(1, &texture);
+        for (unsigned int smaaProgram : { m_smaaEdgeProgram, m_smaaWeightProgram, m_smaaBlendProgram })
+            if (smaaProgram)
+                glDeleteProgram(smaaProgram);
         if (m_postFramebuffer)
             glDeleteFramebuffers(1, &m_postFramebuffer);
         if (m_depthFramebuffer)
@@ -666,15 +773,34 @@ void ThrashRenderer::initGl()
     const char* shine = SDL_getenv("NFS_CAR_SHINE");
     m_carShine = shine && *shine ? float(SDL_atof(shine)) : 1.0f;
     m_carShine = SDL_max(0.0f, SDL_min(m_carShine, 1.0f));
+    /* The cars' paint (NFS_PAINT): gloss, the game's lacquer (the default),
+     * chrome, matte or iridescent, for every car; see u_paint. */
+    if (const char* paint = SDL_getenv("NFS_PAINT"))
+    {
+        if (SDL_strcasecmp(paint, "chrome") == 0)
+            m_paint = 1;
+        else if (SDL_strcasecmp(paint, "matte") == 0)
+            m_paint = 2;
+        else if (SDL_strcasecmp(paint, "iridescent") == 0)
+            m_paint = 3;
+        else if (SDL_strcasecmp(paint, "candy") == 0)
+            m_paint = 4;
+        else if (SDL_strcasecmp(paint, "pearl") == 0)
+            m_paint = 5;
+    }
     const char* sharp = SDL_getenv("NFS_TEXTURE_SHARP");
     m_sharpen = !(sharp && SDL_strcmp(sharp, "0") == 0);
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the world's grain %.2f; magnified textures %s; the cars' shine %.2f",
-                double(m_surfaceStrength), m_sharpen ? "bicubic" : "bilinear", double(m_carShine));
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "[GFX] the world's grain %.2f; magnified textures %s; the cars' shine %.2f; their paint %s",
+                double(m_surfaceStrength), m_sharpen ? "bicubic" : "bilinear", double(m_carShine),
+                m_paint == 1 ? "chrome" : m_paint == 2 ? "matte" : m_paint == 3 ? "iridescent" : m_paint == 4 ? "candy" : m_paint == 5 ? "pearl" : "gloss");
     glUseProgram(m_program);
     glUniform1i(m_locations.detailTexture, 1);
     glUniform1f(m_locations.surface, 0.0f);
     glUniform1i(m_locations.sharpen, 0);
     glUniform1f(m_locations.carShine, 0.0f);
+    glUniform1i(m_locations.paint, m_paint);
+    glUniform1i(m_locations.paintPass, 0);
     glUniform1f(m_locations.haze, 0.0f);
     glUniform1i(m_locations.sky, 3);
     glUniform1f(m_locations.headlight, 0.0f);
@@ -761,6 +887,8 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.surface = glGetUniformLocation(m_program, "u_surface");
     m_locations.sharpen = glGetUniformLocation(m_program, "u_sharpen");
     m_locations.carShine = glGetUniformLocation(m_program, "u_carShine");
+    m_locations.paint = glGetUniformLocation(m_program, "u_paint");
+    m_locations.paintPass = glGetUniformLocation(m_program, "u_paintPass");
     m_locations.nightLift = glGetUniformLocation(m_program, "u_nightLift");
     m_locations.haze = glGetUniformLocation(m_program, "u_haze");
     m_locations.headlight = glGetUniformLocation(m_program, "u_headlight");
@@ -769,6 +897,8 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.headUp = glGetUniformLocation(m_program, "u_headUp");
     m_locations.projection = glGetUniformLocation(m_program, "u_projScale");
     m_locations.projCentre = glGetUniformLocation(m_program, "u_projCentre");
+    m_locations.level = glGetUniformLocation(m_program, "u_level");
+    m_locations.heightFog = glGetUniformLocation(m_program, "u_heightFog");
     m_locations.sky = glGetUniformLocation(m_program, "u_sky");
     glUseProgram(m_program);
     glUniform1i(m_locations.texture, 0);
@@ -1178,6 +1308,7 @@ void ThrashRenderer::renderPending()
     std::copy(m_head, m_head + 14, draw->head);
     std::copy(m_sun, m_sun + 12, draw->sun);
     std::copy(m_camera, m_camera + 13, draw->camera);
+    std::copy(m_level, m_level + 4, draw->level);
     draw->race = m_raceView;
     draw->speed = m_speed;
     draw->night = m_night;
@@ -1526,6 +1657,8 @@ static const char g_compositeShader[] =
 "uniform vec3 u_grade;"      // saturation, contrast, on
 "uniform vec3 u_tint;"
 "uniform bool u_aa;"
+"uniform bool u_smaa;"
+"uniform sampler2D u_smaaResult;"
 "uniform sampler2D u_depth;"
 "uniform float u_shadow;"
 "uniform sampler2D u_shadowMask;"
@@ -1883,7 +2016,7 @@ NFS_SUN_SHADOW_GLSL
 "{"
 "    float drop = 0.0;"
 "    vec2 seen = u_lens.x > 0.0 ? lensDrops(v_uv, drop) : v_uv;"
-"    vec3 c = u_aa ? fxaa(v_uv) : texture(u_source, v_uv).rgb;"
+"    vec3 c = u_smaa ? texture(u_smaaResult, v_uv).rgb : u_aa ? fxaa(v_uv) : texture(u_source, v_uv).rgb;"
 "    if (drop > 0.0)"
 "        c = mix(c, texture(u_source, seen).rgb * 1.06, drop);"
 "    if (u_blur > 0.0 || u_blurDebug > 0.0)"
@@ -2530,6 +2663,14 @@ void ThrashRenderer::initPost()
 {
     // Each on unless set to 0 (or "off"); a number for how much, where it has one.
     m_haze = SDL_min(onOff("NFS_HAZE", 0.8f), 1.0f);
+    m_sharpenAmount = SDL_min(onOff("NFS_SHARPEN", 0.5f), 1.0f);
+    m_heightFog = SDL_min(onOff("NFS_HEIGHT_FOG", 0.7f), 1.0f);
+    {
+        const char* value = SDL_getenv("NFS_HEIGHT_FOG_SCALE");
+        const float scale = value && *value ? float(SDL_atof(value)) : 0.0f;
+        if (scale >= 5.0f && scale <= 1000.0f)
+            m_heightFogScale = scale;
+    }
     m_headStrength = onOff("NFS_HEADLIGHT_OBJECTS", 1.6f);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
@@ -2554,7 +2695,23 @@ void ThrashRenderer::initPost()
     m_lightTrails = lightTrailSetting();
     m_bloom = onOff("NFS_BLOOM", 0.9f);
     m_gradeOn = onOff("NFS_GRADE", 1.0f) > 0.0f;
-    m_antialias = onOff("NFS_AA", 1.0f) > 0.0f;
+    {
+        /* NFS_AA: smaa, fxaa, or 0/off for none.  On (or unset): SMAA, but FXAA on
+         * Android, where SMAA's three passes cost a phone more of its frame. */
+        const char* value = SDL_getenv("NFS_AA");
+        enum { kNone, kFxaa, kSmaa } mode = kSmaa;
+#if defined(__ANDROID__)
+        mode = kFxaa;
+#endif
+        if (value && (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0))
+            mode = kNone;
+        else if (value && SDL_strcasecmp(value, "fxaa") == 0)
+            mode = kFxaa;
+        else if (value && SDL_strcasecmp(value, "smaa") == 0)
+            mode = kSmaa;
+        m_antialias = mode == kFxaa;
+        m_smaa = mode == kSmaa;
+    }
     m_exposure = SDL_min(onOff("NFS_EXPOSURE", exposure::kStrength), 1.0f);
     m_lensRain = onOff("NFS_LENS_RAIN", lens::kAmount);
 #if !defined(__ANDROID__)
@@ -2564,10 +2721,12 @@ void ThrashRenderer::initPost()
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] auto-exposure %.2f", double(m_exposure));
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "[GFX] haze %.2f; glow %.2f; colour grade %s; anti-aliasing %s; headlights on objects %.2f; motion blur %.2f",
-                double(m_haze), double(m_bloom), m_gradeOn ? "on" : "off", m_antialias ? "FXAA" : "off", double(m_headStrength),
+                double(m_haze), double(m_bloom), m_gradeOn ? "on" : "off", m_smaa ? "SMAA" : m_antialias ? "FXAA" : "off", double(m_headStrength),
                 double(m_motionBlur));
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the lamps' glow %.2f, their trails %.2f", double(m_lightGlow),
                 double(m_lightTrails));
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] sharpening %.2f; height fog %.2f over %.0f m",
+                double(m_sharpenAmount), double(m_heightFog), double(m_heightFogScale));
     {
         m_brightProgram = postProgram(compileShader, g_brightShader);
         {
@@ -2593,6 +2752,8 @@ void ThrashRenderer::initPost()
             glGenBuffers(1, &m_particleBuffer);
         }
         m_compositeProgram = postProgram(compileShader, g_compositeShader, snowShaderConstants());
+        if (m_smaa)
+            initSmaa();
         m_brightSource = glGetUniformLocation(m_brightProgram, "u_source");
         m_compositeSource = glGetUniformLocation(m_compositeProgram, "u_source");
         m_compositeBright = glGetUniformLocation(m_compositeProgram, "u_bright");
@@ -2656,6 +2817,216 @@ void ThrashRenderer::initPost()
         glGenVertexArrays(1, &m_postArray);
         glGenFramebuffers(1, &m_postFramebuffer);
     }
+}
+
+/* SMAA (NFS_AA=smaa; the default but on Android): Jimenez, Echevarria, Sousa
+ * and Gutierrez's subpixel morphological anti-aliasing, version 2.8 at its
+ * High preset, from its own shader source (third_party/smaa, MIT).  Three
+ * passes over the picture as the composite reads it (m_postCopy, unit 0),
+ * before it: the edges found by luma (m_smaaEdges, RG8, cleared first, as the
+ * pass leaves a pixel with no edge alone); the weights each edge's pixels blend
+ * with their neighbours by, looked up in its two tables -- the area of each
+ * pattern of crossing edges (AreaTex, 160 x 560 RG8, filtered) and how far a
+ * search may jump (SearchTex, 64 x 16 R8, not filtered), both uploaded as they
+ * are, their own first row first, as the shader reads them; then the picture
+ * blended by them (m_smaaResult), which the composite reads in place of FXAA.
+ * The motion blur, the lens's drops and the rest still read the picture
+ * itself.  Should a pass not compile or link, FXAA instead. */
+namespace smaa
+{
+constexpr GLint kSourceUnit = 0, kResultUnit = 11, kEdgesUnit = 12, kAreaUnit = 13, kSearchUnit = 14, kWeightsUnit = 15;
+const char kCommon[] =
+    "#define SMAA_GLSL_3 1\n"
+    "#define SMAA_PRESET_HIGH 1\n"
+    "uniform vec4 u_rtMetrics;\n"
+    "#define SMAA_RT_METRICS u_rtMetrics\n";
+const char kVertexOnly[] = "#define SMAA_INCLUDE_PS 0\n";
+const char kFragmentOnly[] = "#define SMAA_INCLUDE_VS 0\n";
+#define SMAA_TRIANGLE \
+    "vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);"
+const char kEdgeVertex[] =
+    "out vec2 v_uv;\nout vec4 v_offset[3];\n"
+    "void main() { " SMAA_TRIANGLE " SMAAEdgeDetectionVS(v_uv, v_offset); }\n";
+const char kEdgeFragment[] =
+    "in vec2 v_uv;\nin vec4 v_offset[3];\nuniform sampler2D u_color;\nlayout(location = 0) out vec4 o_color;\n"
+    "void main() { o_color = vec4(SMAALumaEdgeDetectionPS(v_uv, v_offset, u_color), 0.0, 0.0); }\n";
+const char kWeightVertex[] =
+    "out vec2 v_uv;\nout vec2 v_pixel;\nout vec4 v_offset[3];\n"
+    "void main() { " SMAA_TRIANGLE " SMAABlendingWeightCalculationVS(v_uv, v_pixel, v_offset); }\n";
+const char kWeightFragment[] =
+    "in vec2 v_uv;\nin vec2 v_pixel;\nin vec4 v_offset[3];\n"
+    "uniform sampler2D u_edges;\nuniform sampler2D u_area;\nuniform sampler2D u_search;\n"
+    "layout(location = 0) out vec4 o_color;\n"
+    "void main() { o_color = SMAABlendingWeightCalculationPS(v_uv, v_pixel, v_offset, u_edges, u_area, u_search, vec4(0.0)); }\n";
+const char kBlendVertex[] =
+    "out vec2 v_uv;\nout vec4 v_offset;\n"
+    "void main() { " SMAA_TRIANGLE " SMAANeighborhoodBlendingVS(v_uv, v_offset); }\n";
+const char kBlendFragment[] =
+    "in vec2 v_uv;\nin vec4 v_offset;\nuniform sampler2D u_color;\nuniform sampler2D u_blend;\n"
+    "layout(location = 0) out vec4 o_color;\n"
+    "void main() { o_color = SMAANeighborhoodBlendingPS(v_uv, v_offset, u_color, u_blend); }\n";
+#undef SMAA_TRIANGLE
+
+/* One stage: the preamble, SMAA's settings, its source, then the pass's own. */
+GLuint compile(GLenum type, const char* body)
+{
+    std::vector<const GLchar*> sources = { g_preamble, kCommon, type == GL_VERTEX_SHADER ? kVertexOnly : kFragmentOnly };
+    for (const char* piece : g_smaaSource)
+        sources.push_back(piece);
+    sources.push_back("\n");
+    sources.push_back(body);
+    const GLuint shader = glCreateShader(type);
+    glShaderSource(shader, GLsizei(sources.size()), sources.data(), nullptr);
+    glCompileShader(shader);
+    GLint status = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+    if (!status)
+    {
+        GLchar log[2048];
+        GLsizei length = 0;
+        glGetShaderInfoLog(shader, sizeof log, &length, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] SMAA shader: %s", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+/* A pass's program, or 0. */
+GLuint program(const char* vertexBody, const char* fragmentBody)
+{
+    const GLuint vertex = compile(GL_VERTEX_SHADER, vertexBody);
+    const GLuint fragment = compile(GL_FRAGMENT_SHADER, fragmentBody);
+    GLuint linked = 0;
+    if (vertex && fragment)
+    {
+        linked = glCreateProgram();
+        glAttachShader(linked, vertex);
+        glAttachShader(linked, fragment);
+        glLinkProgram(linked);
+        GLint status = 0;
+        glGetProgramiv(linked, GL_LINK_STATUS, &status);
+        if (!status)
+        {
+            GLchar log[2048];
+            GLsizei length = 0;
+            glGetProgramInfoLog(linked, sizeof log, &length, log);
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] SMAA pass: %s", log);
+            glDeleteProgram(linked);
+            linked = 0;
+        }
+    }
+    if (vertex)
+        glDeleteShader(vertex);
+    if (fragment)
+        glDeleteShader(fragment);
+    return linked;
+}
+
+/* A texture for SMAA: one level, clamped, filtered or not. */
+GLuint texture(GLenum format, int width, int height, bool filtered)
+{
+    GLuint made = 0;
+    glGenTextures(1, &made);
+    glBindTexture(GL_TEXTURE_2D, made);
+    glTexStorage2D(GL_TEXTURE_2D, 1, format, width, height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filtered ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filtered ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return made;
+}
+}  // namespace smaa
+
+/* SMAA's three programs and its two tables, once (initPost).  FXAA instead
+ * should any of them fail. */
+void ThrashRenderer::initSmaa()
+{
+    m_smaaEdgeProgram = smaa::program(smaa::kEdgeVertex, smaa::kEdgeFragment);
+    m_smaaWeightProgram = smaa::program(smaa::kWeightVertex, smaa::kWeightFragment);
+    m_smaaBlendProgram = smaa::program(smaa::kBlendVertex, smaa::kBlendFragment);
+    if (!m_smaaEdgeProgram || !m_smaaWeightProgram || !m_smaaBlendProgram)
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] SMAA could not be made: FXAA instead");
+        m_smaa = false;
+        m_antialias = true;
+        return;
+    }
+    GLint alignment = 4;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    m_smaaArea = smaa::texture(GL_RG8, AREATEX_WIDTH, AREATEX_HEIGHT, true);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, AREATEX_WIDTH, AREATEX_HEIGHT, GL_RG, GL_UNSIGNED_BYTE, areaTexBytes);
+    m_smaaSearch = smaa::texture(GL_R8, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, false);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, GL_RED, GL_UNSIGNED_BYTE, searchTexBytes);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] SMAA ready (High)");
+}
+
+/* The three passes, the picture on unit 0 (postProcess), the result left on
+ * smaa::kResultUnit for the composite and unit 0 as it was. */
+void ThrashRenderer::runSmaa(int width, int height)
+{
+    if (m_smaaW != width || m_smaaH != height)
+    {
+        for (unsigned int* made : { &m_smaaEdges, &m_smaaWeights, &m_smaaResult })
+            if (*made)
+            {
+                glDeleteTextures(1, made);
+                *made = 0;
+            }
+        m_smaaEdges = smaa::texture(GL_RG8, width, height, true);
+        m_smaaWeights = smaa::texture(GL_RGBA8, width, height, true);
+        m_smaaResult = smaa::texture(GL_RGBA8, width, height, true);
+        m_smaaW = width;
+        m_smaaH = height;
+    }
+    GLfloat clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    const float metrics[4] = { 1.0f / float(width), 1.0f / float(height), float(width), float(height) };
+    for (GLuint unit : { 11u, 12u, 13u, 14u, 15u })
+        glBindSampler(unit, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
+    glViewport(0, 0, width, height);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_postCopy);
+    // The edges.
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_smaaEdges, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUseProgram(m_smaaEdgeProgram);
+    glUniform4f(glGetUniformLocation(m_smaaEdgeProgram, "u_rtMetrics"), metrics[0], metrics[1], metrics[2], metrics[3]);
+    glUniform1i(glGetUniformLocation(m_smaaEdgeProgram, "u_color"), smaa::kSourceUnit);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    // The weights.
+    glActiveTexture(GL_TEXTURE0 + smaa::kEdgesUnit);
+    glBindTexture(GL_TEXTURE_2D, m_smaaEdges);
+    glActiveTexture(GL_TEXTURE0 + smaa::kAreaUnit);
+    glBindTexture(GL_TEXTURE_2D, m_smaaArea);
+    glActiveTexture(GL_TEXTURE0 + smaa::kSearchUnit);
+    glBindTexture(GL_TEXTURE_2D, m_smaaSearch);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_smaaWeights, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glUseProgram(m_smaaWeightProgram);
+    glUniform4f(glGetUniformLocation(m_smaaWeightProgram, "u_rtMetrics"), metrics[0], metrics[1], metrics[2], metrics[3]);
+    glUniform1i(glGetUniformLocation(m_smaaWeightProgram, "u_edges"), smaa::kEdgesUnit);
+    glUniform1i(glGetUniformLocation(m_smaaWeightProgram, "u_area"), smaa::kAreaUnit);
+    glUniform1i(glGetUniformLocation(m_smaaWeightProgram, "u_search"), smaa::kSearchUnit);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    // The picture blended by them.
+    glActiveTexture(GL_TEXTURE0 + smaa::kWeightsUnit);
+    glBindTexture(GL_TEXTURE_2D, m_smaaWeights);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_smaaResult, 0);
+    glUseProgram(m_smaaBlendProgram);
+    glUniform4f(glGetUniformLocation(m_smaaBlendProgram, "u_rtMetrics"), metrics[0], metrics[1], metrics[2], metrics[3]);
+    glUniform1i(glGetUniformLocation(m_smaaBlendProgram, "u_color"), smaa::kSourceUnit);
+    glUniform1i(glGetUniformLocation(m_smaaBlendProgram, "u_blend"), smaa::kWeightsUnit);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE0 + smaa::kResultUnit);
+    glBindTexture(GL_TEXTURE_2D, m_smaaResult);
+    glActiveTexture(GL_TEXTURE0);
+    glClearColor(clear[0], clear[1], clear[2], clear[3]);
 }
 
 static int levelsFor(int width, int height)
@@ -3242,10 +3613,15 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glActiveTexture(GL_TEXTURE0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+    const bool smaaOn = m_smaa && !without(kPerfAa);
+    if (smaaOn)
+        runSmaa(width, height);
     glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
     glViewport(0, 0, width, height);
     glUseProgram(m_compositeProgram);
+    glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaa"), smaaOn ? 1 : 0);
+    glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaaResult"), smaa::kResultUnit);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_shadowHalf"), shadowsHalf ? 1 : 0);
     glUniform1f(glGetUniformLocation(m_compositeProgram, "u_carSun"), sheenOn ? carSun : 0.0f);
     if (shadowsHalf || sheenOn)
@@ -3509,6 +3885,19 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform2f(m_locations.projection, draw.head[7], draw.head[8]);
         glUniform2f(m_locations.projCentre, draw.head[9], draw.head[10]);
     }
+    /* The height fog (u_heightFog): the main view's world, with its up known
+     * and its projection, never the mirror's (drawn once the HUD is begun,
+     * with a camera of its own). */
+    if (!m_hudBegun && draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && draw.sun[4] != 0.0f
+        && draw.sun[5] != 0.0f && !without(kPerfHaze))
+    {
+        glUniform3f(m_locations.level, draw.level[0], draw.level[1], draw.level[2]);
+        glUniform2f(m_locations.heightFog, m_heightFog, m_heightFogScale);
+        glUniform2f(m_locations.projection, draw.sun[4], draw.sun[5]);
+        glUniform2f(m_locations.projCentre, draw.sun[6], draw.sun[7]);
+    }
+    else
+        glUniform2f(m_locations.heightFog, 0.0f, 1.0f);
     float hazeSet = -1.0f;  // what u_haze holds now (per batch, below)
     glUniform1f(m_locations.haze, 0.0f);
     float liftSet = 0.0f;   // and u_nightLift: the mirror's world at night only
@@ -3670,6 +4059,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glUniform1f(m_locations.headlight, batch.headlit && !without(kPerfHeadlights) ? headlight : 0.0f);
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
+        if (m_paint != 0 && (!previous || batch.carBody != previous->carBody || batch.alphaBlend != previous->alphaBlend))
+            glUniform1i(m_locations.paintPass, !batch.carBody ? 0 : batch.alphaBlend ? 1 : 2);
         if (!previous || batch.sharpen != previous->sharpen)
             glUniform1i(m_locations.sharpen, batch.sharpen && m_sharpen && !without(kPerfSharpen) ? 1 : 0);
         if (batch.fogTable != fogTable)
@@ -3736,7 +4127,11 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         {
             const GLenum alphaSource = batch.carBody || batch.decal || lit ? GL_ZERO : GL_ONE;
             const GLenum alphaKept = batch.carBody && !lit ? GL_ZERO : GL_ONE;
-            if (batch.alphaBlend)
+            /* Chrome's, candy's and pearl's reflection (NFS_PAINT, u_paint): the body times the
+             * shader's factor, rgb + 1 - a, rather than light added. */
+            if ((m_paint == 1 || m_paint == 4 || m_paint == 5) && batch.carBody && !batch.alphaBlend && !lit)
+                glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
+            else if (batch.alphaBlend)
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
             else
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, alphaSource, alphaKept);
@@ -4222,6 +4617,8 @@ void ThrashRenderer::swap()
                     int(m_postDone), m_traceKinds.c_str());
             ++dumped;
         }
+        // The race's picture sharpened on its way to the window (NFS_SHARPEN), a menu's not.
+        m_renderer->m_sharpen = m_postDone ? m_sharpenAmount : 0.0f;
         m_traceWet = false;
         m_traceWetness = 0.0f;
         m_reflectionTaken = false;

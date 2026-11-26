@@ -16005,6 +16005,36 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
         sun[0] = 0.15f; sun[1] = 0.25f; sun[2] = 0.956f;
     }
     win32::glide2x::sunShadows(amount, sun, up, f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8), glare);
+    /* The world's up in the view, for the height fog (thrashrenderer.cpp,
+     * u_heightFog): which of the world's axes is up, and which way, is found
+     * once from the player's car standing on its wheels (its up, +0xcc, within
+     * some 18 degrees of the axis), and kept -- the car's own up leans with
+     * every slope, the world's does not.  That axis is the view's row of it
+     * (view+0x44, rows of three), as the sun's above is turned. */
+    {
+        static int s_axis = -1;
+        static float s_sign = 1.0f;
+        if (s_axis < 0)
+            if (const x86::reg32 car = m.word(0x5efa48))
+                for (int j = 0; j < 3; ++j)
+                {
+                    const float c = f(car + 0xcc + 4 * x86::reg32(j));
+                    if (std::fabs(c) > 0.95f)
+                    {
+                        s_axis = j;
+                        s_sign = c > 0.0f ? 1.0f : -1.0f;
+                    }
+                }
+        float level[3] = { 0.0f, 0.0f, 0.0f };
+        if (s_axis >= 0)
+            for (int k = 0; k < 3; ++k)
+                level[k] = s_sign * f(view + 0x44 + 0xc * x86::reg32(s_axis) + 4 * x86::reg32(k));
+        const float size = std::sqrt(level[0] * level[0] + level[1] * level[1] + level[2] * level[2]);
+        if (size > 1e-4f)
+            for (float& v : level)
+                v /= size;
+        win32::glide2x::level(s_axis >= 0 && size > 1e-4f, level);
+    }
     /* The camera's motion over the race's last tick, for the motion blur
      * (thrashrenderer.cpp, motionBlur): a point is p M + t in the view (M at
      * +0x44, rows of three; t at +0x38), so one in this view was at
@@ -16107,6 +16137,148 @@ bool flatSky(win32::WinApplication* app, x86::CPU& cpu)
         return true;
     }
     render::flatSkyNative(app, cpu);
+    return true;
+}
+
+/* The horizon wrapped round the camera (NFS_HORIZON_WRAP).
+ *
+ * The horizon -- the far mountains and their clouds, each of its layers drawn
+ * by sub_479680, sub_4799d0 and sub_479b90 -- is a flat strip standing in front
+ * of the camera, square to where it looks.  sub_479500 makes its two rows of
+ * nine points (sub_4792e0: the first two given, the rest a step apart), eight
+ * segments of one picture each, every segment a sixteenth of a turn of the
+ * horizon picture and R 2 pi / 16 wide at R ([0x55d1c8]) from the camera; and
+ * the strip is slid by up to a segment so the picture keeps to the world as
+ * the camera turns (the heading's turns times 16, its fraction).  So one side
+ * reaches as little as three segments out: a half angle of atan(3 x 2pi/16),
+ * about 50 degrees.  The game's 4:3 view is 45; a 16:9 race opens it to some
+ * 53 (widescreenHalfAngle), the speed and the nitro wider still (projectionSet),
+ * and then, whenever the slide went the wrong way, one side of the picture had
+ * no horizon in it -- the clear colour behind, a straight edge leaning with the
+ * camera's roll.
+ *
+ * Here sub_479500 runs as the game has it, and then each of its rows is bent
+ * round the camera: every point kept at its distance from it, its height kept,
+ * and turned from straight ahead by a sixteenth of a turn for each segment it
+ * stood along the strip.  The strip's eight segments then reach round 180
+ * degrees -- each one exactly the sixteenth of the horizon its picture shows --
+ * so the far side is at least three segments, 67.5 degrees, out -- none turned
+ * past kTurnMost (80 degrees), where the rest of the strip is held: further
+ * round, towards and behind the camera, a corner projects through it and its
+ * quad, the trees of a layer and all, is flung across the sky.  The points are
+ * the camera's own (sub_479370 turns them by the view's rotation alone, with no
+ * position taken off), so they are bent round the origin, every row of every
+ * frame: a strip left flat in some frames and bent in others would throw the
+ * horizon's sides back and forth as it changed.  A row that is not level is
+ * left as the game made it. */
+namespace horizonwrap
+{
+constexpr x86::reg32 kRadius = 0x55d1c8;          // R: the strip's distance from the camera
+constexpr x86::reg32 kArguments = 5;              // sub_479500's, on the stack: ret 0x14
+constexpr x86::reg32 kRowFirst = 0xc, kRowSecond = 0x10;   // of them, the two rows' points (from esp + 4)
+constexpr int kPoints = 9;
+constexpr x86::reg32 kPointSize = 12;             // x, y, z
+constexpr float kSegment = 6.28318530718f / 16.0f;   // a segment's share of a turn, in radians
+constexpr float kLevel = 0.01f;                   // the most a row may rise over its step, as a share of it
+constexpr float kTurnMost = 80.0f * 3.14159265f / 180.0f;   // no point turned further round: behind the camera a
+                                                  // corner projects through it and its quad is flung over the sky
+}  // namespace horizonwrap
+
+static bool horizonWrapOn()
+{
+    static const bool on = [] {
+        const char* text = SDL_getenv("NFS_HORIZON_WRAP");
+        return !(text && (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0));
+    }();
+    return on;
+}
+
+/* How far the row's line stands from (cx, cz), level; -1 when it is no row. */
+static float horizonRowDistance(win32::WinApplication* app, x86::reg32 row, float cx, float cz)
+{
+    using namespace horizonwrap;
+    const float x0 = app->getMemory<float>(row), y0 = app->getMemory<float>(row + 4), z0 = app->getMemory<float>(row + 8);
+    const float sx = app->getMemory<float>(row + kPointSize) - x0;
+    const float sy = app->getMemory<float>(row + kPointSize + 4) - y0;
+    const float sz = app->getMemory<float>(row + kPointSize + 8) - z0;
+    const float step = std::sqrt(sx * sx + sz * sz);
+    if (!(step > 1e-3f) || std::fabs(sy) > kLevel * step)
+        return -1.0f;
+    const float dx = sx / step, dz = sz / step;
+    // The camera's offset from the line, across it.
+    const float across = (cx - x0) * dz - (cz - z0) * dx;
+    return std::fabs(across);
+}
+
+/* One row bent round (cx, cz): each point turned by its place along the strip. */
+static void wrapHorizonRow(win32::WinApplication* app, x86::reg32 row, float cx, float cz)
+{
+    using namespace horizonwrap;
+    const float x0 = app->getMemory<float>(row), z0 = app->getMemory<float>(row + 8);
+    const float sx = app->getMemory<float>(row + kPointSize) - x0;
+    const float sz = app->getMemory<float>(row + kPointSize + 8) - z0;
+    const float step = std::sqrt(sx * sx + sz * sz);
+    if (!(step > 1e-3f))
+        return;
+    const float dx = sx / step, dz = sz / step;   // along the strip
+    // The foot of the camera on the strip's line, and the way out to it.
+    const float along0 = (cx - x0) * dx + (cz - z0) * dz;
+    const float fx = x0 + along0 * dx, fz = z0 + along0 * dz;
+    const float nx0 = fx - cx, nz0 = fz - cz;
+    const float distance = std::sqrt(nx0 * nx0 + nz0 * nz0);
+    if (!(distance > 1e-3f))
+        return;
+    const float nx = nx0 / distance, nz = nz0 / distance;
+    for (int k = 0; k < kPoints; ++k)
+    {
+        const x86::reg32 point = row + x86::reg32(k) * kPointSize;
+        const float px = app->getMemory<float>(point), pz = app->getMemory<float>(point + 8);
+        const float along = (px - fx) * dx + (pz - fz) * dz;
+        const float turn = SDL_clamp(along / step * kSegment, -kTurnMost, kTurnMost);
+        const float c = std::cos(turn), s = std::sin(turn);
+        app->getMemory<float>(point) = cx + distance * (c * nx + s * dx);
+        app->getMemory<float>(point + 8) = cz + distance * (c * nz + s * dz);
+    }
+}
+
+/* sub_479500 (eax: the view; five arguments, the last two its rows): the
+ * game's, then its rows bent round the camera. */
+bool horizonStrip(win32::WinApplication* app, x86::CPU& cpu)
+{
+    using namespace horizonwrap;
+    static bool inside = false;
+    if (inside || !horizonWrapOn())
+        return false;
+    const x86::reg32 entry = cpu.esp;
+    // The game's own, with its arguments pushed again below the return address.
+    cpu.esp = entry - 4 * kArguments;
+    for (x86::reg32 i = 0; i < kArguments; ++i)
+        app->getMemory<x86::reg32>(cpu.esp + 4 * i) = app->getMemory<x86::reg32>(entry + 4 + 4 * i);
+    inside = true;
+    const bool ran = call(app, cpu, 0x479500);
+    inside = false;
+    if (!ran)
+        return true;   // the game is stopping: as the generated code would
+    cpu.esp = entry;   // its ret 0x14 took the copies
+    const x86::reg32 made = cpu.eax;
+    if (made)
+    {
+        const x86::reg32 rows[2] = { app->getMemory<x86::reg32>(entry + 4 + kRowFirst),
+                                     app->getMemory<x86::reg32>(entry + 4 + kRowSecond) };
+        static Uint64 traced = 0;
+        if (SDL_getenv("NFS_HORIZON_TRACE") && SDL_GetTicks() - traced >= 1000)
+        {
+            traced = SDL_GetTicks();
+            SDL_Log("[HORIZON] R %.1f; the rows %.1f and %.1f from the camera", double(app->getMemory<float>(kRadius)),
+                    double(horizonRowDistance(app, rows[0], 0.0f, 0.0f)),
+                    double(horizonRowDistance(app, rows[1], 0.0f, 0.0f)));
+        }
+        for (const x86::reg32 row : rows)
+            if (horizonRowDistance(app, row, 0.0f, 0.0f) > 0.0f)
+                wrapHorizonRow(app, row, 0.0f, 0.0f);
+    }
+    cpu.eax = made;
+    cpu.esp = entry + 4 + 4 * kArguments;   // ret 0x14
     return true;
 }
 
@@ -16465,6 +16637,7 @@ void headlightsFrameDone()
     {
         const float none[3] = { 0.0f, 0.0f, 0.0f };
         win32::glide2x::sunShadows(0.0f, none, none, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f);
+        win32::glide2x::level(false, none);
     }
     s_sunNoted = false;
     // Not asked for every frame: off only after a quarter of a second without.

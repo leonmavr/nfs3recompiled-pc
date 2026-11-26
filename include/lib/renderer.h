@@ -111,6 +111,10 @@ private:
     int             m_blitGammaUniform;
     int             m_blitBrightnessUniform;
     int             m_blitContrastUniform;
+    /* The race picture's sharpening on its way to the window (NFS_SHARPEN):
+     * set by ThrashRenderer for each frame, 0 for a menu or a movie. */
+    float           m_sharpen = 0.0f;
+    int             m_blitSharpenUniform = -1;
     unsigned int    m_blitVertexArray;
     unsigned int    m_blitVertexBuffer;
     MemMap*         m_videoMemory;
