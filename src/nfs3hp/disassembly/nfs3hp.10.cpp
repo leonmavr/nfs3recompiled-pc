@@ -4,6 +4,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_native_ai.py): defined in native_ai.cpp.
+bool opponentCarListed(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_frontend.py): defined in native_frontend_controls.cpp.
 bool controlsKey(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_frontend.py): defined in native_frontend_controls.cpp.
@@ -15,6 +17,11 @@ void Application::sub_43a4f0(WinApplication* __restrict app, x86::CPU& cpu_)
   x86::Local cpu(cpu_);
   NFS2_USE(cpu);
   NFS2_USE(app);
+    if (opponentCarListed(app, cpu.sync())) /* port: native (tools/apply_native_ai.py) */
+    {
+        cpu.reload();
+        return;
+    }
     // 0043a4f0  52                     -push edx
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.edx;
     cpu.esp -= 4;
