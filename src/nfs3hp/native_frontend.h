@@ -224,6 +224,16 @@ private:
  * The menu engine's functions, called where they are
  * ------------------------------------------------------------------------- */
 
+/* Port: the cars' paint effects (NFS_PAINT) as the menus' list "paint", for
+ * the car screens' Effect row (native_frontend_cars.cpp); made once, as the
+ * menus first load.  Its lines are the language's text numbers from
+ * kPaintTextFirst on, past the language's own (specialText). */
+constexpr x86::reg32 kPaintTextFirst = 0x900;
+/* Whether the list is there: false where the table is not as the game left
+ * it, and then the screens are not given the row (a list a screen names that
+ * is not there stops the game, sub_442c80). */
+bool installPaintList(Guest& guest);
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */

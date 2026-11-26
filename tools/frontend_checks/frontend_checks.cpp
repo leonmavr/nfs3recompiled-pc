@@ -377,6 +377,12 @@ void sprintfMock(x86::CPU& cpu)
 
 }
 
+namespace win32::glide2x
+{
+// The renderer a car screen's paint effect is handed to: nothing here.
+void paint(int) {}
+}
+
 namespace nfs3hp
 {
 
@@ -389,6 +395,14 @@ void textEntry(bool taking)
 {
     g_log.push_back(0x7e470000 | (taking ? 1 : 0));
 }
+
+/* The switches' file and the renderer the car screens' paint effect goes to
+ * (native_frontend_cars.cpp, applyPaintChoice): nothing here.  Its list is
+ * made as the menus load (native_frontend_menus.cpp), which these checks do
+ * not run, so the screens never get that far. */
+std::string settingsGet(const std::string&, const std::string& otherwise) { return otherwise; }
+void settingsSet(const std::string&, const std::string&) {}
+bool settingsSave() { return true; }
 
 /* A stand-in for a game function: the call recorded, answered from the
  * script. */

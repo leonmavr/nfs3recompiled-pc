@@ -4,6 +4,7 @@
 #include <lib/gliderenderer.h>
 #include <lib/effectparticle.h>
 #include <lib/overlay.h>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <array>
@@ -69,6 +70,9 @@ public:
     /* Port: what is drawn is a car's body, which the ground's grain leaves
      * alone (glide2x::carSurface, from the car's mesh in native_vertices.cpp). */
     void setCarSurface(bool car);
+    /* The paint of the car whose parts are drawn now (glide2x::carPaint): one
+     * of m_paint's, or -1 for the one chosen in the menus. */
+    void setCarPaint(int paint);
     /* Port: whether the texture selected is a car's shadow, which
      * native_thrash.cpp stretches away from the sun. */
     bool drawingShadow() const { return m_textureShadow; }
@@ -123,6 +127,9 @@ public:
         for (int k = 0; k < 3; ++k)
             m_camera[9 + k] = T[k];
     }
+    /* The cars' paint effect, as the car screens' Effect row chooses it
+     * (glide2x::paint): one of m_paint's. */
+    void setPaint(int paint) { m_paintWanted = paint; }
     /* The world's up in the main view, for the height fog (glide2x::level). */
     void setLevel(bool known, const float up[3])
     {
@@ -237,6 +244,7 @@ private:
         bool headlit;           // lit by the player's headlights in the shader (initGl)
         bool car;               // a car's or an effect's: casts no object shadow (postProcess's shadows)
         bool carBody = false;   // a car's own surface (setCarSurface): 0 into the picture's alpha
+        int paint = -1;         // that car's paint effect (setCarPaint), -1 the one chosen (m_paint)
         bool decal;             // a car's shadow on the road: no depth, the road's alpha kept
         bool light;             // a lamp's glow: drawn into the light layer too (initPost)
         bool wetLight = false;  // a light on a wet road (glw4, the 4444 strip): never the HUD's start
@@ -297,6 +305,7 @@ private:
     } m_locations;
     unsigned int            m_detailTexture = 0;
     bool                    m_carSurface = false;   // the game thread's
+    int                     m_carPaint = -1;        // the game thread's (setCarPaint)
     bool                    m_textureShadow = false;
     bool                    m_textureWetStreak = false;
     bool                    m_textureLight = false;
@@ -422,6 +431,7 @@ private:
     bool                    m_sharpen = false;        // NFS_TEXTURE_SHARP
     float                   m_carShine = 0.0f;        // NFS_CAR_SHINE
     int                     m_paint = 0;              // NFS_PAINT: 0 gloss (the game's), 1 chrome, 2 matte, 3 iridescent, 4 candy, 5 pearl
+    std::atomic<int>        m_paintWanted{ 0 };       // the car screens' choice (setPaint), taken up as a frame is drawn
     float                   m_textureMean = 0.0f;     // the selected picture's brightness, for the trace
     bool                    m_depth16;
     bool                    m_makeMipmaps = false;  // levels made for the textures (initGl)

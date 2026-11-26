@@ -1015,12 +1015,17 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     their mass, standing again after 10 s (`NFS_KNOCK_TREES`,
     `NFS_TREE_MASS`, `NFS_LAMP_MASS`, `NFS_KNOCK_RESPAWN`). Which objects are
     trees and lamp posts is guessed from their models' size.
-- [ ] More paint types; iridescent, glossy, chrome, matte. However when
+- [x] More paint types; iridescent, glossy, chrome, matte. However when
   selecting paint > custom, you will need a UI arrow and list to choose it.
-  - Done for now (2026-11-26), to be tested: one paint for every car,
-    `NFS_PAINT` = `gloss` (default) | `chrome` | `matte` | `iridescent` | `candy` | `pearl`
-    (`u_paint`, thrashrenderer.cpp; TECHNICAL.md, "The cars' paint"). The
-    per-car choice in the paint menu is still to do.
+  - Done (2026-11-26): `NFS_PAINT` = `gloss` (default) | `chrome` | `matte` |
+    `iridescent` | `candy` | `pearl` (`u_paint`, thrashrenderer.cpp;
+    TECHNICAL.md, "The cars' paint").
+  - Done (2026-11-26): the car screens' Effect row, under Color -- a button
+    and "Select effect...", as Transmission's -- kept in nfs3hp.ini
+    (TECHNICAL.md, "Adding an item to a menu screen").
+  - Done (2026-11-26): the players' cars have the one chosen, every other race
+    car its own each race -- gloss half the time, else one of the other five,
+    evenly.
 - [x] BUG: some cars like CLK-GTR have 3 entries or duplicates, remove
   duplicates. zip them and move them to /tmp first just in case i wanna
   re-import them. also modify the car import script to list /remove model(s)
