@@ -1026,6 +1026,37 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done (2026-11-26): the players' cars have the one chosen, every other race
     car its own each race -- gloss half the time, else one of the other five,
     evenly.
+- [ ] Simple vinyls: a Vinyl row near Color on the car screens -- which vinyl
+  (central stripe, single or double; racing flag on the sides; skull on the
+  hood or the sides; flames...), its colour, and where it goes, from preset
+  places. The vinyls are pre-made pictures (alpha). Medium to hard; what is
+  known and what is not, as of 2026-11-26:
+  - Known: which car a part belongs to and its body pass (`setCarPaint`,
+    `u_paintPass` 1); a pixel's place in the view from its 1/w (the
+    headlights', the height fog's); the camera's matrix (`view+0x44`,
+    `noteSun`) and a car's axes and position (`+0xc0`, `+0x98`) -- so in the
+    body pass a pixel's place on the car, in the car's own axes, can be had,
+    and its surface's facing from that place's screen derivatives.
+  - The way: projected, not painted into the skin. Per batch, the car's
+    view-to-car matrix as a uniform; in the body pass the pixel's place on the
+    car picks the vinyl's texel by a projection -- from above for a stripe or
+    the hood (across and along the car), from the side for the doors -- only
+    where the surface faces that way (its derivatives' normal), mixed over
+    the paint by the vinyl's alpha, in its colour. Under the reflection pass
+    it shines with the car. Preset places as boxes in the car's axes,
+    scaled to the car's length and width.
+  - Not known yet: each car's size in its own axes (the model's extent --
+    from its parts' vertices as they are turned, or from the model's data);
+    where its glass is, which a vinyl from above would cross (the windscreen,
+    the rear window: kept off by how steep the surface is, or by the
+    texture's darkness there -- to try); painting into each car's skin
+    instead would need every car's texture layout, by hand.
+  - The menu: the recipe is in TECHNICAL.md ("Adding an item to a menu
+    screen"), but the menus' list table has no room left after "paint" --
+    the vinyl, its colour and its place are three lists, so the table moves
+    first (as the car arrays did, car_arrays.h). The colour: a list of a few
+    colours rather than the colour wheel. Kept per player in nfs3hp.ini; the
+    opponents could draw theirs as their paint is drawn.
 - [x] BUG: some cars like CLK-GTR have 3 entries or duplicates, remove
   duplicates. zip them and move them to /tmp first just in case i wanna
   re-import them. also modify the car import script to list /remove model(s)
@@ -1182,6 +1213,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   time of day modifies sky's color, sun position, etc. Doesn't have to be too
   complicated but just be impact. You already have day and night so you might be
   able to figure it out.
+- [ ] Nitro misc: near misc replenishment: near miss = over 60 kph (vectorial)
+  velocity difference between driver and trafic => 15% replenishment.
+  replenishment rate (for current nitro mechanics for driver only) should be 10%
+  slower. Also the current nitro mechanics should correspind to an 'endurance'
+  preset. There's also a 'Power' preset which makes depletion 30% faster but
+  gives you 40% more acceleration. Nitro acceleration works different for each
+  class of cars: class A: unchanged, class B: 85% of current acceleration boost, class C: 70% of current.
+  UI: in performance turning menu, add an item (see TECHNICAL.md on how) that
+  has a slider which selects anyhwere between Endurance and Power.
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
