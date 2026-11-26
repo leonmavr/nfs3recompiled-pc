@@ -123,6 +123,13 @@ public:
         for (int k = 0; k < 3; ++k)
             m_camera[9 + k] = T[k];
     }
+    /* The world's up in the main view, for the height fog (glide2x::level). */
+    void setLevel(bool known, const float up[3])
+    {
+        m_level[3] = known ? 1.0f : 0.0f;
+        for (int k = 0; k < 3; ++k)
+            m_level[k] = up[k];
+    }
     /* Whether a race is being drawn (glide2x::raceView): the haze and the
      * whole-picture pass are for it alone, never the menus. */
     void setRaceView(bool race)
@@ -286,7 +293,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, projection, projCentre, nightLift;
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, projection, projCentre, nightLift, level, heightFog, paint, paintPass;
     } m_locations;
     unsigned int            m_detailTexture = 0;
     bool                    m_carSurface = false;   // the game thread's
@@ -311,6 +318,8 @@ private:
     void initPost();
     void takeSky(int width, int height);
     void allocateLightLayer(int width, int height);
+    void initSmaa();
+    void runSmaa(int width, int height);
     void drawParticles(const ThrashDraw& draw, int width, int height);
     void drawOverlays(const std::array<std::shared_ptr<const Overlay>, OverlayLayerCount>& overlays, int width,
                       int height);
@@ -325,9 +334,18 @@ private:
     int                     m_compositeCamR[3] = { -1, -1, -1 };   // u_camR0..2
     unsigned int            m_postDepth = 0, m_depthFramebuffer = 0;  // the GL thread's: the depth, copied
     float                   m_haze = 0.0f;          // NFS_HAZE
+    float                   m_sharpenAmount = 0.0f; // NFS_SHARPEN: the race picture's, on its way to the window
+    float                   m_heightFog = 0.0f;     // NFS_HEIGHT_FOG: how much
+    float                   m_heightFogScale = 50.0f;   // NFS_HEIGHT_FOG_SCALE: metres the fog thins by e over
+    float                   m_level[4] = {};        // the game thread's: the world's up in the view, known (setLevel)
     float                   m_bloom = 0.0f;         // NFS_BLOOM
     bool                    m_gradeOn = false;      // NFS_GRADE
-    bool                    m_antialias = false;    // NFS_AA
+    bool                    m_antialias = false;    // NFS_AA: FXAA
+    bool                    m_smaa = false;         // NFS_AA: SMAA (initSmaa, runSmaa)
+    unsigned int            m_smaaEdgeProgram = 0, m_smaaWeightProgram = 0, m_smaaBlendProgram = 0;
+    unsigned int            m_smaaArea = 0, m_smaaSearch = 0;                     // its two tables
+    unsigned int            m_smaaEdges = 0, m_smaaWeights = 0, m_smaaResult = 0; // the picture's, per size
+    int                     m_smaaW = 0, m_smaaH = 0;
     float                   m_exposure = 0.0f;      // NFS_EXPOSURE; the GL thread's from here on
     float                   m_lensRain = 0.0f;      // NFS_LENS_RAIN
     bool                    m_exposureTrace = false;  // NFS_EXPOSURE_TRACE
@@ -403,6 +421,7 @@ private:
     float                   m_surfaceStrength = 0.0f; // NFS_OBJECT_DETAIL; 0 for none
     bool                    m_sharpen = false;        // NFS_TEXTURE_SHARP
     float                   m_carShine = 0.0f;        // NFS_CAR_SHINE
+    int                     m_paint = 0;              // NFS_PAINT: 0 gloss (the game's), 1 chrome, 2 matte, 3 iridescent, 4 candy, 5 pearl
     float                   m_textureMean = 0.0f;     // the selected picture's brightness, for the trace
     bool                    m_depth16;
     bool                    m_makeMipmaps = false;  // levels made for the textures (initGl)

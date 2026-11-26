@@ -1468,8 +1468,81 @@ void traceInput(win32::WinApplication* app)
  * a block no list names is never drawn, however far the view reaches. */
 bool playerDriving(win32::WinApplication* app);
 
+/* Blocks the track keeps at less detail than their distance asks
+ * (NFS_BLOCK_DETAIL).
+ *
+ * The track is drawn from the list of the block the camera is in (sub_41cdc0,
+ * the block record's +0xb4: entries of a 16-bit block and a 16-bit level, -1
+ * ending it).  A level of -1 leaves it to the distance (sub_41aa60: 2, all of
+ * it, nearer than the view's first middle distance [view+0x40]; 1 nearer than
+ * the second, [+0x44]; 0 beyond), and at View Distance Full both middle
+ * distances are the far one (tools/apply_track_detail.py), so everything is
+ * drawn whole.  But a few entries name a level of their own: on the nine
+ * tracks some 100 of them 0 or 1, and those blocks were drawn at their least
+ * detail from where those lists are used, whatever the distance -- coarse,
+ * pale terrain beside whole terrain as far away.  So once a race every entry at
+ * 0 or 1 is left to the distance, as the rest are; 2 is already all of it and
+ * stays.  Below Full the distances still decide, as they do for every other
+ * block. */
+namespace blockdetail
+{
+constexpr x86::reg32 kBlocks = 0x571370, kBlockSize = 0x5c0;
+constexpr x86::reg32 kList = 0xb4;            // entries of 4 bytes: the block (s16), its level (s16)
+constexpr x86::reg32 kListMost = 300;
+constexpr x86::reg32 kLastBlock = 0x5dd83c;
+constexpr x86::sreg32 kBlocksMost = 2000;
+constexpr x86::sreg16 kByDistance = -1;
+constexpr x86::sreg16 kWhole = 2;              // the level of all the detail
+}  // namespace blockdetail
+
+static bool blockDetailOn()
+{
+    static const bool on = [] {
+        const char* text = SDL_getenv("NFS_BLOCK_DETAIL");
+        return !(text && (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0));
+    }();
+    return on;
+}
+
+static void blockDetailTick(win32::WinApplication* app)
+{
+    using namespace blockdetail;
+    static bool done = false;
+    if (!nfs3hp::raceIsRunning())
+    {
+        done = false;
+        return;
+    }
+    if (done || !blockDetailOn())
+        return;
+    done = true;
+    const x86::sreg32 last = x86::sreg32(app->getMemory<x86::reg32>(kLastBlock));
+    if (last < 0 || last >= kBlocksMost)
+        return;
+    unsigned raised = 0;
+    for (x86::sreg32 block = 0; block <= last; ++block)
+    {
+        const x86::reg32 list = kBlocks + x86::reg32(block) * kBlockSize + kList;
+        for (x86::reg32 i = 0; i < kListMost; ++i)
+        {
+            const x86::sreg32 other = x86::sreg16(app->getMemory<x86::reg16>(list + i * 4));
+            if (other < 0 || other > last)
+                break;
+            const x86::sreg16 level = x86::sreg16(app->getMemory<x86::reg16>(list + i * 4 + 2));
+            if (level >= 0 && level < kWhole)
+            {
+                app->getMemory<x86::reg16>(list + i * 4 + 2) = x86::reg16(kByDistance);
+                ++raised;
+            }
+        }
+    }
+    if (raised || SDL_getenv("NFS_VIEW_TRACE"))
+        SDL_Log("[VIEW] %u of the blocks' lists' entries held at less detail now left to the distance", raised);
+}
+
 void viewTick(win32::WinApplication* app)
 {
+    blockDetailTick(app);
     static bool reachLogged = false;
     static Uint64 last = 0;
     if (!nfs3hp::raceIsRunning())
@@ -3246,6 +3319,168 @@ static void keyboardDrivingIfNoPad(const std::string& root)
     }
     SDL_free(loaded);
 }
+
+/* The cars chosen in the settings, kept when cars come and go.
+ *
+ * config.dat keeps a car as its number -- its place in gamedata/carmodel's
+ * order (carFolderOrder), the traffic folder left out, which the scan skips by
+ * name (sub_439d90, "traffic" at 0x5376d0) -- for each player's car and for
+ * the opponents' when they are set to one car.  A car taken out moves every
+ * one after it down a place, so a saved number then named another car, or one
+ * past the end of the list.  So before the game reads the file, each of them
+ * is looked up by the folder it named last time (carorder.txt, as the last run
+ * left it) and set to where that folder is now; a folder that is gone, or a
+ * number that names nothing, is set to the first of kFallbackCars installed
+ * (else the first car), and the opponents' to any car of their class.  The
+ * order is worked out by carFolderOrder itself, which writes carorder.txt as
+ * the game's own listing would a moment later. */
+namespace savedcars
+{
+constexpr std::size_t kSettingsSize = 0x20f0;      // the settings, 0x6fbb40 in the game
+constexpr std::size_t kPlayerCars[] = { 0x177c, 0x17e8 };   // 0x6fd2bc, 0x6fd328: each player's car
+constexpr std::size_t kOpponentCar = 0x1994;       // 0x6fd4d4: 0 to 3 a class, 4 and up one car (less 4)
+constexpr std::int32_t kOpponentCarBase = 4;
+constexpr std::int32_t kOpponentAnyCar = 0;
+constexpr const char* kSkipped = "traffic";        // not a car: the scan's own exception
+constexpr const char* kFallbackCars[] = { "diab", "f355", "cout", "corv" };   // retail cars, in this order
+}  // namespace savedcars
+
+static std::vector<std::string> carNumbering(const std::vector<std::string>& folders)
+{
+    std::vector<std::string> cars;
+    for (const std::string& folder : folders)
+        if (lowerCase(folder) != savedcars::kSkipped)
+            cars.push_back(lowerCase(folder));
+    return cars;
+}
+
+static void keepSavedCars(const std::string& root)
+{
+    using namespace savedcars;
+    const std::string gamedata = root + "gamedata";
+    const std::string carmodel = gamedata + "/carmodel";
+    // Last run's numbering, before carFolderOrder rewrites the file.
+    std::vector<std::string> before;
+    size_t size = 0;
+    if (char* text = static_cast<char*>(SDL_LoadFile((gamedata + "/carorder.txt").c_str(), &size)))
+    {
+        std::string all(text, size);
+        SDL_free(text);
+        size_t start = 0;
+        while (start < all.size())
+        {
+            size_t end = all.find('\n', start);
+            if (end == std::string::npos)
+                end = all.size();
+            std::string line = all.substr(start, end - start);
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                line.pop_back();
+            const size_t first = line.find_first_not_of(" \t");
+            if (first != std::string::npos && line[first] != '#')
+                before.push_back(line.substr(first));
+            start = end + 1;
+        }
+    }
+    // This run's, as the game will number them.
+    std::vector<win32::WIN32_FIND_DATAA> files;
+    SDL_EnumerateDirectory((carmodel + "/").c_str(), [](void* userdata, const char* dir, const char* entry) {
+        auto& files = *static_cast<std::vector<win32::WIN32_FIND_DATAA>*>(userdata);
+        if (entry[0] == '.')
+            return SDL_ENUM_CONTINUE;
+        SDL_PathInfo info;
+        if (!SDL_GetPathInfo((std::string(dir) + entry).c_str(), &info) || info.type != SDL_PATHTYPE_DIRECTORY)
+            return SDL_ENUM_CONTINUE;
+        win32::WIN32_FIND_DATAA found = {};
+        found.dwFileAttributes = 16;
+        SDL_strlcpy(found.cFileName, entry, sizeof found.cFileName);
+        files.push_back(found);
+        return SDL_ENUM_CONTINUE;
+    }, &files);
+    if (files.empty())
+        return;
+    carFolderOrder(carmodel, files);
+    std::vector<std::string> folders;
+    for (const win32::WIN32_FIND_DATAA& file : files)
+        folders.push_back(file.cFileName);
+    const std::vector<std::string> was = carNumbering(before), now = carNumbering(folders);
+
+    std::string path;
+    if (!settingsPath(root, path))
+        return;
+    void* loaded = SDL_LoadFile(path.c_str(), &size);
+    if (!loaded)
+        return;
+    if (size != kSettingsSize)
+    {
+        SDL_free(loaded);
+        return;
+    }
+    auto* bytes = static_cast<unsigned char*>(loaded);
+    auto placeOf = [&](const std::string& folder) -> std::int32_t {
+        for (size_t i = 0; i < now.size(); ++i)
+            if (now[i] == lowerCase(folder))
+                return std::int32_t(i);
+        return -1;
+    };
+    std::int32_t fallback = 0;
+    for (const char* car : kFallbackCars)
+        if (placeOf(car) >= 0)
+        {
+            fallback = placeOf(car);
+            break;
+        }
+    // A car's number as it is now: by its folder, or -1 when it is gone.
+    auto moved = [&](std::int32_t number, std::string& folder) -> std::int32_t {
+        folder.clear();
+        if (number >= 0 && size_t(number) < was.size())
+        {
+            folder = was[size_t(number)];
+            return placeOf(folder);
+        }
+        return number >= 0 && size_t(number) < now.size() ? number : -1;
+    };
+    bool changed = false;
+    for (const size_t offset : kPlayerCars)
+    {
+        std::int32_t number;
+        std::memcpy(&number, bytes + offset, 4);
+        std::string folder;
+        std::int32_t to = moved(number, folder);
+        if (to < 0)
+        {
+            to = fallback;
+            SDL_Log("[CARS] the settings' car %d (%s) is not installed: now %s", int(number),
+                    folder.empty() ? "past the list" : folder.c_str(), now.empty() ? "?" : now[size_t(to)].c_str());
+        }
+        else if (to != number)
+            SDL_Log("[CARS] the settings' car %s moved from %d to %d", folder.c_str(), int(number), int(to));
+        if (to != number)
+        {
+            std::memcpy(bytes + offset, &to, 4);
+            changed = true;
+        }
+    }
+    {
+        std::int32_t setting;
+        std::memcpy(&setting, bytes + kOpponentCar, 4);
+        if (setting >= kOpponentCarBase)
+        {
+            std::string folder;
+            const std::int32_t to = moved(setting - kOpponentCarBase, folder);
+            const std::int32_t next = to < 0 ? kOpponentAnyCar : to + kOpponentCarBase;
+            if (next != setting)
+            {
+                SDL_Log("[CARS] the opponents' car %s: %s", folder.empty() ? "past the list" : folder.c_str(),
+                        to < 0 ? "not installed, any car instead" : "moved");
+                std::memcpy(bytes + kOpponentCar, &next, 4);
+                changed = true;
+            }
+        }
+    }
+    if (changed && !SDL_SaveFile(path.c_str(), bytes, size))
+        SDL_Log("[CARS] %s could not be rewritten: %s", path.c_str(), SDL_GetError());
+    SDL_free(loaded);
+}
 #endif
 
 /* The car menus' lists are described in the game's data by five records,
@@ -3464,6 +3699,7 @@ int main(int argc, char* argv[])
     SDL_SetGamepadEventsEnabled(false);
 #ifndef __ANDROID__
     keyboardDrivingIfNoPad(dataRoot);
+    keepSavedCars(dataRoot);
 #endif
     {
         /* nfs3.exe's own version resource (StringFileInfo 040904b0,

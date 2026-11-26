@@ -171,6 +171,12 @@ void cameraMotion(bool known, const float R[9], const float T[3])
         s_directRenderer->setCameraMotion(known, R, T);
 }
 
+void level(bool known, const float up[3])
+{
+    if (s_directRenderer)
+        s_directRenderer->setLevel(known, up);
+}
+
 void raceView(bool race)
 {
     if (s_directRenderer)

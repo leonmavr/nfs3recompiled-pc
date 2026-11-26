@@ -59,7 +59,9 @@ each one does.
 # NFS_GRADE = on
 # NFS_EXPOSURE = 0.7
 # NFS_NIGHT_LIGHT = 0.6
-# NFS_AA = on
+# NFS_AA = smaa
+# NFS_SHARPEN = 0.5
+# NFS_HEIGHT_FOG = 0.7
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
 # NFS_CONTRAST = 1.0
@@ -71,6 +73,7 @@ each one does.
 
 [The cars, and the light round them]
 # NFS_CAR_SHINE = 1
+# NFS_PAINT = gloss
 # NFS_HEADLIGHT_OBJECTS = 1.6
 # NFS_HEADLIGHT_REACH = 2
 # NFS_HEADLIGHT_WIDTH = 1.4
@@ -134,6 +137,8 @@ each one does.
 # NFS_FAST_LOAD = 1
 # NFS_CAMERA_PULL = 1.2
 # NFS_SPEED_FOV = 1
+# NFS_HORIZON_WRAP = on
+# NFS_BLOCK_DETAIL = on
 # NFS_SPEED_SHAKE = 2.5
 # NFS_SPEED_SHAKE_RATE = 3.5
 
@@ -153,6 +158,7 @@ each one does.
 # NFS_AI_PACE = 1.06
 # NFS_AI_BEGINNER = 1.23
 # NFS_GRID_TRAFFIC = on
+# NFS_OPPONENT_CARS = on
 # NFS_PURSUIT_GRID = on
 # NFS_TRAFFIC_WEIGHT = 0.5
 # NFS_COP_WEIGHT = 1.25

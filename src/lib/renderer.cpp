@@ -258,9 +258,31 @@ static const char g_blitFragmentShader[] =
 "uniform float u_gamma;"
 "uniform float u_brightness;"
 "uniform float u_contrast;"
+"uniform float u_sharpen;"
 "void main()"
 "{"
 "    vec4 texel = texture(u_texture, v_texCoord);"
+/* A light sharpening of the race's picture (NFS_SHARPEN; ThrashRenderer sets
+ * u_sharpen, 0 for anything else): AMD's contrast-adaptive sharpening (CAS)
+ * on the picture's four neighbours, a texel of the picture away, read as the
+ * window's pixel is -- after the anti-aliasing and over the upscale, so it
+ * gives back what both soften.  Each neighbour weighs -0.2 times u_sharpen at
+ * most, less where the pixel's neighbourhood already spans the range (an edge
+ * already hard, a highlight), so it neither rings nor brings the aliasing
+ * back. */
+"    if (u_sharpen > 0.0) {"
+"        vec2 px = 1.0 / vec2(textureSize(u_texture, 0));"
+"        vec3 e = texel.rgb;"
+"        vec3 a = texture(u_texture, v_texCoord - vec2(px.x, 0.0)).rgb;"
+"        vec3 b = texture(u_texture, v_texCoord + vec2(px.x, 0.0)).rgb;"
+"        vec3 c = texture(u_texture, v_texCoord - vec2(0.0, px.y)).rgb;"
+"        vec3 d = texture(u_texture, v_texCoord + vec2(0.0, px.y)).rgb;"
+"        vec3 lo = min(e, min(min(a, b), min(c, d)));"
+"        vec3 hi = max(e, max(max(a, b), max(c, d)));"
+"        vec3 amp = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-4)), 0.0, 1.0));"
+"        vec3 w = amp * (-0.2 * u_sharpen);"
+"        texel.rgb = clamp((e + (a + b + c + d) * w) / (1.0 + 4.0 * w), 0.0, 1.0);"
+"    }"
 "    vec3 c = pow(max(texel.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
 "    c = (c - vec3(0.5)) * u_contrast + vec3(0.5) + vec3(u_brightness);"
 "    o_color = vec4(clamp(c, vec3(0.0), vec3(1.0)), texel.a);"
@@ -451,6 +473,7 @@ void Renderer::initBlit()
     m_blitGammaUniform = glGetUniformLocation(m_blitProgram, "u_gamma");
     m_blitBrightnessUniform = glGetUniformLocation(m_blitProgram, "u_brightness");
     m_blitContrastUniform = glGetUniformLocation(m_blitProgram, "u_contrast");
+    m_blitSharpenUniform = glGetUniformLocation(m_blitProgram, "u_sharpen");
     glUseProgram(0);
     glBindVertexArray(0);
 }
@@ -627,6 +650,9 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
         glUniform1f(m_blitBrightnessUniform, displayBrightness());
     if (m_blitContrastUniform >= 0)
         glUniform1f(m_blitContrastUniform, displayContrast());
+    if (m_blitSharpenUniform >= 0)
+        glUniform1f(m_blitSharpenUniform, m_sharpen);
+    m_sharpen = 0.0f;   // each frame its own: a menu's or a movie's never set it
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_texture);
     glBindVertexArray(m_blitVertexArray);
