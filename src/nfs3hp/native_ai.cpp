@@ -1,5 +1,7 @@
 #include "native_ai.h"
 #include "native_nitro.h"
+#include "native_guest.h"
+#include "car_arrays.h"
 #include <nfs3hp.h>
 #include <SDL3/SDL.h>
 #include <cmath>
@@ -1344,6 +1346,122 @@ void copModel(win32::WinApplication* app, x86::reg32 record)
         const x86::reg32 now = app->getMemory<x86::reg32>(record + 0x14);
         SDL_Log("[GRID] cop %d: car %x, now %x", k, unsigned(was), unsigned(now));
     }
+}
+
+/* Port: the opponents' cars, any car of their class (NFS_OPPONENT_CARS).
+ *
+ * With the opponents set to a class (or to any car, [0x6fd4d4] 0 to 3), each
+ * one's car is drawn by sub_4734d0 from that class's list (kCarGroupTable,
+ * the count at 0x5555f8 for each), the least used of it from a random place
+ * (sub_473360, the uses at 0x678c00's second row, cleared each race by
+ * sub_473340).  The lists are built each race by sub_43a580, a car going in
+ * when sub_43a4f0 says so: not a cop's (+0x380 & 0x10, or & 0x20 in Hot
+ * Pursuit), and one an opponent may drive (& 0x40), not barred (& 1, & 4) --
+ * and a retail car (sub_439610: an ID under 50, from the car's own text),
+ * which no added car is.  Or the player's car, whatever it is.  So the
+ * opponents had the retail cars and a copy of the player's.
+ *
+ * opponentCarListed is sub_43a4f0 without the retail test: every car the
+ * game would let an opponent drive goes in, its class kept.  And since a list
+ * that long need not draw the player's car at all, opponentCarDrawn makes the
+ * first opponent drawn in a race the player's own, as a full grid of the
+ * retail cars all but always had it; the rest are the game's own draw, which
+ * takes the least used first, so the player's is not drawn twice before every
+ * other car of the class has been.  Network races are the game's: every
+ * machine sets the race up alike. */
+namespace
+{
+
+constexpr x86::reg32 kOpponentSetting = 0x6fd4d4;   // 0 any car, 1 to 3 a class, 4 on a chosen car
+constexpr x86::reg32 kPlayerCar = 0x6fd2bc, kSecondPlayerCar = 0x6fd328;
+constexpr x86::reg32 kPlayersKind = 0x6fd3b0;       // 0 one player, 1 split screen, 2 a network race
+constexpr x86::reg32 kRaceMode = 0x6fd3b8;          // 3 Hot Pursuit
+constexpr x86::reg32 kGroupCounts = 0x5555f8;
+constexpr x86::reg32 kOpponentUses = 0x678c00 + 0x100;   // sub_473360's second row, a byte for each place in the list
+constexpr x86::reg32 kCarRecordOf = 0x439a50;       // eax a car's place: eax its record
+constexpr x86::reg32 kCarFlags = 0x380;
+constexpr x86::reg32 kCarFlagBarredA = 0x1, kCarFlagBarredB = 0x4, kCarFlagCop = 0x10, kCarFlagPursuitCop = 0x20,
+                     kCarFlagOpponent = 0x40;
+constexpr x86::reg32 kGroupsWithClass = 4;
+
+bool opponentCarsOn()
+{
+    static const bool on = gridSetting("NFS_OPPONENT_CARS");
+    return on;
+}
+
+/* A car's record (sub_439a50), the registers kept. */
+x86::reg32 carRecord(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, bool& ok)
+{
+    const x86::reg32 saved[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi };
+    cpu.eax = car;
+    ok = guest::call(app, cpu, kCarRecordOf);
+    const x86::reg32 record = cpu.eax;
+    cpu.eax = saved[0];
+    cpu.ebx = saved[1];
+    cpu.ecx = saved[2];
+    cpu.edx = saved[3];
+    cpu.esi = saved[4];
+    cpu.edi = saved[5];
+    return ok ? record : 0;
+}
+
+}  // namespace
+
+/* sub_43a4f0 (eax: a car's place): whether it goes in the opponents' lists. */
+bool opponentCarListed(win32::WinApplication* app, x86::CPU& cpu)
+{
+    const x86::reg32 players = app->getMemory<x86::reg32>(kPlayersKind);
+    if (!opponentCarsOn() || players >= 2)
+        return false;
+    const x86::reg32 car = cpu.eax;
+    bool ok = false;
+    const x86::reg32 record = carRecord(app, cpu, car, ok);
+    if (!ok || !record)
+        return false;
+    const x86::reg32 flags = app->getMemory<x86::reg32>(record + kCarFlags);
+    bool listed;
+    if ((app->getMemory<x86::reg32>(kRaceMode) == 3 && (flags & kCarFlagPursuitCop)) || (flags & kCarFlagCop))
+        listed = false;
+    else if (!(flags & (kCarFlagBarredA | kCarFlagBarredB)) && (flags & kCarFlagOpponent))
+        listed = true;   // the game's, less its retail test
+    else if (players == 0)
+        listed = car == app->getMemory<x86::reg32>(kPlayerCar);
+    else
+        listed = car == app->getMemory<x86::reg32>(kPlayerCar) || car == app->getMemory<x86::reg32>(kSecondPlayerCar);
+    cpu.eax = listed ? 1 : 0;
+    cpu.esp += 4;   // ret
+    return true;
+}
+
+/* sub_4734d0 (eax: the opponent's slot): its car.  The first drawn in a race
+ * is the player's own; the rest are the game's draw. */
+bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu)
+{
+    const x86::reg32 group = app->getMemory<x86::reg32>(kOpponentSetting);
+    if (!opponentCarsOn() || group >= kGroupsWithClass || app->getMemory<x86::reg32>(kPlayersKind) >= 2)
+        return false;
+    const x86::reg32 player = app->getMemory<x86::reg32>(kPlayerCar);
+    bool ok = false;
+    const x86::reg32 record = carRecord(app, cpu, player, ok);
+    if (!ok || !record)
+        return false;
+    const x86::reg32 count = SDL_min(app->getMemory<x86::reg32>(kGroupCounts + group * 4), kCarGroupSlots);
+    const x86::reg32 list = kCarGroupTable + group * kCarGroupStride;
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        if (app->getMemory<x86::reg32>(list + k * 4) != record)
+            continue;
+        if (app->getMemory<x86::reg8>(kOpponentUses + k) != 0)
+            return false;   // already drawn this race: the game's draw
+        app->getMemory<x86::reg8>(kOpponentUses + k) = x86::reg8(2);   // as the game's two counts for a car drawn (sub_473360, sub_4733b0)
+        if (aiTracing())
+            SDL_Log("[GRID] opponent's car: the player's own, %u, of %u in the list", unsigned(player), unsigned(count));
+        cpu.eax = player;
+        cpu.esp += 4;   // ret
+        return true;
+    }
+    return false;
 }
 
 }  // namespace nfs3hp

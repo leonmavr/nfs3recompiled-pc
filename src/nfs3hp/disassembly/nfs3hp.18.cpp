@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_native_ai.py): defined in native_ai.cpp.
+bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_race_grid.py): defined in native_ai.cpp.
 void gridTraffic(win32::WinApplication* app);
 void pursuitGrid(win32::WinApplication* app);
@@ -14925,6 +14927,11 @@ void Application::sub_4734d0(WinApplication* __restrict app, x86::CPU& cpu_)
   x86::Local cpu(cpu_);
   NFS2_USE(cpu);
   NFS2_USE(app);
+    if (opponentCarDrawn(app, cpu.sync())) /* port: native (tools/apply_native_ai.py) */
+    {
+        cpu.reload();
+        return;
+    }
     // 004734d0  53                     -push ebx
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ebx;
     cpu.esp -= 4;

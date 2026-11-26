@@ -19,6 +19,11 @@ SITES = [
     # (native_ai.cpp, aiDrive: the trace, getting unstuck).  It returns false,
     # so the generated code always runs after it.
     ("nfs3hp", "sub_408600", "aiDrive"),
+    # Port: which cars the opponents' lists hold (any the game lets an opponent
+    # drive, not only the retail ones) and the first opponent's car (the
+    # player's own): NFS_OPPONENT_CARS.
+    ("nfs3hp", "sub_43a4f0", "opponentCarListed"),
+    ("nfs3hp", "sub_4734d0", "opponentCarDrawn"),
 ]
 
 
