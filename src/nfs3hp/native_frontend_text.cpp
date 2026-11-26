@@ -24,6 +24,9 @@ namespace watcom
 void CHP(win32::WinApplication* app, x86::CPU& cpu);
 }
 
+// Port: a paint effect's name, by its text number; 0 for none (native_frontend_cars.cpp).
+x86::reg32 paintEffectText(x86::reg32 id);
+
 namespace frontend
 {
 
@@ -264,6 +267,13 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
         cpu.eax -= 0x855;
         if (!direct(app, cpu, controllerName))
             return;
+        return done();
+    }
+    // Port: the cars' paint effects' names, the car screens' list "paint"
+    // (native_frontend_cars.cpp).
+    if (const reg32 paint = paintEffectText(reg32(id)))
+    {
+        cpu.eax = paint;
         return done();
     }
     cpu.eax = kNoText;

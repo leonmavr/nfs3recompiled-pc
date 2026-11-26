@@ -1,6 +1,7 @@
 #include "native_frontend.h"
 #include <cstring>
 #include <iterator>
+#include <string>
 
 /* The menu files and the screens they make: MENUS/<name>.MNU read into the
  * table of screens (0x6040d0) and the table of items (0x604ee0), and an item
@@ -417,6 +418,57 @@ x86::reg32 readEntry(Guest& guest, x86::reg32 file, x86::reg32 key, x86::reg32 v
     }
 }
 
+/* Port: the row the car screens (car1, car2) are given for the cars' paint
+ * effects (NFS_PAINT): Effect, a button stepping through the list "paint"
+ * with its arrows and the list popped up beside it, "Select effect...", as
+ * Transmission's two are on theirs (fe::installPaintList,
+ * native_frontend_cars.cpp).  Read as if the .MNU had them right after its
+ * colour (`[carclrselect]`) -- the keys walk a screen's items in their order --
+ * on row 4, the rows below moved down one (the row table at 0x559c94 has 8;
+ * Car Tuning goes from 6 to 7).  The player's game data stays as it is. */
+struct PaintRowEntry
+{
+    const char* key;
+    const char* value;
+};
+constexpr PaintRowEntry kPaintRow[] = {
+    { "[button]", "" },     { "x", "8" },
+    { "y", "0" },           { "priority", "9" },
+    { "codelink", "CAR_PAINT_EFFECT" },
+    { "text", "Effect" },   { "buttontype", "arrowtab" },
+    { "listname", "paint" }, { "listpos", "0" },
+    { "listoff", "0" },     { "ypos", "4" },
+    { "align", "0" },
+    { "[cascade]", "" },    { "x", "138" },
+    { "y", "0" },           { "priority", "1" },
+    { "codelink", "CAR_PAINT_EFFECT_LIST" },
+    { "text", "Select effect..." },
+    { "maxvisitem", "10" }, { "listname", "paint" },
+    { "ypos", "4" },        { "notitle", "0" },
+};
+constexpr std::int32_t kPaintRow_ = 4;
+constexpr x86::reg32 kButtonRow = 0x4a;   // int16, a button's ypos
+
+bool isCarScreen(Guest& guest, x86::reg32 name)
+{
+    return guest.holds(name, "car1") || guest.holds(name, "car2");
+}
+
+std::string guestText(const Guest& guest, x86::reg32 at)
+{
+    std::string text;
+    for (std::uint8_t c; (c = guest.byte(at)) != 0 && text.size() < 0x400; ++at)
+        text += char(c);
+    return text;
+}
+
+void putText(Guest& guest, x86::reg32 at, const std::string& text)
+{
+    for (char c : text)
+        guest.setByte(at++, std::uint8_t(c));
+    guest.setByte(at, 0);
+}
+
 /* sub_449510: the screen `name` loaded -- with every screen its buttons lead
  * to -- unless it is loaded already.  With `reset`, every screen, item and
  * string loaded so far is let go first.  A screen whose .MNU cannot be
@@ -428,6 +480,9 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
     const x86::reg32 keyBuffer = guest.frame() + 0x400;    // char[0x100], [ebp - 0x20c]
     const x86::reg32 path = guest.frame() + 0x500;         // char[0x100], [ebp - 0x10c]
     const x86::reg32 lineCount = guest.frame() + 0x600;    // [ebp - 0xc]
+
+    // Port: the list the car screens' Effect row shows, once.
+    const bool paintList = fe::installPaintList(guest);
 
     if (reset != 0)
     {
@@ -468,21 +523,22 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
         if (file == 0)
             continue;
         guest.setDword(kMenuPath, path);
-        guest.setWord(menu + fe::menu::kFirstItem, std::uint16_t(guest.word(kLastItem) + 1));
+        const std::uint16_t firstItem = std::uint16_t(guest.word(kLastItem) + 1);
+        guest.setWord(menu + fe::menu::kFirstItem, firstItem);
         guest.setDword(lineCount, 0);
 
-        while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
-        {
+        // An entry read: a section starts an item, a key fills the last one.
+        auto entry = [&]() {
             // A section: the next item, a widget of its type.
             const x86::reg32 type = guest.call(kSectionType, fe::args({ keyBuffer }));
             if (type != x86::reg32(-1))
             {
                 const x86::reg32 last = guest.dword(kLastItem);
                 if (std::int32_t(last) >= kItemCapacity)
-                    continue;
+                    return;
                 guest.setDword(kLastItem, last + 1);
                 guest.call(kInitItem, fe::args({ last + 1, type }));
-                continue;
+                return;
             }
 
             // A key: the last item's field set.
@@ -490,17 +546,17 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             const x86::reg32 keyword
                 = guest.call(kKeywordIndex, fe::args({ keyBuffer, guest.dword(itemAt(last) + fe::item::kType) }));
             if (keyword == x86::reg32(-1))
-                continue;
+                return;
             guest.call(kSetField, fe::args({ last, keyword, valueBuffer }));
 
             // A button's nextmenu: that screen added, unless it is there.
             const x86::reg32 row = kKeywords + keyword * kKeywordSize;
             if (guest.dword(row) != kButton
                 || guest.call(kStrcmp, fe::args({ guest.dword(row + 4), kNextMenu.address })) != 0)
-                continue;
+                return;
             const x86::reg32 next = guest.dword(itemAt(guest.dword(kLastItem)) + fe::item::kNextMenu);
             if (guest.byte(next) == 0)
-                continue;
+                return;
             std::uint32_t known = 0;
             while (known < guest.dword(kMenuCount)
                    && guest.call(kStrcmp, fe::args({ guest.dword(itemAt(guest.dword(kLastItem)) + fe::item::kNextMenu),
@@ -508,9 +564,54 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
                           != 0)
                 ++known;
             if (known != guest.dword(kMenuCount))
-                continue;
+                return;
             addMenu(guest.dword(itemAt(guest.dword(kLastItem)) + fe::item::kNextMenu));
+        };
+
+        // Port: the car screens' Effect row, after their colour (kPaintRow).
+        const bool carScreen = paintList && isCarScreen(guest, guest.dword(menu + fe::menu::kName));
+        bool afterColour = false;
+        x86::reg32 paintFirst = 0, paintLast = 0;
+        auto addPaintRow = [&]() {
+            const std::string key = guestText(guest, keyBuffer), value = guestText(guest, valueBuffer);
+            paintFirst = guest.dword(kLastItem) + 1;
+            for (const PaintRowEntry& line : kPaintRow)
+            {
+                putText(guest, keyBuffer, line.key);
+                putText(guest, valueBuffer, line.value);
+                entry();
+            }
+            paintLast = guest.dword(kLastItem);
+            putText(guest, keyBuffer, key);
+            putText(guest, valueBuffer, value);
+        };
+
+        while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
+        {
+            if (carScreen && paintFirst == 0 && guest.byte(keyBuffer) == '[')
+            {
+                if (afterColour)
+                    addPaintRow();
+                afterColour = guest.holds(keyBuffer, "[carclrselect]");
+            }
+            entry();
         }
+        if (carScreen && paintFirst == 0 && afterColour)
+        {
+            guest.setByte(keyBuffer, 0);
+            guest.setByte(valueBuffer, 0);
+            addPaintRow();
+        }
+        // The buttons on the Effect row's and below it, a row down.
+        if (paintFirst != 0)
+            for (x86::reg32 index = firstItem; index <= guest.dword(kLastItem); ++index)
+            {
+                const x86::reg32 item = itemAt(index);
+                const std::int16_t row = std::int16_t(guest.word(item + kButtonRow));
+                if ((index < paintFirst || index > paintLast) && guest.dword(item + fe::item::kType) == kButton
+                    && row >= kPaintRow_ && row < 7)
+                    guest.setWord(item + kButtonRow, std::uint16_t(row + 1));
+            }
         guest.call(kFclose, fe::args({ file }));
         // The screen's end: an item made of type 0, which leaves it as it is.
         guest.setDword(kLastItem, guest.dword(kLastItem) + 1);

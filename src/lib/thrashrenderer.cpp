@@ -788,6 +788,7 @@ void ThrashRenderer::initGl()
         else if (SDL_strcasecmp(paint, "pearl") == 0)
             m_paint = 5;
     }
+    m_paintWanted = m_paint;
     const char* sharp = SDL_getenv("NFS_TEXTURE_SHARP");
     m_sharpen = !(sharp && SDL_strcmp(sharp, "0") == 0);
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -1138,6 +1139,7 @@ void ThrashRenderer::flush()
      * 1555 and 565 -- are not things that stand in the sun's way. */
     batch.car = m_carSurface || (!m_textureShadow && (m_textureFormat == TF_ARGB_8888 || m_textureFormat == TF_ARGB_4444));
     batch.carBody = m_carSurface;
+    batch.paint = m_carSurface ? m_carPaint : -1;
     batch.decal = m_textureShadow;
     batch.light = m_textureLight;
     batch.wetLight = m_textureWetStreak;
@@ -3885,6 +3887,12 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform2f(m_locations.projection, draw.head[7], draw.head[8]);
         glUniform2f(m_locations.projCentre, draw.head[9], draw.head[10]);
     }
+    // The cars' paint as last chosen (setPaint).
+    if (const int paint = m_paintWanted.load(); paint != m_paint)
+    {
+        m_paint = paint;
+        glUniform1i(m_locations.paint, m_paint);
+    }
     /* The height fog (u_heightFog): the main view's world, with its up known
      * and its projection, never the mirror's (drawn once the HUD is begun,
      * with a camera of its own). */
@@ -4059,7 +4067,13 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glUniform1f(m_locations.headlight, batch.headlit && !without(kPerfHeadlights) ? headlight : 0.0f);
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
-        if (m_paint != 0 && (!previous || batch.carBody != previous->carBody || batch.alphaBlend != previous->alphaBlend))
+        /* The paint of this batch's car (setCarPaint): its own in a race, an
+         * opponent's drawn for it, else the one chosen (m_paint). */
+        const int paint = batch.paint >= 0 ? batch.paint : m_paint;
+        const int paintBefore = previous ? (previous->paint >= 0 ? previous->paint : m_paint) : -2;
+        if (paint != paintBefore)
+            glUniform1i(m_locations.paint, paint);
+        if (!previous || batch.carBody != previous->carBody || batch.alphaBlend != previous->alphaBlend)
             glUniform1i(m_locations.paintPass, !batch.carBody ? 0 : batch.alphaBlend ? 1 : 2);
         if (!previous || batch.sharpen != previous->sharpen)
             glUniform1i(m_locations.sharpen, batch.sharpen && m_sharpen && !without(kPerfSharpen) ? 1 : 0);
@@ -4123,13 +4137,13 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
          * car, blurred nothing.  The smoke, dust and sparks the game draws in
          * them add their alpha as the world does. */
         if (!previous || batch.alphaBlend != previous->alphaBlend || batch.carBody != previous->carBody
-            || batch.decal != previous->decal || lit != litBefore)
+            || batch.decal != previous->decal || lit != litBefore || paint != paintBefore)
         {
             const GLenum alphaSource = batch.carBody || batch.decal || lit ? GL_ZERO : GL_ONE;
             const GLenum alphaKept = batch.carBody && !lit ? GL_ZERO : GL_ONE;
             /* Chrome's, candy's and pearl's reflection (NFS_PAINT, u_paint): the body times the
              * shader's factor, rgb + 1 - a, rather than light added. */
-            if ((m_paint == 1 || m_paint == 4 || m_paint == 5) && batch.carBody && !batch.alphaBlend && !lit)
+            if ((paint == 1 || paint == 4 || paint == 5) && batch.carBody && !batch.alphaBlend && !lit)
                 glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
             else if (batch.alphaBlend)
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
@@ -4725,6 +4739,15 @@ void ThrashRenderer::setCarSurface(bool car)
     {
         flush();
         m_carSurface = car;
+    }
+}
+
+void ThrashRenderer::setCarPaint(int paint)
+{
+    if (paint != m_carPaint)
+    {
+        flush();
+        m_carPaint = paint;
     }
 }
 

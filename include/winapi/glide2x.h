@@ -81,6 +81,12 @@ void sunShadows(float strength, const float sun[3], const float up[3], float sca
  * p in this view was at p R + T in the last tick's (R row-major); on false,
  * none known. */
 void cameraMotion(bool known, const float R[9], const float T[3]);
+/* The cars' paint effect (NFS_PAINT's: 0 gloss, 1 chrome, 2 matte, 3 iridescent,
+ * 4 candy, 5 pearl), from the car screens' Effect row. */
+void paint(int effect);
+/* The paint of the car whose parts are drawn next: one of those, or -1 for the
+ * one chosen (paint above).  An opponent's in a race (native_body.cpp). */
+void carPaint(int effect);
 /* The world's up in the main view, for the height fog; on false, none known. */
 void level(bool known, const float up[3]);
 

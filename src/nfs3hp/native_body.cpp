@@ -1,7 +1,9 @@
 #include <nfs3hp.h>
 #include "native_guest.h"
+#include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <random>
 
 /* Port: the cars' bodies move a little on their springs, as they are drawn
  * (NFS_BODY_MOTION).
@@ -198,13 +200,67 @@ void bodyMotionFrame(win32::WinApplication* app)
     }
 }
 
+bool raceIsRunning();   // nfs3hp_main.cpp
+
+/* Port: the paint each race car has (thrashrenderer.cpp, u_paint; NFS_PAINT).
+ * The players' cars ([0x5efa48], one a player) have the one chosen on the car
+ * screens' Effect row; every other car of the 16 -- the opponents, and the
+ * traffic and the police with them -- draws its own as each race starts:
+ * gloss, the game's lacquer, half the time, and one of the other five, each as
+ * likely, the other half.  Told to the renderer as each part of a car is drawn
+ * (glide2x::carPaint), the car known as the body's motion knows it: the part's
+ * matrix is that car's axes.  A part of no race car -- the car screens'
+ * turning car -- has the one chosen. */
+namespace paint
+{
+constexpr int kEffects = 6;   // gloss, chrome, matte, iridescent, candy, pearl
+int s_drawn[body::kSlots] = {};
+bool s_racing = false;
+
+int forPart(win32::WinApplication* app, x86::reg32 matrix)
+{
+    const bool racing = raceIsRunning();
+    if (racing && !s_racing)
+    {
+        static std::mt19937 s_random{ std::random_device{}() };
+        std::uniform_int_distribution<int> coin(0, 1), other(1, kEffects - 1);
+        for (int& drawn : s_drawn)
+            drawn = coin(s_random) == 0 ? 0 : other(s_random);
+    }
+    s_racing = racing;
+    if (!racing || !matrix)
+        return -1;
+    const float* given = &app->getMemory<float>(matrix);
+    for (x86::reg32 k = 0; k < body::kSlots; ++k)
+    {
+        const x86::reg32 car = body::kCars + k * body::kCarSize;
+        const float* axes = &app->getMemory<float>(car + body::kAxes);
+        bool same = true;
+        for (int i = 0; i < 9 && same; ++i)
+            same = given[i] == axes[i];
+        if (!same)
+            continue;
+        const x86::sreg32 players = x86::sreg32(app->getMemory<x86::reg32>(0x6fd518));
+        for (x86::sreg32 p = 0; p < players && p < 2; ++p)
+            if (app->getMemory<x86::reg32>(0x5efa48 + x86::reg32(p) * 4) == car)
+                return -1;
+        return s_drawn[k];
+    }
+    return -1;
+}
+}  // namespace paint
+
 /* At sub_49de20's top (tools/apply_body_motion.py): a part of a race car's
  * model drawn leaned.  True when it was drawn here (the original called for
- * it, its ret 0x14 done), false to let the original draw it as it is. */
+ * it, its ret 0x14 done), false to let the original draw it as it is.  Its
+ * paint told to the renderer first, whichever way it is drawn. */
 bool bodyMotionPart(win32::WinApplication* app, x86::CPU& cpu)
 {
     static bool s_inner = false;   // the original, called from here
-    if (s_inner || setting() <= 0.0f)
+    if (s_inner)
+        return false;
+    win32::glide2x::carPaint(paint::forPart(app, app->getMemory<x86::reg32>(cpu.esp + 4)));
+    if (setting() <= 0.0f)
         return false;
     const x86::reg32 entry = cpu.esp;
     const x86::reg32 matrix = app->getMemory<x86::reg32>(entry + 4);

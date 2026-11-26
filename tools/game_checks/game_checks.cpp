@@ -72,6 +72,10 @@ namespace nfs3hp
 {
 /* native_vertices.cpp's [COMM] trace, which Error calls first: nothing here. */
 void commMessageTrace(win32::WinApplication*, x86::CPU&) {}
+/* The car screens' paint effects' names (native_frontend_cars.cpp), which
+ * specialText hands back for text numbers 0x900 on: none here, so those
+ * numbers are the game's "" as before. */
+x86::reg32 paintEffectText(x86::reg32) { return 0; }
 }
 
 namespace

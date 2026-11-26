@@ -171,6 +171,18 @@ void cameraMotion(bool known, const float R[9], const float T[3])
         s_directRenderer->setCameraMotion(known, R, T);
 }
 
+void paint(int effect)
+{
+    if (s_directRenderer)
+        s_directRenderer->setPaint(effect);
+}
+
+void carPaint(int effect)
+{
+    if (s_directRenderer)
+        s_directRenderer->setCarPaint(effect);
+}
+
 void level(bool known, const float up[3])
 {
     if (s_directRenderer)

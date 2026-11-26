@@ -1,4 +1,7 @@
 #include "native_frontend.h"
+#include "native_settings.h"
+#include <winapi/glide2x.h>
+#include <cctype>
 #include <cstring>
 #include <iterator>
 
@@ -447,9 +450,14 @@ bool oneColour(Guest& guest, x86::reg32 car)
            || guest.call(kCarColourCount, fe::args({ guest.dword(car) })) == 1;
 }
 
+/* Port: the paint effect chosen on the list (fe::installPaintList) since the
+ * last pass, put on the cars and into nfs3hp.ini (NFS_PAINT). */
+void applyPaintChoice(Guest& guest);
+
 /* sub_426e20, sub_426f80: car1's and car2's every pass. */
 x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
 {
+    applyPaintChoice(guest);
     guest.call(0x426870);
     fitShowcase(guest, menu, screen);
     if (Item colours = fe::findItem(guest, menu, screen.colours))
@@ -1488,6 +1496,137 @@ bool tuningCopyAdvanced(win32::WinApplication* app, x86::CPU& cpu)
     static fe::Site site{ "sub_4dcb60", 0, 24, nullptr, 0, kAllButEdx };
     const x86::reg32 to = cpu.eax, from = cpu.edx;
     return fe::run(app, cpu, site, [&](Guest& guest) { return copyAdvanced(guest, to, from); });
+}
+
+
+/* ---------------------------------------------------------------------------
+ * Port: the cars' paint effects, a list on the car screens
+ * ------------------------------------------------------------------------- */
+
+/* The menus' named lists are a table of 20-byte entries at 0x5563e8 -- the
+ * list's name, its lines (int16 numbers of the language's text, 0 after the
+ * last), two more such for some lists, and the dword the choice is kept in --
+ * ended by an entry with no name.  Transmission's is "trans" (and "trans2",
+ * split screen's): Automatic and Manual, into 0x6fd2d4.  A button's
+ * `listname` steps through a list with its arrows and a `[cascade]`'s pops it
+ * up; both find it by its name (sub_442b90 and the rest, 0x442b90-0x442cf5).
+ * The car screens are given one more row, Effect, with both
+ * (native_frontend_menus.cpp, addPaintRow), on the list "paint" added here
+ * after the table's last entry: the 20 bytes there, 0x556d34 to 0x556d47,
+ * were the end's, and the next 20, from 0x556d48, nothing refers to -- the
+ * first word of them, 0, ends the table now.  Its lines are numbers past the
+ * language's (0x900 on, specialText, native_frontend_text.cpp) for the
+ * effects' names, which the language has none of; they, the lines and the
+ * choice are in a block of the game's heap, for good. */
+namespace
+{
+constexpr x86::reg32 kMalloc = 0x4f7900;           // _nmalloc: eax bytes; the block
+constexpr x86::reg32 kListEntry = 0x556d34;         // the new entry: the old end's
+constexpr x86::reg32 kListEnd = 0x556d48;           // the end's name, 0
+constexpr x86::reg32 kOldLastValue = 0x556d30;      // the last entry's dword, 0x664794
+constexpr const char* kPaintNames[] = { "Gloss", "Chrome", "Matte", "Iridescent", "Candy", "Pearl" };
+constexpr const char* kPaintSettings[] = { "gloss", "chrome", "matte", "iridescent", "candy", "pearl" };
+constexpr std::uint32_t kPaintCount = std::size(kPaintNames);
+x86::reg32 s_paintNames[kPaintCount] = {};
+x86::reg32 s_paintChoice = 0;                       // the list's dword
+std::uint32_t s_paintApplied = ~0u;
+
+std::uint32_t paintFromSettings()
+{
+    std::string value = settingsGet("NFS_PAINT", "gloss");
+    for (char& c : value)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (std::uint32_t k = 0; k < kPaintCount; ++k)
+        if (value == kPaintSettings[k])
+            return k;
+    return 0;
+}
+}  // namespace
+
+namespace fe
+{
+bool installPaintList(Guest& guest)
+{
+    if (s_paintChoice != 0)
+        return true;
+    // The table as the game left it, or nothing is added.
+    if (guest.dword(kOldLastValue) != 0x664794 || guest.dword(kListEnd) != 0)
+        return false;
+    for (x86::reg32 a = kListEntry; a < kListEnd; a += 4)
+        if (guest.dword(a) != 0)
+            return false;
+    static const char kName[] = "paint";
+    x86::reg32 size = 4 + 2 * (kPaintCount + 1) + sizeof kName;
+    for (const char* name : kPaintNames)
+        size += x86::reg32(std::strlen(name) + 1);
+    const x86::reg32 block = guest.call(kMalloc, fe::args({ (size + 3) & ~3u }));
+    if (block == 0)
+        return false;
+    x86::reg32 at = block;
+    const x86::reg32 choice = at;
+    guest.setDword(choice, paintFromSettings());
+    at += 4;
+    const x86::reg32 lines = at;
+    for (std::uint32_t k = 0; k < kPaintCount; ++k)
+        guest.setWord(lines + 2 * k, std::uint16_t(kPaintTextFirst + k));
+    guest.setWord(lines + 2 * kPaintCount, 0);
+    at += 2 * (kPaintCount + 1);
+    auto put = [&](const char* text) {
+        const x86::reg32 where = at;
+        for (const char* c = text;; ++c, ++at)
+        {
+            guest.setByte(at, std::uint8_t(*c));
+            if (*c == 0)
+                break;
+        }
+        ++at;
+        return where;
+    };
+    const x86::reg32 name = put(kName);
+    for (std::uint32_t k = 0; k < kPaintCount; ++k)
+        s_paintNames[k] = put(kPaintNames[k]);
+    guest.setDword(kListEntry, name);
+    guest.setDword(kListEntry + 4, lines);
+    guest.setDword(kListEntry + 8, 0);
+    guest.setDword(kListEntry + 12, 0);
+    guest.setDword(kListEntry + 16, choice);
+    s_paintChoice = choice;
+    return true;
+}
+}  // namespace fe
+
+namespace
+{
+void applyPaintChoice(Guest& guest)
+{
+    if (s_paintChoice == 0)
+        return;
+    std::uint32_t choice = guest.dword(s_paintChoice);
+    if (choice >= kPaintCount)
+    {
+        choice = 0;
+        guest.setDword(s_paintChoice, 0);
+    }
+    if (choice == s_paintApplied)
+        return;
+    const bool first = s_paintApplied == ~0u;
+    s_paintApplied = choice;
+    win32::glide2x::paint(int(choice));
+    if (!first)
+    {
+        settingsSet("NFS_PAINT", kPaintSettings[choice]);
+        settingsSave();
+    }
+}
+}  // namespace
+
+/* The name of effect `id - kPaintTextFirst`, for the language's text
+ * (specialText); 0 for any other number or before the list is made. */
+x86::reg32 paintEffectText(x86::reg32 id)
+{
+    if (id < fe::kPaintTextFirst || id >= fe::kPaintTextFirst + kPaintCount)
+        return 0;
+    return s_paintNames[id - fe::kPaintTextFirst];
 }
 
 }

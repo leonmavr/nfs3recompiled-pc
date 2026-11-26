@@ -1291,7 +1291,50 @@ lights a car only while `[0x55e69c]` is 1 (`sub_49d750`, which the race and
 the menus each set), so a car drawn unlit -- the car selection's, it may be --
 would have been no car's, and left unpainted; by its reflection it is one.
 A car whose reflection the game leaves out (its detail options) gets the
-body's half only. Choosing a paint per car, from the paint menu, is to come.
+body's half only.
+
+**Choosing it in the menus.** The car screens (`car1`, `car2`) have a row for
+it, Effect, under Color: a button that steps through the effects with its
+arrows and a list beside it, "Select effect...", as Transmission's two are on
+their row. The choice is every car's, as `NFS_PAINT` is, and goes into
+`nfs3hp.ini` as `NFS_PAINT` (`settingsSet`), so it stays; the renderer takes
+it up at its next frame (`glide2x::paint`, `setPaint`), the turning car in the
+showroom included.
+
+**The other cars' paint.** That choice is the players' cars' ([0x5efa48], one
+a player). Every other race car of the 16 -- the opponents, and the traffic and
+the police with them -- draws its own as each race starts (`raceRunning`
+going on): gloss half the time, and one of the other five, each as likely, the
+other half (`paint::forPart`, `native_body.cpp`). The car is known as the
+body's motion knows it, at the top of `sub_49de20`, which draws a car's model
+part by part: the part's matrix is the car's axes (`+0xc0`). Its paint goes to
+the renderer before the part is drawn (`glide2x::carPaint`, `setCarPaint`),
+which ends the batch where it changes and gives each batch its car's paint
+(`Batch::paint`: `u_paint` and the reflection's blend by it, -1 the chosen
+one); a part of no race car, the car screens' turning car's, has the one
+chosen.
+
+The menus' named lists -- what a button's `listname` steps through and a
+`[cascade]` pops up -- are a table of 20-byte entries at `0x5563e8`: the
+list's name, its lines (int16 numbers of the language's text, 0 after the
+last), two more such for some lists, and the dword the choice is kept in,
+ended by an entry with no name; `sub_442b90` to `sub_442c80` find one by its
+name, and the last stops the game for a name not there. Transmission's is
+`trans` (Automatic, Manual) into `0x6fd2d4`. The effects' list, `paint`, is
+put after the table's last entry as the menus first load
+(`fe::installPaintList`, `native_frontend_cars.cpp`): the 20 bytes from
+`0x556d34` were the end's, and the next 20 nothing refers to, their first word,
+0, ending the table now. Only where the table is as the game left it; where it
+is not, the screens are not given the row. Its lines are the text numbers
+`0x900` to `0x905`, past the language's, whose names `specialText`
+(`native_frontend_text.cpp`) hands back -- the language has no words for
+these -- and the names, the lines and the choice are a block of the game's
+heap, for good. The row itself is read as if the `.MNU` had it right after the
+colour's `[carclrselect]` (`loadMenus`, `native_frontend_menus.cpp`,
+`kPaintRow`) -- the keys walk a screen's items in their order -- on row 4,
+and the buttons from row 4 down are moved a row (Car Tuning to row 7, of the
+eight the row table has). The player's menu files stay as they are. The
+screens' every pass (`onCarFrame`) puts a new choice on the cars.
 
 Every vertex THRASH batches is asked for its facing, and every batch's first
 whether it is a car's (`isCarVertex`, which keeps the road's grain off the
@@ -2365,6 +2408,59 @@ whole, the decompiled dialogs calling one another against the generated ones.
 function that still has it behind it, `NFS_FE_NATIVE_OFF=sub_437e00,...` for
 the ones named; the log says which ran which way (`[FE]`). The screens that
 are native whole have none to go back to.
+
+### Adding an item to a menu screen
+
+How the Effect row came onto the car screens (2026-11-26), as a recipe for the
+next one. The menus are the player's own `FeData\Menus\*.mnu`, which the port
+never writes, so an item is added as the screen is read, and what it shows
+and keeps lives in guest memory the port sets up.
+
+1. **Where the screen is read.** `loadMenus` (`native_frontend_menus.cpp`,
+   `sub_449510`) reads a `.MNU` an entry at a time (`readEntry`: a `[section]`
+   starts an item from its widget's template, `key=value` fills the last
+   item's field by the parser's table at `0x557c10`). An entry is handled by
+   the `entry` lambda; to add items, put their key and value into
+   `keyBuffer`/`valueBuffer` and call it, as `addPaintRow` does for
+   `kPaintRow`, then put back what was read. Look at the screen's file in
+   `fedata/menus` for the widgets and keys a like item uses, and copy them.
+2. **Where in the screen.** The keys (Up, Down) walk a screen's items in their
+   order in the item table, not by where they stand, so add the item where it
+   would be in the file: `addPaintRow` runs as the section after the colour's
+   `[carclrselect]` starts. Match on a section, not on a line number.
+3. **Which row.** A button and a cascade stand in a row by their `ypos`, from
+   the row table at `0x559c94` (x at `0x559c6c`): 8 rows, 35 pixels apart from
+   y 138 (`setRows`, `native_frontend_main.cpp`; split screen's 23 higher). A
+   new row moves the buttons from it down one (the button's ypos is the int16
+   at `+0x4a`); there is no ninth. Other widgets keep the fixed x and y their
+   file gives (the colour's needed `placeColourOnItsRow`).
+4. **Text.** A `text` value naming a line of the language (`kText...`,
+   `kMenu...`) is that line; anything else is shown as it is ("Effect",
+   "Select effect..."). Lines a list shows are numbers of the language's text:
+   past the language's own (`0x7a7`) they are `specialText`'s
+   (`native_frontend_text.cpp`) -- car names, display modes, controllers, and
+   from `0x900` the port's (`paintEffectText`).
+5. **A list.** A button's `listname` steps through a list with its arrows; a
+   `[cascade]`'s pops it up. Lists are found by name in the table at
+   `0x5563e8`, 20 bytes an entry -- the name, its lines (int16 text numbers, 0
+   after the last), two more such for some lists, the dword the choice is kept
+   in -- ended by an entry with no name. A name not there stops the game
+   (`sub_442c80`), so add the list before the screen that names it is read,
+   and add the item only if the list went in (`installPaintList` returns
+   whether). The table is full but for one entry's room after its end
+   (`0x556d34`; the next 20 bytes, from `0x556d48`, are referred to by nothing
+   and end it); a second new list needs another home -- an existing list's
+   entry pointed at a new block, or the table moved the way the car arrays
+   were (`car_arrays.h`). Guest memory for the names, lines and choice: the
+   game's heap, `_nmalloc` at `0x4f7900` (eax bytes), once.
+6. **Acting on the choice.** The screen's every pass (`onCarFrame` here, its
+   `kOnFrame` handler) reads the list's dword; on a change, hand it on (here
+   `glide2x::paint`) and keep it in `nfs3hp.ini` (`settingsSet`,
+   `settingsSave`), and read it from there as the list is made, so it stays.
+7. **The checks.** `tools/frontend_checks` builds the screens' files without
+   the renderer or the switches' file, and `tools/game_checks` the text's
+   without the screens': a new call out of them needs a stand-in there
+   (`frontend_checks.cpp`, `game_checks.cpp`).
 
 ### Binding letters to controls, and the brake on X
 
