@@ -3656,6 +3656,30 @@ final drive, top speed, drive, brakes, grip, tyres). With several cars it
 adds `compare.png` (top speed, 0-100, 0-200 and power to weight, every car
 ranked) and `summary.csv`.
 
+`handling` (`tools/car_handling.py`) is the same for how a car turns, brakes
+and slides:
+
+    python3 tools/car_perf.py handling list [hgts]     # the fields, ranges, what they do
+    python3 tools/car_perf.py handling show f355 --speed 120 --radius 60 --angle 90
+    python3 tools/car_perf.py handling compare f355 diab clkg --speed 140 [--margin 1.12]
+    python3 tools/car_perf.py handling set f355 grip=3.9 "turn in=12" [--dry-run] [--out DIR]
+
+`set` is `set` limited to the handling fields (grip, downforce, brakes, turning
+circle, turn in/out ramps, low/high turn factors, front grip, g transfer, slide
+and spin caps, slide assist, push factor, the AI turn cutoffs); any other field
+is refused. `show`/`compare` draw the fields against the other cars and drive a
+corner (a straight, an arc, a straight): the path from above, speed, lateral g,
+grip against speed, steering lock against speed. The driver brakes to the
+corner's speed, steers the line and powers out; `--margin` is the share of the
+grip he aims at (0.9 default; above 1 he overcooks it, goes past the limit and
+runs wide -- the red dots). **It is a model, not the game's physics**: the
+handling code is not decompiled, so the field meanings come from their names
+and how they sit across the cars, and every guess is a constant at the top of
+`car_handling.py`. Only grip, downforce, brake decel, turning circle, turn
+in/out, low/high turn and the car's top speed and acceleration table move the
+path; the rest are charted and editable but marked "not modelled". Compare
+cars with it rather than reading its numbers as the game's.
+
 `edit` (`python3 tools/car_perf.py edit [car]`, or `tools/car_report.py
 --edit`) opens a window: every car in a list on the left, a page at a time;
 its charts in the middle; and on the right its specs as boxes -- mass, the

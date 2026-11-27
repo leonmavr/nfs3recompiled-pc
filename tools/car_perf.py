@@ -1494,6 +1494,33 @@ def main(argv=None):
     report.add_argument("cars", nargs="*", help="car folders (default: every car)")
     report.add_argument("--out", default="car_reports", help="the folder for the sheets (default: %(default)s)")
 
+    handling = sub.add_parser("handling",
+                              help="handling fields: list, show/compare (with a corner drive), set")
+    hsub = handling.add_subparsers(dest="action", required=True)
+    hlist = hsub.add_parser("list", help="the handling fields, their ranges, what they do")
+    hlist.add_argument("car", nargs="?", help="also show this car's values")
+    for name, many in (("show", False), ("compare", True)):
+        hp = hsub.add_parser(name, help="draw %s with the corner driven" % ("several cars" if many else "one car"))
+        if many:
+            hp.add_argument("cars", nargs="+")
+        else:
+            hp.add_argument("car")
+        hp.add_argument("--speed", type=float, default=120.0, help="km/h into the corner (default %(default)s)")
+        hp.add_argument("--radius", type=float, default=60.0, help="m (default %(default)s)")
+        hp.add_argument("--angle", type=float, default=90.0, help="degrees (default %(default)s)")
+        hp.add_argument("--margin", type=float, default=0.90,
+                        help="the share of the grip the driver aims at; above 1 he overcooks it and "
+                             "understeers wide (default %(default)s)")
+        hp.add_argument("--out")
+        hp.add_argument("--no-window", action="store_true")
+    hset = hsub.add_parser("set", help="like `set`, but only for handling fields")
+    hset.add_argument("car")
+    hset.add_argument("changes", nargs="*", help="field=value, e.g. grip=3.9")
+    hset.add_argument("--preset")
+    hset.add_argument("--out")
+    hset.add_argument("--dry-run", action="store_true")
+    hset.add_argument("--keep-v2r", action="store_true")
+
     editor = sub.add_parser("edit", help="a window: every car, its charts, its specs to change and save")
     editor.add_argument("car", nargs="?", help="the car to open on")
 
@@ -1509,6 +1536,25 @@ def main(argv=None):
         import car_report
         car_report.run(str(root), args.out, args.cars)
         return 0
+    if args.command == "handling":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import car_handling
+        try:
+            if args.action == "list":
+                car = find_car(args.car, root) if args.car else None
+                car_handling.list_handling(all_cars(root), car)
+                return 0
+            if args.action in ("show", "compare"):
+                chosen = [find_car(n, root) for n in (args.cars if args.action == "compare" else [args.car])]
+                car_handling.draw_handling(chosen, all_cars(root), args.speed, args.radius, args.angle,
+                                           out=args.out, show=not args.no_window and not args.out,
+                                           margin=args.margin)
+                return 0
+            car_handling.handling_changes(find_car(args.car, root).carp, _load_changes(args.changes, args.preset))
+        except (CarFileError, car_handling.HandlingError) as error:
+            print("error: %s" % error, file=sys.stderr)
+            return 1
+        args.command = "set"
     try:
         if args.command == "list":
             if args.fields:
