@@ -401,6 +401,10 @@ void textEntry(bool taking)
  * made as the menus load (native_frontend_menus.cpp), which these checks do
  * not run, so the screens never get that far. */
 std::string settingsGet(const std::string&, const std::string& otherwise) { return otherwise; }
+/* The tuning screen's Nitro slider (native_frontend_cars.cpp) is not in the
+ * checks' screens, so its preset is never asked for or set. */
+float nitroPreset() { return 0.0f; }
+void setNitroPreset(float) {}
 void settingsSet(const std::string&, const std::string&) {}
 bool settingsSave() { return true; }
 

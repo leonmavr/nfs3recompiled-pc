@@ -677,6 +677,17 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     kTextHudArrested); the player's reset bit at [0x79c4ab] goes to
     sub_405220 instead of sub_429100 for a cop. Next: find what writes 1
     there, and the timer before it.
+- [x] Opponents oblivious to a knock: after a wall or a car turns them, they
+  drive on the way they were left pointing. Fix their direction after it.
+  - Done (2026-11-27), tested: for 1.5 s after a touch, a racer turned
+    5 to 90 degrees off its way has its yaw eased back towards it
+    (`NFS_AI_REALIGN`, `realign`, `native_ai.cpp`; TECHNICAL.md, "The
+    opponents' driving, tuned").
+- [ ] Opponents' nitro at three more moments: back on the road after a reset,
+  off the line, and after suddenly losing speed -- each only lined up with the
+  road and nothing in front, so not into a wall.
+  - Done (2026-11-27), to be tested (`boostWhy` in `aiNitro`, `native_ai.cpp`;
+    TECHNICAL.md, "Nitro").
 - [x] Reset logic enhancement: when an opponent (not cop) gets suddenly to ~0
   speed and in front of them there's an obstacle (not driver), reset immediately.
   - Done (2026-11-21), to be tested: from 43 km/h or more to under 5 km/h in
@@ -697,6 +708,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     hit, at most 1.2 m/s, so no hard rebounds (`wallFriction`,
     `native_effects.cpp`; TECHNICAL.md, "Walls a car slides along"). An
     earlier try today (`NFS_WALL_BOUNCE`, turning the velocity) was removed.
+  - Still sticky (2026-11-27): the corner's impulse turned the nose into the
+    wall. Redone, to be tested: the speed along the wall and the way the car
+    faces kept -- the hit's spin undone -- and a slight push off the wall, at
+    most 0.4 m/s, as a hand setting it aside (TECHNICAL.md, "Walls a car
+    glances off"). A bounce of up to 2.5 m/s and a turn parallel to the wall
+    were tried first: far too much. Tested: works well.
 - [ ] Figure out how to add/create menu elements without breaking the visual
   style, make them seamless with the style of the game. Can you find any menu
   assets?
@@ -1213,7 +1230,7 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   time of day modifies sky's color, sun position, etc. Doesn't have to be too
   complicated but just be impact. You already have day and night so you might be
   able to figure it out.
-- [ ] Nitro misc: near misc replenishment: near miss = over 60 kph (vectorial)
+- [x] Nitro misc: near misc replenishment: near miss = over 60 kph (vectorial)
   velocity difference between driver and trafic => 15% replenishment.
   replenishment rate (for current nitro mechanics for driver only) should be 10%
   slower. Also the current nitro mechanics should correspind to an 'endurance'
@@ -1222,6 +1239,20 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   class of cars: class A: unchanged, class B: 85% of current acceleration boost, class C: 70% of current.
   UI: in performance turning menu, add an item (see TECHNICAL.md on how) that
   has a slider which selects anyhwere between Endurance and Power.
+  - Done (2026-11-27), to be tested: a pass of a traffic car at 60 km/h or more
+    of velocity difference, within 3 m across and 5 m along, touching nothing,
+    puts 15% back; the slipstream's, drift's and jump's are 90% of what they
+    were; the current nitro is the Endurance preset, Power (0 to 1,
+    `NFS_NITRO_PRESET`) empties 30% faster and pushes 40% harder; class B's push
+    is 85% of A's and class C's 70%, the opponents' too; a bottle holds 7% more.
+    The slider is on the Car Tuning screen after Tires, whose sliders went up a
+    row to make room -- the layout is untested by eye
+    (`kNitroRow`, `nitroFrame`, `nearMisses`, `nitroClassScale`; TECHNICAL.md,
+    "Nitro").
+- [ ] Instead of the classical opponents like Mulligan, Wild One, etc, have a
+  large number of opponent names and each name has its own AI personality
+  (uniform distr of personalities) and in each race we chose randomly one of
+  those names to race with.
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too

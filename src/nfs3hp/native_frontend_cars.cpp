@@ -1,7 +1,9 @@
 #include "native_frontend.h"
+#include "native_nitro.h"
 #include "native_settings.h"
 #include <winapi/glide2x.h>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <iterator>
 
@@ -890,6 +892,58 @@ x86::reg32 loadAdvanced(Guest& guest)
     return 0;
 }
 
+/* Port: the tuning screen's Nitro slider (native_frontend_menus.cpp, kNitroRow),
+ * Endurance at its left to Power at its right: the player's nitro preset
+ * (nitroPreset).  The screen finds it as it opens and sets it, and what it
+ * stands at is kept when the screen is left by Done or any of the buttons that
+ * keep the tuning (not Cancel), in nfs3hp.ini (NFS_NITRO_PRESET).  Looked for
+ * by its codelink among the screen's items; null where the screen has none
+ * (the checks' screens). */
+constexpr x86::reg32 kLastMenuItem = 0x660bac;     // the item made last
+constexpr std::uint32_t kMenuItemCapacity = 2000;
+
+Item nitroSlider(Guest& guest, x86::reg32 menu)
+{
+    if (menu != 0)
+    {
+        const std::uint32_t last = guest.dword(kLastMenuItem);
+        for (std::uint32_t index = guest.word(menu + fe::menu::kFirstItem); index <= last && index < kMenuItemCapacity;
+             ++index)
+        {
+            const x86::reg32 item = fe::item::kTable + index * fe::item::kSize;
+            if (guest.dword(item + fe::item::kType) == 0)
+                break;
+            const x86::reg32 name = guest.dword(item + fe::item::kCodelink);
+            if (name != 0 && guest.holds(name, fe::kNitroCodelink))
+                return Item(guest, item);
+        }
+    }
+    return Item(guest, 0);
+}
+
+void setNitroSlider(Guest& guest, x86::reg32 menu, float value)
+{
+    if (Item slider = nitroSlider(guest, menu))
+    {
+        x86::reg32 bits;
+        std::memcpy(&bits, &value, 4);
+        guest.call(kSliderSetValue, fe::args({ slider.address() }, { bits, 0 }));
+    }
+}
+
+/* The preset the screen was opened with, and the slider's own value, if the
+ * screen has one. */
+void keepNitroSlider(Guest& guest, x86::reg32 menu)
+{
+    if (Item slider = nitroSlider(guest, menu))
+    {
+        guest.call(kSliderValue, fe::args({ slider.address(), 0 }));
+        const float value = float(guest.fpu().pop());
+        if (std::fabs(value - nitroPreset()) > 0.004f)
+            setNitroPreset(value);
+    }
+}
+
 /* sub_427d80, the defaults question answered: Yes puts the defaults back. */
 x86::reg32 onDefaultsAnswered(Guest& guest, std::uint32_t answer, x86::reg32 close)
 {
@@ -900,6 +954,7 @@ x86::reg32 onDefaultsAnswered(Guest& guest, std::uint32_t answer, x86::reg32 clo
         for (std::uint32_t i = 0; i < kSettings; ++i)
             guest.setFloat(kTuning + 4 * i, float(x86::Float(guest.floatAt(kTuningDefaults + 4 * i))));
         guest.call(kSetSliders, fe::args({ guest.dword(kTuningMenu) }));
+        setNitroSlider(guest, guest.dword(kTuningMenu), 0.0f);   // Port: Endurance, the preset's default
     }
     if (close != 0)
         guest.setByte(close, 1);
@@ -916,6 +971,8 @@ x86::reg32 onLeaveTuningKey(Guest& guest, x86::reg32 item, x86::reg32 menu, std:
         textEntry(false);   // Port: as tools/apply_text_entry.py has the original
     if (key == kKeyEnter)
     {
+        if (done)
+            keepNitroSlider(guest, menu);   // Port: the Nitro slider's preset, kept
         if ((guest.call(kSlidersMoved, fe::args({ menu })) & 0xff) != 0)
             guest.call(kSaveTuning, fe::args({ tunedCar(guest) }));
         if (const x86::reg32 own = advancedOf(guest))
@@ -1096,6 +1153,7 @@ x86::reg32 onTuningEnter(Guest& guest, x86::reg32 menu)
     if (Item defaults = fe::findItem(guest, menu, kDefaults))
         guest.setDword(defaults.address() + kOnKey, kDefaultsKey);
     result = guest.call(kBindSliders, fe::args({ menu, kAdvanced.address }));
+    setNitroSlider(guest, menu, nitroPreset());   // Port: the Nitro slider where the preset stands
     if (Item advanced = fe::findItem(guest, menu, kAdvanced))
         advanced.setHidden(true);
     return result;

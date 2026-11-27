@@ -441,33 +441,43 @@ point of a tail light's trail had marked the road under it as car -- left out
 of the motion blur and these shadows, so a sharp piece of the car's own shadow
 stood in each, two broken shadows behind the rear wheels.
 
-### Walls a car slides along
+### Walls a car glances off
 
 A car's walls are tested by `sub_4304b0`: the first corner of its box found in
 a wall goes to `sub_42ee10`, which pushes the car out, takes the corner's speed
 into the wall away -- no bounce, the impulse only stops it -- and calls
 `sub_42e9c0` with the wall's normal (level: `sub_4304b0` zeroes its height).
-That last step is what held cars to the walls. In the car's own frame (its
-matrix at `+0xc0`) it keeps the velocity and the spin along the normal, and
-every tick of the 64 a second that the car touches it multiplies the rest of
-the spin by 0.958 (`[0x5537b4]`) -- the yaw with it, so a car on a wall could
-hardly turn off it -- and every other velocity component over 22 m/s
-(`[0x5537b8]`) by the same: a scrape at 40 m/s was down to 22 in under half a
-second. (Its other branch, the normal along the car's up over 0.9, is a surface
-under the car: a landing, a car on its roof.)
+Together they held cars to the walls. The impulse at a corner -- the front
+one, in a glancing hit -- turns the nose into the wall; then, in the car's own
+frame (its matrix at `+0xc0`), `sub_42e9c0` keeps the velocity and the spin
+along the normal, and every tick of the 64 a second that the car touches it
+multiplies the rest of the spin by 0.958 (`[0x5537b4]`) -- the yaw with it, so
+a car on a wall could hardly turn off it -- and every other velocity component
+over 22 m/s (`[0x5537b8]`) by the same: a scrape at 40 m/s was down to 22 in
+under half a second. (Its other branch, the normal along the car's up over
+0.9, is a surface under the car: a landing, a car on its roof.)
 
-`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) takes that share of each damping
-away: the spin keeps 0.992 a tick instead of 0.958, and a long scrape still
-costs some speed. And the car is eased off the wall rather than left resting
-on it: 0.12 (`kGive`) of the speed its centre was going into the wall before
-the hit, at most 1.2 m/s (`kGiveMost`), nothing under 1.5 (`kGiveLeast`) -- a
-nudge, never a rebound, bigger the squarer the hit; a car steered on into the
-wall presses it slower than that each tick and keeps against it. Both are
-hooks at the top of the two functions (`wallTest`, `wallFriction` in
-`native_effects.cpp`, `tools/apply_native_effects.py`): the first notes the car
-and its velocity, the second does the game's step with the port's numbers for
-that car's wall only -- ground contacts, track objects and network races are
-the game's. `NFS_WALL_TRACE=1` logs each hit's nudge.
+Now the wall's step is the port's, worked from the car as it was before the
+wall touched it (`wallTest`, at `sub_4304b0`'s top, keeps its velocity and
+spin) -- as if a hand set the car a little aside:
+
+- The velocity along the wall is kept, less 0.3% a tick of contact
+  (`kScrape`); what went into the wall is gone but for a slight push off it,
+  as fast as it went in up to 0.4 m/s (`kPush`). Up and down are the game's.
+- The spin is put back as it was before the hit, the corner's impulse undone:
+  the wall turns the car neither into itself nor away, and it keeps the way
+  it faces. The spin goes where the game keeps it, the world's (`+0xe4`) and
+  the car's own (`+0x4f8`, `+0x4fc`, `+0x500`).
+
+`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push.
+Hooks at the top of the two functions (`wallTest`, `wallFriction` in
+`native_effects.cpp`, `tools/apply_native_effects.py`), for that car's wall
+only -- ground contacts, track objects and network races are the game's.
+`NFS_WALL_TRACE=1` logs each hit: its speed into the wall, off it and along
+it. Before it (2026-11-25, 2026-11-27): most of `sub_42e9c0`'s damping taken
+away and a nudge of at most 1.2 m/s -- the corner's impulse still turned the
+car into the wall, sticky; then a bounce of 0.8 to 2.5 m/s and the car turned
+parallel to the wall -- far too much bounce, and the car's direction changed.
 
 ### Sparks off walls
 
@@ -2147,6 +2157,25 @@ nose to tail in front of it (`around`). Not while it reverses, and not a cop
 (`[+0x200]` & 0x20). A car stopped by another car is left to the step aside
 and the reverse, as before.
 
+Knocked off line by a wall or a car, an opponent turns back
+(`realign`, `NFS_AI_REALIGN`: 1; up to 2, `0`/`off` none). Pushed rather than
+driven through its wheels, and turned by a gentle torque, it went on the way
+the knock left it pointing -- into the wall again, or across the road -- as if
+it had not noticed. So for 1.5 s after it last touched anything
+(`[car+0x170]` nonzero), a racer still going (4 m/s or more forwards, on its
+wheels, not reversing) and turned 5 to 90 degrees off the way it wants to go
+(the heading error `aiHeading` works out) has its spin about its up eased, in
+a fifth of a second, towards turning it back: three times the angle a second,
+at most 1.5 rad/s, times the setting. Which way: the way it wants to go
+(`[0x56ec5c]`) against its right (`+0xc0`), a positive spin about up turning
+the car towards its right (as `airSteer` has it); whether a turn's angle is
+atan2 of x over z or of z over x is read off the car's own heading
+(`[0x56ec64]`, the same reckoning) -- whichever gives its forward axis -- and
+neither, nothing is done. A car already turning back faster is left alone.
+The spin goes where the game keeps it, the world's (`+0xe4`) and the car's
+own (`+0x4fc`). More than 90 degrees off is the crooked reset's (above).
+`NFS_AI_TRACE` logs each push.
+
 Splits ahead are seen before they are hit. Each track node (`[0x5dd948]`, 36
 bytes) has at `+0xc` a word that is the road across it in slices, a bit each,
 set where there is road: the lowest set bit at the right-hand edge (`+0x20`),
@@ -2520,6 +2549,42 @@ under it. The bottle starts a race full.
 watch the push, and `NFS_NITRO_TRACE` says what it is doing once a second, and
 as it lights and goes out.
 
+**Presets, classes, near misses** (2026-11-27). What is described above is the
+Endurance preset, and a bottle holds 7% more than it did: it burns
+`NFS_NITRO_SECONDS` times 1.07 (3.21 s), for the opponents' sips too. Power is
+the other end of a slider (`NFS_NITRO_PRESET`, 0 to 1, 0 as shipped): the
+player's bottle empties 30% faster and pushes 40% harder at 1, and anywhere
+between is that share of both (`nitroPreset`, `nitroFrame`). Only the player's
+bottle has a preset; the opponents burn as Endurance does. A car's class scales
+the push of every bottle, the player's and the opponents': class A as it is, B
+85% of it, C 70% (`nitroClassScale`: the class is the game's, `[record + 0x388]`
+of the car's record -- 0, 1, 2 for A, B, C, as `sub_439730` hands it to the
+opponents' class lists -- found through the race record at `car+0x220` and its
+car id at `+0x14`; a car whose record is not at hand is A).
+
+Earned back, the player's slipstream, drift and jump are 90% of what they were,
+and a fourth is added, the near miss (`nearMisses`): a traffic car (`car+0x200`
+& 0x10) passed within 5 m along the player's line and 3 m across it -- a
+lane's width less a metre, centre to centre -- at 60 km/h or more of velocity
+difference (the vector's length, taken where the two were nearest), with
+neither car touching anything (`car+0x170`) while it was in that box, puts 15%
+of a bottle back as it leaves the box, once a pass. `NFS_NITRO_FILL` scales it
+with the rest, and `NFS_NITRO_TRACE` logs each (`near miss`).
+
+The slider is on the Car Tuning screen (`cedbasic`), after Tires, from
+Endurance to Power (the recipe of *Adding an item to a menu screen*:
+`kNitroRow`, `native_frontend_menus.cpp`). That screen has no room for an
+eighth row -- Set Defaults stands on the table's last row over the bottom bar
+-- so its seven sliders and their stripes are moved up one row (35 pixels, the
+table's row 0, free above them) as the screen is read, and Nitro takes the row
+Tires had. The stripes (`sbut`) behind the labels are 23 pixels above their
+row in the file, which left each a label's height above its text, so they are
+put level with the row (`kStripeDown`). The slider is found by its codelink (`CE_NITRO_PRESET`), set to the
+preset as the screen opens (`onTuningEnter`), put back to Endurance by Set
+Defaults, and kept in `nfs3hp.ini` when the screen is left by Done or any
+button but Cancel (`onLeaveTuningKey`, `keepNitroSlider`). It is one setting
+for the player, not one for each car.
+
 The bottle on the screen (`native_nitro_gauge.cpp`, `NFS_NITRO_UI`, on) is
 drawn from the player's own SVG, `assets/nitro/nos_bottle.svg`, baked by
 `tools/generate_nitro_art.py` (cairosvg) into `assets/nitro/nitro-atlas.png`:
@@ -2645,9 +2710,24 @@ Where they spend a sip, and never anywhere else:
   A bend within 40 m (over 32 degrees) puts a bottle already burning out again,
   so a sip taken on a straight does not go into the corner with it.
 
-Not off the line: nothing is spent until three seconds after the countdown
-(`0x220`, where the cars are let go), and then half a second later for each slot,
-so the whole field does not dump one on the same frame at the start. Racers only, never a player's own car, and never in a network
+And three moments besides (`boostWhy`, 2026-11-27), each a sip, at most one
+every 2 s, and each only with the car lined up with the road (inside 13
+degrees), on its wheels, out of reverse, touching nothing, no car within 18 m
+in front and no bend over 11 degrees within 25 m -- so never into a wall:
+
+- Back on the road after a reset, within 4 s of it: its place jumping 6 m or
+  more from one frame to the next (`+0x98`), so the game's own resets count as
+  well as the port's (`putBack`). Once it is moving off (over 1 m/s).
+- Off the line: from 0.15 s a slot after the cars are let go (`0x220`) to 3 s,
+  the slots one after another -- only the cars with the road clear in front.
+- After a sudden loss of speed: 30% of its recent speed gone and 6 m/s at least
+  (that speed falling back at most 4 m/s a second, so a long braking does not
+  count, nor a corner: it must still be under 4/5 of the speed it aims for),
+  with the road straight for 70 m (under 20 degrees) as for a straight.
+
+Otherwise not off the line: nothing more is spent until three seconds after the
+countdown, and then half a second later for each slot, so the whole field does
+not dump one on the same frame at the start. Racers only, never a player's own car, and never in a network
 race. How hard an opponent's burns is `aiNitroBurn` (its ease out to the
 flames', `native_particles.cpp`, as the player's own is). `NFS_AI_TRACE` says
 each time one lights it or puts it out, with its speed, its aim, the road's bend
@@ -3938,6 +4018,7 @@ the next time the game starts.
 | *(release)* | | A release build writes nothing to the log and takes none of these flags: the native code is built with `NFS_RELEASE` (log priority critical, SDL's direct Android logging compiled out through `android/app/jni/sdl_quiet.h`), the Java side logs through `AppLog`/`SDLLog` only when `BuildConfig.DEBUG`. Use the debug build (`-Pandroid10`) for diagnostics. |
 | `NFS_FPU_EXTENDED` | on | Races at the x87's extended precision, as the Modern Patch runs them; `0` races in single precision, as the original (see The x87's precision). Every player of a network race needs the same. A debug build takes it from a launch: `adb shell am start -n dev.nfs3hp.port/.SplashActivity --ez fpu_single_races true`. |
 | `NFS_NATIVE_AI` | on | `0` runs the generated sub_4064f0 and sub_4070c0 instead of their decompiled C++ (`src/nfs3hp/native_ai.h`). A debug build takes it from a launch: `--ez native_ai_off true`. |
+| `NFS_AI_REALIGN` | `1` | How hard an opponent knocked off line by a wall or a car turns back to the way it wants to go, for 1.5 s after the knock; up to `2`, `0`/`off` none (The opponents' driving, tuned). |
 | `NFS_AI_TUNE` | on | `0`: the opponents drive as the game has them -- no getting unstuck, no looking ahead for splits, no flashing, no characters, no extra pace (The opponents' driving, tuned). |
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
 | `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
@@ -3993,6 +4074,7 @@ the next time the game starts.
 | `NFS_NITRO_KEY` | `0x00002a04` | The key that lights it: a binding's character, scan code and device. Left shift as shipped; Controls writes it (Nitro). |
 | `NFS_NITRO_UI` | on | `0`/`off`: no bottle on the HUD (Nitro). |
 | `NFS_NITRO_FILL` | `1` | How quickly the race fills the bottle, a multiplier on the slipstream's, a drift's and a jump's, up to 5; `0`/`off` for a bottle nothing fills (Nitro). |
+| `NFS_NITRO_PRESET` | `0` | `0` (Endurance) to `1` (Power): the player's bottle empties up to 30% faster and pushes up to 40% harder; the Car Tuning screen's Nitro slider writes it (Nitro). |
 | `NFS_NITRO_CHARGE` | unset | `0` to `1`: pins the bottle's level there, for a look at the gauge (Nitro). |
 | `NFS_NITRO_SHAKE` | `1.5` | `0`/`off`: no rumble of the camera while it burns. A number up to 5: how big, against the bumps at speed (Nitro). |
 | `NFS_NITRO_SHAKE_RATE` | `9` | How quick the rumble is, a second, from 1 to 30 (Nitro). |
@@ -4021,7 +4103,7 @@ the next time the game starts.
 | `NFS_COP_PACE` | on (`1`) | `0`/`off`: the cops' cars as the game has them. A number up to 3: how much of the tuning (Traffic lighter, cops heavier and faster). |
 | `NFS_SPIKE_STRIPS` | off | `1`: cops lay spike strips (in the making; Spike strips). |
 | `NFS_CAMERA_PULL` | `1.2` | How far back, in metres, the chase camera eases under full throttle; `0`/`off` for none. |
-| `NFS_WALL_SLIDE` | `0.8` | How much less a wall holds a car that touches it -- its spin and its speed over 22 m/s damped that much less each tick -- and a small nudge off it after a hit (at most 1.2 m/s), 0 to 1; `0`/`off` the game's own (Walls a car slides along). |
+| `NFS_WALL_SLIDE` | `0.8` | A wall a car glances off: the speed along it and the way the car faces kept, a slight push off it (at most 0.4 m/s); how much of the push, 0 to 1; `0`/`off` the game's own (Walls a car glances off). |
 | `NFS_SPARKS` | `2` | How many times the sparks of a burst, and whether walls throw them on hits and scrapes; `0`/`off`: the game's own (Sparks off walls). |
 | `NFS_CAR_SHADOW` | on | `0`/`off`: no shadow under the cars (Car shadows). |
 | `NFS_CAR_SUN` | on (`1`) | `0`/`off`: no sunlight on the cars' paint. A number up to 3: how strong the smeared sheen of the sun on the bodies, by how each part faces it, none where the sun is blocked (The sun on the cars' paint). |

@@ -59,32 +59,35 @@ x86::reg32 asBits(float value)
 
 bool crashHit(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);   // native_crash.cpp
 
-/* Walls a car slides along instead of sticking to (NFS_WALL_SLIDE).
+/* Walls a car glances off instead of sticking to (NFS_WALL_SLIDE).
  *
  * A wall is tested for each car by sub_4304b0: the first corner of its box in
  * a wall is handed to sub_42ee10, which pushes the car out, takes the corner's
  * speed into the wall away (no bounce: the impulse only stops it) and then
- * calls sub_42e9c0 with the wall's normal.  That last one is what glued cars
- * to walls.  In the car's own frame it keeps the speed and the spin along the
- * normal and, every tick of the race's 64 a second that the car touches,
- * multiplies the rest of the spin by kGameDamping (0.958) -- the yaw included,
- * so a car on a wall all but cannot turn off it -- and every other component
- * of its velocity over kGameFast (22 m/s) by the same, a 4% bleed of the speed
- * a tick: from 40 m/s to the 22 in under half a second of scraping.
+ * calls sub_42e9c0 with the wall's normal.  Together they glued cars to
+ * walls: the impulse at a corner -- the front one, in a glancing hit -- turns
+ * the nose into the wall, and sub_42e9c0 then, every tick of the race's 64 a
+ * second that the car touches, multiplies the spin but along the normal by
+ * kGameDamping (0.958), the yaw included, and every other component of the
+ * velocity over kGameFast (22 m/s) by the same.  A car nosed into the wall,
+ * unable to turn off it, scraped along it losing speed.  (The first try only
+ * damped that less and added a small push, 2026-11-26: still sticky.)
  *
  * Here, for a wall only -- the car sub_4304b0 is testing, a level normal
  * (sub_4304b0 zeroes its height) and the car upright against it, the game's
- * other branch being a surface under the car -- that step is the port's:
- * the same, but each damping takes off (1 - NFS_WALL_SLIDE) of what the
- * game's did: 0.8 by default, so the spin keeps 0.992 a tick instead of 0.958
- * and a long scrape still costs some speed.  And the car is eased off the
- * wall rather than left resting on it: kGive of the speed its centre was going
- * into the wall before the hit, at most kGiveMost m/s and nothing under
- * kGiveLeast -- a nudge, never a rebound, larger the squarer the hit.  Pushing
- * on into the wall each tick, slower than kGiveLeast, adds none, so a car
- * steered into a wall keeps against it.  0/off: the game's own.  Not in a
- * network race, where every machine must drive alike.  NFS_WALL_TRACE logs
- * each hit's nudge. */
+ * other branch being a surface under the car -- the hit is the port's, worked
+ * from the car as it was before the wall touched it (wallTest), as if a hand
+ * set it a little aside:
+ *   - the velocity along the wall kept, less kScrape a tick of contact, and
+ *     what went into the wall gone but for a slight push off it, as fast as
+ *     it went in up to kPush m/s; up and down the game's;
+ *   - the spin as it was before the hit -- the corner's impulse undone, so
+ *     the wall turns the car neither into itself nor away: the car keeps the
+ *     way it faces.  The spin goes where the game keeps it, the world's
+ *     (+0xe4) and the car's own (+0x4f8, +0x4fc, +0x500).
+ * NFS_WALL_SLIDE (0.8) scales the push, 0/off the game's own.
+ * Not in a network race, where every machine must drive alike.
+ * NFS_WALL_TRACE logs each hit. */
 namespace
 {
 
@@ -92,13 +95,11 @@ constexpr x86::reg32 kRaceKind = 0x6fd3b0;   // 2: a network race
 constexpr x86::reg32 kCarVelocity = 0xa4;    // three floats, the world's
 constexpr x86::reg32 kCarMatrix = 0xc0;      // three rows: right, up, forward
 constexpr x86::reg32 kCarSpin = 0xe4;        // three floats, the world's
-constexpr float kGameDamping = 0.958f;       // [0x5537b4]
-constexpr float kGameFast = 22.0f;           // [0x5537b8], m/s
+constexpr x86::reg32 kCarOwnSpin = 0x4f8;    // three floats, the car's own: about right, up, forward
 constexpr float kGameUnder = 0.9f;           // [0x5373cc]: up . normal over this is a surface under the car
 constexpr float kSlideDefault = 0.8f;        // NFS_WALL_SLIDE's
-constexpr float kGive = 0.12f;               // of the speed into the wall it is eased off by
-constexpr float kGiveMost = 1.2f;            // m/s, at most
-constexpr float kGiveLeast = 1.5f;           // m/s into the wall under which nothing is given
+constexpr float kScrape = 0.997f;            // of the speed along the wall kept, a tick of contact
+constexpr float kPush = 0.4f;                // m/s off the wall at most: a hand setting it aside
 
 float wallSlideSetting()
 {
@@ -114,9 +115,11 @@ float wallSlideSetting()
     return value;
 }
 
-/* The car sub_4304b0 is testing, and its velocity before the wall acted. */
+/* The car sub_4304b0 is testing, its velocity and spin before the wall acted. */
 x86::reg32 s_wallCar = 0;
 float s_wallBefore[3] = {};
+float s_spinBefore[3] = {};
+float s_ownSpinBefore[3] = {};
 
 }  // namespace
 
@@ -128,7 +131,11 @@ bool wallTest(win32::WinApplication* app, x86::CPU& cpu)
         return false;
     s_wallCar = cpu.eax;
     for (int k = 0; k < 3; ++k)
+    {
         s_wallBefore[k] = app->getMemory<float>(cpu.eax + kCarVelocity + 4 * k);
+        s_spinBefore[k] = app->getMemory<float>(cpu.eax + kCarSpin + 4 * k);
+        s_ownSpinBefore[k] = app->getMemory<float>(cpu.eax + kCarOwnSpin + 4 * k);
+    }
     return false;
 }
 
@@ -149,59 +156,41 @@ bool wallFriction(win32::WinApplication* app, x86::CPU& cpu)
     }
     if (slide <= 0.0f || n[1] != 0.0f || n[0] * up[0] + n[1] * up[1] + n[2] * up[2] > kGameUnder)
         return false;
-    float m[3][3], v[3], w[3];
-    for (int r = 0; r < 3; ++r)
-        for (int c = 0; c < 3; ++c)
-            m[r][c] = app->getMemory<float>(car + kCarMatrix + 12 * r + 4 * c);
+    const float nLength = SDL_sqrtf(n[0] * n[0] + n[2] * n[2]);
+    if (nLength < 1e-4f)
+        return false;
+    const float nx = n[0] / nLength, nz = n[2] / nLength;   // level, out of the wall
+    const float strength = slide / kSlideDefault;
+
+    // The velocity: along the wall as before the hit, a slight push off it.
+    const float* before = s_wallBefore;
+    const float into = -(before[0] * nx + before[2] * nz);
+    float tx = before[0] + into * nx, tz = before[2] + into * nz;   // along the wall
+    tx *= kScrape;
+    tz *= kScrape;
+    float v[3];
     for (int k = 0; k < 3; ++k)
-    {
         v[k] = app->getMemory<float>(car + kCarVelocity + 4 * k);
-        w[k] = app->getMemory<float>(car + kCarSpin + 4 * k);
-    }
-    // Into the car's frame, as the game does: the matrix times each.
-    auto local = [&](const float a[3], float out[3]) {
-        for (int r = 0; r < 3; ++r)
-            out[r] = m[r][0] * a[0] + m[r][1] * a[1] + m[r][2] * a[2];
-    };
-    auto world = [&](const float a[3], float out[3]) {
-        for (int c = 0; c < 3; ++c)
-            out[c] = a[0] * m[0][c] + a[1] * m[1][c] + a[2] * m[2][c];
-    };
-    float vl[3], wl[3], nl[3];
-    local(v, vl);
-    local(w, wl);
-    local(n, nl);
-    const float damping = 1.0f - (1.0f - kGameDamping) * (1.0f - slide);
-    const float vn = vl[0] * nl[0] + vl[1] * nl[1] + vl[2] * nl[2];
-    const float wn = wl[0] * nl[0] + wl[1] * nl[1] + wl[2] * nl[2];
+    // Into the wall: pushed off slightly.  Already leaving it: as it was.
+    const float away = into > 0.0f ? SDL_min(into, kPush) * strength : -into;
+    v[0] = tx + away * nx;
+    v[2] = tz + away * nz;
+
+    // The spin as before the hit: the way the car faces, kept.
+    float w[3], own[3];
     for (int k = 0; k < 3; ++k)
     {
-        float tangent = vl[k] - nl[k] * vn;
-        if (SDL_fabsf(tangent) > kGameFast)
-            tangent *= damping;
-        vl[k] = tangent + nl[k] * vn;
-        wl[k] = (wl[k] - nl[k] * wn) * damping + nl[k] * wn;
+        w[k] = s_spinBefore[k];
+        own[k] = s_ownSpinBefore[k];
     }
-    world(vl, v);
-    world(wl, w);
-    // Eased off the wall: by how fast its centre was going into it.
-    const float into = -(s_wallBefore[0] * n[0] + s_wallBefore[1] * n[1] + s_wallBefore[2] * n[2]);
-    if (into > kGiveLeast)
-    {
-        const float give = SDL_min(kGive * into, kGiveMost) * slide / kSlideDefault;
-        const float away = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
-        const float add = give - SDL_clamp(away, 0.0f, give);
-        if (add > 0.0f)
-            for (int k = 0; k < 3; ++k)
-                v[k] += n[k] * add;
-        if (SDL_getenv("NFS_WALL_TRACE"))
-            SDL_Log("[WALL] car %08x into the wall at %.1f m/s, eased off by %.2f", unsigned(car), double(into),
-                    double(add));
-    }
+    if (SDL_getenv("NFS_WALL_TRACE"))
+        SDL_Log("[WALL] car %08x into the wall at %.1f m/s, off it at %.2f, along it %.1f", unsigned(car),
+                double(into), double(away), double(SDL_sqrtf(tx * tx + tz * tz)));
     for (int k = 0; k < 3; ++k)
     {
         app->getMemory<float>(car + kCarVelocity + 4 * k) = v[k];
         app->getMemory<float>(car + kCarSpin + 4 * k) = w[k];
+        app->getMemory<float>(car + kCarOwnSpin + 4 * k) = own[k];
     }
     cpu.esp += 4 + 4;   // ret 4: the return address and the hit's speed
     return true;
