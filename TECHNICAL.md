@@ -1248,20 +1248,23 @@ what they are.
 shader is told which of a car's two passes it draws (`u_paintPass`: the body,
 blended, 1; the reflection, added, 2) and works on each:
 
-- Chrome. The body's texture goes half grey, keeping a little over half its
-  hue, and is lifted (a power of 0.6), so a dark car still shines. The reflection
+- Chrome. The body's texture goes 30% grey, keeping most of its hue, and is
+  lifted a little (a power of 0.85), so a dark car still shines. The reflection
   pass cannot see the body under it, so its blend becomes the body *times* a
   factor (`GL_DST_COLOR`, `GL_ONE_MINUS_SRC_ALPHA`: out = body x (rgb + 1 -
-  a), any factor from 0 to 2): 0.85 + 0.3 r of the sphere map (r taken half
-  towards its grey), and 0.7 more for what of it is over 0.75 (the
-  highlights), a little more towards the edges -- from some 0.8 to 1.4 times
-  the body. The paint leads and the sphere map only shades it and puts its
-  highlights on: 0.2 + 2 r^1.5 at first went from black to white and read as a
-  black-and-white car, and 0.62 + 0.8 r still showed the sphere map more than
-  the paint (2026-11-26); what the body's texture has dark -- the tyres, the
-  glass, the grille -- stays dark, where light added would have chromed them.
-  The factor is worked out after the fog and the gamma and eased towards 1 as
-  the fog takes the car, so a fogged car is fogged as its body was.
+  a), any factor from 0 to 2): 0.5 + 0.8 r of the sphere map (r taken a third
+  of the way from its grey), and 5.5 (r - 0.6)^2 more for what of it is over
+  0.6 (the highlights), a good deal more towards the edges (up to 1.4 times) --
+  from some 0.6 to the full 2 times the body, so the dark of the sphere map
+  deepens the paint and its highlights burn through it: a mirror's contrast,
+  in the paint's own colour. The first factors (0.2 + 2 r^1.5, then 0.62 + 0.8
+  r) read as a black-and-white car and as the sphere map over the paint; the
+  next (0.85 + 0.3 r, 0.8 to 1.4 times the body) and a body lifted by a power of
+  0.6 with half its colour gone were too flat and pale -- ghostly, not shinier
+  than the gloss (2026-11-27). What the body's texture has dark -- the tyres,
+  the glass, the grille -- stays dark, where light added would have chromed
+  them. The factor is worked out after the fog and the gamma and eased towards
+  1 as the fog takes the car, so a fogged car is fogged as its body was.
 - Matte. The body a shade flatter (12% towards its grey, 4% darker); the
   reflection's lacquer gone, a faint broad sheen in its place, strongest
   towards the edges. The glass loses its shine too: the passes do not tell it
