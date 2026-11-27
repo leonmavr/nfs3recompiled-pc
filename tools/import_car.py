@@ -389,6 +389,25 @@ def unique_name(name, taken):
     raise RuntimeError("no free folder name for %s" % name)
 
 
+def open_member(archive, member):
+    """A member opened.  Some Windows zippers write a backslash in the name in
+    the directory and a slash in the file's own header (or the other way
+    round); Python 3.14 refuses that as a corrupt archive, so the directory's
+    name is made to agree with the header's -- the data is fine."""
+    try:
+        return archive.open(member)
+    except zipfile.BadZipFile:
+        original = member.orig_filename
+        for other in (original.replace("\\", "/"), original.replace("/", "\\")):
+            member.orig_filename = other
+            try:
+                return archive.open(member)
+            except zipfile.BadZipFile:
+                continue
+        member.orig_filename = original
+        raise
+
+
 def sources(paths, scratch):
     """Every source unpacked to a folder: (folder, label)."""
     for path in paths:
@@ -404,7 +423,7 @@ def sources(paths, scratch):
                         continue
                     out = target / name
                     out.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(member) as src, open(out, "wb") as dst:
+                    with open_member(archive, member) as src, open(out, "wb") as dst:
                         shutil.copyfileobj(src, dst)
             yield target, path.name
         elif path.is_file():
