@@ -40,6 +40,18 @@ float nitroPush();
 float nitroTaper();
 float nitroSeconds();
 
+/* The preset the player's bottle burns by, 0 (Endurance: the bottle as it was,
+ * burning as long as it can) to 1 (Power: it empties 30% faster and pushes 40%
+ * harder), anywhere between; the tuning screen's Nitro slider sets it
+ * (NFS_NITRO_PRESET). */
+float nitroPreset();
+void setNitroPreset(float preset);
+
+/* How much of its push a car's class gives it: 1 for class A, less for B and
+ * C (the car's own class, from its race record).  The opponents' own burns use
+ * it too (native_ai.cpp). */
+float nitroClassScale(win32::WinApplication* app, x86::reg32 car);
+
 /* The key that lights it, in the game's own shape for a binding: a character,
  * a scan code and the device (4 is the keyboard). */
 x86::reg32 nitroKey();

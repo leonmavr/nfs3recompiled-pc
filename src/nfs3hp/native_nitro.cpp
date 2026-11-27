@@ -1,6 +1,7 @@
 #include <nfs3hp.h>
 #include "native_nitro.h"
 #include "native_settings.h"
+#include "car_slots.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 
@@ -37,6 +38,21 @@
  * Earning and burning at once is allowed and nets out: a bottle burns in
  * kSeconds, which is quicker than any of the three fills it.
  *
+ * Presets.  What is described above is the Endurance preset, and the bottle
+ * holds kCapacity (7%) more than it first did.  Power, the other end of the
+ * tuning screen's Nitro slider (NFS_NITRO_PRESET, 0 to 1), empties the player's
+ * bottle kPowerDepletion (30%) faster and pushes kPowerPush (40%) harder, and
+ * any value between is that much of both.  Only the player's own bottle has a
+ * preset: the opponents burn as Endurance does.  A car's class scales the push
+ * of every bottle: class A as it is, B 0.85 of it, C 0.7 (nitroClassScale; the
+ * class is the game's, [record + 0x388] of the car's record, 0 to 2).
+ *
+ * Earned back, the player's three ways above are kReplenish (90%) of what they
+ * were, and a fourth is added, the near miss: passing a traffic car at kMissSpeed
+ * (60 km/h) or more of velocity difference, close enough to be within
+ * kMissLateral of its line and kMissAhead of it, without touching it or anything
+ * else, puts kMissGain (15%) of a bottle back, once for each pass.
+ *
  * NFS_NITRO_TEST keeps it full, so a headless run can watch the push, and
  * NFS_NITRO_TRACE says what it is doing once a second -- its charge, what the
  * second earned and of what: `slip`, `sideways` and `air` -- and as it lights
@@ -64,6 +80,7 @@ constexpr x86::reg32 kCarAir = 0x164;            // word: ticks off the ground
 constexpr x86::sreg32 kCountdownTo = 0x220;      // sub_482620 draws the start's countdown up to here
 constexpr x86::reg32 kKeyboard = 4;              // a binding's low byte: the keyboard's
 // The port's.
+constexpr const char* kPresetSetting = "NFS_NITRO_PRESET";
 constexpr const char* kKeySetting = "NFS_NITRO_KEY";
 constexpr x86::reg32 kDefaultKey = 0x00002a04;   // left shift: no character, its scan code, the keyboard
 constexpr float kPush = 5.0f;                    // m/s2 at a standstill, NFS_NITRO_PUSH
@@ -71,6 +88,26 @@ constexpr float kPushMost = 15.0f;               // the most NFS_NITRO_PUSH may 
 constexpr float kTaper = 90.0f;                  // m/s: the push is gone by here
 constexpr float kSeconds = 3.0f;                 // a full bottle burns this long
 constexpr float kMostSeconds = 10.0f;            // the most NFS_NITRO_SECONDS may ask for
+constexpr float kCapacity = 1.07f;               // a bottle holds this much more than it first did
+constexpr float kPowerDepletion = 0.30f;         // Power empties the bottle this much faster than Endurance
+constexpr float kPowerPush = 0.40f;              // and pushes this much harder
+constexpr float kClassB = 0.85f;                 // the push of a class B car, of class A's
+constexpr float kClassC = 0.70f;                 // and of a class C car
+constexpr float kReplenish = 0.90f;              // the player's slipstream, drift and jump earn this much of what they did
+constexpr float kMissGain = 0.15f;               // a near miss puts this much of a bottle back
+constexpr float kMissSpeed = 60.0f / 3.6f;       // m/s of velocity difference, the vector's length, for a near miss
+constexpr float kMissLateral = 3.0f;             // m, centre to centre across the car's own line: a lane's width less a metre
+constexpr float kMissAhead = 5.0f;               // m, centre to centre along it: the pass itself
+constexpr x86::reg32 kCars = 0x5e1120;           // the race's cars, 0x9ac apiece
+constexpr x86::reg32 kCarSize = 0x9ac;
+constexpr int kMaxCars = 16;
+constexpr x86::reg32 kCarCentre = 0x98;          // floats x, y, z
+constexpr x86::reg32 kCarKind = 0x200;           // byte: 0x10 traffic
+constexpr x86::reg8 kTrafficKind = 0x10;
+constexpr x86::reg32 kCarTouching = 0x170;       // what it is touching: nonzero for something
+constexpr x86::reg32 kCarRaceRecord = 0x220;     // its race record, 0 when it is not in the race
+constexpr x86::reg32 kRecordCarId = 0x14;        // the race record's car id
+constexpr x86::reg32 kCarClass = 0x388;          // the car's own record: its class, 0 (A), 1 (B), 2 (C)
 constexpr float kRelight = 0.15f;                // emptied below this, it cannot be lit again
 // What fills it, in seconds of each to fill an empty bottle (NFS_NITRO_FILL
 // scales all three).
@@ -136,6 +173,17 @@ struct State
     unsigned ignitions = 0;     // how many times it has lit: the sound's cue
 };
 State s_state;
+
+/* A traffic car's pass of the player's, from when it comes within the box to
+ * when it is out of it again. */
+struct Pass
+{
+    bool inside = false;
+    bool touched = false;
+    float closest = 0.0f;       // the squared distance at the nearest it has been
+    float speedThen = 0.0f;     // the velocity difference there, m/s
+};
+Pass s_passes[nitro::kMaxCars];
 
 x86::reg32 s_key = 0;
 bool s_keyRead = false;
@@ -211,15 +259,121 @@ float nitroTaper()
 
 float nitroSeconds()
 {
-    return settingOf("NFS_NITRO_SECONDS", nitro::kSeconds, nitro::kMostSeconds);
+    return settingOf("NFS_NITRO_SECONDS", nitro::kSeconds, nitro::kMostSeconds) * nitro::kCapacity;
 }
+
+float nitroPreset()
+{
+    return settingOf(nitro::kPresetSetting, 0.0f, 1.0f);
+}
+
+void setNitroPreset(float preset)
+{
+    preset = SDL_clamp(preset, 0.0f, 1.0f);
+    char text[16];
+    SDL_snprintf(text, sizeof text, "%.2f", preset);
+    settingsSet(nitro::kPresetSetting, text);
+    settingsSave();
+}
+
+float nitroClassScale(win32::WinApplication* app, x86::reg32 car)
+{
+    using namespace nitro;
+    if (!car)
+        return 1.0f;
+    const x86::reg32 race = app->getMemory<x86::reg32>(car + kCarRaceRecord);
+    if (!race)
+        return 1.0f;
+    const x86::reg32 record = carSlotRecord(app->getMemory<x86::reg32>(race + kRecordCarId));
+    if (!record)
+        return 1.0f;
+    switch (app->getMemory<x86::reg32>(record + kCarClass))
+    {
+    case 1:
+        return kClassB;
+    case 2:
+        return kClassC;
+    default:
+        return 1.0f;
+    }
+}
+
+namespace
+{
+/* What the player's passes of the traffic earned this tick: kMissGain for each
+ * car it went past close and fast without touching it or anything.  A pass is
+ * the traffic car's coming within kMissAhead along the player's line and
+ * kMissLateral across it, and ends as it leaves that box; the velocity
+ * difference counts where it was nearest. */
+float nearMisses(win32::WinApplication* app, x86::reg32 player)
+{
+    using namespace nitro;
+    float gain = 0.0f;
+    const float centre[3] = { valueAt(app, player + kCarCentre), valueAt(app, player + kCarCentre + 4),
+                              valueAt(app, player + kCarCentre + 8) };
+    const float velocity[3] = { valueAt(app, player + kCarVelocity), valueAt(app, player + kCarVelocity + 4),
+                                valueAt(app, player + kCarVelocity + 8) };
+    const float right[3] = { valueAt(app, player + kCarRight), valueAt(app, player + kCarRight + 4),
+                             valueAt(app, player + kCarRight + 8) };
+    const float forward[3] = { valueAt(app, player + kCarForward), valueAt(app, player + kCarForward + 4),
+                               valueAt(app, player + kCarForward + 8) };
+    const bool playerTouching = app->getMemory<x86::reg32>(player + kCarTouching) != 0;
+    for (int slot = 0; slot < kMaxCars; ++slot)
+    {
+        const x86::reg32 other = kCars + kCarSize * x86::reg32(slot);
+        Pass& pass = s_passes[slot];
+        if (other == player || !(app->getMemory<x86::reg8>(other + kCarKind) & kTrafficKind))
+        {
+            pass = Pass();
+            continue;
+        }
+        const float d[3] = { valueAt(app, other + kCarCentre) - centre[0], valueAt(app, other + kCarCentre + 4) - centre[1],
+                             valueAt(app, other + kCarCentre + 8) - centre[2] };
+        // Along and across the player's line, level with the road: x and z.
+        const float along = d[0] * forward[0] + d[2] * forward[2];
+        const float across = d[0] * right[0] + d[2] * right[2];
+        const bool inside = SDL_fabsf(along) < kMissAhead && SDL_fabsf(across) < kMissLateral
+                            && SDL_fabsf(d[1]) < 3.0f;
+        if (inside)
+        {
+            const float v[3] = { valueAt(app, other + kCarVelocity) - velocity[0],
+                                 valueAt(app, other + kCarVelocity + 4) - velocity[1],
+                                 valueAt(app, other + kCarVelocity + 8) - velocity[2] };
+            const float near2 = along * along + across * across;
+            if (!pass.inside || near2 < pass.closest)
+            {
+                pass.closest = near2;
+                pass.speedThen = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            }
+            if (!pass.inside)
+                pass.touched = false;
+            pass.inside = true;
+            if (playerTouching || app->getMemory<x86::reg32>(other + kCarTouching) != 0)
+                pass.touched = true;
+        }
+        else if (pass.inside)
+        {
+            if (!pass.touched && pass.speedThen >= kMissSpeed)
+            {
+                gain += kMissGain;
+                if (SDL_getenv("NFS_NITRO_TRACE"))
+                    SDL_Log("[NITRO] near miss: car %d, %.0f km/h of difference, %.1f m off", slot,
+                            pass.speedThen * 3.6f, std::sqrt(pass.closest));
+            }
+            pass = Pass();
+        }
+    }
+    return gain;
+}
+}  // namespace
 
 void nitroFrame(win32::WinApplication* app, int ticks)
 {
     using namespace nitro;
     const float setting = settingOf("NFS_NITRO", 4.0f, 8.0f);
-    const float push = nitroPush();
-    const float seconds = nitroSeconds();
+    const float preset = nitroPreset();
+    const float push = nitroPush() * (1.0f + kPowerPush * preset) * nitroClassScale(app, app->getMemory<x86::reg32>(kPlayerCar));
+    const float seconds = nitroSeconds() / (1.0f + kPowerDepletion * preset);
     const char* trace = SDL_getenv("NFS_NITRO_TRACE");
 
     const x86::reg32 car = app->getMemory<x86::reg32>(kPlayerCar);
@@ -251,6 +405,8 @@ void nitroFrame(win32::WinApplication* app, int ticks)
         s_state.charge = 1.0f;
         s_state.burning = 0.0f;
         s_state.lit = false;
+        for (Pass& pass : s_passes)
+            pass = Pass();
     }
     s_state.lastClock = clock;
     const float dt = ticks > 0 ? float(ticks) / 64.0f : 0.0f;
@@ -304,6 +460,9 @@ void nitroFrame(win32::WinApplication* app, int ticks)
             if (drift > 0.0f)
                 gain += drift * dt / kDriftSeconds;
         }
+        gain *= kReplenish;
+        if (car)
+            gain += nearMisses(app, car);
         if (gain > 0.0f)
         {
             gain *= fillRate();

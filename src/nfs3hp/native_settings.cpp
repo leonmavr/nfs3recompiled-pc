@@ -114,6 +114,7 @@ each one does.
 # NFS_NITRO_KEY = 0x00002a04
 # NFS_NITRO_UI = on
 # NFS_NITRO_FILL = 1
+# NFS_NITRO_PRESET = 0
 # NFS_NITRO_SOUND = 2
 # NFS_NITRO_SHAKE = 1.5
 # NFS_NITRO_SHAKE_RATE = 9
@@ -156,6 +157,7 @@ each one does.
 [The opponents, the cops and the traffic]
 # NFS_AI_TUNE = on
 # NFS_AI_PACE = 1.06
+# NFS_AI_REALIGN = 1
 # NFS_AI_BEGINNER = 1.23
 # NFS_GRID_TRAFFIC = on
 # NFS_OPPONENT_CARS = on

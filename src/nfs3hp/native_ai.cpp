@@ -117,6 +117,30 @@ constexpr float kSlowShare = 0.6f;       // under this share of its aim too; not
                                          // three seconds off the line at 30 m/s
 constexpr float kLitHeading = 0.08f;     // turns off the road it may light it on
 constexpr float kStopHeading = 0.14f;    // and stay lit under
+/* And three moments a sip is taken for besides (boostWhy): back on the road
+ * after a reset -- its place jumping kResetJump metres or more from one frame
+ * to the next, the game's resets and the port's (putBack) alike -- for
+ * kBoostWithin seconds after; off the line, from kStartStagger seconds a slot
+ * after the cars are let go to kStartWindow seconds; and a sudden loss of
+ * speed, kLossShare of its recent speed gone (that speed falling back at most
+ * kRecentFall m/s a second) and kLossLeast m/s at least, still under
+ * kLossAim of the speed it aims for -- braking for a corner it is not.  Each
+ * only with the car lined up with the road (kBoostHeading), on its wheels,
+ * out of reverse, touching nothing, no car within kClearAhead in front and no
+ * bend within kLookShort -- kLookLong for the loss of speed, which happens at
+ * speed -- so it is never lit into a wall; and kBoostRest seconds after the
+ * last sip at least, not the cooldown of the rest. */
+constexpr float kResetJump = 6.0f;       // m in one frame
+constexpr float kBoostWithin = 4.0f;     // s after a reset
+constexpr float kStartStagger = 0.15f;   // s a slot
+constexpr float kStartWindow = 3.0f;     // s after the cars are let go
+constexpr float kLossShare = 0.3f;
+constexpr float kLossLeast = 6.0f;       // m/s
+constexpr float kRecentFall = 4.0f;      // m/s a second
+constexpr float kLossAim = 0.8f;
+constexpr float kBoostHeading = 0.035f;  // turns: 13 degrees
+constexpr float kBoostRest = 2.0f;       // s
+constexpr float kBoostLeastSpeed = 1.0f; // m/s: moving off
 
 /* Going at speed and stopped dead, nose into a wall or a track object (not
  * another car): put back on the road at once (unstick).  From kSuddenFrom to
@@ -171,6 +195,10 @@ struct Opponent
     float wantWritten = 0.0f;    // the aim [+0x7b0] as the port last left it
     float avoidLateral = 0.0f;   // the line it keeps to, across the road
     float heading = 0.0f;        // the last heading error aiHeading worked out
+    float want = 0.0f;           // and the way it wants to go, in turns ([0x56ec5c])
+    float facing = 0.0f;         // and the way it points, in turns ([0x56ec64])
+    x86::sreg32 realignUntil = -1; // till when it is turned back after a knock (realign), or -1
+    x86::sreg32 realignTick = -1;  // the tick realign last ran
     x86::sreg32 forkPast = -1;   // keeping off a split in the road till past this node, or -1
     x86::sreg32 behindFrom = -1; // since when it has been held up behind the player, or -1
     x86::sreg32 behindLast = -1; // the last tick it was
@@ -183,6 +211,11 @@ struct Opponent
     bool lit = false;            // burning this frame
     x86::sreg32 nitroAt = 0;     // the tick its bottle was last filled at
     x86::sreg32 nitroRest = 0;   // the tick it may light it again
+    x86::sreg32 boostRest = 0;   // the tick it may light it again for a moment (boostWhy)
+    x86::sreg32 resetUntil = -1; // till when it is just back on the road
+    float lastPlace[3] = {};     // where it was the frame before, and whether known
+    bool placeKnown = false;
+    float recentSpeed = 0.0f;    // its speed of late, falling back at most kRecentFall a second
 };
 Opponent s_opponents[kMaxCars];
 
@@ -676,6 +709,106 @@ void signal(win32::WinApplication* app, x86::reg32 car, int i)
     }
 }
 
+/* Turned back after a knock (NFS_AI_REALIGN, 1; up to 2, 0/off none).
+ *
+ * An opponent is pushed, not driven through its wheels (sub_4071a0), and the
+ * torque that turns it towards the way it wants to go is gentle: knocked off
+ * line by a wall or a car, it went on the way it was left pointing, into the
+ * wall again or across the road, as if it had not noticed.  So for
+ * kRealignSeconds after it last touched anything ([car+0x170] nonzero) a racer
+ * still going (kRealignSpeed or more forwards, on its wheels, not reversing)
+ * and turned off the way it wants to go -- the heading error aiHeading works
+ * out, kRealignLeast to kRealignMostOff of a turn -- has its spin about its
+ * up eased towards turning it back: kRealignRate times the angle, at most
+ * kRealignMost rad/s, in kRealignEase seconds.  Which way: the way it wants to
+ * go ([0x56ec5c], in turns) against its right (+0xc0) -- a positive spin about
+ * up turns the car towards its right (native_surface.cpp, airSteer).  Whether
+ * a turn's angle is atan2 of x over z or of z over x is read off the car's own
+ * heading ([0x56ec64], the same reckoning), whichever of the two gives its
+ * forward axis (+0xd8); neither, and nothing is done.  A car already turning back faster is left to it.  The spin goes
+ * where the game keeps it, the world's (+0xe4) and the car's own (+0x4fc).
+ * More than kRealignMostOff off -- turned across the road -- is the crooked
+ * reset's (unstick, below). */
+constexpr float kRealignSeconds = 1.5f;
+constexpr float kRealignSpeed = 4.0f;      // m/s forwards
+constexpr float kRealignLeast = 0.015f;    // of a turn: 5 degrees
+constexpr float kRealignMostOff = 0.25f;   // of a turn: 90 degrees
+constexpr float kRealignRate = 3.0f;       // per second, times the angle
+constexpr float kRealignMost = 1.5f;       // rad/s
+constexpr float kRealignEase = 0.2f;       // s
+
+float realignSetting()
+{
+    static const float value = [] {
+        const char* text = SDL_getenv("NFS_AI_REALIGN");
+        if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(text));
+        return parsed > 0.0f ? SDL_min(parsed, 2.0f) : 1.0f;
+    }();
+    return value;
+}
+
+void realign(win32::WinApplication* app, x86::reg32 car, int i)
+{
+    const float setting = realignSetting();
+    if (setting <= 0.0f)
+        return;
+    Opponent& o = s_opponents[i];
+    const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    const x86::sreg32 last = o.realignTick;
+    o.realignTick = tick;
+    if (tick < last)
+        o.realignUntil = -1;   // a new race
+    if (app->getMemory<x86::reg32>(car + kCarTouch) != 0)
+        o.realignUntil = tick + x86::sreg32(kRealignSeconds * kTicksPerSecond);
+    if (tick > o.realignUntil || last < 0 || tick <= last)
+        return;
+    if (tick < x86::sreg32(app->getMemory<x86::reg32>(car + 0x65c)) || app->getMemory<x86::reg16>(car + 0x164) != 0
+        || app->getMemory<x86::reg32>(car + 0x7d4) == 1 || app->getMemory<float>(car + 0x4f4) < kRealignSpeed)
+        return;   // not yet racing, in the air, reversing, or all but stopped
+    const float off = o.heading < 0.0f ? -o.heading : o.heading;
+    if (off < kRealignLeast || off > kRealignMostOff)
+        return;
+    float right[3], up[3], forward[3], w[3];
+    for (x86::reg32 k = 0; k < 3; ++k)
+    {
+        right[k] = app->getMemory<float>(car + 0xc0 + 4 * k);
+        up[k] = app->getMemory<float>(car + 0xcc + 4 * k);
+        forward[k] = app->getMemory<float>(car + 0xd8 + 4 * k);
+        w[k] = app->getMemory<float>(car + 0xe4 + 4 * k);
+    }
+    // A turn's angle as a level direction: x = sin, z = cos (atan2 of x over z), or the other way.
+    const float fLength = SDL_sqrtf(forward[0] * forward[0] + forward[2] * forward[2]);
+    if (fLength < 0.5f)
+        return;
+    const float facing = o.facing * 6.2831853f;
+    const float xz = (SDL_sinf(facing) * forward[0] + SDL_cosf(facing) * forward[2]) / fLength;
+    const float zx = (SDL_cosf(facing) * forward[0] + SDL_sinf(facing) * forward[2]) / fLength;
+    const bool xOverZ = xz > 0.9f;
+    if (!xOverZ && zx <= 0.9f)
+        return;
+    const float wantAngle = o.want * 6.2831853f;
+    const float wantX = xOverZ ? SDL_sinf(wantAngle) : SDL_cosf(wantAngle);
+    const float wantZ = xOverZ ? SDL_cosf(wantAngle) : SDL_sinf(wantAngle);
+    const float toRight = wantX * right[0] + wantZ * right[2];
+    const float sign = toRight >= 0.0f ? 1.0f : -1.0f;
+    const float target = sign * SDL_min(kRealignRate * off * 6.2831853f, kRealignMost) * setting;
+    const float yaw = w[0] * up[0] + w[1] * up[1] + w[2] * up[2];
+    if (sign * yaw >= sign * target)
+        return;   // already turning back as fast
+    const float dt = float(tick - last) / kTicksPerSecond;
+    const float step = (target - yaw) * SDL_min(1.0f, dt / kRealignEase);
+    for (x86::reg32 k = 0; k < 3; ++k)
+        app->getMemory<float>(car + 0xe4 + 4 * k) = w[k] + up[k] * step;
+    app->getMemory<float>(car + 0x4fc) = app->getMemory<float>(car + 0x4fc) + step;
+    if (aiTracing())
+        SDL_Log("[AI] car %d knocked %+.2f turns off: yaw %+.2f towards %+.2f", i, double(o.heading), double(yaw),
+                double(target));
+}
+
 void unstick(win32::WinApplication* app, x86::reg32 car, int i)
 {
     Opponent& o = s_opponents[i];
@@ -890,11 +1023,36 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
      * the race's clock, so a pause fills nothing.  A new race (the clock gone
      * back) starts from where it is, and full: Opponent()'s own bottle. */
     if (tick < o.nitroAt || tick - o.nitroAt > 2 * kTicksPerSecond)
+    {
         o.nitroAt = tick;
+        o.placeKnown = false;   // a new race, or back from a long pause
+        o.resetUntil = -1;
+        o.recentSpeed = 0.0f;
+    }
     const float dt = float(tick - o.nitroAt) / kTicksPerSecond;
     o.nitroAt = tick;
-    if (tick < kGo + x86::sreg32((kSettle + kStagger * float(i)) * kTicksPerSecond))
-        return;   // the start's countdown and a moment after: no field of them off the line with it
+    // Back on the road after a reset: its place jumped.
+    {
+        float place[3];
+        for (int k = 0; k < 3; ++k)
+            place[k] = app->getMemory<float>(car + 0x98 + 4 * x86::reg32(k));
+        if (o.placeKnown)
+        {
+            const float dx = place[0] - o.lastPlace[0], dy = place[1] - o.lastPlace[1], dz = place[2] - o.lastPlace[2];
+            if (dx * dx + dy * dy + dz * dz > kResetJump * kResetJump)
+                o.resetUntil = tick + x86::sreg32(kBoostWithin * kTicksPerSecond);
+        }
+        for (int k = 0; k < 3; ++k)
+            o.lastPlace[k] = place[k];
+        o.placeKnown = true;
+    }
+    if (tick < kGo)
+        return;   // the start's countdown
+    const bool startWindow = tick >= kGo + x86::sreg32(kStartStagger * float(i) * kTicksPerSecond)
+                             && tick < kGo + x86::sreg32(kStartWindow * kTicksPerSecond);
+    const bool settling = tick < kGo + x86::sreg32((kSettle + kStagger * float(i)) * kTicksPerSecond);
+    if (settling && !startWindow && !o.lit)
+        return;   // a moment after the start: no field of them lighting it for the straight at once
     o.nitro = SDL_min(1.0f, o.nitro + dt / fill);
 
     const x86::sreg32 node = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
@@ -909,12 +1067,39 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
     const float bend = bendAhead(app, node, o.lit ? kStopLook : kLookLong);
     const bool overAim = aim > 0.0f && speed > kTooFast * aim;
     const bool wasLit = o.lit;
+    // Its speed of late, for a sudden loss of it.
+    const float recent = o.recentSpeed;
+    o.recentSpeed = SDL_max(speed, o.recentSpeed - kRecentFall * dt);
+    const char* boostWhy = nullptr;
+    bool atSpeed = false;   // the loss of speed's: the road straight for kLookLong, not kLookShort
+    if (tick < o.resetUntil)
+        boostWhy = "back on the road";
+    else if (startWindow)
+        boostWhy = "off the line";
+    else if (recent - speed > SDL_max(kLossLeast, kLossShare * recent) && aim > 0.0f && speed < kLossAim * aim)
+    {
+        boostWhy = "after losing speed";
+        atSpeed = true;
+    }
 
     if (o.lit)
     {
         if (o.sip <= 0.0f || o.nitro <= 0.0f || air || reversing || touching || turned > kStopHeading
             || bend > kStopBend || !clear)
             o.lit = false;
+    }
+    else if (boostWhy && o.nitro >= kSip && tick >= o.boostRest && !air && !reversing && !touching && clear
+             && !overAim && speed > kBoostLeastSpeed && turned < kBoostHeading
+             && bendAhead(app, node, atSpeed ? kLookLong : kLookShort) < (atSpeed ? kRunBend : kShortBend))
+    {
+        o.lit = true;
+        o.sip = kSip;
+        o.boostRest = tick + x86::sreg32(kBoostRest * kTicksPerSecond);
+        o.nitroRest = tick + x86::sreg32(kCooldown * kTicksPerSecond);
+        if (tick < o.resetUntil)
+            o.resetUntil = -1;   // one sip for it
+        if (aiTracing())
+            SDL_Log("[AI] car %d (%s) lights its nitro %s", i, driverOf(app, car).character, boostWhy);
     }
     else if (o.nitro >= kSip && tick >= o.nitroRest && !air && !reversing && !touching && clear && !overAim
              && speed > kLeastSpeed && turned < kLitHeading)
@@ -937,7 +1122,7 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
         o.nitro = SDL_max(0.0f, o.nitro - share);
         o.sip -= share;
         const float taper = SDL_clamp(1.0f - speed / nitroTaper(), 0.0f, 1.0f);
-        const float step = nitroPush() * taper * dt;
+        const float step = nitroPush() * nitroClassScale(app, car) * taper * dt;   // less for a class B or C car
         for (int k = 0; k < 3; k += 2)
         {
             const x86::reg32 at = car + 0xa4 + 4 * x86::reg32(k);
@@ -1113,6 +1298,8 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
     {
         unstick(app, car, i);
         signal(app, car, i);
+        if (!playersCar(app, car))
+            realign(app, car, i);
     }
     /* After the unstick, which starts a new race's state over (a full bottle
      * with it). */
@@ -1219,7 +1406,11 @@ bool aiHeading(win32::WinApplication* app, x86::CPU& cpu)
     ai::aiHeading(app, cpu);
     const int i = opponentIndex(car);
     if (i >= 0)
+    {
         s_opponents[i].heading = app->getMemory<float>(0x56ec60);
+        s_opponents[i].want = app->getMemory<float>(0x56ec5c);
+        s_opponents[i].facing = app->getMemory<float>(0x56ec64);
+    }
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include "native_frontend.h"
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -447,11 +448,48 @@ constexpr PaintRowEntry kPaintRow[] = {
     { "ypos", "4" },        { "notitle", "0" },
 };
 constexpr std::int32_t kPaintRow_ = 4;
+
+/* Port: the tuning screen's (cedbasic) eighth slider, Nitro, after Tires, read
+ * as if the .MNU had it there.  The screen has no room for another row at the
+ * 35 pixels it keeps: Set Defaults stands on the last row of the table
+ * (ypos 8, y 418) over the bottom bar, so the seven sliders and their stripes
+ * (`sbut`) are moved up a row (ypos 0 to 6, 35 pixels higher: the table's first
+ * row, 138, is free above them) and Nitro takes the row Tires had (ypos 7, y
+ * 383).  The stripes are also put level with their rows (kStripeDown).  Its labels are the text as it stands -- not a line of the language --
+ * and it starts at Endurance (r0_val 0); the screen's code sets it
+ * (native_frontend_cars.cpp, onTuningEnter). */
+constexpr PaintRowEntry kNitroRow[] = {
+    { "[slider]", "" },        { "x", "180" },           { "y", "383" },
+    { "priority", "7" },       { "codelink", fe::kNitroCodelink },
+    { "help", "Nitro: Endurance burns longer and pushes less, Power burns faster and pushes harder." },
+    { "percenttype", "2" },    { "slidertype", "0" },    { "ypos", "7" },
+    { "useypos", "1" },        { "usealpha", "0" },      { "alpha", "0" },
+    { "p0_w", "37" },          { "p0_h", "23" },         { "p1_w", "195" },
+    { "p1_h", "17" },          { "p2_w", "18" },         { "p2_h", "17" },
+    { "p3_w", "18" },          { "p3_h", "17" },         { "p4_w", "0" },
+    { "p4_h", "0" },           { "snap", "0.010000" },   { "r0_step", "0.010000" },
+    { "r0_val", "0.000000" },  { "r1_step", "0.000000" }, { "r1_val", "0.000000" },
+    { "r2_step", "0.000000" }, { "r2_val", "0.000000" }, { "text", "Nitro" },
+    { "textpos", "0" },        { "textX", "0" },         { "textY", "0" },
+    { "minlabeltext", "Endurance" }, { "maxlabeltext", "Power" }, { "rangepos", "0" },
+    { "[image]", "" },         { "x", "12" },            { "y", "383" },
+    { "priority", "9" },       { "image", "sbut" },      { "fadelevel", "95" },
+};
+constexpr int kTuningRowsUp = 35;                       // pixels, one row of the table
+/* The stripes' own y in the file is 23 above the row's (150 for the row at
+ * 173), which leaves each one a label's height above the text it is meant to
+ * lie behind; they are put level with their row. */
+constexpr int kStripeDown = 23;
 constexpr x86::reg32 kButtonRow = 0x4a;   // int16, a button's ypos
 
 bool isCarScreen(Guest& guest, x86::reg32 name)
 {
     return guest.holds(name, "car1") || guest.holds(name, "car2");
+}
+
+bool isTuningScreen(Guest& guest, x86::reg32 name)
+{
+    return guest.holds(name, "cedbasic");
 }
 
 std::string guestText(const Guest& guest, x86::reg32 at)
@@ -586,6 +624,23 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             putText(guest, valueBuffer, value);
         };
 
+        // Port: the tuning screen's Nitro slider, after Tires (kNitroRow).
+        const bool tuningScreen = isTuningScreen(guest, guest.dword(menu + fe::menu::kName));
+        bool afterTires = false, nitroAdded = false;
+        std::string section;
+        auto addNitroRow = [&]() {
+            const std::string key = guestText(guest, keyBuffer), value = guestText(guest, valueBuffer);
+            for (const PaintRowEntry& line : kNitroRow)
+            {
+                putText(guest, keyBuffer, line.key);
+                putText(guest, valueBuffer, line.value);
+                entry();
+            }
+            putText(guest, keyBuffer, key);
+            putText(guest, valueBuffer, value);
+            nitroAdded = true;
+        };
+
         while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
         {
             if (carScreen && paintFirst == 0 && guest.byte(keyBuffer) == '[')
@@ -594,7 +649,35 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
                     addPaintRow();
                 afterColour = guest.holds(keyBuffer, "[carclrselect]");
             }
+            if (tuningScreen && !nitroAdded)
+            {
+                if (guest.byte(keyBuffer) == '[')
+                {
+                    if (afterTires)
+                        addNitroRow();
+                    afterTires = false;
+                    section = guestText(guest, keyBuffer);
+                }
+                else if (section == "[slider]" && guest.holds(keyBuffer, "codelink"))
+                    afterTires = guest.holds(valueBuffer, "CE_TIRES");
+            }
+            // The seven sliders and their stripes a row up.
+            if (tuningScreen && guest.byte(keyBuffer) != '[')
+            {
+                const bool slider = section == "[slider]", image = section == "[image]";
+                const int value = std::atoi(guestText(guest, valueBuffer).c_str());
+                if (slider && guest.holds(keyBuffer, "ypos"))
+                    putText(guest, valueBuffer, std::to_string(value - 1));
+                else if (guest.holds(keyBuffer, "y") && (slider || (image && value >= 150 && value <= 360 && value % 35 == 10)))
+                    putText(guest, valueBuffer, std::to_string(value - kTuningRowsUp + (image ? kStripeDown : 0)));
+            }
             entry();
+        }
+        if (tuningScreen && afterTires && !nitroAdded)
+        {
+            guest.setByte(keyBuffer, 0);
+            guest.setByte(valueBuffer, 0);
+            addNitroRow();
         }
         if (carScreen && paintFirst == 0 && afterColour)
         {

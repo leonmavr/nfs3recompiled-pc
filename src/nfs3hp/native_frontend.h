@@ -234,6 +234,11 @@ constexpr x86::reg32 kPaintTextFirst = 0x900;
  * is not there stops the game, sub_442c80). */
 bool installPaintList(Guest& guest);
 
+/* Port: the Nitro slider the tuning screen (cedbasic) is given, Endurance to
+ * Power (nitroPreset, native_nitro.cpp), found by this codelink
+ * (native_frontend_menus.cpp adds it, native_frontend_cars.cpp acts on it). */
+constexpr const char* kNitroCodelink = "CE_NITRO_PRESET";
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */
