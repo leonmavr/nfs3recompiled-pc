@@ -840,6 +840,7 @@ class GearboxDrag:
 # "torque x", the whole torque curve scaled), how it is shown from the field's
 # value and read back.
 EDITABLE = [
+    ("Class (0-2)", 1, None),
     ("Mass (kg)", 2, None),
     ("Torque x", "torque", None),
     ("Redline (rpm)", 13, None),
@@ -855,7 +856,7 @@ EDITABLE = [
     ("Front grip bias", 25, None),
     ("Downforce", 31, None),
 ]
-SHORT = {2: "mass", 8: "ratios", 10: "torque", 11: "final", 12: "min rpm", 13: "redline", 14: "vmax",
+SHORT = {1: "class", 2: "mass", 8: "ratios", 10: "torque", 11: "final", 12: "min rpm", 13: "redline", 14: "vmax",
          15: "speed cap", 16: "front drive", 18: "brake decel", 19: "brake bias", 25: "front grip",
          30: "grip", 31: "downforce", 77: "ratios auto", 79: "final auto"}
 
@@ -863,6 +864,9 @@ SHORT = {2: "mass", 8: "ratios", 10: "torque", 11: "final", 12: "min rpm", 13: "
 # the pointer is over it.  The game reads these figures itself -- there is no
 # handling code of ours between them and the drive.
 HINTS = {
+    "Class (0-2)":
+        "The car's class, 0 for A, 1 for B, 2 for C (3 is the bonus car). The class decides which cars it races "
+        "against and who may drive it, and scales its nitro (A full, B 85%, C 70%). Type 0, 1 or 2.",
     "Mass (kg)":
         "What the engine has to move. The dashed estimate and the 0-100 / 400 m times are worked out with it, "
         "so less is quicker off the line; the AI's acceleration table is separate and follows it only when Save "
@@ -1082,7 +1086,7 @@ def edit(carmodel, start=None):
                 resync(fields, rolling)
             else:
                 value = float(text) / (3.6 if kind == "kmh" else 1.0)
-                if value < 0:
+                if value < 0 or (field == 1 and (value != int(value) or int(value) > 3)):
                     raise ValueError
                 fields[field] = [value]
                 if field == 11:
@@ -1105,7 +1109,7 @@ def edit(carmodel, start=None):
 
     fields_ui = Fields(fig, lambda n, text: apply(n, text))
     for n, (label, field, kind) in enumerate(EDITABLE):
-        y = 0.885 - n * 0.054
+        y = 0.885 - n * 0.0505
         fields_ui.add((0.895, y, 0.1, 0.036), label)
     # What each of them does, in a note that comes up beside the box it is over.
     state["hints"] = Hints(fig, [box[0] for box in fields_ui.boxes],

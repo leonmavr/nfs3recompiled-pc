@@ -20,6 +20,7 @@ archive and writes both, the archive being the one that counts.
     python3 tools/car_perf.py compare hgts f355 peln
     python3 tools/car_perf.py set hgts mass=1500 "final gear=4.10"
     python3 tools/car_perf.py clone hgts mycar --id 60 --name "ZZZ 001" mass=1500
+    python3 tools/car_perf.py class [hgts [A|B|C|bonus]]   # the classes, a car's, or change it
 
 `show` draws four panels: the headline numbers as bars against the rest of the
 field, the engine's torque and power against rpm, the gear chart (engine rpm
@@ -698,6 +699,8 @@ Car.maker = lambda self: _car_text(self.folder)[0]
 # ---------------------------------------------------------------- the numbers
 
 CLASSES = {0: "A", 1: "B", 2: "C", 3: "bonus"}
+CLASS_NUMBERS = {name.lower(): number for number, name in CLASSES.items()}
+CLASS_FIELD = 1
 BHP_TO_KW = 0.7457
 
 
@@ -1029,6 +1032,9 @@ def parse_assignment(text):
     if "=" not in text:
         raise CarFileError("%r is not field=value" % text)
     name, raw = text.split("=", 1)
+    if raw.strip().lower() in CLASS_NUMBERS and name.strip().lower() in ("class", "classification",
+                                                                          "car classification", "1"):
+        return name.strip(), [CLASS_NUMBERS[raw.strip().lower()]]    # class=A, class=bonus
     values = []
     for part in raw.split(","):
         part = part.strip()
@@ -1122,6 +1128,8 @@ def resolve_changes(carp, changes):
                 "%s holds %d values%s, not %d"
                 % (FIELDS[index][1], len(before),
                    " (%s)" % ",".join(_short(v) for v in before), len(values)))
+        if index == CLASS_FIELD and (len(values) != 1 or int(values[0]) not in CLASSES):
+            raise CarFileError("class is %s (or 0 to 3)" % ", ".join(CLASSES.values()))
         resolved.append((index, values))
     return resolved
 
@@ -1194,7 +1202,10 @@ def apply_changes(carp, changes, quiet=False):
                    " (%s)" % ",".join(_short(v) for v in before), len(values)))
         after = carp.fields[index].values
         if not quiet:
-            if len(before) == 1:
+            if index == CLASS_FIELD:
+                print("  %-18s %s -> %s" % ("class", CLASSES.get(int(before[0]), before[0]),
+                                            CLASSES.get(int(after[0]), after[0])))
+            elif len(before) == 1:
                 print("  %-18s %s -> %s" % (FIELDS[index][1], _short(before[0]), _short(after[0])))
             else:
                 print("  %-18s %d values changed" % (FIELDS[index][1], len(after)))
@@ -1521,6 +1532,12 @@ def main(argv=None):
     hset.add_argument("--dry-run", action="store_true")
     hset.add_argument("--keep-v2r", action="store_true")
 
+    klass = sub.add_parser("class", help="show or change a car's class (A, B, C or bonus)")
+    klass.add_argument("car", nargs="?", help="a car (default: the cars of each class)")
+    klass.add_argument("value", nargs="?", help="A, B, C or bonus (or 0-3): the new class")
+    klass.add_argument("--dry-run", action="store_true")
+    klass.add_argument("--out", help="write the car here instead of editing it")
+
     editor = sub.add_parser("edit", help="a window: every car, its charts, its specs to change and save")
     editor.add_argument("car", nargs="?", help="the car to open on")
 
@@ -1592,6 +1609,19 @@ def main(argv=None):
             cars = [find_car(name, root) for name in args.cars]
             draw_compare(cars, out=args.out, show=not args.no_window and not args.out)
             return 0
+
+        if args.command == "class":
+            if not args.car:
+                for number, name in CLASSES.items():
+                    members = [c for c in all_cars(root) if int(c.carp.number(CLASS_FIELD)) == number]
+                    print("%-6s %2d  %s" % (name, len(members), " ".join(c.key for c in members)))
+                return 0
+            car = find_car(args.car, root)
+            if args.value is None:
+                print("%s: class %s" % (car.key, CLASSES.get(int(car.carp.number(CLASS_FIELD)), "?")))
+                return 0
+            args.command, args.changes, args.preset = "set", ["class=%s" % args.value], None
+            args.keep_v2r = True
 
         if args.command == "set":
             car = find_car(args.car, root)
