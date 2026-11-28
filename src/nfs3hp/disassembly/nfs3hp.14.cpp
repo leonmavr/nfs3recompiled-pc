@@ -1,6 +1,8 @@
 #include "nfs3hp.h"
 #include <lib/thread.h>
 
+#include "native_car_classes.h"
+
 namespace nfs3hp
 {
 
@@ -17866,7 +17868,8 @@ L_0x0045354d:
         goto L_0x0045358c;
     }
     // 00453560  8b15d4d46f00           -mov edx, dword ptr [0x6fd4d4]
-    cpu.edx = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+        // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    cpu.edx = opponentSettingForModel(app);
     // 00453566  83fa03                 +cmp edx, 3
     {
         x86::reg32 tmp1 = cpu.edx;

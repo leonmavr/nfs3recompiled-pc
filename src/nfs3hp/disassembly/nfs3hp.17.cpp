@@ -1,6 +1,8 @@
 #include "nfs3hp.h"
 #include <lib/thread.h>
 
+#include "native_car_classes.h"
+
 namespace nfs3hp
 {
 
@@ -7092,7 +7094,8 @@ void Application::sub_466cf0(WinApplication* __restrict app, x86::CPU& cpu_)
     }
     // 00466d4f  833dd4d46f0004         +cmp dword ptr [0x6fd4d4], 4
     {
-        x86::reg32 tmp1 = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+            // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    x86::reg32 tmp1 = opponentSettingForModel(app);
         x86::reg32 tmp2 = x86::reg32(x86::sreg32(4 /*0x4*/));
         x86::reg32 result = tmp1 - tmp2;
         cpu.flags.cf = tmp1 < tmp2;
@@ -9302,7 +9305,8 @@ L_0x004675f4:
     }
     // 00467603  833dd4d46f0004         +cmp dword ptr [0x6fd4d4], 4
     {
-        x86::reg32 tmp1 = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+            // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    x86::reg32 tmp1 = opponentSettingForModel(app);
         x86::reg32 tmp2 = x86::reg32(x86::sreg32(4 /*0x4*/));
         x86::reg32 result = tmp1 - tmp2;
         cpu.flags.cf = tmp1 < tmp2;
@@ -9472,7 +9476,8 @@ void Application::sub_467650(WinApplication* __restrict app, x86::CPU& cpu_)
     }
     // 00467679  833dd4d46f0004         +cmp dword ptr [0x6fd4d4], 4
     {
-        x86::reg32 tmp1 = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+            // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    x86::reg32 tmp1 = opponentSettingForModel(app);
         x86::reg32 tmp2 = x86::reg32(x86::sreg32(4 /*0x4*/));
         x86::reg32 result = tmp1 - tmp2;
         cpu.flags.cf = tmp1 < tmp2;

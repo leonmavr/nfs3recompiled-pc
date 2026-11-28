@@ -53,6 +53,15 @@ ARRAYS = [
     ("kCarArrayF", [(0x555214, 0)]),
 ]
 
+# The four rows the opponent screen's list starts with (None, Class A, B, C),
+# which the game writes just before the arrays: text ids at 0x555130, offered
+# flags at 0x55519a, colours at 0x555204.  The opponent list is a table of its
+# own now (car_arrays.h, kOpponentText/Offered/Colour: those four rows, then the
+# sub-classes), not the cars' arrays with the four in front, so the game's
+# writes go there.
+PREFIX = [("kOpponentText", 0x555130, 2), ("kOpponentOffered", 0x55519a, 2),
+          ("kOpponentColour", 0x555204, 4)]
+
 ARRAY_INCLUDE = GAME_INCLUDE + '#include "car_arrays.h"\n'
 
 
@@ -67,6 +76,15 @@ def rename(text):
         for address, offset in addresses:
             value = name if offset == 0 else "%s + %d" % (name, offset)
             was = "port: car array, was 0x%x" % address
+            text = text.replace("x86::reg32(%d) /* 0x%x */" % (address, address),
+                                "x86::reg32(%s) /* %s */" % (value, was))
+            text = text.replace("%d /*0x%x*/" % (address, address),
+                                "%s /* %s */" % (value, was))
+    for name, start, size in PREFIX:
+        for i in range(4):
+            address = start + i * size
+            value = name if i == 0 else "%s + %d" % (name, i * size)
+            was = "port: opponent list, was 0x%x" % address
             text = text.replace("x86::reg32(%d) /* 0x%x */" % (address, address),
                                 "x86::reg32(%s) /* %s */" % (value, was))
             text = text.replace("%d /*0x%x*/" % (address, address),

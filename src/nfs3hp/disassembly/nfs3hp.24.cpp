@@ -11671,13 +11671,13 @@ L_0x004a3d67:
     // 004a3d97  66893d3c515500         -mov word ptr [0x55513c], di
     app->getMemory<x86::reg16>(x86::reg32(kCarArrayC + 4) /* port: car array, was 0x55513c */) = cpu.di;
     // 004a3d9e  66a39a515500           -mov word ptr [0x55519a], ax
-    app->getMemory<x86::reg16>(x86::reg32(5591450) /* 0x55519a */) = cpu.ax;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered) /* port: opponent list, was 0x55519a */) = cpu.ax;
     // 004a3da4  6689159c515500         -mov word ptr [0x55519c], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591452) /* 0x55519c */) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 2) /* port: opponent list, was 0x55519c */) = cpu.dx;
     // 004a3dab  66891d9e515500         -mov word ptr [0x55519e], bx
-    app->getMemory<x86::reg16>(x86::reg32(5591454) /* 0x55519e */) = cpu.bx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 4) /* port: opponent list, was 0x55519e */) = cpu.bx;
     // 004a3db2  66890da0515500         -mov word ptr [0x5551a0], cx
-    app->getMemory<x86::reg16>(x86::reg32(5591456) /* 0x5551a0 */) = cpu.cx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 6) /* port: opponent list, was 0x5551a0 */) = cpu.cx;
     // 004a3db9  66a3a2515500           -mov word ptr [0x5551a2], ax
     app->getMemory<x86::reg16>(x86::reg32(kCarArrayD) /* port: car array, was 0x5551a2 */) = cpu.ax;
     // 004a3dbf  66a3a4515500           -mov word ptr [0x5551a4], ax
@@ -11724,18 +11724,18 @@ L_0x004a3ddf:
     // 004a3e01  66a33c515500           -mov word ptr [0x55513c], ax
     app->getMemory<x86::reg16>(x86::reg32(kCarArrayC + 4) /* port: car array, was 0x55513c */) = cpu.ax;
     // 004a3e07  66890d9a515500         -mov word ptr [0x55519a], cx
-    app->getMemory<x86::reg16>(x86::reg32(5591450) /* 0x55519a */) = cpu.cx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered) /* port: opponent list, was 0x55519a */) = cpu.cx;
     // 004a3e0e  6689359c515500         -mov word ptr [0x55519c], si
-    app->getMemory<x86::reg16>(x86::reg32(5591452) /* 0x55519c */) = cpu.si;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 2) /* port: opponent list, was 0x55519c */) = cpu.si;
     // 004a3e15  66a3a0515500           -mov word ptr [0x5551a0], ax
-    app->getMemory<x86::reg16>(x86::reg32(5591456) /* 0x5551a0 */) = cpu.ax;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 6) /* port: opponent list, was 0x5551a0 */) = cpu.ax;
     // 004a3e1b  66a3a2515500           -mov word ptr [0x5551a2], ax
     app->getMemory<x86::reg16>(x86::reg32(kCarArrayD) /* port: car array, was 0x5551a2 */) = cpu.ax;
     // 004a3e21  31c0                   +xor eax, eax
     cpu.clear_co();
     cpu.set_szp((cpu.eax ^= x86::reg32(x86::sreg32(cpu.eax))));
     // 004a3e23  66893d9e515500         -mov word ptr [0x55519e], di
-    app->getMemory<x86::reg16>(x86::reg32(5591454) /* 0x55519e */) = cpu.di;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 4) /* port: opponent list, was 0x55519e */) = cpu.di;
     // 004a3e2a  e861f8ffff             -call 0x4a3690
     cpu.esp -= 4;
     sub_4a3690(app, cpu.sync());

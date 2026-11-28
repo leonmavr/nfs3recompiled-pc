@@ -2,6 +2,8 @@
 #include "car_arrays.h"
 #include <lib/thread.h>
 
+#include "native_car_classes.h"
+
 namespace nfs3hp
 {
 // Port (tools/apply_native_ai.py): defined in native_ai.cpp.
@@ -636,7 +638,7 @@ void Application::sub_43a6e0(WinApplication* __restrict app, x86::CPU& cpu_)
     // 0043a70f  89c3                   -mov ebx, eax
     cpu.ebx = cpu.eax;
     // 0043a711  b89a515500             -mov eax, 0x55519a
-    cpu.eax = 5591450 /*0x55519a*/;
+    cpu.eax = kOpponentOffered /* port: opponent list, was 0x55519a */;
     // 0043a716  e8255f0a00             -call 0x4e0640
     cpu.esp -= 4;
     nfs3hp::watcom::memset(app, cpu.sync());
@@ -686,7 +688,7 @@ L_0x0043a73b:
     // 0043a74e  89c3                   -mov ebx, eax
     cpu.ebx = cpu.eax;
     // 0043a750  b89a515500             -mov eax, 0x55519a
-    cpu.eax = 5591450 /*0x55519a*/;
+    cpu.eax = kOpponentOffered /* port: opponent list, was 0x55519a */;
     // 0043a755  e8e65e0a00             -call 0x4e0640
     cpu.esp -= 4;
     nfs3hp::watcom::memset(app, cpu.sync());
@@ -2562,7 +2564,7 @@ L_0x0043abd3:
     // 0043abd8  31d2                   -xor edx, edx
     cpu.edx ^= x86::reg32(x86::sreg32(cpu.edx));
     // 0043abda  6689159a515500         -mov word ptr [0x55519a], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591450) /* 0x55519a */) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered) /* port: opponent list, was 0x55519a */) = cpu.dx;
 L_0x0043abe1:
     // 0043abe1  f6c501                 +test ch, 1
     cpu.clear_co();
@@ -2575,7 +2577,7 @@ L_0x0043abe1:
     // 0043abe6  31ff                   -xor edi, edi
     cpu.edi ^= x86::reg32(x86::sreg32(cpu.edi));
     // 0043abe8  66893d9c515500         -mov word ptr [0x55519c], di
-    app->getMemory<x86::reg16>(x86::reg32(5591452) /* 0x55519c */) = cpu.di;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 2) /* port: opponent list, was 0x55519c */) = cpu.di;
 L_0x0043abef:
     // 0043abef  f6c502                 +test ch, 2
     cpu.clear_co();
@@ -2588,7 +2590,7 @@ L_0x0043abef:
     // 0043abf4  31c0                   -xor eax, eax
     cpu.eax ^= x86::reg32(x86::sreg32(cpu.eax));
     // 0043abf6  66a39e515500           -mov word ptr [0x55519e], ax
-    app->getMemory<x86::reg16>(x86::reg32(5591454) /* 0x55519e */) = cpu.ax;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 4) /* port: opponent list, was 0x55519e */) = cpu.ax;
 L_0x0043abfc:
     // 0043abfc  f6c504                 +test ch, 4
     cpu.clear_co();
@@ -2601,7 +2603,7 @@ L_0x0043abfc:
     // 0043ac01  31d2                   -xor edx, edx
     cpu.edx ^= x86::reg32(x86::sreg32(cpu.edx));
     // 0043ac03  668915a0515500         -mov word ptr [0x5551a0], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591456) /* 0x5551a0 */) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 6) /* port: opponent list, was 0x5551a0 */) = cpu.dx;
 L_0x0043ac0a:
     // 0043ac0a  f6c508                 +test ch, 8
     cpu.clear_co();
@@ -2637,7 +2639,7 @@ L_0x0043ac11:
     cpu.clear_co();
     cpu.set_szp((cpu.ecx ^= x86::reg32(x86::sreg32(cpu.ecx))));
     // 0043ac18  66890c55a0515500       -mov word ptr [edx*2 + 0x5551a0], cx
-    app->getMemory<x86::reg16>(x86::reg32(5591456) /* 0x5551a0 */ + cpu.edx * 2) = cpu.cx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 6) /* port: opponent list, was 0x5551a0 */ + cpu.edx * 2) = cpu.cx;
     // 0043ac20  ebef                   -jmp 0x43ac11
     goto L_0x0043ac11;
 L_0x0043ac22:
@@ -2676,7 +2678,7 @@ L_0x0043ac32:
     cpu.eax = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
     // 0043ac37  66833c459a51550000     +cmp word ptr [eax*2 + 0x55519a], 0
     {
-        x86::reg16 tmp1 = app->getMemory<x86::reg16>(x86::reg32(5591450) /* 0x55519a */ + cpu.eax * 2);
+        x86::reg16 tmp1 = app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered) /* port: opponent list, was 0x55519a */ + cpu.eax * 2);
         x86::reg16 tmp2 = x86::reg16(x86::sreg16(0 /*0x0*/));
         x86::reg16 result = tmp1 - tmp2;
         cpu.flags.cf = tmp1 < tmp2;
@@ -2693,7 +2695,8 @@ L_0x0043ac32:
     // 0043ac42  8d7801                 -lea edi, [eax + 1]
     cpu.edi = x86::reg32(cpu.eax + x86::reg32(1) /* 0x1 */);
     // 0043ac45  8d5e04                 -lea ebx, [esi + 4]
-    cpu.ebx = x86::reg32(cpu.esi + x86::reg32(4) /* 0x4 */);
+        // Port (tools/apply_car_subclasses.py): the list's rows.
+    cpu.ebx = opponentRowCount();
     // 0043ac48  89fa                   -mov edx, edi
     cpu.edx = cpu.edi;
     // 0043ac4a  89f8                   -mov eax, edi
@@ -2930,7 +2933,7 @@ start:
     // 0043ad07  baff000000             -mov edx, 0xff
     cpu.edx = 255 /*0xff*/;
     // 0043ad0c  b89a515500             -mov eax, 0x55519a
-    cpu.eax = 5591450 /*0x55519a*/;
+    cpu.eax = kOpponentOffered /* port: opponent list, was 0x55519a */;
     // 0043ad11  e82a590a00             -call 0x4e0640
     cpu.esp -= 4;
     nfs3hp::watcom::memset(app, cpu.sync());
@@ -2953,7 +2956,7 @@ L_0x0043ad1b:
     // 0043ad2c  bb6a000000             -mov ebx, 0x6a
     cpu.ebx = 106 /*0x6a*/;
     // 0043ad31  b89a515500             -mov eax, 0x55519a
-    cpu.eax = 5591450 /*0x55519a*/;
+    cpu.eax = kOpponentOffered /* port: opponent list, was 0x55519a */;
     // 0043ad36  31d2                   -xor edx, edx
     cpu.edx ^= x86::reg32(x86::sreg32(cpu.edx));
     // 0043ad38  e803590a00             -call 0x4e0640
@@ -2964,9 +2967,9 @@ L_0x0043ad1b:
     // 0043ad3d  ba01000000             -mov edx, 1
     cpu.edx = 1 /*0x1*/;
     // 0043ad42  6689159a515500         -mov word ptr [0x55519a], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591450) /* 0x55519a */) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered) /* port: opponent list, was 0x55519a */) = cpu.dx;
     // 0043ad49  6689144d9c515500       -mov word ptr [ecx*2 + 0x55519c], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591452) /* 0x55519c */ + cpu.ecx * 2) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentOffered + 2) /* port: opponent list, was 0x55519c */ + cpu.ecx * 2) = cpu.dx;
     // 0043ad51  31d2                   -xor edx, edx
     cpu.edx ^= x86::reg32(x86::sreg32(cpu.edx));
 L_0x0043ad53:
@@ -3205,7 +3208,8 @@ L_0x0043ae05:
     (cpu.eax) -= x86::reg32(x86::sreg32(4 /*0x4*/));
     // 0043ae0d  e81ee9ffff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): a sub-class row's class.
+    { x86::CPU& c = cpu.sync(); c.eax = opponentRowClass(app, c.eax); c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 0043ae12  39c1                   +cmp ecx, eax
@@ -3234,7 +3238,8 @@ L_0x0043ae20:
     (cpu.eax) -= x86::reg32(x86::sreg32(4 /*0x4*/));
     // 0043ae28  e803e9ffff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): a sub-class row's class.
+    { x86::CPU& c = cpu.sync(); c.eax = opponentRowClass(app, c.eax); c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 0043ae2d  39c8                   +cmp eax, ecx
@@ -3261,7 +3266,8 @@ L_0x0043ae20:
     cpu.reload();
     if (cpu.terminate) return;
     // 0043ae3c  8d5804                 -lea ebx, [eax + 4]
-    cpu.ebx = x86::reg32(cpu.eax + x86::reg32(4) /* 0x4 */);
+        // Port (tools/apply_car_subclasses.py): the list's rows.
+    cpu.ebx = opponentRowCount();
     // 0043ae3f  a1d4d46f00             -mov eax, dword ptr [0x6fd4d4]
     cpu.eax = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
     // 0043ae44  89c2                   -mov edx, eax

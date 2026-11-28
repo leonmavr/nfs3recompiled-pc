@@ -1,6 +1,8 @@
 #include "nfs3hp.h"
 #include <lib/thread.h>
 
+#include "native_car_classes.h"
+
 namespace nfs3hp
 {
 // Port (tools/apply_native_frontend.py): defined in native_frontend_tracks.cpp.
@@ -371,7 +373,8 @@ void Application::sub_454500(WinApplication* __restrict app, x86::CPU& cpu_)
     app->getMemory<x86::reg32>(x86::reg32(6702984) /* 0x664788 */) = cpu.eax;
 L_0x00454521:
     // 00454521  8b0dd4d46f00           -mov ecx, dword ptr [0x6fd4d4]
-    cpu.ecx = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+        // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    cpu.ecx = opponentSettingForModel(app);
     // 00454527  83f903                 +cmp ecx, 3
     {
         x86::reg32 tmp1 = cpu.ecx;
@@ -505,7 +508,8 @@ void Application::sub_454580(WinApplication* __restrict app, x86::CPU& cpu_)
     app->getMemory<x86::reg32>(x86::reg32(6702984) /* 0x664788 */) = cpu.eax;
 L_0x004545a5:
     // 004545a5  8b0dd4d46f00           -mov ecx, dword ptr [0x6fd4d4]
-    cpu.ecx = app->getMemory<x86::reg32>(x86::reg32(7328980) /* 0x6fd4d4 */);
+        // Port (tools/apply_car_subclasses.py): no car for a sub-class row.
+    cpu.ecx = opponentSettingForModel(app);
     // 004545ab  83f903                 +cmp ecx, 3
     {
         x86::reg32 tmp1 = cpu.ecx;

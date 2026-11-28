@@ -4109,6 +4109,10 @@ the next time the game starts.
 | `NFS_AI_REALIGN` | `1` | How hard an opponent knocked off line by a wall or a car turns back to the way it wants to go, for 1.5 s after the knock; up to `2`, `0`/`off` none (The opponents' driving, tuned). |
 | `NFS_AI_TUNE` | on | `0`: the opponents drive as the game has them -- no getting unstuck, no looking ahead for splits, no flashing, no characters, no extra pace (The opponents' driving, tuned). |
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
+| `NFS_AI_EXPERT` | `1.12` | The Beginner pace (`NFS_AI_BEGINNER`) for Expert opponents: their engines' pull and the speed they aim for, 1 to 1.5; `1`/`off` as the game has it. |
+| `NFS_AI_BEND` | `1` | Opponents brake for the bend ahead: the aim speed is cut to what the bends within ~4.5 s of drive allow (`bendCap`); up to `2` brakes earlier, `0`/`off` none (High-speed driving). |
+| `NFS_AI_MARGIN` | `1` | The pace and corner boosts fade to nothing for aims from 45 to 70 m/s; `0` leaves them whole (High-speed driving). |
+| `NFS_AI_LINE` | `1` | Opponents cut bends: the lane `[+0x7b4]` is moved to the inside of the bend ahead, up to 85% of the way to the edge for a bend of 0.3 rad or more; up to `1.5`, `0`/`off` the game's lane (High-speed driving). |
 | `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
 | `NFS_BLOCK_DETAIL` | on | `0`/`off`: the track's own detail levels for the blocks it holds at less detail whatever their distance. On: those left to the distance like the rest, all of it at View Distance Full (Blocks held at less detail). |
 | `NFS_HORIZON_WRAP` | on | `0`/`off`: the horizon's mountains and clouds as the game's flat strip, which a widescreen view, the speed's widening or the nitro can see past at one side. On: the strip bent round the camera (The horizon wrapped round the camera). |
@@ -4241,3 +4245,129 @@ repository contains no game content — no tracks, cars, audio or video. Those y
 bring from your own disc.
 
 **Cascade rows' colour** (`tools/apply_cascade_colour.py`): `sub_44fc70` draws an open cascade's rows greyed (0x4a96, near black over the popup) when `sub_449df0` calls the screen greyed; the multiplayer class list (None, A, B, C) came up that way though usable. An enabled cascade (item state bit 1 clear) now never gets the greyed rows.
+
+### High-speed driving (opponents)
+
+Why opponents hit walls at speed (read from `native_ai.cpp` and the generated
+driving code): the aim speed `[+0x7b0]` comes from the node the car is at
+(sub_409330) and the port then multiplied it by the driver's corner factor,
+`NFS_AI_PACE` and the Beginner factor -- 6-20% more speed into each bend with
+no extra room; opponents are pushed by force/torque (sub_4071a0), so there is no
+grip limit and an overshoot goes straight on into the wall; steering is a
+proportional controller on the heading error (aiHeading) with the same gain at
+any speed; the look-ahead target (sub_406980) is not scaled by speed; braking
+reacts to the aim only. Changes: `bendCap` (`NFS_AI_BEND`) walks the nodes
+ahead for `clamp(4.5 s * speed, 60, 350)` m, takes each turned angle over the
+distance walked as the bend's curvature, the speed it allows (28 m/s^2 sideways)
+and a 14 m/s^2 braking ramp from there; the aim is `min(port aim, cap)` each
+frame, from the uncut aim (`wantWritten`, `wantCapped`), floored at 14 m/s.
+`NFS_AI_MARGIN` fades the pace/corner boost out for aims of 45-70 m/s.
+`NFS_AI_TRACE=1` logs `WALL HIT #n car .. at .. km/h` (once per 2 s per car) and
+`braking for a bend`, to count hits before and after (`NFS_AI_BEND=0
+NFS_AI_MARGIN=0` is the old behaviour). Not done: speed-scaled steering target
+and steering damping (see TODOs.md).
+
+Feedback after the first test: the cars followed the middle of the road and
+braked too much. So `NFS_AI_BEND` now assumes the cars cut the bends (40 m/s^2
+sideways, 16 m/s^2 braking, 3.5 s look, bends under 0.15 rad ignored, floor 18
+m/s), and `racingLine` (`NFS_AI_LINE`) moves the game's lane `[+0x7b4]` (the
+game rewrites it each frame; `laneBase`/`laneWritten` keep the game's apart from
+the port's) towards the inside edge (`[node+0x1c]`/`+0x20`, minus 2.2 car
+half-widths) by `min(1, bend / 0.3 rad) * 0.85`, for the worst bend within
+3 s of drive. Which way `[+0x7b8]` counts is found out while driving by
+comparing it with the car's own right vector (`[+0xc0]`, `[+0xc8]`) against the
+centre line. Not used under 20 m/s, with a car within 35 m ahead, nor while the
+car is getting out of trouble (`avoidUntil`) or keeping off a fork (`forkPast`).
+
+**Per-car cornering and braking (head-on walls).** The first `bendCap` took the
+angle turned since here over the distance walked as the bend's curvature, which
+under-reads a tight bend far ahead and braked with a made-up deceleration, so
+cars still arrived at walls too fast. Now (`native_car_handling.cpp`) each car's
+own `carp.txt` is read out of `gamedata/carmodel/<body>/car.viv` (the body
+name is `[car+0x1e4]`; where the game keeps the fields in memory is not known,
+so they are read from the file, once per car, logged as `[AI] handling of ..`):
+`grip` (field 30), `downforce` (31) and `brake decel` (18), the same model as
+`tools/car_handling.py` (`lateralLimit`: grip * 0.30 g * (1 + downforce * v^2 *
+0.03)). `bendCap` walks the track ahead as points, takes every 24 m window's
+turn over its length as the radius, gets the speed the car's grip allows there
+(times 0.95 and the driver's corners), and caps the aim so that the car is down
+to it where the window starts: braking at 75% of its own brake decel after a
+0.25 s + 5 m reaction, looking as far as the braking needs (up to 450 m). So a
+high-grip, strong-braking car carries more speed into a bend than a heavy
+one, and all of them brake in the straight before the bend rather than in it
+(no braking while turned, so no spin). A car whose carp.txt cannot be read
+(Android without the data folder known, a car added without a carp.txt) gets
+the old constants (`kBendGrip`, `kBendBrake`). Not used: front grip, turn in/out,
+the AI turn cutoffs and speed modifiers (49-54) -- the game's own aim already
+uses those.
+
+Expert opponents were still too slow, so they get their own pace, `NFS_AI_EXPERT` (1.12), through the same path as Beginner's (`beginnerPace`: pull, and the aim through the corners, less in the wet); `kBendMargin` is now 1.0.
+
+**Reversing after a reset.** The game's own reset (`sub_429100`, after nine
+reversing tries or the port's `putBack`) puts the car back on the road facing
+along it but leaves the reverse state it was in (`[+0x7d4]` 1, its time
+`[+0x7d0]`, `[+0x620]` bit 0x40, `[+0x658]`, `[+0x7d8]`), so the car sat there
+driving backwards until the time ran out. `unstick` now sees a car that moved
+more than 12 m in one frame (or whose node jumped by more than 30) while in
+reverse and runs `driveForward`, which clears all of them.
+
+**Turtles.** The first per-car `bendCap` made the opponents crawl: at the
+model's 1.1 g a 7 degree bend over 24 m (a 200 m radius) allowed 170 km/h, and
+cars the game aims at 250 flat out on it were cut to that on every gentle bend
+(and on any noise in the nodes). Now the grip is `kBendGripGain` (2.2) times the
+model's -- the game pushes its cars, it does not drive them through tyres --
+bends under 0.2 rad over a window are ignored, and the aim is never cut below
+70% of what it would have been (`kBendSlowest`); the racing line goes 60% of the
+way in (`kLineShare`), not 85%. `NFS_AI_BEND=0 NFS_AI_LINE=0` is the way to
+tell which of them is slowing a car.
+
+### Sub-classes (AAA, AA, A, BB, B, CC, C)
+
+`tools/car_classes.py` sorts the cars of each carp.txt class (A, B, C) into
+sub-classes by performance, more letters better: A into A, AA, AAA, B into B,
+BB, C into C, CC; `--write` writes `gamedata/subclasses.txt`, a car and its
+sub-class a line (a car not in it is its class's base letter). Each car's
+evidence is its whole acceleration curve (the game's AI ACC table, 0 to 125
+m/s, 0 past its own top speed, so top speed counts); the curves are centred and
+the first principal component (74% of the spread on the 73 cars here) is the
+score. Within a class the cars sorted by score are cut into the class's
+sub-classes by an exact 1-D k-means (dynamic programming) with at least
+`--min` (4) cars in each, the scores held to the middle 80% of the field and an
+even-size term so that a few extreme cars (a 525 km/h one) do not make a group
+of their own. On the retail-and-added cars of 2026-11-28: AAA 13, AA 12, A 13,
+BB 7, B 9, CC 8, C 11.
+
+**In the game** (`tools/apply_car_subclasses.py`, `native_car_classes.cpp`, the
+sub-class part of `native_ai.cpp`; `NFS_CAR_SUBCLASS=0` leaves the names alone).
+The opponent list (`opcars`) is a droplist whose choice is `[0x6fd4d4]`. It is a
+table of its own now (`kOpponentText/Offered/Colour`, car_arrays.h; the game's
+own writes to its first four rows go there, `apply_car_arrays.py`), with no
+individual cars: 0 "None", 1 to 3 "Class A - all", "Class B - all", "Class C -
+all" (the game's class lists, `sub_43a580`), 4 to 10 Class AAA, AA, A, BB, B, CC,
+C. `installOpponentRows` writes it at startup (`patchCarListDescriptors` points
+`opcars` at it); the names are text ids from 0xC00 answered by `specialText`
+(strings at 0xA9D000), and the game's three class rows are renamed where it
+names them (0x43a354..0x43a35e). The game's code that steps the setting through
+the list, which counted the cars, is given the list's length (0x43ac45, 0x43ae3c)
+and a row's class (0x43ae0d, 0x43ae28). A saved setting past row 10 (an older
+single car) becomes 0.
+
+Drawing (`sub_4734d0`, `opponentCarDrawn`): a sub-class row takes the least used
+car of its class's list whose sub-class it is, a random one of those used least,
+counting as the game does (`0x678c00 + 0x100`); a class with no listed car of it
+falls back to the class's list. The showcase and compare find "the opponent's
+car" by the setting less 4 (0x45356b, 0x45452c, 0x4545b0): `opponentPlace` gives
+them the first car of the sub-class, and the buttons are greyed for a sub-class
+row as for a class. The banner art is the class's (`fitOpponentArt`).
+
+**One source of truth.** A car's sub-class is `subclasses.txt` by the car's folder,
+and the folder is told from the car's own record: `[record + 0x31c]` is a 16-byte
+identity, not a name, and a car's place is not its position in the folder list,
+so the car's full name (`[record + 0x10]`) is looked up among the strings of
+each folder's `fedata.eng` (a name only one folder has). A car's name in every list
+carries it, "Ford Mustang SVT Cobra '99 (BB)" (`subclassLabelled`, from
+`specialText`'s car names; a car subclasses.txt does not list is shown as it was;
+an " (A)" the name already ends with is dropped). Test log hints: `[CARS] sub-classes:
+N cars in gamedata/subclasses.txt`, `[CARS] the opponent list: ...`, and with
+`NFS_AI_TRACE=1` one `[GRID] opponent's car: Class AA, <folder> ...` line for
+each opponent drawn.

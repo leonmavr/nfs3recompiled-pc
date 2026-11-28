@@ -23,6 +23,8 @@
 #include <array>
 #include <atomic>
 #include <string>
+#include "native_car_handling.h"
+#include "native_car_classes.h"
 #include <unordered_map>
 #include <vector>
 #ifdef __ANDROID__
@@ -3122,6 +3124,8 @@ static void checkGameData(const char* root)
     if (fedata && gamedata && install)
     {
         SDL_Log("[DATA] %s", folder.c_str());
+        nfs3hp::setHandlingFolder(folder);
+        nfs3hp::setSubclassFolder(folder);
         checkCarArchives(folder);
         return;
     }
@@ -3463,18 +3467,13 @@ static void keepSavedCars(const std::string& root)
     {
         std::int32_t setting;
         std::memcpy(&setting, bytes + kOpponentCar, 4);
-        if (setting >= kOpponentCarBase)
+        // 4 to 10 are the sub-class rows; a car chosen by an older version has no row now.
+        if (setting >= kOpponentCarBase + nfs3hp::kSubclasses)
         {
-            std::string folder;
-            const std::int32_t to = moved(setting - kOpponentCarBase, folder);
-            const std::int32_t next = to < 0 ? kOpponentAnyCar : to + kOpponentCarBase;
-            if (next != setting)
-            {
-                SDL_Log("[CARS] the opponents' car %s: %s", folder.empty() ? "past the list" : folder.c_str(),
-                        to < 0 ? "not installed, any car instead" : "moved");
-                std::memcpy(bytes + kOpponentCar, &next, 4);
-                changed = true;
-            }
+            SDL_Log("[CARS] the opponents' setting %d is not a row of the list now: any car instead", int(setting));
+            const std::int32_t next = kOpponentAnyCar;
+            std::memcpy(bytes + kOpponentCar, &next, 4);
+            changed = true;
         }
     }
     if (changed && !SDL_SaveFile(path.c_str(), bytes, size))
@@ -3516,6 +3515,18 @@ static void patchCarListDescriptors(win32::WinApplication& app)
         app.getMemory<x86::reg32>(list + 12) = nfs3hp::kCarArrayB;
         app.getMemory<x86::reg32>(list + 16) = nfs3hp::kCarArrayE;
     }
+
+    /* The opponent list ("opcars", 0x556510) names the same kind of three
+     * tables -- a row's text id, whether it is offered, and its colour -- and
+     * is a table of its own now: None, the classes, the sub-classes. */
+    const x86::reg32 opcars = 0x556510;
+    NFS2_ASSERT(app.getMemory<x86::reg32>(opcars + 8) == 0x555130);
+    NFS2_ASSERT(app.getMemory<x86::reg32>(opcars + 12) == 0x55519a);
+    NFS2_ASSERT(app.getMemory<x86::reg32>(opcars + 16) == 0x555204);
+    app.getMemory<x86::reg32>(opcars + 8) = nfs3hp::kOpponentText;
+    app.getMemory<x86::reg32>(opcars + 12) = nfs3hp::kOpponentOffered;
+    app.getMemory<x86::reg32>(opcars + 16) = nfs3hp::kOpponentColour;
+    nfs3hp::installOpponentRows(&app);
 }
 
 #ifndef _WIN32

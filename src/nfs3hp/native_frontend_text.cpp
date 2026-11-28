@@ -1,5 +1,6 @@
 #include "native_guest.h"
 #include "car_slots.h"
+#include "native_car_classes.h"
 
 #include <iterator>
 #include <utility>
@@ -27,6 +28,7 @@ void CHP(win32::WinApplication* app, x86::CPU& cpu);
 
 // Port: a paint effect's name, by its text number; 0 for none (native_frontend_cars.cpp).
 x86::reg32 paintEffectText(x86::reg32 id);
+
 
 namespace frontend
 {
@@ -268,6 +270,8 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
         if (!byAddress(app, cpu, kCarRecord))
             return;
         cpu.eax = cpu.eax != 0 ? cpu.eax + 0x10 : kNoText;
+        if (cpu.eax != kNoText)
+            cpu.eax = ::nfs3hp::subclassLabelled(app, cpu.eax, cpu.edx);
         return done();
     }
     if (!(id >= 0x7ef && id <= 0x821) && id >= 0x855 && id <= 0x865)
@@ -275,6 +279,12 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
         cpu.eax -= 0x855;
         if (!direct(app, cpu, controllerName))
             return;
+        return done();
+    }
+    // Port: the sub-classes' rows on the opponent list (native_car_classes.h).
+    if (const reg32 text = ::nfs3hp::classTextAddress(reg32(id)))
+    {
+        cpu.eax = text;
         return done();
     }
     // Port: the cars' paint effects' names, the car screens' list "paint"
