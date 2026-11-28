@@ -1152,7 +1152,18 @@ once a second (`[BLUR]`); `NFS_BLUR_TRACE=2` draws what the blur did in
 colours (dark: sharp; green: blurred, brighter the longer; red: a car; blue:
 the sky; yellow: a lamp; a magenta tint: no blur sent).
 
-The blurred part is the left and right of the four triangles the picture's
+**Motion blur by depth** (`NFS_BLUR_MODE`, `depth` by default; `triangles` is
+the blur below, as it was). No triangles: every pixel that is not sky, a car or
+a lamp is streaked, by how far it is from the middle of the view (a round clear
+patch of 0.6 of the half-height at 80 km/h, shrinking to nothing at 250, then
+a streak that grows with the square of how far out the pixel is, so the edges
+streak longest) and by how near it is (`24 / z`, 0.1 to 2, and none from 120 m
+to nothing at 400 m: the near blurs most, the far not at all, the road under the
+car and the verges as well as what is to the sides). The direction is the
+camera-motion reprojection below, which was already how the streaks ran, so the
+streak follows how each pixel really moved (2026-11-28, `u_blurDepth`).
+
+The blurred part of the older, `triangles` mode is the left and right of the four triangles the picture's
 two diagonals cut it into (2026-11-19, after side bands): each grows with the
 speed, a triangle of the same shape whose tip moves in from the middle of its
 edge at 80 km/h to the picture's middle at 250 km/h -- the top and bottom
@@ -4115,6 +4126,7 @@ the next time the game starts.
 | `NFS_RADIO` | on | `0`/`off`: the game's own music, no radio. On, a race plays the MP3s in `USER/MUSIC` instead (The radio). |
 | `NFS_RADIO_TRACE` | off | `1`: which channel the race music's frames go to -- its decoder, the rate and the resampler's step, and the channel's volume and reverb send, the first time one does, whether the radio's or the game's own music's; and how much of each radio track there was as it plays out (`[RADIO]`). |
 | `NFS_HEADLIGHT_OBJECTS` | on (`1.6`) | `0`/`off`: the player's headlights light only the road, as the game has them. A number: how bright they are on the walls, fences, trees and buildings (Headlights on what stands by the road). |
+| `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
 | `NFS_LIGHT_TRAILS` | on (`1`) | `0`/`off`: no streak. A number up to 3: how long the short streak under each lamp at speed, on the screen. |
