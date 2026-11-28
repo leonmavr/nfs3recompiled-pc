@@ -3432,9 +3432,9 @@ the way, all of them "fifty because the retail game has 23":
   so the fifty-first car and every one after it had a blank row in the lists
   (they looked cut off at fifty, with the ones past it empty and still
   selectable). The numbers after 0x7ee are other text's (the controllers' from
-  0x855, the paint effects' from 0x900), so the base moved instead:
-  `kCarTextFirst` (`car_slots.h`, 0x1000) in the scan's two loops
-  (`tools/apply_car_text.py`), and `specialText` answers `kCarSlots` of them.
+  0x855, the paint effects' from 0x900), the first fifty cars keep 0x7bd + place and the rest get
+  `kCarTextFar` (0x940) + place - 50 (`carTextId`, `car_slots.h`), set in the
+  scan's two loops (`tools/apply_car_text.py`); `specialText` answers both.
   The name is read from the car's record (`sub_439a50`, +0x10) and not through
   `sub_439250`, which answers a number from 50 to 0x1f3 with a traffic body's
   fixed text.
