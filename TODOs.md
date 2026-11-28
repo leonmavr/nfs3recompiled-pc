@@ -1256,9 +1256,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   large number of opponent names and each name has its own AI personality
   (uniform distr of personalities) and in each race we chose randomly one of
   those names to race with.
-- [ ] More classes. To do this; create more classes which can better group
+- [ ] More classes as sub-classes. To do this; create more classes which can better group
   together cars with similar performance; apart from existing classes create
-  AAA, AA, BB.
+  AAA, AA, BB. Then, be able to compete either with each class (e.g. AA) or
+  group of AAA classes: 'A class - all' which includes AAA, AA, A, or 'B class -
+  all', or 'C class - all' (placeholder if we add new C sub-classes)).
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
@@ -1463,6 +1465,8 @@ Obviously this effect depends on speed.
   - Done, to be tested: the streak at speed keeps its brightness along its
     length and tapers over the last fifth (`u_trailOn`, `thrashrenderer.cpp`).
     The halo part is the world's own trail of glows (`taillightTrail`,
-    `native_vertices.cpp`), evened the same way.
+    `native_vertices.cpp`), evened the same way. The player's trail faded over the
+    5 m nearest the camera, most of what a chase camera shows: now 1.5 m, with
+    the glow size held below 6 m; the speed streak no longer lays over cars.
 - [x] `car_perf.py`: handling parameters (`handling`, `edit_handling`) and a
   car's class (`class`, the Class box in `edit`) (2026-11-28).

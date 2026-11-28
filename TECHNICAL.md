@@ -1210,8 +1210,12 @@ car is the one of the 16 at `0x5e1120` within 3.5 m of the light (the cars'
 lamps are drawn by generated code in a race at extended precision, so there is
 no caller to tell). None below 80 km/h; from there the trail grows 0.35 m for
 every m/s more, times `NFS_TAILLIGHT_TRAILS` (1), at most 12 m. A point within
-3 m of the camera ends it, and it fades over the 2 m before, so the player's
-own trail does not blot out the screen. White and amber lamps leave none.
+1.5 m of the camera ends it, and it fades over the metre after, and a glow nearer
+than 6 m is drawn no bigger than at 6 m, so the player's own trail does not
+blot out the screen (it ended at 3 m and faded over 2 m before 2026-11-28, so
+the part of a chase camera's trail that shows -- 3 to 8 m ahead -- was dim
+where it was near the camera). The speed streak below is not added on a car's
+pixels (alpha 0), so it no longer shows through a body. White and amber lamps leave none.
 
 **The streak at speed.** A light going as fast as the camera -- the player's tail
 lights, a car alongside -- leaves its trail on the road behind it, which on the
