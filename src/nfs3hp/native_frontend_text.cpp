@@ -1,4 +1,5 @@
 #include "native_guest.h"
+#include "car_slots.h"
 
 #include <iterator>
 #include <utility>
@@ -47,7 +48,7 @@ constexpr reg32 kModeBytes = 0x114;
 constexpr reg32 kModeName = 0x14;
 // The cars' names (still the game's code): whether a number is a car's, whether
 // a car is a police car, a car's name.
-constexpr reg32 kCarKnown = 0x439cc0, kCarIsPolice = 0x4396b0, kCarName = 0x439250;
+constexpr reg32 kCarKnown = 0x439cc0, kCarIsPolice = 0x4396b0, kCarRecord = 0x439a50;
 constexpr reg32 kPoliceCarText = 0x1e3, kCivilianCarText = 0x1e4;
 // Controllers: how many there are, 0x88 bytes each from 0x6fc970, a name at 4
 // unless its byte is 0; the menu's rows of them, whether shown and their
@@ -221,7 +222,7 @@ void controllerName(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 /* 0x4d17b0: the text of a number past the language's lines: a display
- * mode's name (0x7a8 to 0x7bc), a car's (0x7bd to 0x7ee: its name, or "police
+ * mode's name (0x7a8 to 0x7bc), a car's (kCarTextFirst and the kCarSlots after it: its name, or "police
  * car" or "car" for one the game knows only so), a controller's (0x855 to
  * 0x865), else "". */
 void specialText(win32::WinApplication* app, x86::CPU& cpu)
@@ -241,9 +242,9 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
             return;
         return done();
     }
-    if (id >= 0x7bd && id <= 0x7ee)
+    if (id >= x86::sreg32(kCarTextFirst) && id < x86::sreg32(kCarTextFirst + kCarSlots))
     {
-        cpu.edx = cpu.eax - 0x7bd;
+        cpu.edx = cpu.eax - kCarTextFirst;
         cpu.eax = cpu.edx;
         if (!byAddress(app, cpu, kCarKnown))
             return;
@@ -257,9 +258,14 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
                 return;
             return done();
         }
+        /* The name is the record's own, at +0x10, by the car's place.  Not
+         * sub_439250: it answers a number from 50 to 0x1f3 with a traffic
+         * body's fixed text (they share the numbers), so every car from the
+         * fifty-first on was named "". */
         cpu.eax = cpu.edx;
-        if (!byAddress(app, cpu, kCarName))
+        if (!byAddress(app, cpu, kCarRecord))
             return;
+        cpu.eax = cpu.eax != 0 ? cpu.eax + 0x10 : kNoText;
         return done();
     }
     if (!(id >= 0x7ef && id <= 0x821) && id >= 0x855 && id <= 0x865)
