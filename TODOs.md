@@ -479,6 +479,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   Also keep the fact that objects close to edges get longer streaks, that
   effectworks well. Bonus: if possible and computationally cheap, blur streaks
   should follow the motion direction (image change direction).
+  - Done (2026-11-28), to be tested: `NFS_BLUR_MODE=depth` (default; `triangles`
+    for the old one): no triangles, a streak by depth and by distance from the
+    middle, along the camera-motion direction the old one already used
+    (TECHNICAL.md, "Motion blur by depth"). Tune with `NFS_MOTION_BLUR`.
 
 ### Races/locations
 - [x] Double the distance that headlights light up when on. Add smoother light,
@@ -1453,7 +1457,8 @@ Obviously this effect depends on speed.
     their rows were blank (`carTextId`, `car_slots.h`: 0x7bd + place for the
     first fifty, 0x940 + place - 50 after); and the model loader sent every
     number from 50 on down the traffic folder (`sub_42c950`,
-    `tools/apply_car_model_path.py`). Tested with a long list.
+    `tools/apply_car_model_path.py`); the race summary's blank car name
+    (`sub_439250`, `tools/apply_car_name.py`). Tested.
   - Not done: the same 50-and-up split is in many other places of the game's
     code (78 compares with 0x32/0x31); anything else wrong with a car past
     the 50th (sound, wheels) is one of those. TECHNICAL.md, "Up to 256 cars".

@@ -1681,6 +1681,7 @@ static const char g_compositeShader[] =
 "uniform float u_fringe;"   // NFS_BLUR_FRINGE, 0 for none
 "uniform float u_nightLift;"   // NFS_NIGHT_LIGHT at night, else 0
 "uniform float u_blurDebug;"   // NFS_BLUR_TRACE=2: what the blur did, in colours
+"uniform float u_blurDepth;"   // NFS_BLUR_MODE: 1 the streak by depth and distance from the middle, 0 the two triangles
 "uniform float u_blurRadius;"   // where the blurred triangles' tips are: 1 at the edges' middles, 0 at the picture's
 "uniform sampler2D u_light;"
 "uniform float u_halo;"
@@ -1890,6 +1891,17 @@ NFS_SUN_SHADOW_GLSL
 "    if (debug && u_blur <= 0.0) return mix(c, vec3(1.0, 0.0, 1.0), 0.35);"   /* magenta: no blur sent */
 "    vec2 fromMiddle = (uv - 0.5) * 2.0;"
 "    float over = abs(fromMiddle.x) - abs(fromMiddle.y) - u_blurRadius;"
+"    float rim = 0.0;"
+"    if (u_blurDepth > 0.5) {"
+/* By depth (NFS_BLUR_MODE=depth, the default): no triangles; how far a pixel
+ * is from the middle decides how long its streak is, and how near it is
+ * (below) how much more. A round clear patch in the middle that shrinks with
+ * the speed (0.6 of the view's half-height at 80 km/h, none at 250). */
+"        float dead = 0.6 * u_blurRadius;"
+"        rim = clamp((length(fromMiddle) - dead) / max(1.2 - dead, 0.05), 0.0, 1.0);"
+"        over = rim * (1.0 - u_blurRadius);"
+"        if (u_blurRadius > 0.999) over = 0.0;"
+"    }"
 "    if (over <= 0.0) return debug ? c * 0.5 : c;"                            /* dark: left sharp */
 "    if (texture(u_source, uv).a < 0.5) return debug ? vec3(1.0, 0.0, 0.0) : c;"   /* red: taken for a car */
 "    float d = texture(u_depth, uv).r;"
@@ -1901,6 +1913,7 @@ NFS_SUN_SHADOW_GLSL
 "    }"
 "    float z = 1.0 / max(1.0 - d, 1e-5);"
 "    float near = clamp(20.0 / max(z, 1.0), 0.3, 1.6);"
+"    if (u_blurDepth > 0.5) near = clamp(24.0 / max(z, 1.0), 0.1, 2.0) * (1.0 - smoothstep(120.0, 400.0, z));"   /* the near more, the far none */
 "    float side = clamp(over / max(1.0 - u_blurRadius, 0.05), 0.0, 1.0);"
 "    float aggr = side * side;"
 "    float most = (0.04 + 0.08 * aggr) * u_size.y;"
@@ -2440,6 +2453,18 @@ static bool carShadowSetting()
 
 static float lightGlowSetting();
 static float lightTrailSetting();
+
+/* NFS_BLUR_MODE: `depth` (default), the motion blur by how near a pixel is and
+ * how far from the middle; `triangles`, the left and right of the four
+ * triangles the diagonals cut the picture into, as before. */
+static bool blurByDepth()
+{
+    static const bool depth = [] {
+        const char* value = SDL_getenv("NFS_BLUR_MODE");
+        return !(value && SDL_strcasecmp(value, "triangles") == 0);
+    }();
+    return depth;
+}
 static float smoothStep(float edge0, float edge1, float x);
 
 /* NFS_PERF_TRACE: where the GL thread's time goes, a race frame at a time --
@@ -2775,6 +2800,7 @@ void ThrashRenderer::initPost()
         m_compositeSize = glGetUniformLocation(m_compositeProgram, "u_size");
         m_compositeBlur = glGetUniformLocation(m_compositeProgram, "u_blur");
         m_compositeBlurRadius = glGetUniformLocation(m_compositeProgram, "u_blurRadius");
+        m_compositeBlurDepth = glGetUniformLocation(m_compositeProgram, "u_blurDepth");
         m_compositeBlurDebug = glGetUniformLocation(m_compositeProgram, "u_blurDebug");
         m_compositeNightLift = glGetUniformLocation(m_compositeProgram, "u_nightLift");
         m_compositeFringe = glGetUniformLocation(m_compositeProgram, "u_fringe");
@@ -3645,6 +3671,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform1f(m_compositeShadow, shadows && !without(kPerfShadows) ? draw.sun[0] : 0.0f);
     glUniform1f(m_compositeBlur, without(kPerfBlur) ? 0.0f : blur);
     glUniform1f(m_compositeBlurRadius, 1.0f - blurShare);
+    glUniform1f(m_compositeBlurDepth, blurByDepth() ? 1.0f : 0.0f);
     glUniform2f(m_compositeSize, float(width), float(height));   // the blur's
     glUniform1f(m_compositeBlurDebug, m_blurDebug ? 1.0f : 0.0f);
     glUniform1f(m_compositeNightLift, draw.night ? m_nightLift : 0.0f);
