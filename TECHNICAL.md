@@ -4110,8 +4110,12 @@ the next time the game starts.
 | `NFS_AI_TUNE` | on | `0`: the opponents drive as the game has them -- no getting unstuck, no looking ahead for splits, no flashing, no characters, no extra pace (The opponents' driving, tuned). |
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
 | `NFS_AI_EXPERT` | `1.12` | The Beginner pace (`NFS_AI_BEGINNER`) for Expert opponents: their engines' pull and the speed they aim for, 1 to 1.5; `1`/`off` as the game has it. |
+| `NFS_AI_CARS` | `1` | Opponents keep off one another (a soft priority below objects and walls); `0`/`off` none (High-speed driving). |
+| `NFS_AI_GRIP` | `2.5` | More sideways grip for every opponent racer, up to `3` times: the slide the tyres did not hold is taken away at once, the bend braking counts on it too (High-speed driving). |
+| `NFS_AI_FAST` | `1` | Opponents drive the bends at the game's own aim, no braking of their own (as before `bendCap`: quick, now and then into a wall, put back at once after a hard hit); `0`/`off` the careful driving, braking for the bend ahead. `NFS_AI_BEND` set decides the braking by itself. |
 | `NFS_AI_BEND` | `1` | Opponents brake for the bend ahead: the aim speed is cut to what the bends within ~4.5 s of drive allow (`bendCap`); up to `2` brakes earlier, `0`/`off` none (High-speed driving). |
 | `NFS_AI_MARGIN` | `1` | The pace and corner boosts fade to nothing for aims from 45 to 70 m/s; `0` leaves them whole (High-speed driving). |
+| `NFS_AI_DODGE` | `1` | Opponents steer round solid objects in the road (boulders, walls, pillars; not trees/lamps, which they knock down) and ease off if still on one close up; `0`/`off` none (High-speed driving). |
 | `NFS_AI_LINE` | `1` | Opponents cut bends: the lane `[+0x7b4]` is moved to the inside of the bend ahead, up to 85% of the way to the edge for a bend of 0.3 rad or more; up to `1.5`, `0`/`off` the game's lane (High-speed driving). |
 | `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
 | `NFS_BLOCK_DETAIL` | on | `0`/`off`: the track's own detail levels for the blocks it holds at less detail whatever their distance. On: those left to the distance like the rest, all of it at View Distance Full (Blocks held at less detail). |
@@ -4321,6 +4325,73 @@ bends under 0.2 rad over a window are ignored, and the aim is never cut below
 70% of what it would have been (`kBendSlowest`); the racing line goes 60% of the
 way in (`kLineShare`), not 85%. `NFS_AI_BEND=0 NFS_AI_LINE=0` is the way to
 tell which of them is slowing a car.
+
+**Solid objects in the road (`NFS_AI_DODGE`, 1; `0`/`off` none).** Boulders (where the
+road splits round one), walls and pillars are not in the node data, only in each
+block's REFXOBJ list (kind 1), so the opponents steered straight into them.
+`dodge` (native_ai.cpp) looks `kDodgeLook` (3) seconds ahead (40-170 m) at the
+solid objects of the car's block and the next two, from `hardObjects`
+(native_objects.cpp): kind 1, standing, and neither a tree nor a lamp post -- those are
+knocked down, so the opponents drive through them as before. Each object is put
+across the road (the nearest track node to it gives its lane, by the same
+`[+0x7b8]` sign as `racingLine`) as a stretch of lanes to keep out of -- its
+reach plus `kDodgeRoom` (1.5) car half-widths either side. When the lane
+the car steers for (the game's, the racing line's, or the fork's) falls in one, it
+takes the nearest lane outside it that is on the road, not across a gap of the
+node's slice mask and not in another object, and keeps that choice till it is
+past (`dodgeChosen`). The lane is eased there at 3-12 m/s by the distance left, never
+snapped, so the car is not unsettled; only if it is still on an object when it is
+under 2 s from it does it hold 90/75/55% of its aim (`dodgeSlow`, through the same
+cut as `bendCap`), and 60% when there is no way round. `NFS_AI_TRACE=1` logs
+`object ahead ... lane a -> b`.
+
+**Hit head-on, put back at once.** `suddenStop`: going 30 km/h or more
+(`kSuddenFrom`), then within 0.6 s the forward speed under a third of it (a
+bounce back counts) after a touch of a wall or track object ahead of the car
+(`[+0x170]`, remembered 0.6 s: the touch is over before the speed is) -- not a
+car, not a cop -- runs `putBack` (the game's own reset) in that frame, in the
+air or in reverse too, so the opponent no longer sits there trying to reverse.
+`NFS_AI_TRACE=1` logs `stopped dead`.
+
+**Nitro for the start and a reset.** Each opponent burns a share of its bottle
+off the line -- 50-60% (`kStartShare` + up to `kStartSpan`, random for each
+car) -- and 25% (`kResetShare`) when it is put back on the road; whenever it is
+on its wheels, lined up, clear and not about to bend, a moment at a time if
+something puts it out (`o.budget`, `aiNitro`), until the share is gone.
+
+**Objects by outline.** `hardObjects` also gives the model's vertices (up to 96,
+across the ground), so `dodge` keeps out of what the object really covers across
+the road -- a long divider between two ways takes only its own lanes -- not a
+circle round it, which covered the whole road.
+
+**More nitro, wisely.** The bottle is the limit (a full one every
+`NFS_NITRO_AI_FILL`, now 20 s; a sip is 20%, no wait between), so the new reasons
+only decide where the sips go: besides the start/reset shares, the crawl out of
+a corner (under 40 m/s and 78% of the aim), the straight, and a loss of speed,
+an opponent now lights one **to catch** a racer 60-160 m ahead that is not much
+slower than it, and **to pass** one 22-60 m ahead on a straight (`racerAhead`);
+both only from a bottle over 30%, so a start, a reset and a corner exit keep
+theirs, and never into a bend, a car within 18 m or a wall (the old stops).
+While a sip burns on a straight the aim is lifted 12% (`kLiftAim`), or the
+game's own driver lifts off at the speed it was going to anyway and the push is
+wasted.
+
+**Keeping off one another (`NFS_AI_CARS`, 1; `0`/`off` none).** The racers
+ahead -- up to 45 m, and those the car is catching up with (or beside it) --
+are lanes to keep out of in `dodge`, like the objects, with the two cars'
+width and half a metre between. A soft priority: the lane moves only to a free
+lane on the road, and if the cars leave no way round an object or wall the cars
+are dropped from the question and the objects keep their priority; a car right
+in front is only eased up for (92%), never braked hard.
+
+**More grip for the opponents (`NFS_AI_GRIP`, 2.5 by default; `0`/`off` = as the cars
+are; up to 3 times).** Where the game keeps a car's grip is not known, so `gripTick`
+works on what grip does: each tick the sideways speed (along `[+0xc0]`) is taken
+away by `kGripRate` (3/s) for each multiple over 1 -- at most half a tick's of
+it -- so slides are caught, the car stays on its line and can be steered round
+what is in the road; the speed scrubbed off is the cost of the slide. The bend
+braking (`bendCap`) reckons with the same multiple. Racers only: not in the air,
+not in reverse, never a player's car, a cop or traffic.
 
 ### Sub-classes (AAA, AA, A, BB, B, CC, C)
 

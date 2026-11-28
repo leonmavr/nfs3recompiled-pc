@@ -2775,7 +2775,7 @@ void colourGradeTick(win32::WinApplication* app)
         else if (now - s_tickedNs > 250000000)
             s_speed = 0.0f;
         s_clock = clock;
-        // And whether it is night ([0x6fd4c8]): no motion blur then, and the night lift.
+        // And whether it is night ([0x6fd4c8]): the night lift (the motion blur goes on at night too).
         win32::glide2x::motion(s_speed, app->getMemory<x86::reg32>(0x6fd4c8) != 0, nfs3hp::nitroBurning());
         ::nfs3hp::windSpeed(s_speed);   // and the wind's roar (native_mixer.cpp)
         ::nfs3hp::nitroSound(nfs3hp::nitroBurning(), nfs3hp::nitroIgnitions());   // its whoosh and hiss

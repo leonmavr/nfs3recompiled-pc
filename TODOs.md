@@ -554,6 +554,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   sun and reduce glare when in front of it.
 
 ### Oppponents and AI
+- [x] Opponents crash into walls at high speed. Done (to be tested): braking for
+  the bend ahead (`NFS_AI_BEND`), pace/corner boost fading at high speed
+  (`NFS_AI_MARGIN`), wall hits logged with `NFS_AI_TRACE=1` (TECHNICAL.md, "High-speed driving").
+  Racing line (`NFS_AI_LINE`): cut gentle bends instead of hugging the middle; bend braking loosened. To be tested.
+  Per-car cornering/braking from carp.txt (grip, downforce, brake decel) in `bendCap`, braking in the straight before bends. To be tested.
+  Expert opponents faster: `NFS_AI_EXPERT` 1.12. To be tested.
+  Opponents no longer reverse after a reset (`driveForward`). To be tested.
+  Cars were far too slow with the bend cap: grip x2.2, gentle bends ignored, never below 70% of the aim. To be tested.
+  Still to try: look-ahead target scaled by speed, steering gain damped above ~150 km/h.
 - [x] Bug: a quick race against Class A opponents had police cars (and cars
   of other classes) in it.
   - Done: the port's copy of the game's car cache was never emptied when the
@@ -819,6 +828,8 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     (`u_nightLift`; TECHNICAL.md, "Night").
 - [ ] Digital speed gauge: implement a segment-LED-like gauge instead of current that glows green
   at night. It gets red near top speed.
+- [ ] More modern car selection menu: magnifier glass for find with text field
+  to filter cars by typing.
 
 ### Driving/Gameplay
 - [x] Tire grip by surface: less on snow, sand and grass than on asphalt. Each
