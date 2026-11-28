@@ -1524,8 +1524,17 @@ def main(argv=None):
     editor = sub.add_parser("edit", help="a window: every car, its charts, its specs to change and save")
     editor.add_argument("car", nargs="?", help="the car to open on")
 
+    hedit = sub.add_parser("edit_handling", aliases=["edit-handling"],
+                           help="a window: every car, its handling fields as boxes, the corner driven live")
+    hedit.add_argument("car", nargs="?", help="the car to open on")
+
     args = parser.parse_args(argv)
     root = Path(args.root)
+    if args.command in ("edit_handling", "edit-handling"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import car_handling
+        car_handling.edit_handling(str(root), args.car)
+        return 0
     if args.command == "edit":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import car_report
