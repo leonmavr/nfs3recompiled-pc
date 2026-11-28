@@ -87,6 +87,7 @@ struct Shape
     x86::reg32 treeVerts = 8;
 };
 constexpr Shape kShape{};
+constexpr x86::reg32 kOutline = 96;   // vertices kept of a model, for the opponents' steering
 
 enum class Kind { Other, Tree, Lamp };
 
@@ -104,6 +105,9 @@ struct Model
 {
     Kind kind = Kind::Other;
     float at[3] = {};        // where it stands (its XOBJ's point)
+    float radius = 0.0f;     // how far its model reaches across the ground from there
+    bool found = false;      // its model was found
+    std::vector<float> outline;   // its vertices across the ground from its point, x z pairs (at most kOutline)
 };
 std::unordered_map<x86::reg32, Model> s_kinds;   // by REFXOBJ record
 std::vector<Fallen> s_fallen;
@@ -171,6 +175,16 @@ Kind kindOf(win32::WinApplication* app, x86::reg32 block, x86::reg32 index, x86:
             const float height = high - low;
             for (x86::reg32 k = 0; k < 3; ++k)
                 model.at[k] = app->getMemory<float>(object + kXobjPoint + 4 * k);
+            model.radius = radius;
+            model.found = verts > 0 && at;
+            {
+                const x86::reg32 stride = (verts + kOutline - 1) / kOutline > 1 ? (verts + kOutline - 1) / kOutline : 1;
+                for (x86::reg32 v = 0; at && v < verts; v += stride)
+                {
+                    model.outline.push_back(app->getMemory<float>(at + v * 12));
+                    model.outline.push_back(app->getMemory<float>(at + v * 12 + 8));
+                }
+            }
             if (height >= kShape.lampHeight && radius <= kShape.lampRadius)
                 kind = Kind::Lamp;
             else if (height >= kShape.treeLow && height <= kShape.treeHigh && radius <= kShape.treeRadius
@@ -213,6 +227,38 @@ bool lampDownNear(float x, float y, float z)
             return true;
     }
     return false;
+}
+
+/* The solid objects in `block` that stay where they are -- a boulder, a wall,
+ * a pillar: kind 1 and neither a tree nor a lamp post (those are knocked down,
+ * above) -- standing, as places on the ground with how far they reach: up to
+ * `max` of them in `out`, the count as the answer.  What the opponents steer
+ * round (native_ai.cpp, dodge). */
+struct HardObject { float x, z, radius; const float* outline; int points; };   // as in native_ai.cpp
+
+int hardObjects(win32::WinApplication* app, x86::reg32 block, HardObject* out, int max)
+{
+    if (!block || !on())
+        return 0;
+    const x86::reg32 refs = app->getMemory<x86::reg32>(block + kBlockRefs);
+    const x86::reg32 count = app->getMemory<x86::reg32>(block + kBlockRefCount);
+    int n = 0;
+    for (x86::reg32 i = 0; refs && i < count && i < 256 && n < max; ++i)
+    {
+        const x86::reg32 ref = refs + i * kRefSize;
+        if (app->getMemory<x86::reg8>(ref + kRefKind) != kKindSolid)
+            continue;
+        if (kindOf(app, block, i, ref) != Kind::Other)
+            continue;
+        const Model& m = s_kinds[ref];
+        if (!m.found)
+            continue;
+        const x86::reg32 global = app->getMemory<uint16_t>(ref + kRefGlobal);
+        if (global < kObjectStateCount && app->getMemory<x86::reg8>(kObjectStates + global * 3) != kStanding)
+            continue;
+        out[n++] = { m.at[0], m.at[2], m.radius, m.outline.data(), int(m.outline.size() / 2) };
+    }
+    return n;
 }
 
 /* At 0x430f02, before sub_41d350(car eax, index edx). */

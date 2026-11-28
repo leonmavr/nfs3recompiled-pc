@@ -514,7 +514,7 @@ struct ThrashDraw
     float                               level[4];     // setLevel's
     bool                                race;
     float                               speed;
-    bool                                night;       // a night race: no motion blur, the night lift
+    bool                                night;       // a night race: the night lift
     float                               nitro;       // the bottle burning, 0 to 1: doubles the blur
     std::shared_ptr<const std::vector<EffectParticle>> particles;  // the port's own (drawParticles)
     float                               alphaTestRef;
@@ -3542,8 +3542,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     /* The motion blur (motionBlur): the speed's share from 80 km/h to 250,
      * smoothstepped and held from there -- how much (twice NFS_MOTION_BLUR at
      * the whole: four times what it first was, 2026-11-19) and how far the
-     * sharp middle band has narrowed.  None at night (draw.night). */
-    const float ramp = !draw.night ? SDL_max(0.0f, SDL_min(1.0f, (draw.speed - 80.0f / 3.6f) / (170.0f / 3.6f))) : 0.0f;
+     * sharp middle band has narrowed.  At night too. */
+    const float ramp = SDL_max(0.0f, SDL_min(1.0f, (draw.speed - 80.0f / 3.6f) / (170.0f / 3.6f)));
     const float blurShare = ramp * ramp * (3.0f - 2.0f * ramp);
     const float blur = 2.0f * m_motionBlur * blurShare * (1.0f + draw.nitro);
     const bool particles = m_particlesOn && draw.particles && !draw.particles->empty();
