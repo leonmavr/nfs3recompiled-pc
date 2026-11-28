@@ -1473,5 +1473,10 @@ Obviously this effect depends on speed.
     `native_vertices.cpp`), evened the same way. The player's trail faded over the
     5 m nearest the camera, most of what a chase camera shows: now 1.5 m, with
     the glow size held below 6 m; the speed streak no longer lays over cars.
+  - 2026-11-28, again, to be tested: the straight overlapping lines and their
+    length (a third of the frame) were the stack of copies; now one short soft
+    afterglow (6 glows, 2.5 m at most, exponential falloff) and a short
+    horizontal lens streak (`NFS_LIGHT_FLARE`); the screen-space streak is a
+    third as long.
 - [x] `car_perf.py`: handling parameters (`handling`, `edit_handling`) and a
   car's class (`class`, the Class box in `edit`) (2026-11-28).

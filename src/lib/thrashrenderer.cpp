@@ -1681,6 +1681,7 @@ static const char g_compositeShader[] =
 "uniform float u_fringe;"   // NFS_BLUR_FRINGE, 0 for none
 "uniform float u_nightLift;"   // NFS_NIGHT_LIGHT at night, else 0
 "uniform float u_blurDebug;"   // NFS_BLUR_TRACE=2: what the blur did, in colours
+"uniform float u_flare;"   // NFS_LIGHT_FLARE: the lamps' sideways streak
 "uniform float u_blurDepth;"   // NFS_BLUR_MODE: 1 the streak by depth and distance from the middle, 0 the two triangles
 "uniform float u_blurRadius;"   // where the blurred triangles' tips are: 1 at the edges' middles, 0 at the picture's
 "uniform sampler2D u_light;"
@@ -2071,6 +2072,19 @@ NFS_SUN_SHADOW_GLSL
 "        vec3 halo = textureLod(u_light, v_uv, 2.0).rgb * 0.45 + textureLod(u_light, v_uv, 3.5).rgb * 0.35"
 "                  + textureLod(u_light, v_uv, 5.0).rgb * 0.30;"
 "        c += halo * u_halo;"
+/* A short horizontal lens streak (NFS_LIGHT_FLARE): a lamp's light smeared
+ * sideways, as a camera's anamorphic glare does, from the light layer at a
+ * coarse level, falling off exponentially with the distance; 2 x 8 taps. */
+"        if (u_flare > 0.0) {"
+"            vec3 flare = vec3(0.0);"
+"            for (int i = 1; i <= 8; ++i) {"
+"                float o = float(i) * 5.0 / u_size.x;"
+"                float w = exp(-float(i) * 0.32);"
+"                flare += (textureLod(u_light, v_uv + vec2(o, 0.0), 2.0).rgb"
+"                        + textureLod(u_light, v_uv - vec2(o, 0.0), 2.0).rgb) * w;"
+"            }"
+"            c += flare * 0.16 * u_flare;"
+"        }"
 "    }"
 "    if (u_trailOn > 0.0 && texture(u_source, v_uv).a >= 0.5) {"
 "        vec2 away = v_uv * u_size - u_centre;"
@@ -2453,6 +2467,12 @@ static bool carShadowSetting()
 
 static float lightGlowSetting();
 static float lightTrailSetting();
+static float lightSetting(const char* name, float otherwise);
+static float lightFlareSetting()
+{
+    static const float setting = lightSetting("NFS_LIGHT_FLARE", 1.0f);
+    return setting;
+}
 
 /* NFS_BLUR_MODE: `depth` (default), the motion blur by how near a pixel is and
  * how far from the middle; `triangles`, the left and right of the four
@@ -2801,6 +2821,7 @@ void ThrashRenderer::initPost()
         m_compositeBlur = glGetUniformLocation(m_compositeProgram, "u_blur");
         m_compositeBlurRadius = glGetUniformLocation(m_compositeProgram, "u_blurRadius");
         m_compositeBlurDepth = glGetUniformLocation(m_compositeProgram, "u_blurDepth");
+        m_compositeFlare = glGetUniformLocation(m_compositeProgram, "u_flare");
         m_compositeBlurDebug = glGetUniformLocation(m_compositeProgram, "u_blurDebug");
         m_compositeNightLift = glGetUniformLocation(m_compositeProgram, "u_nightLift");
         m_compositeFringe = glGetUniformLocation(m_compositeProgram, "u_fringe");
@@ -3594,7 +3615,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
      * halo and the trails -- these as long as NFS_LIGHT_TRAILS, coming in from
      * 10 m/s and whole from 35. */
     const bool lights = m_lightLayer && (m_lightGlow > 0.0f || m_lightTrails > 0.0f);
-    const float trails = lights ? 0.45f * m_lightTrails * smoothStep(10.0f, 35.0f, draw.speed) : 0.0f;
+    const float trails = lights ? 0.15f * m_lightTrails * smoothStep(10.0f, 35.0f, draw.speed) : 0.0f;
     if (lights)
     {
         glActiveTexture(GL_TEXTURE4);
@@ -3672,6 +3693,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform1f(m_compositeBlur, without(kPerfBlur) ? 0.0f : blur);
     glUniform1f(m_compositeBlurRadius, 1.0f - blurShare);
     glUniform1f(m_compositeBlurDepth, blurByDepth() ? 1.0f : 0.0f);
+    glUniform1f(m_compositeFlare, lightFlareSetting());
     glUniform2f(m_compositeSize, float(width), float(height));   // the blur's
     glUniform1f(m_compositeBlurDebug, m_blurDebug ? 1.0f : 0.0f);
     glUniform1f(m_compositeNightLift, draw.night ? m_nightLift : 0.0f);
