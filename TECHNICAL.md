@@ -3469,7 +3469,10 @@ from `0x55cfb0` (`nfs3hp.7.cpp`, marked PORT). A player car past the fiftieth
 place went down the traffic folder's path too (a traffic body came up in its
 place); `sub_42c950`, which builds a race car's model path, now takes the car's
 own folder for a number of 50 or more that has a car loaded at that place
-(`tools/apply_car_model_path.py`). The whole fix means letting `sub_439a50` answer by id — the record's own
+(`tools/apply_car_model_path.py`). Its name in the race summary was blank for the same
+reason: `sub_439250` answers a number from 50 to 0x1f3 with a traffic body's
+blank text; it takes the record's name where a car is loaded there
+(`tools/apply_car_name.py`). The whole fix means letting `sub_439a50` answer by id — the record's own
 id byte at `+0x31c` — instead of by place, so a place and an id stop meaning
 the same number, and that is the next piece of work here.
 
