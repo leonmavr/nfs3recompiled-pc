@@ -1253,6 +1253,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   large number of opponent names and each name has its own AI personality
   (uniform distr of personalities) and in each race we chose randomly one of
   those names to race with.
+- [ ] More classes. To do this; create more classes which can better group
+  together cars with similar performance; apart from existing classes create
+  AAA, AA, BB.
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
