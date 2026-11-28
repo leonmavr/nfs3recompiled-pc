@@ -4111,6 +4111,7 @@ the next time the game starts.
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
 | `NFS_AI_EXPERT` | `1.12` | The Beginner pace (`NFS_AI_BEGINNER`) for Expert opponents: their engines' pull and the speed they aim for, 1 to 1.5; `1`/`off` as the game has it. |
 | `NFS_AI_CARS` | `1` | Opponents keep off one another (a soft priority below objects and walls); `0`/`off` none (High-speed driving). |
+| `NFS_AI_RAIN` | `0.5` | How much of the rain the opponents feel, `0.1` to `1` (1 the game's whole): the share not felt is given back as pull (the wet's tenth off it), the pace through corners and grip; nothing in the dry (High-speed driving). |
 | `NFS_AI_GRIP` | `2.5` | More sideways grip for every opponent racer, up to `3` times: the slide the tyres did not hold is taken away at once, the bend braking counts on it too (High-speed driving). |
 | `NFS_AI_FAST` | `1` | Opponents drive the bends at the game's own aim, no braking of their own (as before `bendCap`: quick, now and then into a wall, put back at once after a hard hit); `0`/`off` the careful driving, braking for the bend ahead. `NFS_AI_BEND` set decides the braking by itself. |
 | `NFS_AI_BEND` | `1` | Opponents brake for the bend ahead: the aim speed is cut to what the bends within ~4.5 s of drive allow (`bendCap`); up to `2` brakes earlier, `0`/`off` none (High-speed driving). |
@@ -4149,6 +4150,7 @@ the next time the game starts.
 | `NFS_EXHAUST_FLAMES` | on (`1`) | `0`/`off`: no flames out of the cars' exhausts when they gear up (Exhaust flames when gearing up). |
 | `NFS_EXHAUST_DEFAULTS` | off (`0`) | `1`/`on`: a car with no exhausts marked gets two default pipes at its rear corners, and so flames too (Exhaust flames when gearing up). A marked car keeps its own. |
 | `NFS_FLAME_LIGHT` | on (`1`) | `0`/`off`: no pool of light on the road under each exhaust flame. A number up to 3: how strong (Exhaust flames when gearing up). |
+| `NFS_WEATHER_MIN` | `0.3` | The least rain or snow that falls, of the port's fallback rate (700 drops / 120 flakes a second), however few the game throws: it had eased away to nothing after a while on one track while the lens drops went on. `0` the old behaviour (Weather). |
 | `NFS_WEATHER_MAX` | `2.5` | How heavy the rain or snow comes at its heaviest, against the mean, which is as much as the game throws; it comes and goes over the race (The weather's flakes and drops, the port's own). 1 to 10; `1` steady. `NFS_WEATHER_TRACE=1` prints the game's rate and the weather's once a second. |
 | `NFS_LENS_RAIN` | `1` | How many raindrops on the view in the rain, magnifying what is behind them, streaking off at speed, none under a roof; up to `2`, `0`/`off` none (The weather's flakes and drops, the port's own). |
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
@@ -4391,6 +4393,19 @@ it -- so slides are caught, the car stays on its line and can be steered round
 what is in the road; the speed scrubbed off is the cost of the slide. The bend
 braking (`bendCap`) reckons with the same multiple. Racers only: not in the air,
 not in reverse, never a player's car, a cop or traffic.
+
+**Rain and the opponents (`NFS_AI_RAIN`, 0.5; 0.1 to 1).** They were weak in the wet,
+so the rain's effect on them is scaled: with `r` the setting, `1 - r` of what it
+costs is given back -- the pull (`sub_4064f0` takes a tenth off below 45 m/s;
+`rainPull` puts back `(1/0.9)^(1-r)`), the pace through corners (Beginner's 60% share
+grows to all of it), and grip (`gripNow`: `NFS_AI_GRIP` times up to 1.4 at `r` 0.1,
+capped at 4, and the bend braking counts on it). Nothing changes in the dry.
+
+**The weather never stops (`NFS_WEATHER_MIN`, 0.3).** After a time the game's own
+rate of drops fell away, and the port's, which follows it, with it: the drops on the
+lens (a sky test) went on, the ones falling stopped (2026-11-28). The rain that falls
+is now at least 30% of the fallback rate, and the showers' lulls (`weatherDensity`)
+never go under 0.2 of the mean; under a roof none starts, as before.
 
 ### Sub-classes (AAA, AA, A, BB, B, CC, C)
 
