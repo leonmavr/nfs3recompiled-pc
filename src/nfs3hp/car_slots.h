@@ -23,6 +23,16 @@ namespace nfs3hp
 
 constexpr x86::reg32 kCarSlots = 512;
 
+/* The language-text number of the car at place 0: the scan gives each car the
+ * text id `place + kCarTextFirst`, and the car lists read its name by that
+ * (specialText, native_frontend_text.cpp).  The game's own 0x7bd was room for
+ * fifty cars -- the port's text answered only 0x7bd to 0x7ee, so the fifty-first
+ * car had a blank row in every car list -- and the ids after it are the
+ * controllers' (0x855) and then the port's own (0x900).  0x1000 is clear of
+ * all of them, with room for kCarSlots cars, and fits the 16-bit table the id
+ * is kept in. */
+constexpr x86::reg32 kCarTextFirst = 0x1000;
+
 /* The record for car `index`, 0 when it has not been loaded yet. */
 x86::reg32 carSlotRecord(x86::reg32 index);
 

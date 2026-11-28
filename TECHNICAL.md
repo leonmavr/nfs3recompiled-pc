@@ -3383,7 +3383,7 @@ archive is:
     [DATA] 1 car archive without a model (car.fce), and so drawn with no body:
     [DATA]   gamedata/carmodel/<car>/car.viv
 
-**Up to 256 cars, and it used to be fifty.** Three separate limits stood in
+**Up to 256 cars, and it used to be fifty.** Four separate limits stood in
 the way, all of them "fifty because the retail game has 23":
 
 - **The table `sub_439a50` memoises cars into** — 50 pointers at `0x5f3c00`,
@@ -3424,6 +3424,20 @@ the way, all of them "fifty because the retail game has 23":
   car lists scrolled through nothing. `patchCarListDescriptors`
   (`src/nfs3hp/nfs3hp_main.cpp`) repoints them at `kCarArrayA`, `B` and `E` as
   the game starts, since no code patch can reach a pointer in data.
+
+- **A car's name in the lists**, the fourth and last of them: the scan gives
+  each car a language-text number, `place + 0x7bd`, in tables A and C, and the
+  car lists show the name that number stands for. `specialText`
+  (`native_frontend_text.cpp`) answered 0x7bd to 0x7ee only -- fifty numbers --
+  so the fifty-first car and every one after it had a blank row in the lists
+  (they looked cut off at fifty, with the ones past it empty and still
+  selectable). The numbers after 0x7ee are other text's (the controllers' from
+  0x855, the paint effects' from 0x900), so the base moved instead:
+  `kCarTextFirst` (`car_slots.h`, 0x1000) in the scan's two loops
+  (`tools/apply_car_text.py`), and `specialText` answers `kCarSlots` of them.
+  The name is read from the car's record (`sub_439a50`, +0x10) and not through
+  `sub_439250`, which answers a number from 50 to 0x1f3 with a traffic body's
+  fixed text.
 
 A car's ID is one byte, so 256 distinct cars is the ceiling, and that has been
 run: 256 folders load, the car screens list and drive them, and a race starts

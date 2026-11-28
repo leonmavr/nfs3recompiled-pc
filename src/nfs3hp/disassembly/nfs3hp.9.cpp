@@ -14329,7 +14329,8 @@ L_0x0043a39b:
     // 0043a3bd  bf01000000             -mov edi, 1
     cpu.edi = 1 /*0x1*/;
     // 0043a3c2  05bd070000             -add eax, 0x7bd
-    (cpu.eax) += x86::reg32(x86::sreg32(1981 /*0x7bd*/));
+        // Port (tools/apply_car_text.py): a car's name text starts at kCarTextFirst, not 0x7bd.
+    (cpu.eax) += x86::reg32(kCarTextFirst);
     // 0043a3c7  6689b9a2515500         -mov word ptr [ecx + 0x5551a2], di
     app->getMemory<x86::reg16>(cpu.ecx + x86::reg32(kCarArrayD) /* port: car array, was 0x5551a2 */) = cpu.di;
     // 0043a3ce  8d3c9500000000         -lea edi, [edx*4]
@@ -14452,7 +14453,8 @@ L_0x0043a442:
     // 0043a44c  bbfd9d64ff             -mov ebx, 0xff649dfd
     cpu.ebx = 4284784125 /*0xff649dfd*/;
     // 0043a451  05bd070000             -add eax, 0x7bd
-    (cpu.eax) += x86::reg32(x86::sreg32(1981 /*0x7bd*/));
+        // Port (tools/apply_car_text.py): a car's name text starts at kCarTextFirst, not 0x7bd.
+    (cpu.eax) += x86::reg32(kCarTextFirst);
     // 0043a456  6689be0a505500         -mov word ptr [esi + 0x55500a], di
     app->getMemory<x86::reg16>(cpu.esi + x86::reg32(kCarArrayB) /* port: car array, was 0x55500a */) = cpu.di;
     // 0043a45d  8d3c9500000000         -lea edi, [edx*4]
