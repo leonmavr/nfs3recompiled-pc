@@ -1203,8 +1203,9 @@ the layer's smaller levels (2, 3.5 and 5) are added back round each lamp, times
 **Tail lights' trails.** `lightGlow` (native_vertices.cpp, sub_492370's
 stand-in, which `sub_4b8740` calls for a car's lamps) draws, after a red
 glow, the same glow again at up to 16 points behind it along the car's way
-(`[car+0xa4]`), half a glow apart, each fainter (to nothing) and a little
-smaller: where the light was a moment ago, as a long exposure keeps it. The
+(`[car+0xa4]`), half a glow apart, each as bright as the lamp's (tapering
+to nothing only over the last fifth; it was 0.8 (1 - t)^1.5, which left the
+halo dying away down the trail, 2026-11-28) and a little smaller (0.9 at the end): where the light was a moment ago, as a long exposure keeps it. The
 car is the one of the 16 at `0x5e1120` within 3.5 m of the light (the cars'
 lamps are drawn by generated code in a race at extended precision, so there is
 no caller to tell). None below 80 km/h; from there the trail grows 0.35 m for

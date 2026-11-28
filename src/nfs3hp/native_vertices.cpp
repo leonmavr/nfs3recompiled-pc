@@ -6718,10 +6718,10 @@ static float taillightTrails()
 
 /* Port: a tail light's trail.  After a car's red light is drawn (sub_492370,
  * from a car's lights, sub_4b8740: the car is the one within 3.5 m), the same glow again at points behind it along the way
- * the car goes ([car+0xa4]), each fainter and a little smaller: where the light
+ * the car goes ([car+0xa4]), each as bright and a little smaller: where the light
  * was a moment ago, as a long exposure keeps it.  None below 80 km/h; from
  * there 0.35 m longer for every m/s more, times NFS_TAILLIGHT_TRAILS, at most
- * 12 m; the glows half a glow apart, 16 at most, fading out within 5 m of
+ * 12 m; the glows half a glow apart, 16 at most, as bright to the far end as at the lamp (tapering over the last fifth), fading out within 5 m of
  * the camera.  White and amber lights -- the headlights, the indicators --
  * leave none. */
 static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 view, const x86::reg32 arguments[7])
@@ -6780,12 +6780,15 @@ static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32
         const float z = p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + app->getMemory<float>(view + 0x40);
         if (!(z > 3.0f))
             break;
-        const float fade = 0.8f * (1.0f - t) * std::sqrt(1.0f - t) * std::min(1.0f, (z - 3.0f) / 2.0f);
+        /* As bright at the far end as at the lamp, tapering over the last fifth
+         * only (it was 0.8 (1 - t)^1.5: the halo died away down the trail). */
+        const float taper = t < 0.8f ? 1.0f : 1.0f - (t - 0.8f) / 0.2f;
+        const float fade = 0.8f * taper * std::min(1.0f, (z - 3.0f) / 2.0f);
         auto channel = [&](int c) { return x86::reg32(std::lround(float(c) * fade)) & 0xff; };
         const x86::reg32 faded = (colour & 0xff000000u) | channel(red) << 16 | channel(green) << 8 | channel(blue);
         cpu.eax = view;
         if (!guest::call(app, cpu, lightGlowNative,
-                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded, asBits(size * (1.0f - 0.35f * t)), arguments[5],
+                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded, asBits(size * (1.0f - 0.1f * t)), arguments[5],
                            arguments[6] }))
             return;
     }

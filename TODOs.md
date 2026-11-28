@@ -1462,5 +1462,7 @@ Obviously this effect depends on speed.
   weather (2026-11-28).
   - Done, to be tested: the streak at speed keeps its brightness along its
     length and tapers over the last fifth (`u_trailOn`, `thrashrenderer.cpp`).
+    The halo part is the world's own trail of glows (`taillightTrail`,
+    `native_vertices.cpp`), evened the same way.
 - [x] `car_perf.py`: handling parameters (`handling`, `edit_handling`) and a
   car's class (`class`, the Class box in `edit`) (2026-11-28).
