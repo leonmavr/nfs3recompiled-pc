@@ -448,7 +448,6 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     (`NFS_HORIZON_WRAP`, `horizonStrip`; TECHNICAL.md, "The horizon wrapped
     round the camera"). The one-colour frame before the countdown is likely
     another thing: a frame with no sky at all.
-
 - [ ] Distant terrain patches pale and low in detail beside whole terrain as
   far away (Rocky Pass's cliffs).
   - Done (2026-11-26), to be tested: the tracks' lists of what each block
@@ -457,7 +456,6 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     the distance like the rest, so all of it at View Distance Full
     (`NFS_BLOCK_DETAIL`, `blockDetailTick`; TECHNICAL.md, "Blocks held at less
     detail").
-
 - [ ] SMAA instead of FXAA, with a switch.
   - Done (2026-11-26), to be tested: `NFS_AA` = `smaa` (default; `fxaa` on
     Android), `fxaa` or `off` (`runSmaa`, `thrashrenderer.cpp`; SMAA 2.8 in
@@ -476,6 +474,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   a multisampled buffer changes; to do with test runs.
 - [ ] Instead of projecting a fixed spherical map on car for reflections, obtain
   reflections from environment.
+- [ ] Better motion blur: instead of having two triangles to blur things, things
+  are blurred based on distance or depth map; objects closer get blurred more.
+  Also keep the fact that objects close to edges get longer streaks, that
+  effectworks well. Bonus: if possible and computationally cheap, blur streaks
+  should follow the motion direction (image change direction).
 
 ### Races/locations
 - [x] Double the distance that headlights light up when on. Add smoother light,
@@ -1441,3 +1444,23 @@ Obviously this effect depends on speed.
     all.
   - `NFS_TOOL_HANG=10 python3 tools/car_exhausts.py chev` dumps a stack every
     ten seconds if it still stops answering, so the next report says where.
+
+- [x] Bug: the car lists were cut off at 50 cars (the rest blank) and a car
+  past the 50th place came up as a traffic body (2026-11-28).
+  - Done: car names past the fiftieth got text numbers other text owns, so
+    their rows were blank (`carTextId`, `car_slots.h`: 0x7bd + place for the
+    first fifty, 0x940 + place - 50 after); and the model loader sent every
+    number from 50 on down the traffic folder (`sub_42c950`,
+    `tools/apply_car_model_path.py`). Tested with a long list.
+  - Not done: the same 50-and-up split is in many other places of the game's
+    code (78 compares with 0x32/0x31); anything else wrong with a car past
+    the 50th (sound, wheels) is one of those. TECHNICAL.md, "Up to 256 cars".
+- [x] The multiplayer class list (None, A, B, C) drew its rows black
+  (2026-11-28): an enabled cascade is not drawn greyed any more
+  (`tools/apply_cascade_colour.py`).
+- [ ] Long tail-light streaks darker at their far end than at the lamp, in any
+  weather (2026-11-28).
+  - Done, to be tested: the streak at speed keeps its brightness along its
+    length and tapers over the last fifth (`u_trailOn`, `thrashrenderer.cpp`).
+- [x] `car_perf.py`: handling parameters (`handling`, `edit_handling`) and a
+  car's class (`class`, the Class box in `edit`) (2026-11-28).
