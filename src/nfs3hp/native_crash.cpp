@@ -288,6 +288,17 @@ void crashShake(win32::WinApplication* app, float place[3], const float right[3]
  * by the latest hit, a scrape's by its speed. */
 void crashNote(win32::WinApplication* app, x86::reg32 patch, x86::reg32 frame)
 {
+    /* NFS_SOUND_TRACE=1: every sound the game starts -- the bank's handle, the
+     * patch, the note and volume of the play block -- with the race's clock and
+     * whether the weather is rain or snow, to see which of them a rainy lap
+     * does not start (a tyre's squeal, the handbrake's). */
+    static const bool playTrace = SDL_getenv("NFS_SOUND_TRACE") != nullptr;
+    if (playTrace)
+        SDL_Log("[SOUND] t %d bank %x patch %u note %u volume %u weather %u",
+                int(app->getMemory<x86::reg32>(kRaceClock)), unsigned(app->getMemory<x86::reg32>(frame - 4)),
+                unsigned(patch), unsigned(app->getMemory<x86::reg8>(frame - kPlayBlock + kBlockNote)),
+                unsigned(app->getMemory<x86::reg8>(frame - kPlayBlock + 8)),
+                unsigned(app->getMemory<x86::reg32>(0x6fd4cc)));
     if (!soundOn() || app->getMemory<x86::reg32>(frame - 4) != kCrashBank)
         return;
     const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
