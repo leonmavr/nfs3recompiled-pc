@@ -6774,21 +6774,24 @@ static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32
         const float t = float(k) / float(count + 1);
         const float back = length * float(k) / float(count);
         // How far ahead of the camera: the trail of the player's own car runs
-        // back towards it, and a glow drawn close is a blot over the screen.
+        // back towards it, and a glow drawn close is a blot over the screen: so
+        // one nearer than 6 m is no bigger on the screen than at 6 m, and gone
+        // over the last metre before 1.5 m (the fade began at 5 m, which on a
+        // chase camera was most of the trail that shows).
         const float* m = &app->getMemory<float>(view + 0x44);
         const float p[3] = { at[0] - way[0] * back, at[1] - way[1] * back, at[2] - way[2] * back };
         const float z = p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + app->getMemory<float>(view + 0x40);
-        if (!(z > 3.0f))
+        if (!(z > 1.5f))
             break;
         /* As bright at the far end as at the lamp, tapering over the last fifth
          * only (it was 0.8 (1 - t)^1.5: the halo died away down the trail). */
         const float taper = t < 0.8f ? 1.0f : 1.0f - (t - 0.8f) / 0.2f;
-        const float fade = 0.8f * taper * std::min(1.0f, (z - 3.0f) / 2.0f);
+        const float fade = 0.8f * taper * std::min(1.0f, z - 1.5f);
         auto channel = [&](int c) { return x86::reg32(std::lround(float(c) * fade)) & 0xff; };
         const x86::reg32 faded = (colour & 0xff000000u) | channel(red) << 16 | channel(green) << 8 | channel(blue);
         cpu.eax = view;
         if (!guest::call(app, cpu, lightGlowNative,
-                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded, asBits(size * (1.0f - 0.1f * t)), arguments[5],
+                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded, asBits(size * (1.0f - 0.1f * t) * std::min(1.0f, z / 6.0f)), arguments[5],
                            arguments[6] }))
             return;
     }

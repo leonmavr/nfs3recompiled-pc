@@ -2059,7 +2059,7 @@ NFS_SUN_SHADOW_GLSL
 "                  + textureLod(u_light, v_uv, 5.0).rgb * 0.30;"
 "        c += halo * u_halo;"
 "    }"
-"    if (u_trailOn > 0.0) {"
+"    if (u_trailOn > 0.0 && texture(u_source, v_uv).a >= 0.5) {"
 "        vec2 away = v_uv * u_size - u_centre;"
 "        vec3 trail = vec3(0.0);"
 "        for (int i = 1; i <= 16; ++i) {"
