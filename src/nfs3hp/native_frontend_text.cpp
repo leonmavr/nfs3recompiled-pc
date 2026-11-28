@@ -222,7 +222,7 @@ void controllerName(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 /* 0x4d17b0: the text of a number past the language's lines: a display
- * mode's name (0x7a8 to 0x7bc), a car's (kCarTextFirst and the kCarSlots after it: its name, or "police
+ * mode's name (0x7a8 to 0x7bc), a car's (carTextId: its name, or "police
  * car" or "car" for one the game knows only so), a controller's (0x855 to
  * 0x865), else "". */
 void specialText(win32::WinApplication* app, x86::CPU& cpu)
@@ -242,9 +242,11 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
             return;
         return done();
     }
-    if (id >= x86::sreg32(kCarTextFirst) && id < x86::sreg32(kCarTextFirst + kCarSlots))
+    const bool nearCar = id >= x86::sreg32(kCarTextFirst) && id < x86::sreg32(kCarTextFirst + kCarTextNear);
+    const bool farCar = id >= x86::sreg32(kCarTextFar) && id < x86::sreg32(kCarTextFar + kCarSlots - kCarTextNear);
+    if (nearCar || farCar)
     {
-        cpu.edx = cpu.eax - kCarTextFirst;
+        cpu.edx = nearCar ? cpu.eax - kCarTextFirst : cpu.eax - kCarTextFar + kCarTextNear;
         cpu.eax = cpu.edx;
         if (!byAddress(app, cpu, kCarKnown))
             return;

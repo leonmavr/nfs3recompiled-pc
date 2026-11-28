@@ -23,15 +23,22 @@ namespace nfs3hp
 
 constexpr x86::reg32 kCarSlots = 512;
 
-/* The language-text number of the car at place 0: the scan gives each car the
- * text id `place + kCarTextFirst`, and the car lists read its name by that
- * (specialText, native_frontend_text.cpp).  The game's own 0x7bd was room for
- * fifty cars -- the port's text answered only 0x7bd to 0x7ee, so the fifty-first
- * car had a blank row in every car list -- and the ids after it are the
- * controllers' (0x855) and then the port's own (0x900).  0x1000 is clear of
- * all of them, with room for kCarSlots cars, and fits the 16-bit table the id
- * is kept in. */
-constexpr x86::reg32 kCarTextFirst = 0x1000;
+/* The language-text number a car's name is shown by: the scan gives each car
+ * `place + 0x7bd` in tables A and C, and the car lists show the name the
+ * number stands for (specialText, native_frontend_text.cpp).  0x7bd to 0x7ee
+ * is room for fifty cars, and the numbers after it are other text's -- the
+ * controllers' (0x855), the port's own (0x900) -- so the fifty-first car and
+ * those after it were blank in every car list.  The first fifty keep the
+ * game's numbers; the rest start at kCarTextFar, clear of the others, and
+ * specialText answers kCarSlots - 50 of them. */
+constexpr x86::reg32 kCarTextFirst = 0x7bd;
+constexpr x86::reg32 kCarTextNear = 50;
+constexpr x86::reg32 kCarTextFar = 0x940;
+
+constexpr x86::reg32 carTextId(x86::reg32 place)
+{
+    return place < kCarTextNear ? kCarTextFirst + place : kCarTextFar + (place - kCarTextNear);
+}
 
 /* The record for car `index`, 0 when it has not been loaded yet. */
 x86::reg32 carSlotRecord(x86::reg32 index);

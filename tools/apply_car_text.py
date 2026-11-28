@@ -7,16 +7,17 @@ numbers after them belong to other text -- the controllers' (0x855) and the
 port's paint effects (0x900) -- so the fifty-first car's number named nothing
 and its row in every car list was blank: the lists looked cut off at fifty.
 
-The number is now `place + kCarTextFirst` (car_slots.h, 0x1000, clear of the
-other text), and specialText answers kCarSlots of them.  This patches the two
-places the scan adds the base.
+The number is now `carTextId(place)` (car_slots.h): the first fifty cars keep
+0x7bd + place, the rest start at kCarTextFar (0x940), clear of the other text,
+and specialText answers both.  This patches the two places the scan adds the
+base.
 """
 from pathlib import Path
 
 FILE = "nfs3hp.9.cpp"
 OLD = "(cpu.eax) += x86::reg32(x86::sreg32(1981 /*0x7bd*/));"
-NEW = "(cpu.eax) += x86::reg32(kCarTextFirst);"
-NOTE = "    // Port (tools/apply_car_text.py): a car's name text starts at kCarTextFirst, not 0x7bd.\n"
+NEW = "cpu.eax = carTextId(cpu.eax);"
+NOTE = "    // Port (tools/apply_car_text.py): a car's name text number is carTextId(place), not 0x7bd + place.\n"
 # 0043a3c2 and 0043a451: `add eax, 0x7bd` in the scan's two loops.
 SITES = ("0043a3c2", "0043a451")
 
