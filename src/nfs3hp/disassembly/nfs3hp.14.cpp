@@ -2111,6 +2111,9 @@ L_0x0044fd13:
     sub_449df0(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    // Port (tools/apply_cascade_colour.py): an enabled cascade's rows are not drawn greyed.
+    if (!(app->getMemory<x86::reg8>(app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(126) /* 0x7e */) + 4) & 1))
+        cpu.eax = 0;
     // 0044fd29  89457a                 -mov dword ptr [ebp + 0x7a], eax
     app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(122) /* 0x7a */) = cpu.eax;
     // 0044fd2c  8b457e                 -mov eax, dword ptr [ebp + 0x7e]

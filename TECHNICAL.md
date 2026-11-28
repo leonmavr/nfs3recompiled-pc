@@ -4208,3 +4208,5 @@ symbolically, and stops on the first one that differs.
 Need for Speed III: Hot Pursuit is the property of Electronic Arts. This
 repository contains no game content — no tracks, cars, audio or video. Those you
 bring from your own disc.
+
+**Cascade rows' colour** (`tools/apply_cascade_colour.py`): `sub_44fc70` draws an open cascade's rows greyed (0x4a96, near black over the popup) when `sub_449df0` calls the screen greyed; the multiplayer class list (None, A, B, C) came up that way though usable. An enabled cascade (item state bit 1 clear) now never gets the greyed rows.
