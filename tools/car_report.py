@@ -59,7 +59,7 @@ import textwrap
 
 import matplotlib
 
-if not any(a in ("--edit", "edit") for a in sys.argv[1:]):
+if not any(a in ("--edit", "edit", "edit_handling", "edit-handling") for a in sys.argv[1:]):
     matplotlib.use("Agg")   # pictures only; the editor needs a window
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402

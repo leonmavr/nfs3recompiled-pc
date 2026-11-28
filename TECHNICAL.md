@@ -3680,6 +3680,16 @@ in/out, low/high turn and the car's top speed and acceleration table move the
 path; the rest are charted and editable but marked "not modelled". Compare
 cars with it rather than reading its numbers as the game's.
 
+`edit_handling` (`python3 tools/car_perf.py edit_handling [car]`) is `edit` for
+handling: the same car list and boxes (grip, downforce, brakes and bias, turning
+circle, turn in/out, low/high turn, front grip, g transfer, slide and spin caps,
+slide assist, push factor), and in the middle the corner driven live -- path,
+speed, lateral g, grip and steering lock against speed -- with the car as saved
+dashed grey under the car as edited, and sliders for the corner's speed, radius,
+angle and the driver's share of the grip. Each box has a note on hover; Save
+writes the changed fields (car.viv and the loose carp.txt), Cancel drops them,
+and a car with pending changes is marked `*` in the list.
+
 `edit` (`python3 tools/car_perf.py edit [car]`, or `tools/car_report.py
 --edit`) opens a window: every car in a list on the left, a page at a time;
 its charts in the middle; and on the right its specs as boxes -- mass, the

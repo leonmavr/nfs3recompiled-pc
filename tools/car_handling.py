@@ -5,6 +5,7 @@ car turns, brakes and slides -- listed, edited, charted, and driven round a corn
     python3 tools/car_perf.py handling show f355 [--speed 120 --radius 60 --angle 90 --margin 0.9] [--out h.png]
     python3 tools/car_perf.py handling compare f355 diab clkg --speed 140
     python3 tools/car_perf.py handling set f355 grip=3.9 "turn in=12" [--dry-run] [--out DIR]
+    python3 tools/car_perf.py edit_handling [f355]       # a window: boxes and the corner, live
 
 `list` prints every handling field with its value, the range across the cars
 and a line on what it is; `set` is `car_perf.py set` limited to these fields
@@ -112,18 +113,25 @@ def list_handling(cars, car=None):
 class Params:
     """What the corner reads of a car."""
 
-    def __init__(self, car):
+    def __init__(self, car, edited=None, key=None):
+        """`edited` is {field number: value} laid over the car's own figures
+        (the editor's pending changes)."""
         carp = car.carp
+        edited = edited or {}
+
+        def number(index):
+            return edited.get(index, carp.number(index))
+
         self.car = car
-        self.key = car.key
-        self.grip = car.grip
-        self.downforce = carp.number(31)
-        self.brake = car.brake_decel
-        self.circle = max(carp.number(34), 1.0)
-        self.turn_in = max(carp.number(28), 1.0)
-        self.turn_out = max(carp.number(29), 1.0)
-        self.low_turn = carp.number(43)
-        self.high_turn = carp.number(44)
+        self.key = key or car.key
+        self.grip = number(30)
+        self.downforce = number(31)
+        self.brake = number(18)
+        self.circle = max(number(34), 1.0)
+        self.turn_in = max(number(28), 1.0)
+        self.turn_out = max(number(29), 1.0)
+        self.low_turn = number(43)
+        self.high_turn = number(44)
         self.vmax = car.vmax
         self.curve = car.accel_curve()
 
@@ -352,3 +360,273 @@ def draw_handling(cars, all_cars, speed, radius, angle, out=None, show=True, mar
     fig.text(0.012, 0.012, "A model, not the game's physics (see tools/car_handling.py): compare cars "
              "with it, don't take the figures as the game's.", fontsize=8, color="#777777")
     return _finish(fig, out, show)
+
+
+# ---------------------------------------------------------------------------
+# the editor window
+# ---------------------------------------------------------------------------
+
+# what each editable field does, for the note that comes up over its box
+EDITOR_ROWS = [
+    ("Lateral grip (g)", 30,
+     "The cornering force the tyres hold, in g. It sets the speed through a bend. In the corner model it is "
+     "the friction limit: more grip is a higher speed through the arc and less time past the limit."),
+    ("Downforce", 31,
+     "Aerodynamic downforce multiplier: grip added with the square of speed. It matters in fast corners and "
+     "nowhere else; see the grip-against-speed chart."),
+    ("Brakes (m/s2)", 18, "The hardest the brakes slow the car. The driver brakes later into the corner with more."),
+    ("Brake bias front", 19, "Front share of the braking. Not modelled in the corner; the game reads it."),
+    ("Turning circle (m)", 34,
+     "Radius at full lock and low speed. A smaller circle gives a tighter lock; at speed the low/high turn "
+     "factors take it away."),
+    ("Turn in (ticks)", 28, "Ticks (64 a second) the steering takes to reach a turn: fewer is a sharper response."),
+    ("Turn out (ticks)", 29, "Ticks the steering takes to come back: more makes the car overshoot on the exit."),
+    ("Low turn factor", 43, "Steering lost with speed, low end. Lower turns better."),
+    ("High turn factor", 44, "Steering lost with speed, high end. Lower turns better."),
+    ("Front grip bias", 25, "Front share of the grip. Not modelled in the corner; the game reads it."),
+    ("G transfer", 33, "How far weight moves in a turn. Not modelled in the corner; the game reads it."),
+    ("Slide mult", 38, "How the car slides. Not modelled in the corner; the game reads it."),
+    ("Slide cap", 40, "Sideways speed a slide is held to. Not modelled; the game reads it."),
+    ("Spin cap", 39, "Spin a slide is held to. Not modelled; the game reads it."),
+    ("Slide assist", 41, "The game's help in a slide. Not modelled; the game reads it."),
+    ("Push factor", 42, "Not modelled; the game reads it."),
+]
+
+
+def edit_handling(carmodel, start=None):
+    """A window like `edit`'s, for handling: every car in a list, the fields as
+    boxes on the right, and the corner driven live in the middle -- the car as
+    saved dashed grey under the car as edited.  Save writes the changed fields
+    (car.viv and the loose carp.txt); Cancel puts the car back."""
+    import os
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import car_perf
+    import car_report as cr
+    plt = cr.plt
+    from matplotlib.widgets import Button, RadioButtons, Slider
+
+    folders = car_perf.car_folders(carmodel)
+    if not folders:
+        raise SystemExit("no cars with a carp.txt under %s" % carmodel)
+    state = {"index": folders.index(start) if start in folders else 0, "page": 0, "radio": None,
+             "cars": {}, "edited": {}}
+    per_page = 22
+    state["page"] = state["index"] // per_page
+    rows = EDITOR_ROWS
+
+    def load(folder):
+        if folder not in state["cars"]:
+            state["cars"][folder] = car_perf.Car(car_perf.Path(carmodel) / folder)
+            state["edited"][folder] = {}
+        return state["cars"][folder]
+
+    def edited(folder):
+        load(folder)
+        return state["edited"][folder]
+
+    def has(car, index):
+        return index in car.carp.fields and len(car.carp.fields[index].values) == 1
+
+    def value_of(folder, index):
+        car = load(folder)
+        return edited(folder).get(index, car.carp.number(index))
+
+    def changed(folder):
+        return folder in state["edited"] and bool(state["edited"][folder])
+
+    plt.rcParams["toolbar"] = "None"
+    fig = plt.figure(figsize=(16, 9), facecolor=cr.SURFACE)
+    try:
+        fig.canvas.manager.set_window_title("NFS III handling")
+    except AttributeError:
+        pass
+    axes = {"path": fig.add_axes((0.215, 0.52, 0.30, 0.33)),
+            "speed": fig.add_axes((0.565, 0.52, 0.23, 0.33)),
+            "grip": fig.add_axes((0.215, 0.22, 0.17, 0.22)),
+            "lat": fig.add_axes((0.425, 0.22, 0.17, 0.22)),
+            "steer": fig.add_axes((0.635, 0.22, 0.17, 0.22))}
+    title = fig.text(0.215, 0.965, "", fontsize=16, color=cr.INK, fontweight="bold", va="top")
+    subtitle = fig.text(0.215, 0.93, "", fontsize=8.5, color=cr.INK_2, va="top", family="monospace")
+    status = fig.text(0.825, 0.025, "", fontsize=8.5, color=cr.INK_2)
+    fig.text(0.215, 0.012, "A model, not the game's physics (tools/car_handling.py): compare, don't take "
+             "the numbers as the game's.", fontsize=8, color=cr.INK_2)
+
+    # the corner's own settings, as sliders
+    corner = {}
+    for n, (label, low, high, init, fmt) in enumerate((("km/h in", 40, 300, 120, "%d"),
+                                                       ("radius m", 20, 300, 60, "%d"),
+                                                       ("angle", 30, 180, 90, "%d"),
+                                                       ("driver", 0.6, 1.3, 0.9, "%.2f"))):
+        ax = fig.add_axes((0.26 + n * 0.15, 0.075, 0.07, 0.02))
+        slider = Slider(ax, label, low, high, valinit=init, valfmt=fmt, color=cr.SERIES[0])
+        slider.label.set_fontsize(8)
+        slider.valtext.set_fontsize(8)
+        corner[label] = slider
+    fig.text(0.215, 0.115, "the corner: speed in, radius, angle, and the share of grip the driver aims at",
+             fontsize=8.5, color=cr.INK_2)
+
+    # the list of cars
+    fig.text(0.008, 0.965, "Cars", fontsize=13, color=cr.INK, fontweight="bold", va="top")
+    page_text = fig.text(0.08, 0.075, "", fontsize=8.5, color=cr.INK_2, ha="center")
+
+    def show_list():
+        if state["radio"] is not None:
+            state["radio"].ax.remove()
+        first = state["page"] * per_page
+        names = folders[first:first + per_page]
+        ax = fig.add_axes([0.005, 0.11, 0.16, 0.78])
+        ax.set_facecolor(cr.SURFACE)
+        for side in ax.spines.values():
+            side.set_visible(False)
+        labels = []
+        for f in names:
+            name = cr.car_name(os.path.join(carmodel, f), "")
+            labels.append("%s%s%s" % ("* " if changed(f) else "", f, ("  " + name[:22]) if name else ""))
+        active = state["index"] - first if first <= state["index"] < first + per_page else 0
+        radio = RadioButtons(ax, labels, active=active, activecolor=cr.SERIES[0], useblit=False)
+        radio.drawon = False
+        for label in radio.labels:
+            label.set_fontsize(8.5)
+            label.set_color(cr.INK)
+        radio.on_clicked(lambda label: pick(first + labels.index(label)))
+        state["radio"] = radio
+        pages = (len(folders) + per_page - 1) // per_page
+        page_text.set_text("page %d of %d" % (state["page"] + 1, pages))
+
+    def page(step):
+        pages = (len(folders) + per_page - 1) // per_page
+        state["page"] = (state["page"] + step) % pages
+        show_list()
+        fig.canvas.draw_idle()
+
+    up = cr.hovering(fig, Button(fig.add_axes((0.008, 0.9, 0.07, 0.03)), "^ up", color=cr.GRID, hovercolor="#d4d3cf"))
+    down = cr.hovering(fig, Button(fig.add_axes((0.083, 0.9, 0.07, 0.03)), "v down", color=cr.GRID,
+                                    hovercolor="#d4d3cf"))
+    up.on_clicked(lambda _: page(-1))
+    down.on_clicked(lambda _: page(1))
+
+    # the boxes
+    fig.text(0.825, 0.965, "Handling", fontsize=13, color=cr.INK, fontweight="bold", va="top")
+    fig.text(0.825, 0.935, "click, type, Enter (Esc: undo)", fontsize=8.5, color=cr.INK_2, va="top")
+
+    def shown(folder, index):
+        car = load(folder)
+        if not has(car, index):
+            return ""
+        v = value_of(folder, index)
+        return ("%d" % v) if float(v).is_integer() and abs(v) >= 10 else ("%.5g" % v)
+
+    def apply(n, text):
+        folder = folders[state["index"]]
+        label, index, _ = rows[n]
+        car = load(folder)
+        if not has(car, index):
+            status.set_text("%s: this car has no such field" % label)
+            return
+        if text.strip() == shown(folder, index):
+            return
+        try:
+            value = float(text)
+            if value < 0 or (index in (28, 29) and value < 1):
+                raise ValueError
+        except ValueError:
+            status.set_text("%s: %r is not a value it takes" % (label, text))
+            return
+        if value == car.carp.number(index):
+            edited(folder).pop(index, None)
+        else:
+            edited(folder)[index] = value
+        status.set_text("%s: %s (not saved)" % (label, text.strip()))
+        show_list()
+        redraw()
+
+    boxes = cr.Fields(fig, apply)
+    for n, (label, index, _) in enumerate(rows):
+        boxes.add((0.895, 0.885 - n * 0.0485, 0.1, 0.032), label)
+    state["hints"] = cr.Hints(fig, [b[0] for b in boxes.boxes], [note for _, _, note in rows])
+
+    def redraw(*_):
+        folder = folders[state["index"]]
+        car = load(folder)
+        for ax in axes.values():
+            ax.clear()
+        speed, radius = corner["km/h in"].val, corner["radius m"].val
+        angle, margin = corner["angle"].val, corner["driver"].val
+        now = Params(car, edited(folder))
+        runs = [(now,) + simulate(now, speed, radius, angle, margin)]
+        saved = None
+        if edited(folder):
+            saved = Params(car, None, key="saved")
+            runs.insert(0, (saved,) + simulate(saved, speed, radius, angle, margin))
+        _draw_path(axes["path"], runs, Corner(radius, angle))
+        _draw_trace(axes["speed"], runs, 3, 3.6, "km/h", "speed through the corner")
+        _draw_trace(axes["lat"], runs, 4, 1.0, "g (model)", "lateral acceleration")
+        _draw_grip(axes["grip"], [r[0] for r in runs])
+        _draw_steering(axes["steer"], [r[0] for r in runs])
+        for ax in axes.values():
+            for line in ax.get_lines():
+                if line.get_label() == "saved":
+                    line.set_color("#9a9a9a")
+                    line.set_linestyle("--")
+                elif line.get_label() == now.key:
+                    line.set_color(cr.SERIES[0])
+            if ax.get_legend() is not None:
+                ax.legend(fontsize=8, frameon=False)
+        name = cr.car_name(os.path.join(carmodel, folder), folder)
+        title.set_text("%s%s" % (name, "  (edited)" if edited(folder) else ""))
+        subtitle.set_text(_summary(runs[-1:]) if saved is None else _summary(runs))
+        for n, (label, index, _) in enumerate(rows):
+            boxes.set(n, shown(folder, index))
+        fig.canvas.draw_idle()
+
+    def save(_):
+        folder = folders[state["index"]]
+        if not changed(folder):
+            status.set_text("%s: nothing to save" % folder)
+            fig.canvas.draw_idle()
+            return
+        car = load(folder)
+        try:
+            changes = [(str(index), [value]) for index, value in sorted(edited(folder).items())]
+            car_perf.apply_changes(car.carp, changes, quiet=True)
+            written = car.carp.save()
+        except Exception as error:
+            status.set_text("not saved: %s" % error)
+            fig.canvas.draw_idle()
+            return
+        state["cars"].pop(folder)
+        state["edited"].pop(folder)
+        status.set_text("%s saved (%s)" % (folder, ", ".join(os.path.basename(w) for w in written)))
+        show_list()
+        redraw()
+
+    def cancel(_):
+        folder = folders[state["index"]]
+        state["edited"].pop(folder, None)
+        state["cars"].pop(folder, None)
+        status.set_text("%s: changes dropped" % folder)
+        show_list()
+        redraw()
+
+    save_button = cr.hovering(fig, Button(fig.add_axes((0.825, 0.06, 0.08, 0.04)), "Save", color=cr.SERIES[0],
+                                          hovercolor="#1c5cab"))
+    save_button.label.set_color("white")
+    cancel_button = cr.hovering(fig, Button(fig.add_axes((0.912, 0.06, 0.08, 0.04)), "Cancel", color=cr.GRID,
+                                            hovercolor="#d4d3cf"))
+    save_button.on_clicked(save)
+    cancel_button.on_clicked(cancel)
+    for slider in corner.values():
+        slider.on_changed(redraw)
+
+    def pick(index):
+        state["index"] = index
+        redraw()
+
+    show_list()
+    redraw()
+    state["fig"], state["pick"], state["apply"], state["save"], state["cancel"] = fig, pick, apply, save, cancel
+    state["corner"] = corner
+    if cr.matplotlib.get_backend().lower() != "agg":
+        plt.show()
+    return state
