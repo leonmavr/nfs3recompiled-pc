@@ -496,9 +496,21 @@ L_0x0042c9d9:
         cpu.set_szp(result);
     }
     // 0042c9e3  7f1e                   -jg 0x42ca03
+    // Port (tools/apply_car_model_path.py): a number from 50 on is still a car where one is loaded at that place.
     if (!cpu.flags.zf && (cpu.flags.sf == cpu.flags.of))
     {
-        goto L_0x0042ca03;
+        bool loadedCar = false;
+        if (cpu.ebx <= 0x1f3)
+        {
+            cpu.eax = cpu.ebx;
+            cpu.esp -= 4;
+            sub_439a50(app, cpu.sync());
+            cpu.reload();
+            if (cpu.terminate) return;
+            loadedCar = cpu.eax != 0;
+        }
+        if (!loadedCar)
+            goto L_0x0042ca03;
     }
     // 0042c9e5  8b4214                 -mov eax, dword ptr [edx + 0x14]
     cpu.eax = app->getMemory<x86::reg32>(cpu.edx + x86::reg32(20) /* 0x14 */);
