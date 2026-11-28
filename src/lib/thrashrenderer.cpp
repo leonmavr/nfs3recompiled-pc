@@ -2051,7 +2051,8 @@ NFS_SUN_SHADOW_GLSL
  * smaller levels -- wide and faint over narrow -- and, at speed, their
  * trails: what the lamps nearer the middle of the view than this pixel, on the
  * same line from it, lay down behind them -- the world's light left on the
- * road behind a car going as fast as the camera, fading with the distance --
+ * road behind a car going as fast as the camera, as bright at its far end as
+ * at the lamp and only tapered over the last fifth of its length --
  * of it what is not a lamp itself. */
 "    if (u_halo > 0.0) {"
 "        vec3 halo = textureLod(u_light, v_uv, 2.0).rgb * 0.45 + textureLod(u_light, v_uv, 3.5).rgb * 0.35"
@@ -2064,7 +2065,7 @@ NFS_SUN_SHADOW_GLSL
 "        for (int i = 1; i <= 16; ++i) {"
 "            float t = float(i) / 16.0;"
 "            vec2 at = (u_centre + away / (1.0 + u_trailOn * t)) / u_size;"
-"            trail = max(trail, textureLod(u_light, at, 1.5).rgb * (1.0 - t));"
+"            trail = max(trail, textureLod(u_light, at, 1.5).rgb * (1.0 - smoothstep(0.8, 1.0, t)));"
 "        }"
 "        c += max(trail * 1.6 - textureLod(u_light, v_uv, 0.0).rgb, 0.0);"
 "    }"

@@ -1217,7 +1217,8 @@ lights, a car alongside -- leaves its trail on the road behind it, which on the
 screen lies further from the view's centre than the lamp, on the same line
 from it. So each pixel takes the brightest of 16 samples of the lamps' layer
 (level 1.5) along that line towards the centre, at its distance from it over
-1 + k t, t from 0 to 1, fading as 1 - t, times 1.6, and adds what of that is
+1 + k t, t from 0 to 1, weighted 1 until t = 0.8 and tapered to 0 at 1 (it faded as 1 - t until
+2026-11-28, which left the far end of a streak dark beside the lamp end), times 1.6, and adds what of that is
 not a lamp itself. k is 0.45 times `NFS_LIGHT_TRAILS` (1), coming in from
 10 m/s and whole from 35; the centre is the
 projection's (`[0x5600a4]`, `[0x5600a8]`). It costs a pass over the screen and
