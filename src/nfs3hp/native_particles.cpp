@@ -718,6 +718,12 @@ constexpr float kMeasureSeconds = 3.0f;      // the game's rate, averaged over
 constexpr float kFewest = 20.0f;             // a second: the game throwing fewer than this is not a rate
 constexpr float kFallbackRain = 700.0f;      // drops a second, where the game throws none
 constexpr float kFallbackSnow = 120.0f;      // flakes a second
+/* NFS_WEATHER_MIN (0.3): the least that falls, of the fallback, however few the
+ * game throws -- its own rate eased away to nothing after a time on one track
+ * (2026-11-28: the drops on the lens still came, the sky's stopped) -- so the
+ * weather has its lulls but is never zero while it is raining. */
+constexpr float kLeastShare = 0.3f;
+constexpr float kLeastDensity = 0.2f;        // of the mean, in the noise's lowest
 /* The game's rate, as many in the air at once as the game's had: its drops
  * lived about half a second, as these take to reach the ground; its flakes
  * under two seconds, where these drift down for six. */
@@ -773,7 +779,7 @@ float weatherDensity(float seconds)
     const float u = smoothStep(0.0f, 1.0f, at - float(k));
     const float n = knot(k) + (knot(k + 1) - knot(k)) * u;
     const float most = weatherMax();
-    const float least = SDL_max(0.0f, (1.0f - most * weather::kNoiseMean) / (1.0f - weather::kNoiseMean));
+    const float least = SDL_max(weather::kLeastDensity, (1.0f - most * weather::kNoiseMean) / (1.0f - weather::kNoiseMean));
     return least + (most - least) * n * n;
 }
 
@@ -807,7 +813,13 @@ void fallWeather(win32::WinApplication* app, float dt)
                                : weather::kFallbackSnow;
     const float seconds = float(app->getMemory<x86::reg32>(0x7d3684)) / 64.0f;
     const float density = weatherDensity(seconds);
-    s_weatherOwed += mean * density * dt;
+    static const float leastShare = [] {
+        const char* text = SDL_getenv("NFS_WEATHER_MIN");
+        const float parsed = text && *text ? float(SDL_atof(text)) : weather::kLeastShare;
+        return parsed >= 0.0f && parsed <= 1.0f ? parsed : weather::kLeastShare;
+    }();
+    const float fewest = leastShare * (rains ? weather::kFallbackRain : weather::kFallbackSnow);
+    s_weatherOwed += SDL_max(mean, fewest) * density * dt;
     /* Under a roof the game draws no sky (skylessFrameDone, native_render.cpp):
      * none starts there, and what is falling runs out. */
     const bool covered = s_skyless;

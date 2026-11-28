@@ -307,6 +307,34 @@ constexpr float kBeginnerPaceDefault = 1.23f;
 constexpr float kExpertPaceDefault = 1.12f;
 constexpr float kBeginnerWetCorners = 0.6f; // the share of it they take the corners with in the wet
 
+/* NFS_AI_RAIN (0.5 by default; 0.1 to 1): how much of the rain the opponents
+ * feel, 1 the game's whole -- the wet pull (sub_4064f0 takes a tenth off it
+ * below 45 m/s), the corners only kBeginnerWetCorners of the way (above) and a
+ * tyre that lets go -- and 0.1 a tenth of it.  They were weak in the rain: the
+ * share not felt is given back, wherever it is known -- the pull (rainPull),
+ * the share of the pace the corners are taken with (beginnerCorners), and
+ * grip (gripNow, kRainGrip more of it at 0.1) -- in the dry nothing here
+ * does anything. */
+constexpr float kRainGrip = 0.4f;           // more grip a car has at NFS_AI_RAIN=0, in the wet, for the slide the rain brings
+constexpr float kWetPull = 0.9f;            // what sub_4064f0 takes it to in the wet below 45 m/s
+
+float aiRain()
+{
+    static const float value = []() {
+        const char* text = SDL_getenv("NFS_AI_RAIN");
+        const float parsed = text && *text ? float(SDL_atof(text)) : 0.5f;
+        return parsed >= 0.1f && parsed <= 1.0f ? parsed : parsed > 1.0f ? 1.0f : parsed > 0.0f ? 0.1f : 0.5f;
+    }();
+    return value;
+}
+
+/* The share of the rain's effect given back to a racer now: 0 in the dry and at
+ * NFS_AI_RAIN=1, up to 0.9. */
+float rainRecover(win32::WinApplication* app)
+{
+    return app->getMemory<x86::reg32>(0x6fd4cc) != 0 ? 1.0f - aiRain() : 0.0f;
+}
+
 /* NFS_AI_BEGINNER: how much quicker Beginner opponents are (1.23 by default, by play:
  * their engines' pull and the speed they aim for at each point of the track,
  * so they take the corners quicker too -- in the wet only kBeginnerWetCorners
@@ -344,7 +372,7 @@ float beginnerCorners(win32::WinApplication* app)
 {
     const float pace = beginnerPace(app);
     if (app->getMemory<x86::reg32>(kWeather) != 0)
-        return 1.0f + (pace - 1.0f) * kBeginnerWetCorners;
+        return 1.0f + (pace - 1.0f) * (kBeginnerWetCorners + (1.0f - kBeginnerWetCorners) * rainRecover(app));
     return pace;
 }
 
@@ -511,6 +539,13 @@ float aiGrip()
     return setting;
 }
 
+/* The grip multiple now: aiGrip's, and in the wet more of it for what the rain
+ * leaves unfelt (rainRecover). */
+float gripNow(win32::WinApplication* app)
+{
+    return SDL_min(4.0f, aiGrip() * (1.0f + kRainGrip * rainRecover(app)));
+}
+
 float aiBend()
 {
     static const float setting = []() {
@@ -623,9 +658,9 @@ float bendCap(win32::WinApplication* app, x86::sreg32 node, float speed, const C
         if (turn < kBendAngle)
             continue;
         const float radius = across / turn;
-        float through = car.known ? std::sqrt(kBendGripGain * lateralLimit(car, 30.0f) * aiGrip() * radius) : std::sqrt(kBendGrip * radius);
+        float through = car.known ? std::sqrt(kBendGripGain * lateralLimit(car, 30.0f) * gripNow(app) * radius) : std::sqrt(kBendGrip * radius);
         if (car.known)   // downforce gives more the faster it goes: once more with the speed found
-            through = std::sqrt(kBendGripGain * lateralLimit(car, through) * aiGrip() * radius);
+            through = std::sqrt(kBendGripGain * lateralLimit(car, through) * gripNow(app) * radius);
         through *= margin * (setting > 0.0f ? SDL_min(1.0f / setting, 2.0f) : 1.0f);
         const float room = SDL_max(walked[from] - reaction, 0.0f);
         cap = SDL_min(cap, std::sqrt(through * through + 2.0f * brake * room));
@@ -1750,7 +1785,7 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
 /* One racer's tick of the extra grip (aiGrip). */
 void gripTick(win32::WinApplication* app, x86::reg32 car, int i)
 {
-    const float multiple = aiGrip();
+    const float multiple = gripNow(app);
     Opponent& o = s_opponents[i];
     const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
     const float dt = SDL_clamp(float(tick - o.gripTick) / kTicksPerSecond, 0.0f, 0.1f);
@@ -2225,7 +2260,10 @@ bool aiPull(win32::WinApplication* app, x86::CPU& cpu)
     // not the traffic or the cops.
     if (aiTuned() && !networkRace(app) && opponentIndex(car) >= 0 && (app->getMemory<x86::reg8>(car + 0x200) & 8))
     {
-        const float scale = aiPace() * driverOf(app, car).pull * beginnerPace(app);
+        float scale = aiPace() * driverOf(app, car).pull * beginnerPace(app);
+        // The rain's tenth off the pull, given back as NFS_AI_RAIN says (rainPull).
+        if (app->getMemory<float>(car + 0x7c4) < 45.5f && rainRecover(app) > 0.0f)
+            scale *= std::pow(1.0f / kWetPull, rainRecover(app));
         float p;
         std::memcpy(&p, &cpu.eax, 4);
         if (p > 0.0f && scale != 1.0f)
