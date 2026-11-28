@@ -57,10 +57,20 @@ constexpr x86::reg32 kCarGroups      = 4;
 constexpr x86::reg32 kCarGroupTable  = 0xA9A800;
 constexpr x86::reg32 kCarGroupTableSize = kCarGroups * kCarGroupStride;
 
+/* The opponent screen's list, a table of its own: a text id, an offered flag
+ * and a colour for each of its rows -- None, Class A - all, B, C, then the
+ * seven sub-classes -- and a zero text id ends it (native_ai.cpp,
+ * installOpponentRows).  The game's own writes to its first four rows go here
+ * (tools/apply_car_arrays.py). */
+constexpr x86::reg32 kOpponentRows    = kCarSlots + 8;   /* room for what the game still writes a row per car */
+constexpr x86::reg32 kOpponentText    = 0xA9D400;   /* kOpponentRows x 2 bytes */
+constexpr x86::reg32 kOpponentOffered = 0xA9D400 + kOpponentRows * 2;   /* kOpponentRows x 2 bytes */
+constexpr x86::reg32 kOpponentColour  = 0xA9D400 + kOpponentRows * 4;   /* kOpponentRows x 4 bytes */
+
 /* The section all of it lives in, added to the map in nfs3hp.cpp.  It ends
  * past the last of the group lists. */
 constexpr x86::reg32 kCarArrayBase = kCarArrayA;
-constexpr x86::reg32 kCarArraySize = 0x8000;
+constexpr x86::reg32 kCarArraySize = 0xE000;
 
 }
 

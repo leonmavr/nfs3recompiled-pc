@@ -1,6 +1,7 @@
 #include "native_frontend.h"
 #include "native_nitro.h"
 #include "native_settings.h"
+#include "native_car_classes.h"
 #include <winapi/glide2x.h>
 #include <cctype>
 #include <cmath>
@@ -526,6 +527,9 @@ constexpr GuestString kOpponentCountList{ 0x5370c4, "OPPNUM_CASCADE" };
 std::int32_t opponentCount(const Guest& guest)
 {
     const std::int32_t opponents = std::int32_t(guest.dword(kOpponents));
+    const int row = opponentSubclassRow(x86::reg32(opponents));
+    if (row >= 0)
+        return subclassGroup(row);   // a sub-class is shown as its class is
     return opponents > 3 || opponents == 0 ? 0 : opponents;
 }
 
@@ -535,14 +539,14 @@ x86::reg32 fitOpponentCar(Guest& guest, x86::reg32 menu)
     if (Item showcase = fe::findItem(guest, menu, kShowcase))
     {
         const std::int32_t opponents = std::int32_t(guest.dword(kOpponents));
-        if (opponents > 3)
+        if (opponents > 3 && opponentSubclassRow(x86::reg32(opponents)) < 0)
             grey(showcase, guest.call(kHasShowcase, fe::args({ x86::reg32(opponents - kOpponentCarBase) })) == 0);
         else
             grey(showcase, true);
     }
     Item compare = fe::findItem(guest, menu, kCompare);
     if (compare)
-        grey(compare, std::int32_t(guest.dword(kOpponents)) <= 3);
+        grey(compare, std::int32_t(guest.dword(kOpponents)) <= 3 || opponentSubclassRow(guest.dword(kOpponents)) >= 0);
     return compare.address();
 }
 
@@ -552,7 +556,9 @@ x86::reg32 fitOpponentArt(Guest& guest, x86::reg32 menu)
 {
     const x86::reg32 back = fe::findItem(guest, menu, kBack).address();
     const x86::reg32 mask = fe::findItem(guest, menu, kMask).address();
-    const std::int32_t opponents = std::int32_t(guest.dword(kOpponents));
+    // A sub-class has its class's picture.
+    const int subclass = opponentSubclassRow(guest.dword(kOpponents));
+    const std::int32_t opponents = subclass >= 0 ? subclassGroup(subclass) : std::int32_t(guest.dword(kOpponents));
     if (opponents > 3 || opponents == 0)
     {
         guest.setWord(back + fe::item::kY, 0);
@@ -565,7 +571,7 @@ x86::reg32 fitOpponentArt(Guest& guest, x86::reg32 menu)
         guest.setDword(mask + kPictureFile, kCarPicture.address);
         return mask;
     }
-    const std::uint8_t digit = std::uint8_t(guest.byte(kOpponents) + '0');
+    const std::uint8_t digit = std::uint8_t(opponents + '0');
     guest.setByte(kOpponentPicture + 3, digit);
     x86::reg32 result = (mask & 0xffffff00) | digit;
     if (opponents == 3)

@@ -1,8 +1,11 @@
 #include "nfs3hp.h"
+#include "car_arrays.h"
 #include "car_slots.h"
 #include "car_arrays.h"
 #include "car_slots.h"
 #include <lib/thread.h>
+
+#include "native_car_classes.h"
 
 namespace nfs3hp
 {
@@ -14263,31 +14266,34 @@ L_0x0043a345:
     // 0043a34f  b8c1000000             -mov eax, 0xc1
     cpu.eax = 193 /*0xc1*/;
     // 0043a354  babe000000             -mov edx, 0xbe
-    cpu.edx = 190 /*0xbe*/;
+        // Port (tools/apply_car_subclasses.py): "Class A - all".
+    cpu.edx = classRowText(190);
     // 0043a359  bbbf000000             -mov ebx, 0xbf
-    cpu.ebx = 191 /*0xbf*/;
+        // Port (tools/apply_car_subclasses.py): "Class B - all".
+    cpu.ebx = classRowText(191);
     // 0043a35e  b9c0000000             -mov ecx, 0xc0
-    cpu.ecx = 192 /*0xc0*/;
+        // Port (tools/apply_car_subclasses.py): "Class C - all".
+    cpu.ecx = classRowText(192);
     // 0043a363  66a330515500           -mov word ptr [0x555130], ax
-    app->getMemory<x86::reg16>(x86::reg32(5591344) /* 0x555130 */) = cpu.ax;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentText) /* port: opponent list, was 0x555130 */) = cpu.ax;
     // 0043a369  66891532515500         -mov word ptr [0x555132], dx
-    app->getMemory<x86::reg16>(x86::reg32(5591346) /* 0x555132 */) = cpu.dx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentText + 2) /* port: opponent list, was 0x555132 */) = cpu.dx;
     // 0043a370  66891d34515500         -mov word ptr [0x555134], bx
-    app->getMemory<x86::reg16>(x86::reg32(5591348) /* 0x555134 */) = cpu.bx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentText + 4) /* port: opponent list, was 0x555134 */) = cpu.bx;
     // 0043a377  b8fd9d64ff             -mov eax, 0xff649dfd
     cpu.eax = 4284784125 /*0xff649dfd*/;
     // 0043a37c  66890d36515500         -mov word ptr [0x555136], cx
-    app->getMemory<x86::reg16>(x86::reg32(5591350) /* 0x555136 */) = cpu.cx;
+    app->getMemory<x86::reg16>(x86::reg32(kOpponentText + 6) /* port: opponent list, was 0x555136 */) = cpu.cx;
     // 0043a383  a304525500             -mov dword ptr [0x555204], eax
-    app->getMemory<x86::reg32>(x86::reg32(5591556) /* 0x555204 */) = cpu.eax;
+    app->getMemory<x86::reg32>(x86::reg32(kOpponentColour) /* port: opponent list, was 0x555204 */) = cpu.eax;
     // 0043a388  89c2                   -mov edx, eax
     cpu.edx = cpu.eax;
     // 0043a38a  a308525500             -mov dword ptr [0x555208], eax
-    app->getMemory<x86::reg32>(x86::reg32(5591560) /* 0x555208 */) = cpu.eax;
+    app->getMemory<x86::reg32>(x86::reg32(kOpponentColour + 4) /* port: opponent list, was 0x555208 */) = cpu.eax;
     // 0043a38f  a30c525500             -mov dword ptr [0x55520c], eax
-    app->getMemory<x86::reg32>(x86::reg32(5591564) /* 0x55520c */) = cpu.eax;
+    app->getMemory<x86::reg32>(x86::reg32(kOpponentColour + 8) /* port: opponent list, was 0x55520c */) = cpu.eax;
     // 0043a394  a310525500             -mov dword ptr [0x555210], eax
-    app->getMemory<x86::reg32>(x86::reg32(5591568) /* 0x555210 */) = cpu.eax;
+    app->getMemory<x86::reg32>(x86::reg32(kOpponentColour + 12) /* port: opponent list, was 0x555210 */) = cpu.eax;
     // 0043a399  31c2                   -xor edx, eax
     cpu.edx ^= x86::reg32(x86::sreg32(cpu.eax));
 L_0x0043a39b:

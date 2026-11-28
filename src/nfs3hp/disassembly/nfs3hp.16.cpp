@@ -1,6 +1,8 @@
 #include "nfs3hp.h"
 #include <lib/thread.h>
 
+#include "native_car_classes.h"
+
 namespace nfs3hp
 {
 // Port (tools/apply_hud_editor.py): defined in nfs3hp_main.cpp.
@@ -37975,7 +37977,8 @@ void Application::sub_461aa0(WinApplication* __restrict app, x86::CPU& cpu_)
     cpu.eax = x86::reg32(cpu.edi + x86::reg32(-4) /* -0x4 */);
     // 00461b0b  e8207cfdff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): no class letter after a sub-class row.
+    { x86::CPU& c = cpu.sync(); c.eax = 3; c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 00461b10  83f801                 +cmp eax, 1
@@ -38184,7 +38187,8 @@ L_0x00461b65:
     cpu.eax = app->getMemory<x86::reg32>(x86::reg32(7328552) /* 0x6fd328 */);
     // 00461b94  e8977bfdff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): the sub-class replaces the class letter.
+    { x86::CPU& c = cpu.sync(); c.eax = classSuffixKey(app, c.eax); c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 00461b99  83f801                 +cmp eax, 1
@@ -38393,7 +38397,8 @@ L_0x00461bee:
     cpu.eax = app->getMemory<x86::reg32>(x86::reg32(7328444) /* 0x6fd2bc */);
     // 00461c19  e8127bfdff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): the sub-class replaces the class letter.
+    { x86::CPU& c = cpu.sync(); c.eax = classSuffixKey(app, c.eax); c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 00461c1e  83f801                 +cmp eax, 1
@@ -47342,7 +47347,8 @@ L_0x00463b4e:
         cpu.set_szp(result);
     }
     // 00463ba0  7e6d                   -jle 0x463c0f
-    if (cpu.flags.zf || (cpu.flags.sf != cpu.flags.of))
+        // Port (tools/apply_car_subclasses.py): the opponent list has no cars: no italic class for it.
+    if (true)
     {
         goto L_0x00463c0f;
     }
@@ -47379,7 +47385,8 @@ L_0x00463bbb:
     cpu.edx = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-10) /* -0xa */);
     // 00463bc5  e8665bfdff             -call 0x439730
     cpu.esp -= 4;
-    sub_439730(app, cpu.sync());
+        // Port (tools/apply_car_subclasses.py): the sub-class, not the class.
+    { x86::CPU& c = cpu.sync(); c.eax = carClassTextBias(app, c.eax); c.esp += 4; }
     cpu.reload();
     if (cpu.terminate) return;
     // 00463bca  05be000000             -add eax, 0xbe

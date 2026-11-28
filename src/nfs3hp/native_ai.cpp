@@ -1,10 +1,13 @@
 #include "native_ai.h"
 #include "native_nitro.h"
+#include "native_car_handling.h"
+#include "native_car_classes.h"
 #include "native_guest.h"
 #include "car_arrays.h"
 #include <nfs3hp.h>
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <vector>
 #include <cstring>
 
 /* The opponents' driving, decompiled (native_ai.h), entered from the top of
@@ -151,6 +154,7 @@ constexpr float kBoostLeastSpeed = 1.0f; // m/s: moving off
  * axis (+0xd8). */
 constexpr float kSuddenFrom = 12.0f;     // m/s, 43 km/h: it was going
 constexpr float kSuddenStop = 1.5f;      // m/s, 5 km/h: and now it is not
+constexpr float kPutBackJump = 12.0f;    // m moved in one frame: it was put back, not driven
 constexpr float kSuddenWithin = 0.5f;    // seconds between the two
 constexpr x86::reg32 kCarTouch = 0x170, kCarTouchAt = 0x178;
 constexpr x86::reg32 kTouchKind = 0xefff0000u, kTouchWall = 0x40000u, kTouchObject = 0x60000u;
@@ -193,6 +197,12 @@ struct Opponent
     int tries = 0;               // backing off since it last got going
     x86::sreg32 avoidUntil = -1; // till when it keeps to avoidLateral
     float wantWritten = 0.0f;    // the aim [+0x7b0] as the port last left it
+    float placeX = 0.0f, placeZ = 0.0f; // where it was last frame, to see it put back elsewhere
+    bool placed = false;
+    float laneBase = 0.0f;       // the lane [+0x7b4] the game gave it, and
+    float laneWritten = 1e9f;    // as the racing line moved it
+    float wantCapped = 0.0f;     // and as bendCap last cut it for the bend ahead
+    x86::sreg32 wallAt = -1000000; // the tick of the last wall hit at speed it logged (NFS_AI_TRACE)
     float avoidLateral = 0.0f;   // the line it keeps to, across the road
     float heading = 0.0f;        // the last heading error aiHeading worked out
     float want = 0.0f;           // and the way it wants to go, in turns ([0x56ec5c])
@@ -264,13 +274,14 @@ constexpr x86::reg32 kSkill = 0x6fd4f0;     // Skill Level: 1 Beginner, 0 Expert
 constexpr x86::reg32 kWeather = 0x6fd4cc;   // nonzero: rain or snow
 constexpr x86::reg32 kBeginner = 1, kExpert = 0;
 constexpr float kBeginnerPaceDefault = 1.23f;
+constexpr float kExpertPaceDefault = 1.12f;
 constexpr float kBeginnerWetCorners = 0.6f; // the share of it they take the corners with in the wet
 
 /* NFS_AI_BEGINNER: how much quicker Beginner opponents are (1.23 by default, by play:
  * their engines' pull and the speed they aim for at each point of the track,
  * so they take the corners quicker too -- in the wet only kBeginnerWetCorners
  * of that through the corners); 1, 0 or off for the game's Beginner, up to
- * 1.5.  Expert is left as it is. */
+ * 1.5.  Expert has its own, NFS_AI_EXPERT. */
 float beginnerPace(win32::WinApplication* app)
 {
     static const float pace = []() {
@@ -282,9 +293,20 @@ float beginnerPace(win32::WinApplication* app)
         const float parsed = float(SDL_atof(value));
         return parsed >= 1.0f && parsed <= 1.5f ? parsed : kBeginnerPaceDefault;
     }();
-    if (!aiTuned() || networkRace(app) || app->getMemory<x86::reg32>(kSkill) != kBeginner)
+    /* NFS_AI_EXPERT: the same for Expert (1.12 by default; 1 or off for what
+     * the game gives them), as they were still too slow. */
+    static const float expert = []() {
+        const char* value = SDL_getenv("NFS_AI_EXPERT");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return kExpertPaceDefault;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 1.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 1.0f && parsed <= 1.5f ? parsed : kExpertPaceDefault;
+    }();
+    if (!aiTuned() || networkRace(app))
         return 1.0f;
-    return pace;
+    return app->getMemory<x86::reg32>(kSkill) == kBeginner ? pace : expert;
 }
 
 /* The same through the corners: the aim's share of it, less in the wet. */
@@ -396,6 +418,145 @@ float bendAhead(win32::WinApplication* app, x86::sreg32 node, float metres)
     return worst;
 }
 
+/* NFS_AI_BEND (1; 0 off, up to 2 for earlier braking): braking for the bend
+ * ahead.  The aim [+0x7b0] is cut so that the car is down to the speed a bend
+ * allows by the time it gets there: for every node within a few seconds' drive
+ * the angle turned since here, over the distance walked, gives the bend's
+ * curvature, and so the speed it may be taken at (kBendGrip, m/s^2 sideways, more than the first guess as the cars now cut
+ * the bends, racingLine);
+ * braking (kBendBrake) brings it down from further out.  The game's own aim
+ * knows the bend only from the node it is at, and the port's pace and corner
+ * factors take it higher still. */
+constexpr float kBendGrip = 40.0f, kBendBrake = 12.0f, kBendSeconds = 3.5f;   // a car whose carp.txt is not known
+constexpr float kBendLookMin = 50.0f, kBendLookMax = 450.0f, kBendAngle = 0.2f, kBendFloor = 18.0f;
+constexpr float kBendWindow = 24.0f;      // m of track a bend's radius is taken over
+constexpr float kBendBrakeUse = 0.75f;    // the share of its brake decel it counts on (the game's braking is gentler)
+constexpr float kBendReaction = 0.25f;    // seconds of drive before the braking starts
+constexpr float kBendMargin = 1.0f;
+constexpr float kBendGripGain = 2.2f;    // the model's grip is for a road car on the road: the game's cars are pushed, and take bends it would not
+constexpr float kBendSlowest = 0.7f;     // never below this share of the speed it would aim for anyway      // the share of the grip's speed it aims at, times the driver's corners
+constexpr int kBendPoints = 400;
+
+float aiBend()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_BEND");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 0.0f && parsed <= 2.0f ? parsed : 1.0f;
+    }();
+    return setting;
+}
+
+/* NFS_AI_MARGIN (1; 0 off): the port's pace and corner boosts fade out for
+ * aims above kMarginFrom m/s, to nothing by kMarginTo: at 250 km/h a few
+ * percent more is a lot of metres of braking. */
+constexpr float kMarginFrom = 45.0f, kMarginTo = 70.0f;
+
+float aiMargin()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_MARGIN");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 0.0f && parsed <= 1.0f ? parsed : 1.0f;
+    }();
+    return setting;
+}
+
+/* The folder a car's body is made from ([+0x1e4], `diab`), the name its archive
+ * and carp.txt are looked up by. */
+std::string carBody(win32::WinApplication* app, x86::reg32 car)
+{
+    std::string name;
+    for (x86::reg32 k = 0; k < 24; ++k)
+    {
+        const char c = char(app->getMemory<x86::reg8>(car + 0x1e4 + k));
+        if (c == '\0')
+            break;
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '_' && c != '-')
+            return std::string();
+        name += c;
+    }
+    return name;
+}
+
+/* The fastest this car may be going, for the bends within reach, or a huge
+ * number when none needs it.
+ *
+ * Along the track ahead each stretch of kBendWindow metres has the heading it
+ * turns by, so a radius (the turn over the length); the speed that radius allows
+ * is the car's own lateral grip (carp.txt: grip and downforce, native_car_handling)
+ * times kBendMargin, and the car must be down to it by where the stretch starts,
+ * braking as its own brakes (carp.txt's brake decel, kBendBrakeUse of it) allow,
+ * from kBendReaction metres/seconds earlier: so it brakes in the straight before
+ * the bend, not in it.  A car whose carp.txt is not known gets the constants. */
+float bendCap(win32::WinApplication* app, x86::sreg32 node, float speed, const CarHandling& car, float margin)
+{
+    const float setting = aiBend();
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    if (setting <= 0.0f || base < 0x400000 || base >= 0x11000000 || count < 8 || count > 50000 || node < 0
+        || node >= count)
+        return 1e9f;
+    auto along = [&](x86::sreg32 k, int axis) { return nodeAt(app, x86::reg32(k % count), axis); };
+    const float brake = (car.known ? car.brake : kBendBrake) * kBendBrakeUse;
+    const float look = SDL_clamp(SDL_max(speed * kBendSeconds, 1.2f * speed * speed / (2.0f * brake) + 30.0f),
+                                 kBendLookMin, kBendLookMax);
+    const float reaction = speed * kBendReaction + 5.0f;
+    float walked[kBendPoints], heading[kBendPoints];
+    int points = 0;
+    float turned = 0.0f, previous = 0.0f, cap = 1e9f;
+    float distance = 0.0f;
+    for (x86::sreg32 k = node; k < node + count && points < kBendPoints; ++k)
+    {
+        const float dx = along(k + 1, 0) - along(k, 0), dz = along(k + 1, 2) - along(k, 2);
+        const float length = std::sqrt(dx * dx + dz * dz);
+        if (!(length > 0.01f))
+            continue;
+        const float angle = std::atan2(dz, dx);
+        if (points)
+        {
+            float step = angle - previous;
+            step -= 6.28318531f * std::floor((step + 3.14159265f) / 6.28318531f);
+            turned += step;
+        }
+        previous = angle;
+        walked[points] = distance;
+        heading[points] = turned;
+        ++points;
+        distance += length;
+        if (distance > look)
+            break;
+    }
+    int from = 0;
+    for (int k = 1; k < points; ++k)
+    {
+        while (from + 1 < k && walked[k] - walked[from + 1] >= kBendWindow)
+            ++from;
+        const float across = walked[k] - walked[from];
+        if (across < kBendWindow * 0.5f)
+            continue;
+        const float turn = SDL_fabsf(heading[k] - heading[from]);
+        if (turn < kBendAngle)
+            continue;
+        const float radius = across / turn;
+        float through = car.known ? std::sqrt(kBendGripGain * lateralLimit(car, 30.0f) * radius) : std::sqrt(kBendGrip * radius);
+        if (car.known)   // downforce gives more the faster it goes: once more with the speed found
+            through = std::sqrt(kBendGripGain * lateralLimit(car, through) * radius);
+        through *= margin * (setting > 0.0f ? SDL_min(1.0f / setting, 2.0f) : 1.0f);
+        const float room = SDL_max(walked[from] - reaction, 0.0f);
+        cap = SDL_min(cap, std::sqrt(through * through + 2.0f * brake * room));
+    }
+    return SDL_max(cap, kBendFloor);
+}
+
 /* Whether another car is nose to tail in front of this one within `metres`, the
  * width around() looks in: what its nitro must not be lit into. */
 bool carAhead(win32::WinApplication* app, x86::reg32 car, int self, float metres)
@@ -422,6 +583,84 @@ bool carAhead(win32::WinApplication* app, x86::reg32 car, int self, float metres
     return false;
 }
 
+/* NFS_AI_LINE (1; 0 off, up to 1.5): the racing line.  The game keeps a car to
+ * the lane [+0x7b4] it gives it, about the middle; on a bend ahead the port
+ * moves that lane towards the inside of the bend, by how much of a bend it is
+ * (all the way from kLineFull radians), so that a gentle bend is cut through
+ * nearly straight and the car can keep its speed.  Not where the road is
+ * shared (a car ahead, a fork, getting out of trouble) and not slowly. */
+constexpr float kLineFull = 0.3f, kLineShare = 0.6f, kLineSlowest = 20.0f, kLineEdge = 2.2f;
+constexpr float kLineSeconds = 3.0f, kLineMin = 40.0f, kLineMax = 250.0f;
+
+float aiLine()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_LINE");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 0.0f && parsed <= 1.5f ? parsed : 1.0f;
+    }();
+    return setting;
+}
+
+/* The lane the game has given the car, moved to the inside of the bend ahead.
+ * `lane` is the game's; the answer is the lane to drive. */
+float racingLine(win32::WinApplication* app, x86::reg32 car, int self, x86::sreg32 node, float speed, float lane)
+{
+    const float setting = aiLine();
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    if (setting <= 0.0f || speed < kLineSlowest || base < 0x400000 || base >= 0x11000000 || count < 8 || count > 50000
+        || node < 0 || node >= count)
+        return lane;
+    auto along = [&](x86::sreg32 k, int axis) { return nodeAt(app, x86::reg32(k % count), axis); };
+    const float x0 = along(node + 1, 0) - along(node, 0), z0 = along(node + 1, 2) - along(node, 2);
+    if (!(x0 * x0 + z0 * z0 > 1e-4f))
+        return lane;
+    const float look = SDL_clamp(speed * kLineSeconds, kLineMin, kLineMax);
+    float walked = 0.0f, worst = 0.0f, side = 0.0f;
+    const float rx = app->getMemory<float>(car + 0xc0), rz = app->getMemory<float>(car + 0xc8);
+    for (x86::sreg32 k = node; k < node + count; ++k)
+    {
+        const float dx = along(k + 1, 0) - along(k, 0), dz = along(k + 1, 2) - along(k, 2);
+        walked += std::sqrt(dx * dx + dz * dz);
+        if (walked > look)
+            break;
+        const float angle = SDL_fabsf(std::atan2(x0 * dz - z0 * dx, x0 * dx + z0 * dz));
+        if (angle > worst)
+        {
+            worst = angle;
+            side = dx * rx + dz * rz;   // which way the road bends: to the car's right when positive
+        }
+    }
+    if (worst < 0.03f || side == 0.0f)
+        return lane;
+    /* Which way [+0x7b8] counts: against the car's own right, from the middle
+     * of the road (found out as it goes, kept for the rest). */
+    static float positive = 1.0f;
+    const float offset = (app->getMemory<float>(car + 0x98) - along(node, 0)) * rx
+                         + (app->getMemory<float>(car + 0xa0) - along(node, 2)) * rz;
+    const float lateral = app->getMemory<float>(car + 0x7b8);
+    if (SDL_fabsf(offset) > 2.0f && SDL_fabsf(lateral) > 2.0f)
+        positive = (offset > 0.0f) == (lateral > 0.0f) ? 1.0f : -1.0f;
+    if (carAhead(app, car, self, 35.0f))
+        return lane;
+    const x86::reg32 record = base + x86::reg32(node) * 0x24;
+    const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
+    const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+    const float half = app->getMemory<float>(car + 0x114);
+    const float lowest = -left + half * kLineEdge, highest = right - half * kLineEdge;
+    if (!(highest > lowest))
+        return lane;
+    const float inside = (side > 0.0f) == (positive > 0.0f) ? highest : lowest;
+    const float share = SDL_min(1.0f, worst / kLineFull) * SDL_min(1.0f, kLineShare * setting);
+    return lane + (inside - lane) * share;
+}
+
+
 /* Whether this is a player's own car ([0x5efa48], one for each player racing,
  * [0x6fd518]): those drive themselves, with their own bottle (native_nitro.cpp),
  * and are given nothing here. */
@@ -442,6 +681,20 @@ void backOff(win32::WinApplication* app, x86::reg32 car, x86::sreg32 tick, float
     app->getMemory<x86::reg32>(car + 0x658) = app->getMemory<x86::reg32>(car + 0x658) + 1;
     app->getMemory<x86::reg32>(car + 0x7d0) = x86::reg32(tick + x86::sreg32(seconds * kTicksPerSecond));
     app->getMemory<x86::reg8>(car + 0x620) = x86::reg8(app->getMemory<x86::reg8>(car + 0x620) | 0x40);
+}
+
+/* Back to driving forward after a reset.  The game's own reset (sub_429100)
+ * puts the car back on the road facing along it, but leaves the reverse it was
+ * in -- [+0x7d4] 1, its time [+0x7d0], bit 0x40 of [+0x620], the tries
+ * [+0x658], the frames under 3 m/s [+0x7d8] -- so the car sat on the road
+ * and drove backwards for the time it had left, then turned round. */
+void driveForward(win32::WinApplication* app, x86::reg32 car)
+{
+    app->getMemory<x86::reg32>(car + 0x7d4) = 0;
+    app->getMemory<x86::reg32>(car + 0x7d0) = 0;
+    app->getMemory<x86::reg32>(car + 0x658) = 0;
+    app->getMemory<x86::reg32>(car + 0x7d8) = 0;
+    app->getMemory<x86::reg8>(car + 0x620) = x86::reg8(app->getMemory<x86::reg8>(car + 0x620) & ~0x40);
 }
 
 /* The game's own reset (sub_429100): what it does when a car has failed nine
@@ -819,9 +1072,33 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
     {
         if (o.flashFrom >= 0 && tick >= o.lastTick)
             app->getMemory<x86::reg32>(car + 0x660) = o.flashKept;
+        if (tick >= o.lastTick && app->getMemory<x86::reg32>(car + 0x7d4) == 1 && o.lastTick != 0)
+            driveForward(app, car);   // put back far away (the game's reset)
         o = Opponent();
         o.node = node;
         o.progressAt = tick;
+    }
+    {
+        /* Put back somewhere else (the game's reset, or putBack's): drive on. */
+        const float x = app->getMemory<float>(car + 0x98), z = app->getMemory<float>(car + 0xa0);
+        const float dx = x - o.placeX, dz = z - o.placeZ;
+        if (o.placed && dx * dx + dz * dz > kPutBackJump * kPutBackJump && tick >= o.lastTick)
+        {
+            if (app->getMemory<x86::reg32>(car + 0x7d4) == 1)
+            {
+                if (aiTracing())
+                    SDL_Log("[AI] car %d put back %.0f m away, still in reverse: driving forward", i,
+                            double(std::sqrt(dx * dx + dz * dz)));
+                driveForward(app, car);
+            }
+            o.progressAt = tick;
+            o.stuckFrom = -1;
+            o.crookedFrom = -1;
+            o.tries = 0;
+        }
+        o.placeX = x;
+        o.placeZ = z;
+        o.placed = true;
     }
     o.lastTick = tick;
     forkAhead(app, car, i, node, tick);
@@ -835,6 +1112,16 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
         else
             o.avoidUntil = -1;
     }
+    else if (o.forkPast < 0 && !playersCar(app, car))
+    {
+        /* The racing line (racingLine): from the lane the game gave. */
+        const float lane = app->getMemory<float>(car + 0x7b4);
+        if (lane != o.laneWritten)
+            o.laneBase = lane;
+        const float fwd = app->getMemory<float>(car + 0x4f4);
+        o.laneWritten = racingLine(app, car, i, node, fwd < 0.0f ? -fwd : fwd, o.laneBase);
+        app->getMemory<float>(car + 0x7b4) = o.laneWritten;
+    }
     if (node > o.node)
     {
         o.node = node;
@@ -843,10 +1130,42 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
     }
     {
         const float want = app->getMemory<float>(car + 0x7b0);
-        if (want != o.wantWritten && want > 0.0f)
+        if (want != o.wantWritten && want != o.wantCapped && want > 0.0f)
         {
-            o.wantWritten = want * driverOf(app, car).corners * (1.0f + (aiPace() - 1.0f) * 0.5f) * beginnerCorners(app);
+            float boost = driverOf(app, car).corners * (1.0f + (aiPace() - 1.0f) * 0.5f) * beginnerCorners(app);
+            const float fade = SDL_clamp((want - kMarginFrom) / (kMarginTo - kMarginFrom), 0.0f, 1.0f) * aiMargin();
+            boost = 1.0f + (boost - 1.0f) * (1.0f - fade);
+            o.wantWritten = want * boost;
+            o.wantCapped = 0.0f;
             app->getMemory<float>(car + 0x7b0) = o.wantWritten;
+        }
+        const float aim = app->getMemory<float>(car + 0x7b0);
+        if (o.wantWritten > 0.0f && (aim == o.wantWritten || aim == o.wantCapped))
+        {
+            const float fwd = app->getMemory<float>(car + 0x4f4);
+            const CarHandling& handling = carHandling(carBody(app, car));
+            const float cut = SDL_max(kBendSlowest * o.wantWritten, SDL_min(o.wantWritten, bendCap(app, node, fwd < 0.0f ? -fwd : fwd, handling,
+                                                             kBendMargin * driverOf(app, car).corners)));
+            if (cut != aim)
+            {
+                if (aiTracing() && cut < o.wantWritten && aim == o.wantWritten)
+                    SDL_Log("[AI] car %d braking for a bend: aim %.1f -> %.1f m/s at %.1f, node %d", i, double(aim),
+                            double(cut), double(fwd), int(node));
+                app->getMemory<float>(car + 0x7b0) = cut;
+            }
+            o.wantCapped = cut;
+        }
+        if (aiTracing() && (app->getMemory<x86::reg32>(car + kCarTouch) & kTouchKind) == kTouchWall
+            && tick - o.wallAt > 2 * kTicksPerSecond)
+        {
+            const float fwd = app->getMemory<float>(car + 0x4f4);
+            if (SDL_fabsf(fwd) >= 20.0f)
+            {
+                o.wallAt = tick;
+                static int hits = 0;
+                SDL_Log("[AI] WALL HIT #%d car %d at %.0f km/h (aim %.1f) node %d, bend %.2f", ++hits, i,
+                        double(SDL_fabsf(fwd) * 3.6f), double(aim), int(node), double(bendAhead(app, node, 100.0f)));
+            }
         }
     }
     // Not yet racing, or airborne.
@@ -1625,10 +1944,186 @@ bool opponentCarListed(win32::WinApplication* app, x86::CPU& cpu)
     return true;
 }
 
+/* Port: sub-classes on the opponent list (tools/car_classes.py, subclasses.txt).
+ *
+ * The list is a table of its own (car_arrays.h) -- None, "Class A - all", B, C,
+ * then Class AAA, AA, A, BB, B, CC, C -- and no individual cars.  A sub-class
+ * row is the setting [0x6fd4d4], 4 to 10, and sub_4734d0 draws for it: the
+ * least used car of the class's list whose sub-class it is, a random one of
+ * those used least.  The game's code that steps through the list (wrapping a
+ * row round, finding a row of the player's class) is told its length and a
+ * row's class (tools/apply_car_subclasses.py), and the screens that show one
+ * car are given the first of the sub-class (opponentPlace). */
+namespace
+{
+constexpr x86::reg32 kClassTexts = 0xA9D000;   // the rows' strings, 24 bytes each, in the port's own section
+constexpr x86::reg32 kClassTextBytes = 24;
+constexpr x86::reg32 kClassTextCount = kSubclasses + 3 + kSubclasses;
+constexpr x86::reg32 kPlaceOfEntry = 0x43a6b0;   // eax: an entry of a class's list, edx: the class; eax: the car's place
+constexpr x86::reg32 kOpponentListBase = 4;      // None, then the three classes
+constexpr x86::reg32 kRowColour = 0xff649dfd;
+
+x86::reg32 s_rows = 0;   // the opponent list's length: 4 and the seven sub-classes, or 4 when there are none
+
+x86::reg32 placeOfEntry(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 entry, x86::reg32 group)
+{
+    const x86::reg32 saved[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi };
+    cpu.eax = entry;
+    cpu.edx = group;
+    const bool ok = guest::call(app, cpu, kPlaceOfEntry);
+    const x86::reg32 place = ok ? cpu.eax : ~x86::reg32(0);
+    cpu.eax = saved[0];
+    cpu.ebx = saved[1];
+    cpu.ecx = saved[2];
+    cpu.edx = saved[3];
+    cpu.esi = saved[4];
+    cpu.edi = saved[5];
+    return place;
+}
+}  // namespace
+
+x86::reg32 classTextAddress(x86::reg32 id)
+{
+    if (id < kSubclassText || id >= kSubclassText + kClassTextCount)
+        return 0;
+    return kClassTexts + (id - kSubclassText) * kClassTextBytes;
+}
+
+int opponentSubclassRow(x86::reg32 setting)
+{
+    if (s_rows <= kOpponentListBase || setting < kOpponentListBase || setting >= s_rows)
+        return -1;
+    return int(setting - kOpponentListBase);
+}
+
+x86::reg32 opponentPlace(win32::WinApplication* app, x86::reg32 setting)
+{
+    const int row = opponentSubclassRow(setting);
+    if (row < 0)
+        return setting - kOpponentListBase;
+    for (int place = 0; place < int(kCarSlots); ++place)
+        if (subclassOfPlace(app, place) == row)
+            return x86::reg32(place);
+    return 0;
+}
+
+x86::reg32 opponentSettingForModel(win32::WinApplication* app)
+{
+    const x86::reg32 setting = app->getMemory<x86::reg32>(kOpponentSetting);
+    const int row = opponentSubclassRow(setting);
+    return row >= 0 ? x86::reg32(subclassGroup(row)) : setting;
+}
+
+x86::reg32 classRowText(x86::reg32 id)
+{
+    return s_rows && id >= 0xbe && id <= 0xc0 ? kClassAllText + (id - 0xbe) : id;
+}
+
+x86::reg32 opponentRowCount()
+{
+    return s_rows ? s_rows : kOpponentListBase;
+}
+
+x86::reg32 opponentRowClass(win32::WinApplication*, x86::reg32 index)
+{
+    return index < kSubclasses ? x86::reg32(subclassGroup(int(index)) - 1) : 0;
+}
+
+/* The list: None, "Class A - all", B, C, then the sub-classes; a zero text id
+ * ends it.  The first four are the game's own rows (it writes their text and
+ * flags when it builds the lists, sub_43a2xx, into the same table); with
+ * sub-classes they are renamed. */
+void installOpponentRows(win32::WinApplication* app)
+{
+    s_rows = 0;
+    if (!subclassesKnown())
+        return;
+    for (x86::reg32 i = 0; i < kClassTextCount; ++i)
+    {
+        char text[kClassTextBytes] = {};
+        if (i < kSubclasses)
+            SDL_snprintf(text, sizeof text, "Class %s", subclassName(int(i)));
+        else if (i >= kSubclasses + 3)
+            SDL_snprintf(text, sizeof text, "%s", subclassName(int(i - kSubclasses - 3)));
+        else
+            SDL_snprintf(text, sizeof text, "Class %c - all", char('A' + (i - kSubclasses)));
+        for (x86::reg32 b = 0; b < kClassTextBytes; ++b)
+            app->getMemory<x86::reg8>(kClassTexts + i * kClassTextBytes + b) = x86::reg8(text[b]);
+    }
+    // The game's own writes (None 0xc1, Class A 0xbe, ...) come when it builds its lists; these ids stand in for them, now and after.
+    app->getMemory<x86::reg16>(kOpponentText) = 0xc1;
+    for (x86::reg32 j = 0; j < 3; ++j)
+    {
+        app->getMemory<x86::reg16>(kOpponentText + 2 + j * 2) = x86::reg16(kClassAllText + j);
+        app->getMemory<x86::reg16>(kOpponentOffered + 2 + j * 2) = 1;
+    }
+    app->getMemory<x86::reg16>(kOpponentOffered) = 1;
+    for (x86::reg32 i = 0; i < 4 + kSubclasses; ++i)
+        app->getMemory<x86::reg32>(kOpponentColour + i * 4) = kRowColour;
+    for (x86::reg32 i = 0; i < kSubclasses; ++i)
+    {
+        app->getMemory<x86::reg16>(kOpponentText + (kOpponentListBase + i) * 2) = x86::reg16(kSubclassText + i);
+        app->getMemory<x86::reg16>(kOpponentOffered + (kOpponentListBase + i) * 2) = 1;
+    }
+    app->getMemory<x86::reg16>(kOpponentText + (kOpponentListBase + kSubclasses) * 2) = 0;
+    s_rows = kOpponentListBase + kSubclasses;
+    SDL_Log("[CARS] the opponent list: None, Class A/B/C - all, and the seven sub-classes (rows 4 to %u)", unsigned(s_rows - 1));
+}
+
+namespace
+{
+/* sub_4734d0 for a sub-class row: the least used car of the sub-class. */
+bool drawBySubclass(win32::WinApplication* app, x86::CPU& cpu, int sub)
+{
+    const x86::reg32 group = x86::reg32(subclassGroup(sub));
+    const x86::reg32 count = SDL_min(app->getMemory<x86::reg32>(kGroupCounts + group * 4), kCarGroupSlots);
+    struct Candidate
+    {
+        x86::reg32 entry, place;
+        int uses;
+    };
+    std::vector<Candidate> exact, all;
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const x86::reg32 place = placeOfEntry(app, cpu, k, group);
+        if (place == ~x86::reg32(0))
+            continue;
+        const Candidate c = { k, place, int(app->getMemory<x86::reg8>(kOpponentUses + k)) };
+        all.push_back(c);
+        int own = subclassOfPlace(app, int(place));
+        if (own < 0)
+            own = plainSubclass(int(group));
+        if (own == sub)
+            exact.push_back(c);
+    }
+    std::vector<Candidate>& from = exact.empty() ? all : exact;
+    if (from.empty())
+        return false;
+    int least = from[0].uses;
+    for (const Candidate& c : from)
+        least = SDL_min(least, c.uses);
+    std::vector<const Candidate*> ties;
+    for (const Candidate& c : from)
+        if (c.uses == least)
+            ties.push_back(&c);
+    const Candidate& chosen = *ties[size_t(SDL_rand(int(ties.size())))];
+    app->getMemory<x86::reg8>(kOpponentUses + chosen.entry) = x86::reg8(SDL_min(chosen.uses + 2, 250));
+    if (aiTracing())
+        SDL_Log("[GRID] opponent's car: Class %s, %s (%u of %u of the class, %u of the sub-class)", subclassName(sub),
+                carFolderOfPlace(app, int(chosen.place)).c_str(), unsigned(chosen.entry), unsigned(count), unsigned(exact.size()));
+    cpu.eax = chosen.place;
+    cpu.esp += 4;   // ret
+    return true;
+}
+}  // namespace
+
 /* sub_4734d0 (eax: the opponent's slot): its car.  The first drawn in a race
  * is the player's own; the rest are the game's draw. */
 bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu)
 {
+    const int row = opponentSubclassRow(app->getMemory<x86::reg32>(kOpponentSetting));
+    if (row >= 0 && drawBySubclass(app, cpu, row))
+        return true;
     const x86::reg32 group = app->getMemory<x86::reg32>(kOpponentSetting);
     if (!opponentCarsOn() || group >= kGroupsWithClass || app->getMemory<x86::reg32>(kPlayersKind) >= 2)
         return false;
