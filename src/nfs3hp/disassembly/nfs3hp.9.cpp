@@ -8319,6 +8319,21 @@ L_0x0043926a:
     {
         goto L_0x0043927d;
     }
+    // Port (tools/apply_car_name.py): a car loaded at this place is named by its record.
+    {
+        cpu.esp -= 4;
+        sub_439a50(app, cpu.sync());
+        cpu.reload();
+        if (cpu.terminate) return;
+        if (cpu.eax != 0)
+        {
+            cpu.eax += 0x10;
+            cpu.ebp = app->getMemory<x86::reg32>(cpu.esp);
+            cpu.esp += 4;
+            cpu.esp += 4;
+            return;
+        }
+    }
     // 00439276  b8804f5500             -mov eax, 0x554f80
     cpu.eax = 5590912 /*0x554f80*/;
     // 0043927b  5d                     -pop ebp
