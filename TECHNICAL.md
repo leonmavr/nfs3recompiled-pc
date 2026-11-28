@@ -1211,22 +1211,27 @@ depth buffer, so a lamp behind a car stays hidden). In the whole-picture pass
 the layer's smaller levels (2, 3.5 and 5) are added back round each lamp, times
 `NFS_LIGHT_GLOW` (1) by 0.8, and the layer is emptied for the next frame.
 
-**Tail lights' trails.** `lightGlow` (native_vertices.cpp, sub_492370's
-stand-in, which `sub_4b8740` calls for a car's lamps) draws, after a red
-glow, the same glow again at up to 16 points behind it along the car's way
-(`[car+0xa4]`), half a glow apart, each as bright as the lamp's (tapering
-to nothing only over the last fifth; it was 0.8 (1 - t)^1.5, which left the
-halo dying away down the trail, 2026-11-28) and a little smaller (0.9 at the end): where the light was a moment ago, as a long exposure keeps it. The
-car is the one of the 16 at `0x5e1120` within 3.5 m of the light (the cars'
-lamps are drawn by generated code in a race at extended precision, so there is
-no caller to tell). None below 80 km/h; from there the trail grows 0.35 m for
-every m/s more, times `NFS_TAILLIGHT_TRAILS` (1), at most 12 m. A point within
-1.5 m of the camera ends it, and it fades over the metre after, and a glow nearer
-than 6 m is drawn no bigger than at 6 m, so the player's own trail does not
-blot out the screen (it ended at 3 m and faded over 2 m before 2026-11-28, so
-the part of a chase camera's trail that shows -- 3 to 8 m ahead -- was dim
-where it was near the camera). The speed streak below is not added on a car's
-pixels (alpha 0), so it no longer shows through a body. White and amber lamps leave none.
+**Tail lights' afterglow and flare** (2026-11-28; before, a line of up to 16
+copies of the glow, 12 m long, which read as straight lines laid over each
+other and took a third of the frame). `lightGlow` (native_vertices.cpp,
+sub_492370's stand-in, which `sub_4b8740` calls for a car's lamps) draws, after
+a red glow, up to 6 more of it behind it along the car's way (`[car+0xa4]`), a
+third of a glow apart so they run together, their light falling off as
+`0.55 exp(-2.2 t)` and their size by a quarter over the length, which is 0.12 m
+for every m/s past 80 km/h times `NFS_TAILLIGHT_TRAILS` (1), at most 2.5 m: one
+soft smear under the lamp. The car is the one of the 16 at `0x5e1120` within
+3.5 m of the light (the cars' lamps are drawn by generated code in a race at
+extended precision, so there is no caller to tell). A glow within 1.5 m of the
+camera is left out and one within 2.5 m faded, and one nearer than 6 m is no
+bigger than at 6 m, so the player's own does not blot out the screen. White
+and amber lamps leave none.
+
+With the halo, a short **horizontal lens streak** (`NFS_LIGHT_FLARE`, 1; `0`
+off): the lamps' layer at level 2, 8 taps each way 5 pixels apart weighed
+`exp(-0.32 i)`, added times 0.16 -- the anamorphic glare of a camera.
+
+**The streak at speed** below is kept short: k is 0.15 (was 0.45) times
+`NFS_LIGHT_TRAILS`, and it is not added on a car's pixels.
 
 **The streak at speed.** A light going as fast as the camera -- the player's tail
 lights, a car alongside -- leaves its trail on the road behind it, which on the
@@ -1235,7 +1240,7 @@ from it. So each pixel takes the brightest of 16 samples of the lamps' layer
 (level 1.5) along that line towards the centre, at its distance from it over
 1 + k t, t from 0 to 1, weighted 1 until t = 0.8 and tapered to 0 at 1 (it faded as 1 - t until
 2026-11-28, which left the far end of a streak dark beside the lamp end), times 1.6, and adds what of that is
-not a lamp itself. k is 0.45 times `NFS_LIGHT_TRAILS` (1), coming in from
+not a lamp itself. k is 0.15 times `NFS_LIGHT_TRAILS` (1; 0.45 until 2026-11-28), coming in from
 10 m/s and whole from 35; the centre is the
 projection's (`[0x5600a4]`, `[0x5600a8]`). It costs a pass over the screen and
 a second draw of the few lamp sprites.
@@ -4129,6 +4134,7 @@ the next time the game starts.
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
+| `NFS_LIGHT_FLARE` | on (`1`) | `0`/`off`: no sideways lens streak on the lamps. A number up to 3: how strong. |
 | `NFS_LIGHT_TRAILS` | on (`1`) | `0`/`off`: no streak. A number up to 3: how long the short streak under each lamp at speed, on the screen. |
 | `NFS_TAILLIGHT_TRAILS` | on (`1`) | `0`/`off`: no trails behind the cars' tail lights. A number up to 3: how long they grow with speed, from 80 km/h (The lamps' glow, and their trails). |
 | `NFS_PARTICLES` | on (`1`) | `0`/`off`: the game's own dust and sparks. A number up to 3: how much dirt is thrown (Dust, grit and sparks of the port's own). |

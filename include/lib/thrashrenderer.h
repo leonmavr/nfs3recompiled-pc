@@ -422,7 +422,7 @@ private:
                             m_compositePixel = -1, m_compositeBloom = -1, m_compositeGrade = -1,
                             m_compositeTint = -1, m_compositeAa = -1, m_compositeDepth = -1, m_compositeShadow = -1,
                             m_compositeSun = -1, m_compositeScale = -1, m_compositeCentre = -1, m_compositeUp = -1,
-                            m_compositeSize = -1, m_compositeBlur = -1, m_compositeBlurRadius = -1, m_compositeBlurDepth = -1, m_compositeBlurDebug = -1, m_compositeNightLift = -1, m_compositeCamT = -1, m_compositeCamOn = -1, m_compositeLight = -1, m_compositeHalo = -1,
+                            m_compositeSize = -1, m_compositeBlur = -1, m_compositeBlurRadius = -1, m_compositeBlurDepth = -1, m_compositeFlare = -1, m_compositeBlurDebug = -1, m_compositeNightLift = -1, m_compositeCamT = -1, m_compositeCamOn = -1, m_compositeLight = -1, m_compositeHalo = -1,
                             m_compositeTrailOn = -1, m_compositeGlare = -1, m_compositeGlareAt = -1,
                             m_compositeAdapt = -1, m_compositeExposure = -1, m_compositeSnow = -1,
                             m_compositeSnowSprites = -1;

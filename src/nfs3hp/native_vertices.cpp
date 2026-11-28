@@ -6719,9 +6719,8 @@ static float taillightTrails()
 /* Port: a tail light's trail.  After a car's red light is drawn (sub_492370,
  * from a car's lights, sub_4b8740: the car is the one within 3.5 m), the same glow again at points behind it along the way
  * the car goes ([car+0xa4]), each as bright and a little smaller: where the light
- * was a moment ago, as a long exposure keeps it.  None below 80 km/h; from
- * there 0.35 m longer for every m/s more, times NFS_TAILLIGHT_TRAILS, at most
- * 12 m; the glows half a glow apart, 16 at most, as bright to the far end as at the lamp (tapering over the last fifth), fading out within 5 m of
+ * was a moment ago.  None below 80 km/h; from there 0.12 m longer for every m/s
+ * more, times NFS_TAILLIGHT_TRAILS, at most 2.5 m; the glows half a glow apart, 16 at most, as bright to the far end as at the lamp (tapering over the last fifth), fading out within 5 m of
  * the camera.  White and amber lights -- the headlights, the indicators --
  * leave none. */
 static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 view, const x86::reg32 arguments[7])
@@ -6766,8 +6765,13 @@ static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32
     const float size = asFloat(arguments[4]);
     if (!(size > 0.0f))
         return;
-    const float length = std::min(12.0f, 0.35f * (speed - slowest) * setting);
-    const int count = std::min(16, int(length / std::max(0.5f * size, 0.1f)));
+    /* One soft, short smear, not a line of copies: at most 2.5 m long
+     * whatever the speed, a handful of glows laid close enough (a third of a
+     * glow apart) to run together, their light falling off exponentially from
+     * the lamp's and their size a little less each, so it reads as a lamp's
+     * afterglow on the road. */
+    const float length = std::min(2.5f, 0.12f * (speed - slowest) * setting);
+    const int count = std::min(6, int(length / std::max(0.33f * size, 0.1f)));
     const x86::reg32 kept = cpu.eax;
     for (int k = 1; k <= count; ++k)
     {
@@ -6776,23 +6780,19 @@ static void taillightTrail(win32::WinApplication* app, x86::CPU& cpu, x86::reg32
         // How far ahead of the camera: the trail of the player's own car runs
         // back towards it, and a glow drawn close is a blot over the screen: so
         // one nearer than 6 m is no bigger on the screen than at 6 m, and gone
-        // over the last metre before 1.5 m (the fade began at 5 m, which on a
-        // chase camera was most of the trail that shows).
+        // over the last metre before 1.5 m.
         const float* m = &app->getMemory<float>(view + 0x44);
         const float p[3] = { at[0] - way[0] * back, at[1] - way[1] * back, at[2] - way[2] * back };
         const float z = p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + app->getMemory<float>(view + 0x40);
         if (!(z > 1.5f))
             break;
-        /* As bright at the far end as at the lamp, tapering over the last fifth
-         * only (it was 0.8 (1 - t)^1.5: the halo died away down the trail). */
-        const float taper = t < 0.8f ? 1.0f : 1.0f - (t - 0.8f) / 0.2f;
-        const float fade = 0.8f * taper * std::min(1.0f, z - 1.5f);
+        const float fade = 0.55f * std::exp(-2.2f * t) * std::min(1.0f, z - 1.5f);
         auto channel = [&](int c) { return x86::reg32(std::lround(float(c) * fade)) & 0xff; };
         const x86::reg32 faded = (colour & 0xff000000u) | channel(red) << 16 | channel(green) << 8 | channel(blue);
         cpu.eax = view;
         if (!guest::call(app, cpu, lightGlowNative,
-                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded, asBits(size * (1.0f - 0.1f * t) * std::min(1.0f, z / 6.0f)), arguments[5],
-                           arguments[6] }))
+                         { asBits(p[0]), asBits(p[1]), asBits(p[2]), faded,
+                           asBits(size * (1.0f - 0.25f * t) * std::min(1.0f, z / 6.0f)), arguments[5], arguments[6] }))
             return;
     }
     cpu.eax = kept;
