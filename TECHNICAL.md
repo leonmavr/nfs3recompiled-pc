@@ -3628,6 +3628,7 @@ it.
     python3 tools/car_perf.py show hgts --out hgts.png # a picture instead
     python3 tools/car_perf.py compare hgts diab ffal
     python3 tools/car_perf.py set hgts mass=1500 "final=4.10"
+    python3 tools/car_perf.py class [hgts [A|B|C|bonus]]  # the classes, or a car's, or change it
     python3 tools/car_perf.py clone hgts mycar --id 60 --name "ZZZ 001" mass=1500
     python3 tools/car_perf.py report [diab f355 ...] [--out car_reports]
 
@@ -3655,6 +3656,14 @@ the next show; the game's acceleration table by speed with 0-100, 0-160 and
 final drive, top speed, drive, brakes, grip, tyres). With several cars it
 adds `compare.png` (top speed, 0-100, 0-200 and power to weight, every car
 ranked) and `summary.csv`.
+
+A car's class is carp.txt's field 1 ("Car Classification": 0 A, 1 B, 2 C, 3 the
+bonus car). `class` lists the cars of each class, shows a car's, or changes it
+(`class hgts B`, or `set hgts class=B`, which `clone` takes too); `edit` has a
+Class box (0-2) at the top of the specs. The class decides who may race whom
+and scales the nitro (A full, B 85%, C 70%). More classes than these three
+(AAA, AA, BB in the TODOs) are not possible by this field alone: the game's
+class lists and menus know three.
 
 `handling` (`tools/car_handling.py`) is the same for how a car turns, brakes
 and slides:
