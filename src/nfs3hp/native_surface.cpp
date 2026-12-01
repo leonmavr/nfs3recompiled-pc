@@ -344,6 +344,74 @@ constexpr float kAirPitchRate = 0.9f;           // rad/s at a pedal's full, time
 constexpr float kAirPitchSign = 1.0f;           // the throttle: the nose down
 constexpr float kAirPitchDefault = 0.2f;        // NFS_AIR_PITCH unset
 
+/* Rolling in the air (NFS_AIR_ROLL_CTRL, 0.35; up to 3, 0/off for none): the
+ * brake with a turn key rolls the first player's car about its own forward
+ * axis (+0xd8) while it is in the air -- brake + right rolls it to the right,
+ * brake + left to the left -- as the steering turns and the pedals pitch it.
+ * The damping of its roll (airRoll) is let go for it then, and the air steering
+ * and pitching stand aside (the brake and the turn are the roll's).  The spin
+ * about forward eases towards kAirRollRate rad/s at full lock, and how much and
+ * how fast depends on the car's mass ([car+0xb0]): kAirRollMass kg, the
+ * player's car, gets exactly kAirRollRate and kAirSteerEase; a heavier car
+ * rolls less and more slowly, a lighter one more and faster (the mass
+ * ratio held within kAirRollMassMin .. kAirRollMassMax).  The spin is the
+ * world's (+0xe4) and the car's own (+0x500, its third, about forward). */
+constexpr float kAirRollRate = 2.0f;            // rad/s at full lock, a kAirRollMass car, times NFS_AIR_ROLL_CTRL
+constexpr float kAirRollMass = 1472.0f;         // kg, the player's car as it is read from a race
+constexpr float kAirRollMassMin = 0.5f;         // the mass ratio kAirRollMass / mass, at least ...
+constexpr float kAirRollMassMax = 2.0f;         // ... and at most
+constexpr float kAirRollSign = -1.0f;           // right steering rolls it right: a negative spin about forward
+constexpr float kAirRollBrake = 0.3f;           // the brake's share of full, from which it is a roll
+constexpr float kAirRollTurn = 0.1f;            // the steering's, the same
+constexpr float kAirRollDefault = 0.35f;        // NFS_AIR_ROLL_CTRL unset
+
+static float airRollCtrlSetting()
+{
+    static const float value = [] {
+        const char* text = SDL_getenv("NFS_AIR_ROLL_CTRL");
+        if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
+            return kAirRollDefault;
+        if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(text));
+        return parsed > 0.0f ? SDL_min(parsed, 3.0f) : kAirRollDefault;
+    }();
+    return value;
+}
+
+/* The steering, -1 to 1, when the first player's car (car) is being rolled by
+ * the brake and a turn; 0 when it is not (so, not in the air, or not both). */
+static float airRollInput(win32::WinApplication* app, x86::reg32 car)
+{
+    if (airRollCtrlSetting() <= 0.0f || !car || x86::sreg32(app->getMemory<uint16_t>(car + 0x164)) < kAirSteerAfter)
+        return 0.0f;
+    const float brake = float(app->getMemory<x86::reg8>(kBrakePedal)) / 255.0f;
+    const float steer = float(app->getMemory<x86::sreg8>(kSteering)) / 127.0f;
+    return (brake >= kAirRollBrake && std::fabs(steer) >= kAirRollTurn) ? steer : 0.0f;
+}
+
+static void airRollControl(win32::WinApplication* app, int ticks)
+{
+    const x86::reg32 car = word(app, 0x5efa48);
+    const float steer = ticks > 0 ? airRollInput(app, car) : 0.0f;
+    if (steer == 0.0f)
+        return;
+    const float mass = app->getMemory<float>(car + 0xb0);
+    const float ratio = mass > 0.0f ? SDL_max(kAirRollMassMin, SDL_min(kAirRollMass / mass, kAirRollMassMax)) : 1.0f;
+    float w[3], f[3];
+    for (int i = 0; i < 3; ++i)
+    {
+        w[i] = value(app, car + 0xe4 + 4 * x86::reg32(i));
+        f[i] = value(app, car + 0xd8 + 4 * x86::reg32(i));
+    }
+    const float roll = w[0] * f[0] + w[1] * f[1] + w[2] * f[2];
+    const float target = kAirRollSign * steer * kAirRollRate * airRollCtrlSetting() * ratio;
+    const float step = (target - roll) * SDL_min(1.0f, float(ticks) / 64.0f / (kAirSteerEase / ratio));
+    for (int i = 0; i < 3; ++i)
+        put(app, car + 0xe4 + 4 * x86::reg32(i), w[i] + f[i] * step);
+    put(app, car + 0x500, value(app, car + 0x500) + step);
+}
+
 static float airSteerSetting()
 {
     static const float value = [] {
@@ -362,8 +430,8 @@ static void airSteer(win32::WinApplication* app, int ticks)
 {
     const float setting = airSteerSetting();
     const x86::reg32 car = word(app, 0x5efa48);
-    if (setting <= 0.0f || ticks <= 0 || !car)
-        return;
+    if (setting <= 0.0f || ticks <= 0 || !car || airRollInput(app, car) != 0.0f)
+        return;   // (a roll by the brake and the turn is the roll's)
     const float steer = float(app->getMemory<x86::sreg8>(kSteering)) / 127.0f;
     float w[3], up[3];
     for (int i = 0; i < 3; ++i)
@@ -402,8 +470,8 @@ static void airPitch(win32::WinApplication* app, int ticks)
 {
     const float setting = airPitchSetting();
     const x86::reg32 car = word(app, 0x5efa48);
-    if (setting <= 0.0f || ticks <= 0 || !car)
-        return;
+    if (setting <= 0.0f || ticks <= 0 || !car || airRollInput(app, car) != 0.0f)
+        return;   // (a roll by the brake and the turn is the roll's)
     if (x86::sreg32(app->getMemory<uint16_t>(car + 0x164)) < kAirSteerAfter)
         return;   // on its wheels, or only just off them
     const float pedals = (float(app->getMemory<x86::reg8>(kThrottlePedal))
@@ -436,6 +504,8 @@ static void airRoll(win32::WinApplication* app, int ticks)
             continue;
         if (app->getMemory<uint16_t>(car + 0x164) == 0)
             continue;   // on the ground
+        if (car == word(app, 0x5efa48) && airRollInput(app, car) != 0.0f)
+            continue;   // the player is rolling it with the brake and a turn
         float w[3], f[3];
         for (int i = 0; i < 3; ++i)
         {
@@ -581,7 +651,9 @@ static void slipstream(win32::WinApplication* app, int ticks)
  *   spring's share, so it settles rather than slams over.  The spin it is
  *   given is held under kGyroMostRate.
  * The spin is put where the game keeps it, as airRoll does: the world's
- * (+0xe4) and the car's own -- +0x500 about forward, +0x4f8 about right. */
+ * (+0xe4) and the car's own -- +0x500 about forward, +0x4f8 about right.
+ * Only while the player rolls his car by hand in the air (airRollControl) is
+ * it left alone; it rights the car again as soon as he lets go. */
 namespace gyro
 {
 constexpr float kGyroSpring = 14.0f;    // rad/s2 on its roof, times the setting
@@ -616,6 +688,8 @@ static void gyroscope(win32::WinApplication* app, int ticks)
         const x86::reg32 car = word(app, 0x5efc48 + 4 * k);
         if (car < 0x5e1120 || car >= 0x5e1120 + 16 * 0x9ac || (car - 0x5e1120) % 0x9ac != 0)
             continue;
+        if (car == word(app, 0x5efa48) && airRollInput(app, car) != 0.0f)
+            continue;   // the player is rolling it by hand in the air: not righted while he does
         float right[3], up[3], fwd[3], w[3];
         for (int i = 0; i < 3; ++i)
         {
@@ -700,6 +774,7 @@ void surfaceFrame(win32::WinApplication* app)
         airSpeed(app, ticks);
         airSteer(app, ticks);
         airPitch(app, ticks);
+        airRollControl(app, ticks);
         slipstream(app, ticks);
         nitroFrame(app, ticks);
         gyroscope(app, ticks);

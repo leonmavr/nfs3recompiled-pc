@@ -2939,6 +2939,16 @@ down, the throttle (`0x79c339`, up) the nose down -- easing towards their
 difference times 0.9 rad/s, with the same third of a second. `NFS_AIR_PITCH`
 (0.2; up to 3, `0`/`off` none).
 
+`airRollControl`, the brake with a turn key: the car rolls about its own
+forward axis (`+0xd8`; the world's spin at `+0xe4`, the car's own third
+component at `+0x500`) towards the steering times 2 rad/s times the setting -- brake + right
+rolls it right, brake + left left. While it is held the roll's damping
+(`airRoll`) lets the player's car go and the air steering and pitching stand
+aside, and so does the self-righting gyroscope (for the player's car only, only while he holds it). How much and how fast depends on the car's mass (`[car+0xb0]`): a
+1472 kg car (the player's) gets the rate above and a third of a second to get
+there, a heavier one less and slower, a lighter one more and faster (the mass
+ratio held within 0.5 to 2). `NFS_AIR_ROLL_CTRL` (0.35; up to 3, `0`/`off` none).
+
 ### Crashes you feel
 
 How hard a car was hit is the game's own number: `sub_42ac40`, each car's
@@ -4195,6 +4205,7 @@ the next time the game starts.
 | `NFS_SOUND_TRACE` | off | `1`: every sound the game starts (`sub_4182b0`) as a `[SOUND]` line -- the race clock, the bank's handle, the patch, the note and volume, and whether the weather is rain or snow -- to compare a dry lap with a rainy one when a sound is missing (the brake/handbrake squeal in rain, 2026-11-28). |
 | `NFS_CRASH_SOUND` | on | `0`/`off`: the game's crash and scrape sounds as they were, none of the port's crash, no pitch by the hit. |
 | `NFS_SELF_RIGHT` | on (`1`) | `0`/`off`: no soft gyroscope; a car toppled on its side may stay there. A number up to 3: how strongly cars are turned back upright (Cars right themselves). |
+| `NFS_AIR_ROLL_CTRL` | `0.35` | How much the brake with a turn key rolls the player's car in the air (right rolls it right); it depends on the car's mass; up to `3`, `0`/`off` none (Steering in the air). |
 | `NFS_AIR_ROLL_DAMP` | on (`1`) | `0`/`off`: cars keep their roll in the air, as the game has it. A number up to 3: how fast it dies away (Cars roll less in the air). |
 | `NFS_AIR_SPEED` | on | `0`/`off`: a car off its wheels is dragged down by the game, as it has it, so a jump costs speed the ramp never took. On, the speed it took off with is put back each tick, its fall left to gravity; a hit in the air still loses what a hit loses (Cars keep their speed in the air). |
 | `NFS_FAST_LOAD` | on (`1`) | `0`/`off`: the loading picture's frames paced and all shown, as before (A race loads in a moment). |
