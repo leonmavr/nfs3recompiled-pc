@@ -234,8 +234,17 @@ struct Opponent
     float dodgeNow = 1e9f;       // the lane it steers to round an object in the road, as eased (dodge), or 1e9
     float dodgeChosen = 1e9f;    // the way round it chose, kept so that it does not change its mind
     float dodgeSlow = 1.0f;      // the share of its speed it holds while an object is close
+    x86::sreg32 dodgeLogAt = -1000;   // when it last logged that it found no way round an object (NFS_AI_TRACE)
     x86::sreg32 dodgeTick = 0;
-    x86::sreg32 gripTick = 0;    // the tick the extra grip (gripTick) last ran
+    float gyroHeading = 0.0f;    // its heading last frame, to learn which way the yaw rate turns it (gyroTick)
+    bool gyroKnown = false;
+    x86::sreg32 hazardAt = -1000;  // when it last told of one
+    float tow = 0.0f;            // the speed it is towed up to, or 0 (rubberTick)
+    float flawless = 0.0f;       // 0 to 1: driven through the track, not left to the game (rubberTick)
+    float rubber = 0.0f;         // 0 to 1: how far behind the player, to catch up (rubberTick)
+    x86::sreg32 rubberAt = 0;
+    x86::sreg32 gripTick = 0;
+    x86::sreg32 gyroTick = 0;    // the tick the extra grip (gripTick) last ran
     x86::sreg32 forkPast = -1;   // keeping off a split in the road till past this node, or -1
     x86::sreg32 behindFrom = -1; // since when it has been held up behind the player, or -1
     x86::sreg32 behindLast = -1; // the last tick it was
@@ -334,6 +343,42 @@ float rainRecover(win32::WinApplication* app)
 {
     return app->getMemory<x86::reg32>(0x6fd4cc) != 0 ? 1.0f - aiRain() : 0.0f;
 }
+
+constexpr float kRubberFrom = 350.0f, kRubberFull = 1100.0f;   // m behind: where the player's speed is not known
+constexpr float kRubberFromS = 4.0f, kRubberFullS = 9.0f;      // s behind the player, at his speed: help from, all of it at
+/* The tow.  The aim and the pull were not enough -- a car's own top speed and
+ * drag are what hold it, and a racer 12 to 30 s behind (2026-11-28, Hometown,
+ * a class A car against AA) stayed there -- so a racer far behind is pushed
+ * along its own way like a bottle of nitro (the velocity along its forward
+ * axis, x and z) up to the speed that closes the gap in kCatchSeconds: the
+ * player's speed and the gap over that, at least kCatchLeast and at most
+ * kCatchMost m/s more, never over what the bends allow (bendCap, forced), and
+ * never past a racer in front (its speed and kCatchBehind more). */
+constexpr float kCatchSeconds = 20.0f, kCatchLeast = 4.0f, kCatchMost = 30.0f;   // s; m/s over the player's
+constexpr float kTowAccel = 60.0f;     // m/s^2 at the whole help
+constexpr float kCatchBehind = 3.0f;
+constexpr float kRubberAim = 0.22f, kRubberPull = 0.25f, kRubberGrip = 0.5f;
+constexpr float kRubberEase = 0.6f;                              // of the whole, a second
+constexpr float kDrivenFrom = 0.05f;         // of o.flawless: from here it is driven through
+constexpr float kTowOverMax = 1.1f, kHandMost = 25.0f;
+constexpr float kSharpShare = 0.5f;   // a bend that asks for less than this of the aim is a corner to brake for in full
+constexpr float kRubberSlowest = 0.5f;       // never below this share of the aim for a bend, then
+constexpr float kRubberCar = 60.0f, kRubberTouch = 18.0f;       // m: no help for a racer on the tail of another
+
+float aiRubber()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_RUBBER");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 0.0f && parsed <= 2.0f ? parsed : 1.0f;
+    }();
+    return setting;
+}
+
 
 /* NFS_AI_BEGINNER: how much quicker Beginner opponents are (1.23 by default, by play:
  * their engines' pull and the speed they aim for at each point of the track,
@@ -608,9 +653,9 @@ std::string carBody(win32::WinApplication* app, x86::reg32 car)
  * braking as its own brakes (carp.txt's brake decel, kBendBrakeUse of it) allow,
  * from kBendReaction metres/seconds earlier: so it brakes in the straight before
  * the bend, not in it.  A car whose carp.txt is not known gets the constants. */
-float bendCap(win32::WinApplication* app, x86::sreg32 node, float speed, const CarHandling& car, float margin)
+float bendCap(win32::WinApplication* app, x86::sreg32 node, float speed, const CarHandling& car, float margin, float forced = 0.0f)
 {
-    const float setting = aiBend();
+    const float setting = forced > 0.0f ? forced : aiBend();   // forced: a racer driven through (o.flawless)
     const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
     const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
     if (setting <= 0.0f || base < 0x400000 || base >= 0x11000000 || count < 8 || count > 50000 || node < 0
@@ -825,6 +870,44 @@ void putBack(win32::WinApplication* app, x86::reg32 car, Opponent& o, x86::sreg3
     o.tries = 0;
 }
 
+/* Learned hazards.  Some walls and posts are in neither the node data nor the
+ * objects' lists (the collision mesh alone), so no look ahead can see them --
+ * but the first car to drive into one can tell the rest where it is: the
+ * point it touched, at speed, is kept, and dodge() steers every opponent round
+ * it like an object.  Hits within a few metres of each other are one hazard,
+ * which grows a little with each. */
+struct Hazard { float x, z, radius; int hits; };
+constexpr int kMaxHazards = 16;
+constexpr float kHazardFrom = 5.0f, kHazardMerge = 3.0f, kHazardRadius = 2.5f, kHazardMost = 4.5f;
+Hazard s_hazards[kMaxHazards];
+int s_hazardCount = 0;
+x86::sreg32 s_hazardNodes = -1;
+
+void learnHazard(win32::WinApplication* app, x86::reg32 car)
+{
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(0x5dd940));
+    if (count != s_hazardNodes)
+    {
+        s_hazardNodes = count;   // another track
+        s_hazardCount = 0;
+    }
+    const float x = app->getMemory<float>(car + kCarTouchAt), z = app->getMemory<float>(car + kCarTouchAt + 8);
+    for (int k = 0; k < s_hazardCount; ++k)
+        if ((s_hazards[k].x - x) * (s_hazards[k].x - x) + (s_hazards[k].z - z) * (s_hazards[k].z - z) < kHazardMerge * kHazardMerge)
+        {
+            ++s_hazards[k].hits;
+            s_hazards[k].radius = SDL_min(kHazardMost, s_hazards[k].radius + 0.3f);
+            return;
+        }
+    if (s_hazardCount < kMaxHazards)
+    {
+        s_hazards[s_hazardCount++] = { x, z, kHazardRadius, 1 };
+        if (aiTracing())
+            SDL_Log("[AI] hazard %d learned at %.0f, %.0f (a car hit it at %.1f m/s)", s_hazardCount, double(x), double(z),
+                    double(app->getMemory<float>(car + 0x4f4)));
+    }
+}
+
 /* Stopped dead against a wall or a track object in front of it (kSuddenFrom
  * and on, above). */
 bool hitObstacleAhead(win32::WinApplication* app, x86::reg32 car)
@@ -903,6 +986,39 @@ float nodeDistance(win32::WinApplication* app, x86::sreg32 a, x86::sreg32 b)
     return SDL_sqrtf(sum);
 }
 
+/* NFS_AI_FORK (1; 0/off for the driving as it was): a split in the road with
+ * something in the middle of it -- a boulder, a pillar, the end of a divider --
+ * is passed on one side or the other instead of driven into.  Two things were
+ * wrong with it:
+ *  - forkAhead stopped looking at the first split node the car's line was clear
+ *    of, so a gap that widens into the line a few nodes on (the wedge of a fork)
+ *    was only seen when it was the next node;
+ *  - dodge only tried the lanes a full margin (two car half-widths and 0.8 m
+ *    beside the object, 1.7 half-widths from the road's edge and the slices of
+ *    the road's gap) away from the object, and a way round a boulder in a fork
+ *    is often narrower than that: with none of them free it did nothing but
+ *    ease off to 60% and drive into it.  Now, with no lane free by the full
+ *    margins, it takes the lane through the widest gap left between the objects,
+ *    the road's edges and its gaps (squeeze), that the car fits in with
+ *    kSqueezeClear to spare, nearest the lane it had; and drives through the
+ *    middle of a gap with less play than kSqueezeCenter.  Only the object
+ *    itself, not its margins, then counts as being on it (the easing off). */
+constexpr float kSqueezeClear = 0.3f;    // m between the car's side and what it passes, in a squeeze
+constexpr float kSqueezeCenter = 1.0f;   // m of play in a gap under which the car takes its middle
+constexpr float kSqueezeSpan = 30.0f;    // m along the road: objects this near the one it is on are passed together
+constexpr float kSqueezeTight = 0.6f;    // the share of its speed it holds where nothing fits
+
+float aiFork()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_FORK");
+        if (value && (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0))
+            return 0.0f;
+        return 1.0f;
+    }();
+    return setting;
+}
+
 void forkAhead(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, x86::sreg32 tick)
 {
     Opponent& o = s_opponents[i];
@@ -942,7 +1058,11 @@ void forkAhead(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 no
         for (int k = from; k <= to; ++k)
             clear = clear && (road.mask >> k & 1u);
         if (clear)
+        {
+            if (aiFork() > 0.0f)
+                continue;   // clear here: the gap may widen into its line further on
             return;
+        }
         // The nearer run of road, and in it the line nearest the one it had.
         float best = 0.0f, bestOff = 1e9f;
         for (int k = road.lo; k <= road.hi; ++k)
@@ -952,7 +1072,7 @@ void forkAhead(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 no
             int top = k;
             while (top < road.hi && (road.mask >> (top + 1) & 1u))
                 ++top;
-            const float low = road.edgeOf(top) + half * 1.3f, high = road.edgeOf(k) + road.width - half * 1.3f;
+            const float low = road.edgeOf(top) + half * 2.2f, high = road.edgeOf(k) + road.width - half * 2.2f;
             const float line = high > low ? (aim < low ? low : aim > high ? high : aim) : (road.edgeOf(top) + road.edgeOf(k) + road.width) * 0.5f;
             const float off = line > aim ? line - aim : aim - line;
             if (off < bestOff)
@@ -1191,7 +1311,8 @@ void realign(win32::WinApplication* app, x86::reg32 car, int i)
  * snap, so the car is not unsettled; and only if it is still on the object when
  * it is close does it ease off, so that it never has to swerve at speed. */
 constexpr float kDodgeLook = 3.0f, kDodgeMin = 40.0f, kDodgeMax = 170.0f;
-constexpr float kDodgeRoom = 1.5f;      // car half-widths either side of an object
+constexpr float kDodgeLeastSpeed = 1.5f;   // m/s: even a car crawling off a wall steers round it
+constexpr float kDodgeRoom = 2.0f;      // car half-widths either side of an object
 constexpr float kDodgeEdge = 1.7f;      // and from the road's edge
 constexpr float kDodgeSlowest = 3.0f, kDodgeFastest = 12.0f;   // m/s the lane moves at
 
@@ -1244,7 +1365,7 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
     const float fwd = app->getMemory<float>(car + 0x4f4);
     const float speed = fwd < 0.0f ? -fwd : fwd;
     if (aiDodge() > 0.0f && base >= 0x400000 && base < 0x11000000 && count >= 8 && count <= 50000 && node >= 0
-        && node < count && speed > 8.0f && app->getMemory<x86::reg32>(car + 0x7d4) != 1)
+        && node < count && speed > kDodgeLeastSpeed && app->getMemory<x86::reg32>(car + 0x7d4) != 1)
     {
         const float px = app->getMemory<float>(car + 0x98), pz = app->getMemory<float>(car + 0xa0);
         float fx = app->getMemory<float>(car + 0xd8), fz = app->getMemory<float>(car + 0xe0);
@@ -1280,7 +1401,7 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
             const float turn = (rx * fz - rz * fx) >= 0.0f ? -1.0f : 1.0f;   // sign of right = turn * (fz, -fx)
             steps[n++] = { m, along, nodeAt(app, x86::reg32(m), 0), nodeAt(app, x86::reg32(m), 2), -turn * tz, turn * tx, tx, tz };
         }
-        struct Block { float lo, hi, along; int step; };
+        struct Block { float lo, hi, along; int step; float room; };
         Block blocked[40];
         int blocks = 0;
         const x86::reg32 own = app->getMemory<x86::reg32>(car + 0xc);
@@ -1290,8 +1411,11 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
             const x86::reg32 first = (own - kBlocks) / kBlockSize;
             for (x86::reg32 b = 0; b < 3 && blocks < 24; ++b)
             {
-                HardObject found[24];
-                const int objects = hardObjects(app, kBlocks + ((first + b) % total) * kBlockSize, found, 24);
+                HardObject found[24 + kMaxHazards];
+                int objects = hardObjects(app, kBlocks + ((first + b) % total) * kBlockSize, found, 24);
+                if (b == 0)
+                    for (int q = 0; q < s_hazardCount; ++q)
+                        found[objects++] = { s_hazards[q].x, s_hazards[q].z, s_hazards[q].radius, nullptr, 0 };
                 for (int q = 0; q < objects && blocks < 24; ++q)
                 {
                     const HardObject& h = found[q];
@@ -1340,8 +1464,8 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                         continue;   // off the road
                     if (std::sqrt(nearest) > h.radius + SDL_max(left, right) + 4.0f)
                         continue;   // too far from the road to be on it
-                    const float room = half * kDodgeRoom + 0.4f;
-                    blocked[blocks++] = { across + reachLo - room, across + reachHi + room, SDL_max(0.0f, s.along - reach), best };
+                    const float room = half * kDodgeRoom + 0.8f + SDL_min(speed, 80.0f) * 0.012f;   // wider at speed: the lane is not held to the centimetre
+                    blocked[blocks++] = { across + reachLo - room, across + reachHi + room, SDL_max(0.0f, s.along - reach), best, room };
                 }
             }
         }
@@ -1367,7 +1491,7 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                     if (SDL_fabsf(steps[q].along - aheadBy) < SDL_fabsf(steps[step].along - aheadBy))
                         step = q;
                 const float room = half + theirHalf + 0.5f;
-                blocked[blocks++] = { where - room, where + room, SDL_max(0.0f, aheadBy - 3.0f), step };
+                blocked[blocks++] = { where - room, where + room, SDL_max(0.0f, aheadBy - 3.0f), step, 0.0f };
             }
         }
         if (blocks)
@@ -1418,7 +1542,84 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                         }
                     }
             };
+            /* NFS_AI_FORK: no lane free by the full margins -- the lane through
+             * the widest gap between the objects (the cores, without their
+             * margins), the road's edges and the gaps in its slices at the
+             * object it is on, nearest the lane it had. */
+            bool tight = false;
+            auto squeeze = [&]() -> bool {
+                int critical = -1;
+                for (int b = 0; b < hard; ++b)
+                    if (lane > blocked[b].lo && lane < blocked[b].hi && (critical < 0 || blocked[b].along < blocked[critical].along))
+                        critical = b;
+                if (critical < 0)
+                    return false;
+                const Step& s = steps[blocked[critical].step];
+                const x86::reg32 record = base + x86::reg32(s.node) * kNodeSize;
+                const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
+                const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+                struct Wall { float lo, hi; };
+                Wall walls[48];
+                int w = 0;
+                for (int b = 0; b < hard && w < 40; ++b)
+                    if (SDL_fabsf(blocked[b].along - blocked[critical].along) <= kSqueezeSpan
+                        && blocked[b].hi - blocked[b].room > blocked[b].lo + blocked[b].room)
+                        walls[w++] = { blocked[b].lo + blocked[b].room, blocked[b].hi - blocked[b].room };
+                const RoadAcross road = roadAcross(app, s.node);
+                for (int k = road.lo; k <= road.hi && w < 48; ++k)
+                    if (!(road.mask >> k & 1u))
+                        walls[w++] = { road.edgeOf(k), road.edgeOf(k) + road.width };
+                for (int a = 1; a < w; ++a)   // by their near edge
+                {
+                    const Wall t = walls[a];
+                    int c = a - 1;
+                    for (; c >= 0 && walls[c].lo > t.lo; --c)
+                        walls[c + 1] = walls[c];
+                    walls[c + 1] = t;
+                }
+                const float need = 2.0f * half + 2.0f * kSqueezeClear;
+                float fitAt = 0.0f, fitCost = 1e18f, widest = -1.0f, widestAt = 0.0f;
+                auto gap = [&](float g0, float g1) {
+                    const float width = g1 - g0;
+                    if (width > widest)
+                    {
+                        widest = width;
+                        widestAt = (g0 + g1) * 0.5f;
+                    }
+                    if (width < need)
+                        return;
+                    const float from = g0 + half + kSqueezeClear, to = g1 - half - kSqueezeClear;
+                    const float at = to - from < kSqueezeCenter ? (from + to) * 0.5f : SDL_clamp(held, from, to);
+                    if (SDL_fabsf(at - held) < fitCost)
+                    {
+                        fitCost = SDL_fabsf(at - held);
+                        fitAt = at;
+                    }
+                };
+                float cursor = -left;
+                for (int q = 0; q < w; ++q)
+                {
+                    if (walls[q].lo > cursor)
+                        gap(cursor, walls[q].lo);
+                    cursor = SDL_max(cursor, walls[q].hi);
+                }
+                if (right > cursor)
+                    gap(cursor, right);
+                if (fitCost < 1e17f)
+                {
+                    bestLane = fitAt;
+                    bestCost = fitCost;
+                    return true;
+                }
+                if (widest < 0.0f)
+                    return false;
+                bestLane = widestAt;   // nothing fits: through the widest at least
+                bestCost = SDL_fabsf(widestAt - held);
+                tight = true;
+                return true;
+            };
             bool needed = blockedAt(lane, -1);
+            bool squeezed = false;
             if (needed)
             {
                 search();
@@ -1429,6 +1630,8 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                     if (needed)
                         search();
                 }
+                if (needed && bestCost >= 1e17f && aiFork() > 0.0f)
+                    squeezed = squeeze();
             }
             if (needed)
             {
@@ -1441,10 +1644,19 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                                 int(node), blocks, double(blocked[0].lo), double(blocked[0].hi), double(blocked[0].along),
                                 double(lane), double(bestLane));
                     o.dodgeChosen = bestLane;
+                    if (squeezed && tight)
+                        slow = SDL_min(slow, kSqueezeTight);
                 }
                 else
                 {
                     slow = 0.6f;   // nowhere to go: at least slower
+                    if (aiTracing() && tick - o.dodgeLogAt > kTicksPerSecond)
+                    {
+                        o.dodgeLogAt = tick;
+                        SDL_Log("[AI] car %d at node %d: no way round the object ahead (lane %.1f in %.1f..%.1f from %.0f m, %d in the road)%s", i,
+                                int(node), double(lane), double(blocked[0].lo), double(blocked[0].hi), double(blocked[0].along), blocks,
+                                aiFork() > 0.0f ? "" : " -- NFS_AI_FORK=1 would squeeze through the widest gap");
+                    }
                 }
             }
             else if (o.dodgeChosen < 1e8f)
@@ -1455,7 +1667,10 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
             // Still on one when it is close: ease off.
             const float at = app->getMemory<float>(car + 0x7b8);
             for (int b = 0; b < blocks; ++b)
-                if (at > blocked[b].lo && at < blocked[b].hi)
+            {
+                // Squeezing through: only the object itself (and the car's own width) counts as being on it.
+                const float inset = squeezed && b < hard ? SDL_max(0.0f, blocked[b].room - half) : 0.0f;
+                if (at > blocked[b].lo + inset && at < blocked[b].hi - inset)
                 {
                     const float time = blocked[b].along / SDL_max(speed, 1.0f);
                     if (b < hard)
@@ -1463,6 +1678,7 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                     else
                         slow = SDL_min(slow, time < 0.5f ? 0.92f : 1.0f);   // a car: just not into its back
                 }
+            }
         }
         else
         {
@@ -1515,7 +1731,14 @@ bool suddenStop(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 n
         o.fastSpeed = forward;
     }
     if (hitObstacleAhead(app, car))
+    {
         o.hitAt = tick;
+        if (forward >= kHazardFrom && tick - o.hazardAt > 2 * kTicksPerSecond)
+        {
+            o.hazardAt = tick;
+            learnHazard(app, car);
+        }
+    }
     if (o.fastAt < 0 || o.hitAt < 0 || float(tick - o.fastAt) > within || float(tick - o.hitAt) > within
         || o.hitAt + x86::sreg32(within) < o.fastAt || forward >= SDL_max(kSuddenStop, 0.3f * o.fastSpeed))
         return false;
@@ -1616,11 +1839,22 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
         {
             const float fwd = app->getMemory<float>(car + 0x4f4);
             const CarHandling& handling = carHandling(carBody(app, car));
-            float cut = SDL_max(kBendSlowest * o.wantWritten, SDL_min(o.wantWritten, bendCap(app, node, fwd < 0.0f ? -fwd : fwd, handling,
-                                                             kBendMargin * driverOf(app, car).corners)));
+            /* Far behind the player (rubberTick): every bend braked for as it
+             * allows, whatever NFS_AI_FAST says, down to kRubberSlowest of the
+             * aim -- it is driven through the track, not left to the game's
+             * aim and the walls. */
+            const bool driven = o.flawless > kDrivenFrom;
+            const float capped = bendCap(app, node, fwd < 0.0f ? -fwd : fwd, handling,
+                                         kBendMargin * driverOf(app, car).corners, driven ? 1.0f : 0.0f);
+            /* The floor of a share of the aim keeps them from crawling through
+             * ordinary bends; a hairpin or a right angle (a cap under kSharpShare
+             * of the aim) is braked for in full, or the car spins in it. */
+            const float floorShare = capped < kSharpShare * o.wantWritten ? 0.0f : (driven ? kRubberSlowest : kBendSlowest);
+            float cut = SDL_max(floorShare * o.wantWritten, SDL_min(o.wantWritten, capped));
             cut = SDL_min(cut, o.wantWritten * o.dodgeSlow);   // an object in the road still ahead of it (dodge)
             if (o.lit && cut >= o.wantWritten * 0.999f)
                 cut = o.wantWritten * kLiftAim;   // a sip burning on a straight (aiNitro)
+            cut = SDL_max(cut * (1.0f + kRubberAim * o.rubber * aiRubber()), o.tow * 1.03f);   // far behind the player (rubberTick)
             if (cut != aim)
             {
                 if (aiTracing() && cut < o.wantWritten && aim == o.wantWritten)
@@ -1782,11 +2016,138 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
  *
  * How hard it burns is left for the flames (aiNitroBurn, native_particles.cpp).
  * Racers only, and never a player's own car; network races are left alone. */
+/* NFS_AI_GYRO (1; 0 off; up to 2): a gyroscope for the opponents, the way a boat
+ * is kept upright on the waves, for the turning of the car.  A racer that slides
+ * or spins off its line ends up across the road and loses the seconds it takes
+ * to come back (or a reset).  Each frame a controller -- a PD one, on the car's
+ * heading against the way the track runs there -- pulls its yaw rate, the
+ * angular velocity about the world's up ([+0xe8]), towards what keeps it along
+ * the track: the rate the track itself turns at (speed times its curvature
+ * over the next kGyroLook metres: the feed-forward) plus kGyroKp times the
+ * error, and what it has beyond kGyroYawDead of spin on top of that is taken
+ * out.  It does not fight the steering: an error under kGyroDead (7 degrees:
+ * lane changes, dodging, a car cutting a bend) is left alone, and only what is
+ * over it counts.  And it lets go of a car that has been turned a long way --
+ * full strength to kGyroFull, none at kGyroGone -- so a really big hit (a
+ * head-on, a roll) still turns it, and the put-back and realign (unstick,
+ * realign) deal with it as before.  The pull is kGyroRate a second of the
+ * difference, at most half of it a frame.  Which way the yaw rate turns the
+ * heading is learned from the cars themselves (a few seconds of racing) rather
+ * than assumed, and nothing is done till it is sure: with it wrong the
+ * controller would spin the cars. */
+constexpr float kGyroDead = 0.12f, kGyroYawDead = 0.7f;    // rad, rad/s left alone
+constexpr float kGyroKp = 3.0f, kGyroMaxYaw = 1.6f;        // 1/s on the error; rad/s at most asked of it
+constexpr float kGyroRate = 9.0f;                           // 1/s of the difference taken out
+constexpr float kGyroFull = 1.2f, kGyroGone = 2.0f;         // rad: strength falls off between them
+constexpr float kGyroLook = 12.0f, kGyroSlowest = 6.0f;     // m of track for its turn; m/s the car is going at least
+
+float aiGyro()
+{
+    static const float setting = []() {
+        const char* value = SDL_getenv("NFS_AI_GYRO");
+        if (!value || !*value || SDL_strcasecmp(value, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(value));
+        return parsed >= 0.0f && parsed <= 2.0f ? parsed : 1.0f;
+    }();
+    return setting;
+}
+
+float wrapAngle(float a)
+{
+    return a - 6.28318531f * std::floor((a + 3.14159265f) / 6.28318531f);
+}
+
+void gyroTick(win32::WinApplication* app, x86::reg32 car, int i)
+{
+    static float s_turns = 0.0f;   // sum of (heading change) x (yaw rate): its sign is the way the yaw turns the heading
+    Opponent& o = s_opponents[i];
+    const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    const float dt = SDL_clamp(float(tick - o.gyroTick) / kTicksPerSecond, 0.0f, 0.1f);
+    o.gyroTick = tick;
+    const float fx = app->getMemory<float>(car + 0xd8), fz = app->getMemory<float>(car + 0xe0);
+    const float heading = std::atan2(fx, fz);
+    const float change = wrapAngle(heading - o.gyroHeading);
+    const bool known = o.gyroKnown;
+    o.gyroHeading = heading;
+    o.gyroKnown = true;
+    const float forward = app->getMemory<float>(car + 0x4f4);
+    const float speed = forward < 0.0f ? -forward : forward;
+    float yaw = app->getMemory<float>(car + 0xe8);
+    if (!known || dt <= 0.0f || app->getMemory<x86::reg16>(car + 0x164) != 0 || speed < kGyroSlowest)
+        return;
+    // Learn which way the yaw turns the heading, from a turn that is slow enough not to jump.
+    if (SDL_fabsf(change) < 0.3f && SDL_fabsf(yaw) > 0.05f && SDL_fabsf(yaw) < 3.0f)
+        s_turns = SDL_clamp(s_turns + change * yaw * 4.0f, -400.0f, 400.0f);
+    const float setting = aiGyro();
+    if (setting <= 0.0f || SDL_fabsf(s_turns) < 1.0f || (app->getMemory<x86::reg8>(car + 0x200) & (kFlagCop | 0x10))
+        || app->getMemory<x86::reg32>(car + 0x7d4) == 1)
+        return;
+    const float sign = s_turns > 0.0f ? 1.0f : -1.0f;
+    if (aiTracing())
+    {
+        static bool said = false;
+        if (!said)
+        {
+            said = true;
+            SDL_Log("[AI] gyro: the yaw rate [+0xe8] %s the heading (evidence %.1f)", sign > 0.0f ? "turns" : "turns against", double(s_turns));
+        }
+    }
+    const x86::sreg32 node = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    if (base < 0x400000 || base >= 0x11000000 || count < 8 || count > 50000 || node < 0 || node >= count)
+        return;
+    auto tangent = [&](x86::sreg32 k) {
+        const x86::reg32 a = x86::reg32(k % count), b = x86::reg32((k + 1) % count);
+        return std::atan2(nodeAt(app, b, 0) - nodeAt(app, a, 0), nodeAt(app, b, 2) - nodeAt(app, a, 2));
+    };
+    const float here = tangent(node);
+    float walked = 0.0f, ahead = here;
+    for (int k = 1; k < 24 && walked < kGyroLook; ++k)
+    {
+        walked += nodeDistance(app, (node + k - 1) % count, (node + k) % count);
+        ahead = tangent(node + k);
+    }
+    const float curvature = walked > 1.0f ? wrapAngle(ahead - here) / walked : 0.0f;   // rad of heading a metre
+    const float feed = speed * curvature;                                               // rad/s of heading the track turns at
+    /* Driven through (rubberTick): the heading it is steered to is the track's,
+     * turned towards the lane it is to keep (pure pursuit: the more lane to
+     * make up, the more it points to it, to 0.35 rad), and the controller has
+     * nearly no dead zone and a harder pull -- the car is on rails. */
+    float aimHeading = here, dead = kGyroDead, kp = kGyroKp, rate = kGyroRate;
+    if (o.flawless > kDrivenFrom)
+    {
+        const float lane = app->getMemory<float>(car + 0x7b4), at = app->getMemory<float>(car + 0x7b8);
+        const float turn = SDL_clamp((lane - at) * 0.08f, -0.35f, 0.35f);
+        const float dx = std::sin(here) + s_positive * app->getMemory<float>(car + 0xc0) * turn;
+        const float dz = std::cos(here) + s_positive * app->getMemory<float>(car + 0xc8) * turn;
+        aimHeading = std::atan2(dx, dz);
+        dead = kGyroDead * (1.0f - 0.85f * o.flawless);
+        kp = kGyroKp * (1.0f + o.flawless);
+        rate = kGyroRate * (1.0f + o.flawless);
+    }
+    const float error = wrapAngle(aimHeading - heading);
+    const float fade = SDL_clamp((kGyroGone - SDL_fabsf(error)) / (kGyroGone - kGyroFull), 0.0f, 1.0f);
+    if (fade <= 0.0f)
+        return;
+    const float over = error > dead ? error - dead : error < -dead ? error + dead : 0.0f;
+    const float turning = sign * yaw;   // the yaw rate as the heading's own
+    const float extra = SDL_clamp(turning - feed, -kGyroYawDead, kGyroYawDead);
+    const float want = feed + extra + SDL_clamp(kp * over, -kGyroMaxYaw, kGyroMaxYaw);
+    const float share = SDL_min(0.5f, rate * dt * setting) * fade;
+    const float next = turning + (want - turning) * share;
+    yaw = sign * next;
+    app->getMemory<float>(car + 0xe8) = yaw;
+}
+
 /* One racer's tick of the extra grip (aiGrip). */
 void gripTick(win32::WinApplication* app, x86::reg32 car, int i)
 {
-    const float multiple = gripNow(app);
     Opponent& o = s_opponents[i];
+    const float multiple = SDL_min(4.0f, gripNow(app) * (1.0f + kRubberGrip * o.rubber * aiRubber()));
     const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
     const float dt = SDL_clamp(float(tick - o.gripTick) / kTicksPerSecond, 0.0f, 0.1f);
     o.gripTick = tick;
@@ -1799,6 +2160,164 @@ void gripTick(win32::WinApplication* app, x86::reg32 car, int i)
     const float share = SDL_min(kGripMostTick, kGripRate * (multiple - 1.0f) * dt);
     app->getMemory<float>(car + 0xa4) = vx - sideways * share * rx;
     app->getMemory<float>(car + 0xac) = vz - sideways * share * rz;
+}
+
+/* NFS_AI_RUBBER (1; 0 off; up to 2 for more): a racer left far behind the
+ * player is helped to catch up -- never the other way: nobody is slowed for
+ * being ahead -- so that the race is not run alone by those at the front.  The
+ * gap is the track's, in metres (the nodes between the two, as the track's
+ * length shares them out; round a lap the shorter way), against the trailing
+ * player's when there are two.  From kRubberFrom metres behind, rising to the
+ * whole of it at kRubberFull, a racer gets
+ *   - the speed it aims for, and the pull of its engine, up to kRubberAim and
+ *     kRubberPull more -- both only on the road, never into a wall (the
+ *     bends and the dodging cut it as they did),
+ *   - up to kRubberGrip more grip (gripTick), so it stays on the road and its
+ *     line while it goes quicker than it should,
+ * and it eases in and out (kRubberEase a second), so it is never a jolt.
+ * The order of the racers is not shuffled: the help is taken back as a racer
+ * comes up behind another (racerAhead, within kRubberCar metres: none at
+ * kRubberTouch), so it follows what is in front instead of passing it; and it
+ * dies away as the gap closes under kRubberFrom, so it never reaches the
+ * player. */
+float racerAhead(win32::WinApplication* app, x86::reg32 car, int self, float far, float& theirSpeed);
+
+/* The track's length in metres, worked out once for each track (its nodes'
+ * count says which). */
+float trackLength(win32::WinApplication* app)
+{
+    static x86::sreg32 counted = -1;
+    static float length = 0.0f;
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    if (count < 8 || count > 50000 || base < 0x400000 || base >= 0x11000000)
+        return 0.0f;
+    if (count != counted)
+    {
+        counted = count;
+        length = 0.0f;
+        for (x86::sreg32 k = 0; k < count; ++k)
+            length += nodeDistance(app, k, (k + 1) % count);
+    }
+    return length;
+}
+
+/* How far behind the player a racer is, m, round the shorter way: 0 or under
+ * when it is level or ahead of the trailing player (of both, in split screen);
+ * 1e9 when it cannot be told. */
+float gapToPlayer(win32::WinApplication* app, x86::reg32 car, float* refSpeed = nullptr)
+{
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    const float length = trackLength(app);
+    if (!(length > 100.0f))
+        return 1e9f;
+    const float perNode = length / float(count);
+    const x86::sreg32 players = x86::sreg32(app->getMemory<x86::reg32>(0x6fd518));
+    float least = 1e9f;
+    const x86::sreg32 mine = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
+    for (x86::sreg32 p = 0; p < players && p < 2; ++p)
+    {
+        const x86::reg32 player = app->getMemory<x86::reg32>(0x5efa48 + x86::reg32(p) * 4);
+        if (!player)
+            continue;
+        x86::sreg32 d = x86::sreg32(app->getMemory<x86::reg32>(player + 0x1c)) - mine;
+        d = d < -count / 2 ? d + count : d > count / 2 ? d - count : d;
+        if (float(d) * perNode < least)
+        {
+            least = float(d) * perNode;
+            if (refSpeed)
+                *refSpeed = SDL_fabsf(app->getMemory<float>(player + 0x4f4));
+        }
+    }
+    return least;
+}
+
+void rubberTick(win32::WinApplication* app, x86::reg32 car, int i)
+{
+    Opponent& o = s_opponents[i];
+    const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    const float dt = SDL_clamp(float(tick - o.rubberAt) / kTicksPerSecond, 0.0f, 0.1f);
+    o.rubberAt = tick;
+    float want = 0.0f, guide = 0.0f, gap = 0.0f, reference = 0.0f, ahead = 1e9f, theirSpeed = 0.0f;
+    const float strength = aiRubber();
+    const bool racing = strength > 0.0f && tick >= kGo && app->getMemory<x86::reg16>(car + 0x164) == 0
+                        && !(app->getMemory<x86::reg8>(car + 0x200) & (kFlagCop | 0x10));
+    if (racing)
+    {
+        gap = gapToPlayer(app, car, &reference);
+        // Seconds behind, at the player's speed (at least a slow crawl's).
+        const float seconds = gap / SDL_max(reference, 25.0f);
+        if (gap > kRubberFrom * 0.5f && gap < 1e8f && seconds > kRubberFromS)
+        {
+            want = SDL_clamp((seconds - kRubberFromS) / (kRubberFullS - kRubberFromS), 0.0f, 1.0f);
+            guide = SDL_min(1.0f, want * 2.0f);   // driven through from half way to the whole help
+            // Not past another racer: it follows what is in front.
+            ahead = racerAhead(app, car, i, kRubberCar, theirSpeed);
+            if (ahead < kRubberCar && theirSpeed > 8.0f)   // one stopped ahead is dodged, not waited for
+                want *= SDL_clamp((ahead - kRubberTouch) / (kRubberCar - kRubberTouch), 0.0f, 1.0f);
+        }
+    }
+    const float step = kRubberEase * dt * 2.0f;
+    o.rubber += SDL_clamp(want - o.rubber, -step, step);
+    if (o.rubber < 0.0f)
+        o.rubber = 0.0f;
+    o.flawless += SDL_clamp(guide - o.flawless, -step, step);
+    if (o.flawless < 0.0f)
+        o.flawless = 0.0f;
+    // The tow.
+    o.tow = 0.0f;
+    if (racing && o.rubber > 0.02f && dt > 0.0f)
+    {
+        const float forward = app->getMemory<float>(car + 0x4f4);
+        const float speed = forward < 0.0f ? -forward : forward;
+        float target = reference + SDL_clamp(gap / kCatchSeconds, kCatchLeast, kCatchMost);
+        const CarHandling& handling = carHandling(carBody(app, car));
+        const x86::sreg32 node = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
+        const float uncapped = target;
+        target = SDL_min(target, bendCap(app, node, SDL_max(speed, reference * 0.8f), handling, kBendMargin * driverOf(app, car).corners, 1.0f));
+        // The player gets through the same bends at its speed: never towed slower than most of it.
+        target = SDL_max(target, SDL_min(uncapped, reference * 1.0f));
+        if (o.wantWritten > 0.0f)
+            target = SDL_min(target, o.wantWritten * kTowOverMax);   // up to 110% of what it is meant to reach
+        // Behind a racer that is itself going somewhere; a stopped or crawling one is dodged, not followed.
+        if (ahead < kRubberCar && theirSpeed > 0.4f * SDL_max(speed, 10.0f))
+            target = SDL_min(target, SDL_max(theirSpeed, 0.0f) + kCatchBehind);
+        o.tow = target;
+        if (speed < target && forward > 0.0f && app->getMemory<x86::reg32>(car + 0x7d4) != 1 && SDL_fabsf(o.heading) < 0.5f)
+        {
+            const float push = SDL_min(kTowAccel * o.rubber * dt * aiRubber(), target - speed);
+            for (int k = 0; k < 3; k += 2)
+            {
+                const x86::reg32 at = car + 0xa4 + 4 * x86::reg32(k);
+                app->getMemory<float>(at) = app->getMemory<float>(at) + app->getMemory<float>(car + 0xd8 + 4 * x86::reg32(k)) * push;
+            }
+            /* The invisible hand: the velocity alone is eaten by the game's wheels
+             * and drag, so a car far back is also carried the distance it is short
+             * of the target speed, along its own heading (kHandMost m/s at most),
+             * unless it is touching something. */
+            const x86::reg32 touching = app->getMemory<x86::reg32>(car + kCarTouch) & kTouchKind;
+            if (!touching && o.flawless > 0.3f)
+            {
+                const float carry = SDL_min(target - speed, kHandMost) * o.rubber * dt * aiRubber();
+                for (int k = 0; k < 3; k += 2)
+                {
+                    const x86::reg32 at = car + 0x98 + 4 * x86::reg32(k);
+                    app->getMemory<float>(at) = app->getMemory<float>(at) + app->getMemory<float>(car + 0xd8 + 4 * x86::reg32(k)) * carry;
+                }
+            }
+        }
+    }
+    if (aiTracing() && want > 0.0f)
+    {
+        static x86::sreg32 said[kMaxCars] = {};
+        if (tick - said[i] > 2 * kTicksPerSecond || tick < said[i])
+        {
+            said[i] = tick;
+            SDL_Log("[AI] car %d catching up: %.0f m behind (%.1f s), help %.2f (wants %.2f), towed to %.1f m/s (player %.1f)", i,
+                    double(gap), double(gap / SDL_max(reference, 25.0f)), double(o.rubber), double(want), double(o.tow),
+                    double(reference));
+        }
+    }
 }
 
 /* The distance to the nearest racing car -- not a cop -- ahead of this one in
@@ -1919,6 +2438,11 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
     {
         boostWhy = "after losing speed";
         atSpeed = true;
+    }
+    else if (o.rubber > 0.25f && speed > kLeastSpeed)
+    {
+        boostWhy = "to catch up with the player";   // far behind: the bottle is for this
+        atSpeed = chasing = true;
     }
     else if (o.nitro >= kChaseReserve && gap >= kChaseNear && speed > kLeastSpeed && aim > 0.0f)
     {
@@ -2178,7 +2702,9 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
     if (!networkRace(app) && racer && !playersCar(app, car))
     {
         aiNitro(app, car, i);
+        rubberTick(app, car, i);
         gripTick(app, car, i);
+        gyroTick(app, car, i);
     }
     if (aiTracing())
     {
@@ -2262,6 +2788,7 @@ bool aiPull(win32::WinApplication* app, x86::CPU& cpu)
     {
         float scale = aiPace() * driverOf(app, car).pull * beginnerPace(app);
         // The rain's tenth off the pull, given back as NFS_AI_RAIN says (rainPull).
+        scale *= 1.0f + kRubberPull * s_opponents[opponentIndex(car)].rubber * aiRubber();   // far behind (rubberTick)
         if (app->getMemory<float>(car + 0x7c4) < 45.5f && rainRecover(app) > 0.0f)
             scale *= std::pow(1.0f / kWetPull, rainRecover(app));
         float p;

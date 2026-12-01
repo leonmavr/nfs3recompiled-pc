@@ -830,6 +830,20 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   at night. It gets red near top speed.
 - [ ] More modern car selection menu: magnifier glass for find with text field
   to filter cars by typing.
+- [ ] Master difficulty: one `NFS_DIFFICULTY` switch, 0 to 1, that scales the
+  opponents' skill parameters together (2026-11-29).
+  - The parameters it drives: `NFS_AI_GRIP` (default 2.5), `NFS_AI_RAIN`,
+    `NFS_AI_RUBBER`, `NFS_AI_GYRO`, `NFS_AI_DODGE`, `NFS_AI_CARS`,
+    `NFS_AI_FAST`, `NFS_AI_BEND`, `NFS_AI_PACE`, `NFS_AI_BEGINNER` and
+    `NFS_AI_EXPERT`.
+  - Each track gets its own low and high bound for each of them; 0 puts every
+    parameter at its track's low bound, 1 at its high bound, in between a
+    straight blend (on/off switches like `FAST` flip at a set point).
+  - A track with no bounds of its own gets a default range.
+  - A parameter set by hand (its own `NFS_` variable) still wins over the
+    scaled value.
+  - The bounds per track are to come from Leo's own testing; until then only
+    the mechanism and the default range are needed.
 
 ### Driving/Gameplay
 - [x] Tire grip by surface: less on snow, sand and grass than on asphalt. Each

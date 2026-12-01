@@ -4111,12 +4111,15 @@ the next time the game starts.
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
 | `NFS_AI_EXPERT` | `1.12` | The Beginner pace (`NFS_AI_BEGINNER`) for Expert opponents: their engines' pull and the speed they aim for, 1 to 1.5; `1`/`off` as the game has it. |
 | `NFS_AI_CARS` | `1` | Opponents keep off one another (a soft priority below objects and walls); `0`/`off` none (High-speed driving). |
+| `NFS_AI_GYRO` | `1` | A PD controller on each opponent's yaw rate keeps it pointing along the track: slides and spins are caught, only a huge hit turns it far; `0`/`off` none, up to `2` (High-speed driving). |
+| `NFS_AI_RUBBER` | `1` | A racer far behind the player (350 m and more) is helped to catch up -- aim speed, pull and grip, up to 1.1 km -- without passing racers on the way or the player; never slows the ones ahead; `0`/`off` none, up to `2` (High-speed driving). |
 | `NFS_AI_RAIN` | `0.5` | How much of the rain the opponents feel, `0.1` to `1` (1 the game's whole): the share not felt is given back as pull (the wet's tenth off it), the pace through corners and grip; nothing in the dry (High-speed driving). |
 | `NFS_AI_GRIP` | `2.5` | More sideways grip for every opponent racer, up to `3` times: the slide the tyres did not hold is taken away at once, the bend braking counts on it too (High-speed driving). |
 | `NFS_AI_FAST` | `1` | Opponents drive the bends at the game's own aim, no braking of their own (as before `bendCap`: quick, now and then into a wall, put back at once after a hard hit); `0`/`off` the careful driving, braking for the bend ahead. `NFS_AI_BEND` set decides the braking by itself. |
 | `NFS_AI_BEND` | `1` | Opponents brake for the bend ahead: the aim speed is cut to what the bends within ~4.5 s of drive allow (`bendCap`); up to `2` brakes earlier, `0`/`off` none (High-speed driving). |
 | `NFS_AI_MARGIN` | `1` | The pace and corner boosts fade to nothing for aims from 45 to 70 m/s; `0` leaves them whole (High-speed driving). |
 | `NFS_AI_DODGE` | `1` | Opponents steer round solid objects in the road (boulders, walls, pillars; not trees/lamps, which they knock down) and ease off if still on one close up; `0`/`off` none (High-speed driving). |
+| `NFS_AI_FORK` | `1` | Opponents get past an object in the middle of a split in the road: they keep looking past a split node their line clears, and with no lane free by the full dodge margins squeeze through the widest gap left; `0`/`off` the dodging as it was (Solid objects in the road). |
 | `NFS_AI_LINE` | `1` | Opponents cut bends: the lane `[+0x7b4]` is moved to the inside of the bend ahead, up to 85% of the way to the edge for a bend of 0.3 rad or more; up to `1.5`, `0`/`off` the game's lane (High-speed driving). |
 | `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
 | `NFS_BLOCK_DETAIL` | on | `0`/`off`: the track's own detail levels for the blocks it holds at less detail whatever their distance. On: those left to the distance like the rest, all of it at View Distance Full (Blocks held at less detail). |
@@ -4336,7 +4339,7 @@ solid objects of the car's block and the next two, from `hardObjects`
 knocked down, so the opponents drive through them as before. Each object is put
 across the road (the nearest track node to it gives its lane, by the same
 `[+0x7b8]` sign as `racingLine`) as a stretch of lanes to keep out of -- its
-reach plus `kDodgeRoom` (1.5) car half-widths either side. When the lane
+reach plus `kDodgeRoom` (2) car half-widths either side. When the lane
 the car steers for (the game's, the racing line's, or the fork's) falls in one, it
 takes the nearest lane outside it that is on the road, not across a gap of the
 node's slice mask and not in another object, and keeps that choice till it is
@@ -4345,6 +4348,22 @@ snapped, so the car is not unsettled; only if it is still on an object when it i
 under 2 s from it does it hold 90/75/55% of its aim (`dodgeSlow`, through the same
 cut as `bendCap`), and 60% when there is no way round. `NFS_AI_TRACE=1` logs
 `object ahead ... lane a -> b`.
+
+**Objects in the middle of a split (`NFS_AI_FORK`, 1; `0`/`off` as before).** Two
+fixes for opponents driving into a boulder or pillar where the road forks.
+`forkAhead` used to stop at the first split node the car's line was clear of;
+it now goes on to the later ones, where the gap widens into the line. And
+`dodge` only tried lanes `kDodgeRoom` car half-widths (and 0.8 m) off an object
+and `kDodgeEdge` from the road's edge -- more room than the way round a boulder
+in a fork often has, and with no lane free it only eased off to 60% and drove into
+it. Now it takes the lane through the widest gap between the objects' own
+extents, the road's edges and the gaps in its slice mask (`squeeze`): the car's
+width and `kSqueezeClear` (0.3 m) to spare, the middle of the gap if it has less
+than `kSqueezeCenter` (1 m) of play, the nearest to its lane otherwise; where
+nothing fits it goes through the widest gap at 60% (`kSqueezeTight`). While
+squeezing only the object itself counts as being on it, so it does not ease off
+for its margins. `NFS_AI_TRACE=1` logs `no way round the object ahead` where
+the old driving found none.
 
 **Hit head-on, put back at once.** `suddenStop`: going 30 km/h or more
 (`kSuddenFrom`), then within 0.6 s the forward speed under a third of it (a
@@ -4407,6 +4426,56 @@ lens (a sky test) went on, the ones falling stopped (2026-11-28). The rain that 
 is now at least 30% of the fallback rate, and the showers' lulls (`weatherDensity`)
 never go under 0.2 of the mean; under a roof none starts, as before.
 
+**Rubber banding (`NFS_AI_RUBBER`, 1; `0`/`off` none, up to 2).** Only for a racer
+left far behind the player, and only to catch up: nobody is slowed for being
+ahead. The gap is the track's, in metres (`gapToPlayer`: the node difference the
+shorter way round, times the track's length over its nodes; against the trailing
+player in split screen). From 350 m behind, rising to the whole of it at 1100 m,
+the racer's aim speed gets up to 18% more, its engine's pull 25% and its grip 50%
+(`kRubberAim`, `kRubberPull`, `kRubberGrip`), eased in and out at 0.6 of the whole a
+second, so the extra grip keeps it on the road and its line as it goes quicker.
+The order of the racers is kept: the help fades as it comes up behind another racer
+(none within 18 m, all of it beyond 60 m) and is gone as the gap closes under 350 m,
+so a racer catches up but is never carried past the player. `NFS_AI_TRACE=1` logs
+`catching up`.
+
+**The tow (2026-11-28).** Hometown, a class A car against AA: the opponents stayed 12 to
+30 s behind -- the aim and the pull were not enough, a car's own top speed and drag
+hold it, and the help rose over 350-1100 m, a third of it at 600. Now the help is in
+seconds behind the player at his speed (from 4 s, all of it at 9 s, eased in twice as
+fast) and a racer that far back is *towed*: pushed along its own forward axis like a
+bottle of nitro (`kTowAccel` 60 m/s^2 at the whole help) up to the speed that closes
+the gap in 20 s -- the player's speed plus the gap over `kCatchSeconds`, between 4
+and 30 m/s more -- never over what the bends allow (`bendCap`, forced), never past a
+racer in front (its speed + 3 m/s), and its aim is lifted to it so the game's own
+driver does not brake it. `NFS_AI_TRACE=1` logs `catching up ... towed to` with the
+player's speed.
+
+**Driven through, not just helped.** From half way up the help (a racer 725 m behind,
+`o.flawless`, which the cars ahead do not reduce) the racer is driven through the
+track: every bend is braked for as it allows -- `bendCap` forced on whatever
+`NFS_AI_FAST` says, never under half the aim, with the rubber band's extra grip in
+it -- so it does not run into walls; the gyro steers it by pure pursuit, the track's
+heading turned (to 0.35 rad) towards the lane it is to keep, with its dead zone
+nearly closed and its pull twice as hard, so it is on rails along the racing line
+and round objects and cars (`dodge`); and it lights its nitro to catch up
+(`o.rubber` over 0.25). The aim's boost is now up to 22%.
+
+**A gyroscope for the opponents' turning (`NFS_AI_GYRO`, 1; `0`/`off` none, up to 2).**
+`gyroTick`: a PD controller on the car's heading against the way the track runs at
+its node pulls the yaw rate (angular velocity about the world's up, `[+0xe8]`)
+towards the track's own turn (speed times the curvature over 12 m: feed-forward)
+plus 3/s of the error, takes out the spin beyond 0.7 rad/s on top of that, at 9/s of
+the difference and at most half a frame. It leaves alone what steering does: an
+error under 0.12 rad (lane changes, dodging, cutting a bend) is not corrected, only
+the excess. It lets go of a car turned a long way (full strength to 1.2 rad, none
+at 2 rad), so a really big hit still turns the car and `realign`/the put-back deal
+with it as before. Which way `[+0xe8]` turns the heading is learned from the cars
+(sum of heading change times yaw rate) -- the controller does nothing till it is
+sure, since the wrong sign would spin them (`NFS_AI_TRACE` says what it found).
+Together with the extra grip (`NFS_AI_GRIP`, which takes the sideways slide out)
+it is what keeps them pointing along the road.
+
 ### Sub-classes (AAA, AA, A, BB, B, CC, C)
 
 `tools/car_classes.py` sorts the cars of each carp.txt class (A, B, C) into
@@ -4457,3 +4526,43 @@ an " (A)" the name already ends with is dropped). Test log hints: `[CARS] sub-cl
 N cars in gamedata/subclasses.txt`, `[CARS] the opponent list: ...`, and with
 `NFS_AI_TRACE=1` one `[GRID] opponent's car: Class AA, <folder> ...` line for
 each opponent drawn.
+
+### Learned hazards (2026-11-28)
+
+Some walls and posts exist only in the collision mesh -- not in the node data or the objects' lists -- so `dodge()` cannot see them (the wall at Aquatica node ~601 where cars kept getting stuck). `native_ai.cpp` `learnHazard()`: when any opponent touches a wall/object ahead at 5 m/s or more, the touch point is remembered (16 at most, merged within 3 m, radius 2.5 m growing to 4.5 m with repeat hits, cleared on another track) and `dodge()` treats it like an object for every opponent. Trace: `[AI] hazard N learned at x, z`. Rubber banding also now carries far-behind cars forward directly ("hand", `kHandMost`), since velocity pushes were eaten by the physics.
+
+
+### Opponent AI tuning reference
+
+Every switch that shapes how the opponents drive, in one place, for fine
+tuning. A switch is set in `nfs3hp.ini` (the `[The opponents, the cops and the
+traffic]` group) or in the environment, which wins; `0`/`off` turns each one
+off, an unset or unreadable value is the default. The constants named are
+`constexpr`s in `src/nfs3hp/native_ai.cpp` (change and rebuild); the numbers
+are what the code has now. `NFS_AI_TUNE=0` switches the whole lot off, the
+opponents driving as the game has them.
+
+| Switch | Default | Range | What it moves | Constants |
+|---|---|---|---|---|
+| `NFS_AI_TUNE` | on | on/off | Master: getting unstuck, split look-ahead, flashing, characters, extra pace | |
+| `NFS_AI_PACE` | 1.06 | 0.5-2 | Engine pull and aim speed, times half the difference to 1 | |
+| `NFS_AI_BEGINNER` | 1.23 | 1-1.5 | The pace for Beginner opponents | |
+| `NFS_AI_EXPERT` | 1.12 | 1-1.5 | The pace for Expert opponents | |
+| `NFS_AI_MARGIN` | 1 | 0-1 | How far the pace and corner boosts fade out at high aims | `kMarginFrom` 45, `kMarginTo` 70 m/s |
+| `NFS_AI_GRIP` | 2.5 | 0-3 | Sideways grip for every opponent racer (the slide taken out at once) | |
+| `NFS_AI_RAIN` | 0.5 | 0.1-1 | How much of the rain they feel (the rest given back as pull) | `kRainGrip` 0.4 |
+| `NFS_AI_FAST` | 1 | on/off | On: bends at the game's own aim (quick, now and then a wall); off: braked for as they allow | |
+| `NFS_AI_BEND` | 1 | 0-2 | Braking for the bend ahead; more is earlier | `kBendGripGain` 2.2, `kBendSlowest` 0.7, `kBendBrakeUse` 0.75, `kBendReaction` 0.25 s, `kBendAngle` 0.2 rad, `kBendWindow` 24 m, `kBendLookMin`/`Max` 50/450 m |
+| `NFS_AI_LINE` | 1 | 0-1.5 | The racing line: the lane moved to the inside of the bend ahead | `kLineShare` 0.6, `kLineFull` 0.3 rad, `kLineEdge` 2.2, `kLineSeconds` 3 |
+| `NFS_AI_REALIGN` | 1 | 0-2 | How hard a knocked car turns back along the track, for 1.5 s | `kRealignSeconds` 1.5, `kRealignRate` 3, `kRealignMost` 1.5 rad/s |
+| `NFS_AI_DODGE` | 1 | on/off | Steering round solid objects, learned hazards included, and easing off if still on one | `kDodgeLook` 3 s (`kDodgeMin`/`Max` 40/170 m), `kDodgeRoom` 2 half-widths, `kDodgeEdge` 1.7, `kDodgeSlowest`/`Fastest` 3/12 m/s lane speed, `kDodgeLeastSpeed` 1.5 m/s, `kHazardFrom` 5 m/s, `kHazardMerge` 3 m, `kHazardRadius` 2.5 (most `kHazardMost` 4.5 m) |
+| `NFS_AI_CARS` | 1 | on/off | Keeping off one another: cars ahead are lanes to keep out of, below objects and walls | `kCarsLook` 45 m |
+| `NFS_AI_FORK` | 1 | on/off | Getting past an object in the middle of a split: looks past clear split nodes, squeezes through the widest gap when `dodge` has no lane | `kSqueezeClear` 0.3 m, `kSqueezeCenter` 1 m, `kSqueezeSpan` 30 m, `kSqueezeTight` 0.6 |
+| `NFS_AI_RUBBER` | 1 | 0-2 | Rubber band for racers far behind the player: aim, pull, grip, the tow, driven through bends | `kRubberFrom`/`Full` 350/1100 m, `kRubberFromS`/`FullS` 4/9 s, `kRubberAim` 0.22, `kRubberPull` 0.25, `kRubberGrip` 0.5, `kRubberEase` 0.6, `kCatchSeconds` 20, `kCatchLeast`/`Most` 4/30 m/s, `kTowAccel` 60 m/s^2, `kCatchBehind` 3 m/s, `kDrivenFrom` 0.05, `kRubberSlowest` 0.5, `kSharpShare` 0.5, `kRubberCar` 60 m, `kRubberTouch` 18 m |
+| `NFS_AI_GYRO` | 1 | 0-2 | Yaw-rate controller that keeps the car along the track: slides and spins caught | `kGyroKp` 3, `kGyroRate` 9, `kGyroDead` 0.12 rad, `kGyroYawDead` 0.7 rad/s, `kGyroMaxYaw` 1.6, `kGyroFull`/`Gone` 1.2/2 rad, `kGyroLook` 12 m, `kGyroSlowest` 6 m/s |
+| `NFS_AI_TRACE` | off | 1 | Logs `[AI]` lines: forks, objects, no way round, catching up, gyro | |
+
+The learned hazards (above) have no switch of their own: they are part of
+`NFS_AI_DODGE`. Where one thing slows a car and it is not clear which, turn
+them off one at a time, `NFS_AI_RUBBER=0`, `NFS_AI_BEND=0 NFS_AI_LINE=0`,
+`NFS_AI_GYRO=0`, `NFS_AI_FORK=0`, with `NFS_AI_TRACE=1` on.
