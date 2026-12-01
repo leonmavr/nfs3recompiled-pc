@@ -1139,6 +1139,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     the ground at is put back on its velocity (sideways and forward, the fall
     left to gravity), from `airSpeed` in `native_surface.cpp`; a hit in the air
     still loses what a hit loses, and on its wheels nothing is put back.
+- [x] Aiborne improvements (`NFS_AIR_ROLL_CTRL`, `airRollControl`): current airborne roll left/right is completely
+  disabled on its own. However the player should be able to manually control the
+  airborne roll with the brake+turn left/brake+right right keys. The amount/ease
+  of roll when doing it depends on car's mass
 - [ ] Police mod: call police backup when pressing H on a player - other cops
   spawn near u and chase him.
 - [ ] Better weight distribution consideration in collision: most cars have the
