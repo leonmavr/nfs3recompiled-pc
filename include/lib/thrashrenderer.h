@@ -137,6 +137,17 @@ public:
         for (int k = 0; k < 3; ++k)
             m_level[k] = up[k];
     }
+    /* The lightning in night rain (glide2x::lightning): the flash on the whole
+     * picture, the bolt's brightness (0 for none), its seed, and its line --
+     * top x, y, foot x, y -- in the picture's pixels. */
+    void setLightning(float flash, float bolt, float seed, const float line[4])
+    {
+        m_lightning[0] = flash;
+        m_lightning[1] = bolt;
+        m_lightning[2] = seed;
+        for (int k = 0; k < 4; ++k)
+            m_lightning[3 + k] = line[k];
+    }
     /* Whether a race is being drawn (glide2x::raceView): the haze and the
      * whole-picture pass are for it alone, never the menus. */
     void setRaceView(bool race)
@@ -346,6 +357,7 @@ private:
     float                   m_sharpenAmount = 0.0f; // NFS_SHARPEN: the race picture's, on its way to the window
     float                   m_heightFog = 0.0f;     // NFS_HEIGHT_FOG: how much
     float                   m_heightFogScale = 50.0f;   // NFS_HEIGHT_FOG_SCALE: metres the fog thins by e over
+    float                   m_lightning[7] = {};    // the game thread's: setLightning's
     float                   m_level[4] = {};        // the game thread's: the world's up in the view, known (setLevel)
     float                   m_bloom = 0.0f;         // NFS_BLOOM
     bool                    m_gradeOn = false;      // NFS_GRADE

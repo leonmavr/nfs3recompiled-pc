@@ -90,6 +90,7 @@ each one does.
 # NFS_LIGHT_FLARE = 1
 # NFS_TAILLIGHT_TRAILS = 1
 # NFS_COP_LIGHTS = 1
+# NFS_LIGHTNING = 1
 # NFS_SPARKS = 2
 
 [The port's own particles]
@@ -151,6 +152,7 @@ each one does.
 # NFS_GRIP_ON_OPPONENTS = 1
 # NFS_VOLUME = 1.8
 # NFS_WIND = 2
+# NFS_THUNDER = 1
 # NFS_NOW_PLAYING = on
 # NFS_NEXT_SONG_KEY = 0x5d001b04
 # NFS_RADIO = on

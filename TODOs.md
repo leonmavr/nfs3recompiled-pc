@@ -395,6 +395,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   landing (the landing of `NFS_BODY_MOTION`, `NFS_PARTICLES`, `NFS_SPARKS`).
 - [ ] Lightning in night rain: now and then a flash over the whole picture,
   thunder a second or two later (the exposure pass, the mixer).
+  - Done (2026-12-02), to be tested: `NFS_LIGHTNING` (1), `NFS_THUNDER` (1).
+    Strikes of one to four strokes every 8 to 24 s at night in the rain; the
+    flash in the whole-picture pass; a procedural bolt with branches drawn on
+    the sky's pixels only, anchored to a world direction so it stays put as the
+    camera turns; thunder from noise 0.8 to 3.6 s later, nearer ones louder
+    with a crack, panned to the bolt's side (`native_lightning.cpp`,
+    `lightningSky` in `thrashrenderer.cpp`, `addThunder` in `native_mixer.cpp`;
+    TECHNICAL.md, "Lightning in night rain"). `NFS_LIGHTNING_TEST` for a strike
+    every 3 s in any race.
 - [ ] Reversing lights: a white glow and a small pool of light behind a car in
   reverse (`NFS_LIGHT_GLOW`, the light pools).
 - [ ] Sparks on car-to-car scrapes, not only on walls (`NFS_SPARKS`).

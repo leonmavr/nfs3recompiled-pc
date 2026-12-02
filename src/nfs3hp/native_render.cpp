@@ -15935,6 +15935,8 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view);        // nati
 void particlesMirrorFrame(win32::WinApplication* app, x86::reg32 view);  // and the mirror's
 void surfaceFrame(win32::WinApplication* app);                          // native_surface.cpp
 void bodyMotionFrame(win32::WinApplication* app);                       // native_body.cpp
+void lightningView(win32::WinApplication* app, x86::reg32 view, bool skyDrawn, float scaleX, float scaleY,
+                   float centreX, float centreY);                       // native_lightning.cpp
 
 static x86::reg32 s_mainView = 0;   // the record of the view the particles were put in
 
@@ -16005,6 +16007,8 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
         sun[0] = 0.15f; sun[1] = 0.25f; sun[2] = 0.956f;
     }
     win32::glide2x::sunShadows(amount, sun, up, f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8), glare);
+    // The lightning's bolt put on the picture as the sun is (native_lightning.cpp).
+    lightningView(app, view, skyDrawn, f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8));
     /* The world's up in the view, for the height fog (thrashrenderer.cpp,
      * u_heightFog): which of the world's axes is up, and which way, is found
      * once from the player's car standing on its wheels (its up, +0xcc, within

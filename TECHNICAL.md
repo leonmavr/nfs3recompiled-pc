@@ -717,6 +717,49 @@ step out, never a ring lighter than the one inside it; white, light grey or
 pale cyan, edged in a wet blue-grey; a glint. The CMake target copies it beside
 the executable.
 
+### Lightning in night rain
+
+`NFS_LIGHTNING` (1; 0 or `off` for none, up to 3) and `NFS_THUNDER` (1, its
+loudness; 0 or `off` for none, up to 3). A race at night (`[0x6fd4c8]`) with the
+weather on (`[0x6fd4cc]`) on a track whose weather is rain, not snow (`rainsOn`),
+has a strike every 8 to 24 s, the first 4 to 10 s in. The time it keeps is the
+port's own, run on only while the race's clock (`[0x7d3684]`) ticks, so a pause
+or the countdown holds it (`native_lightning.cpp`, ticked from `wetRoadTick`).
+
+A strike is one to four strokes, 50 to 160 ms apart, each a 12 ms rise and an
+exponential fall over 70 ms, over a faint afterglow -- the flicker of a real one.
+Three things come of it:
+
+- **The flash**, in the whole-picture pass right after the exposure and the
+  night lift (`lightningFlash`, `u_lightning.x`): the darks pulled towards their
+  square root and a cool light added. A farther bolt flashes less; under a roof
+  (no sky drawn that frame) a quarter of it gets in.
+- **The bolt** (`lightningSky`, `u_lightning.y`, `u_boltLine`), on the sky's
+  pixels alone (the depth at its far plane, as the lens rain's open sky is
+  found), so hills, trees and buildings stand in front of it. The sky round it
+  is lit too. It belongs to the world: a direction chosen as it strikes, up to
+  43 degrees either side of the camera's look, its foot just below the horizon
+  and its top 24 to 40 degrees up, leaning a little. Every frame it is turned
+  into the view and projected by the same rows and projection as the sun's
+  glare (`lightningView`, called from `noteSun`), so it stays where it struck
+  as the camera turns. The shape is the shader's own, from a seed: three
+  octaves of straight lines between hashed points (each finer and smaller)
+  make the zigzag, up to three branches come off its upper part and fade out at
+  their ends, and it has a white core in a violet glow.
+- **The thunder** (`addThunder`, `native_mixer.cpp`), made from noise as the
+  wind is. It comes 0.8 to 3.6 s after the strike, standing for some 270 m to
+  1.2 km: the nearer, the sooner, louder and shorter, and the nearest come with
+  a crack (noise under 2.6 kHz, gone by e every 0.12 s). The rumble is noise
+  through two low passes at 85 Hz plus a band at 190 Hz. It swells in over a
+  quarter second, dies away over 4 to 6.5 s, and rolls as its level wanders.
+  It is panned to the side of the picture the bolt was on, and sent into the
+  race's reverb as wet as the game's own channels, so it booms in a tunnel too.
+
+The timings, angles and levels are the constants at the top of
+`native_lightning.cpp` (`bolt::`) and `native_mixer.cpp` (`thunder::`).
+`NFS_LIGHTNING_TEST` makes every race stormy, by day too, with a strike every
+3 s, to look at it. `NFS_LIGHTNING_TRACE` logs each thunder.
+
 ### The game's own sprites are not drawn
 
 Every picture in the game's particle set is a 565 texel with no alpha and

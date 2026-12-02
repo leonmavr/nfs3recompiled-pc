@@ -512,6 +512,7 @@ struct ThrashDraw
     float                               sun[12];
     float                               camera[13];   // setCameraMotion's
     float                               level[4];     // setLevel's
+    float                               lightning[7]; // setLightning's
     bool                                race;
     float                               speed;
     bool                                night;       // a night race: the night lift
@@ -1312,6 +1313,7 @@ void ThrashRenderer::renderPending()
     std::copy(m_sun, m_sun + 12, draw->sun);
     std::copy(m_camera, m_camera + 13, draw->camera);
     std::copy(m_level, m_level + 4, draw->level);
+    std::copy(m_lightning, m_lightning + 7, draw->lightning);
     draw->race = m_raceView;
     draw->speed = m_speed;
     draw->night = m_night;
@@ -1696,6 +1698,8 @@ static const char g_compositeShader[] =
 "uniform sampler2D u_snowSprites;"
 "uniform vec4 u_snow;"           // amount (0 to 1, eased), seconds, the speed's (1 to 2.5 times, eased), unused
 "uniform float u_stops;"
+"uniform vec3 u_lightning;"   // NFS_LIGHTNING: the flash, the bolt's brightness (0 for none), its seed
+"uniform vec4 u_boltLine;"    // the bolt's top x, y and foot x, y, the picture's pixels (as u_glareAt)
 "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }"
 /* Rain on the lens (NFS_LENS_RAIN): drops on the view, in cells of two grids
  * -- clusters (a main drop and two to five smaller ones broken off round it)
@@ -2029,6 +2033,82 @@ NFS_SUN_SHADOW_GLSL
 "    c += add * g;"
 "    return c + (1.0 - c) * 0.05 * g;"
 "}"
+/* Lightning in night rain (NFS_LIGHTNING, native_lightning.cpp).  The flash:
+ * the world lit by it -- the darks lifted towards their square root, a cool
+ * light, kept short of white -- and the sky (the depth's far plane, as
+ * g_skyOpenShader takes it) lit more, most of all round the bolt.  The bolt:
+ * a zigzag from u_boltLine's top to its foot -- three octaves of straight
+ * lines between hashed points, each finer and smaller, so it breaks as a real
+ * one does -- and up to three branches off its upper part, thinner and fading
+ * to nothing at their ends: a white core and a violet glow round it, on the
+ * sky's pixels alone, so what stands against the sky stands in front of it. */
+"float boltHash(float n) { return fract(sin(n * 91.345 + u_lightning.z * 17.17) * 43758.5453); }"
+"float zigzag(float x, float salt)"
+"{"
+"    float i = floor(x);"
+"    return mix(boltHash(i + salt), boltHash(i + 1.0 + salt), x - i) * 2.0 - 1.0;"
+"}"
+"float boltPath(float s, float salt)"
+"{"
+"    return 0.07 * zigzag(s * 5.0, salt) + 0.035 * zigzag(s * 13.0, salt + 31.0) + 0.013 * zigzag(s * 37.0, salt + 57.0);"
+"}"
+/* How far px is from the stroke a to b, in pixels, its zigzag's slope taken
+ * out so a steep piece is as thick as the rest; along: 0 at a, 1 at b. */
+"float boltStroke(vec2 px, vec2 a, vec2 b, float salt, out float along)"
+"{"
+"    vec2 d = b - a;"
+"    float len = max(length(d), 1.0);"
+"    vec2 u = d / len;"
+"    vec2 r = px - a;"
+"    along = dot(r, u) / len;"
+"    float s = clamp(along, 0.0, 1.0);"
+"    float e = 0.002;"
+"    float slope = (boltPath(s + e, salt) - boltPath(s - e, salt)) / (2.0 * e);"
+"    float off = (dot(r, vec2(-u.y, u.x)) - boltPath(s, salt) * len) / sqrt(1.0 + slope * slope);"
+"    return length(vec2(off, (along - s) * len));"
+"}"
+"vec3 lightningFlash(vec3 c)"
+"{"
+"    float f = u_lightning.x;"
+"    vec3 cool = vec3(0.78, 0.84, 1.0);"
+"    c = mix(c, sqrt(max(c, vec3(0.0))) * cool, clamp(f * 0.6, 0.0, 0.8));"
+"    return c + cool * f * 0.03;"
+"}"
+"vec3 lightningSky(vec2 uv, vec3 c)"
+"{"
+"    if (texture(u_depth, uv).r < 0.996) return c;"
+"    vec2 px = uv * u_size;"
+"    float h = u_size.y;"
+"    vec2 top = u_boltLine.xy, foot = u_boltLine.zw;"
+"    vec3 cool = vec3(0.72, 0.78, 1.0);"
+"    float along;"
+"    float d = boltStroke(px, top, foot, 0.0, along);"
+/* The clouds lit: some all over, more round the bolt. */
+"    c += cool * u_lightning.x * (0.1 + 0.45 * exp(-d / (0.25 * h)));"
+"    if (u_lightning.y <= 0.0) return c;"
+"    float len = max(length(foot - top), 1.0);"
+"    if (d > 0.5 * len + 0.05 * h) return c;"   /* far from it and its branches: nothing more */
+"    float w = h * 0.0017 * (1.0 - 0.4 * clamp(along, 0.0, 1.0));"
+"    float core = 1.0 - smoothstep(w * 0.5, w * 1.6, d);"
+"    float glow = exp(-d / (h * 0.012));"
+"    vec2 u = (foot - top) / len;"
+"    vec2 n = vec2(-u.y, u.x);"
+"    for (int k = 0; k < 3; ++k) {"
+"        float fk = float(k) * 7.0;"
+"        if (boltHash(fk + 3.0) > 0.8) continue;"
+"        float s0 = mix(0.12, 0.6, boltHash(fk + 1.0));"
+"        vec2 at = top + u * s0 * len + n * boltPath(s0, 0.0) * len;"
+"        float turn = (boltHash(fk + 2.0) > 0.5 ? 1.0 : -1.0) * mix(0.35, 0.8, boltHash(fk + 4.0));"
+"        vec2 way = vec2(u.x * cos(turn) - u.y * sin(turn), u.x * sin(turn) + u.y * cos(turn));"
+"        float reach = len * mix(0.18, 0.38, boltHash(fk + 5.0));"
+"        float ba;"
+"        float bd = boltStroke(px, at, at + way * reach, 11.0 + fk * 2.0, ba);"
+"        float fade = 1.0 - clamp(ba, 0.0, 1.0);"
+"        core = max(core, (1.0 - smoothstep(w * 0.3, w * 1.1, bd)) * fade * 0.8);"
+"        glow += exp(-bd / (h * 0.008)) * fade * 0.4;"
+"    }"
+"    return c + (vec3(0.94, 0.92, 1.0) * core * 1.3 + vec3(0.55, 0.58, 1.0) * glow * 0.35) * u_lightning.y;"
+"}"
 "void main()"
 "{"
 "    float drop = 0.0;"
@@ -2061,6 +2141,8 @@ NFS_SUN_SHADOW_GLSL
 "        vec3 lifted = pow(max(c, vec3(0.0)), vec3(1.0 / (1.0 + u_nightLift)));"
 "        c += (lifted - c) * vec3(0.92, 0.97, 1.08);"
 "    }"
+"    if (u_lightning.x > 0.0)"
+"        c = lightningFlash(c);"
 /* The lamps (initPost): a soft halo round each, from the light layer's
  * smaller levels -- wide and faint over narrow -- and, at speed, their
  * trails: what the lamps nearer the middle of the view than this pixel, on the
@@ -2102,6 +2184,8 @@ NFS_SUN_SHADOW_GLSL
 "                  + textureLod(u_bright, v_uv, 5.0).rgb * 0.10;"
 "        c += glow * u_bloom;"
 "    }"
+"    if (u_lightning.x > 0.0 || u_lightning.y > 0.0)"
+"        c = lightningSky(v_uv, c);"
 "    if (u_grade.z > 0.0) {"
 "        c = (c - 0.5) * u_grade.y + 0.5;"
 "        c = mix(vec3(luma(c)), c, u_grade.x) * u_tint;"
@@ -3586,7 +3670,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
                              ? kCarSunScale * m_carSun * (draw.night ? kCarSunNight : 1.0f)
                                    * (draw.wetness > 0.0f ? kCarSunWet : 1.0f)
                              : 0.0f;
-    const bool needDepth = shadows || blur > 0.0f || particles || glareAmount > 0.0f || carSun > 0.0f;
+    /* The lightning (native_lightning.cpp): its flash, and the sky's light and
+     * the bolt, which want the depth to know the sky by. */
+    const bool lightning = draw.race && (draw.lightning[0] > 0.0f || draw.lightning[1] > 0.0f);
+    const bool needDepth = shadows || blur > 0.0f || particles || glareAmount > 0.0f || carSun > 0.0f || lightning;
     if (needDepth)
     {
         // The world's depth, for its shadows and its blur: a copy, as the buffer stays bound.
@@ -3780,6 +3867,11 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform4f(m_compositeExposure, 0.0f, 0.0f, 0.0f, 0.0f);
     if (glareAmount > 0.0f)
         glUniform2f(m_compositeSize, float(width), float(height));
+    glUniform3f(glGetUniformLocation(m_compositeProgram, "u_lightning"), lightning ? draw.lightning[0] : 0.0f,
+                lightning ? draw.lightning[1] : 0.0f, draw.lightning[2]);
+    if (lightning)
+        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_boltLine"), draw.lightning[3], draw.lightning[4],
+                    draw.lightning[5], draw.lightning[6]);
     if (lights)
     {
         glUniform1i(m_compositeLight, 4);
