@@ -1243,6 +1243,7 @@ x86::reg32 takeArenaPeak();
 
 namespace nfs3hp { void windSpeed(float speed); }   // native_mixer.cpp
 namespace nfs3hp { void nitroSound(float burning, unsigned ignitions); }   // native_mixer.cpp
+namespace nfs3hp { void lightningTick(win32::WinApplication* app, bool stormy); }   // native_lightning.cpp
 
 namespace
 {
@@ -2707,6 +2708,9 @@ void wetRoadTick(win32::WinApplication* app)
         s_wet = 0.0f;
     win32::glide2x::wetRoad(wetness);
     win32::glide2x::wetLightsLit(app->getMemory<x86::reg32>(0x6fd4c8) != 0);  // night
+    // Lightning at night in the rain (native_lightning.cpp): the track's own rain, not its snow.
+    const bool raining = racing && weather != 0 && rainsOn(app->getMemory<x86::reg32>(0x6fd4ac));
+    nfs3hp::lightningTick(app, raining && app->getMemory<x86::reg32>(0x6fd4c8) != 0);
 }
 
 /* Port: each track's own colour grade (thrashrenderer.cpp, NFS_GRADE), by

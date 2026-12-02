@@ -46,7 +46,8 @@
  * call both ways and compares the channels, the buffers and the output.
  *
  * Two things here are the port's own: the wind, made of noise and added to
- * every block (addWind), and the radio -- the player's own MP3s in the race's
+ * every block (addWind) -- and the nitro and the thunder made the same way
+ * (addNitro, addThunder) -- and the radio -- the player's own MP3s in the race's
  * music channel, its frames decoded by the port where the track's were
  * (native_radio.h, decodeChannel; NFS_RADIO).  Neither is mixed while
  * checking, both being state of their own that only one run can have. */
@@ -272,6 +273,54 @@ struct Nitro
     }
 };
 Nitro s_nitro;
+
+/* The thunder (NFS_THUNDER; native_lightning.cpp says when, how loud, how
+ * long, how much crack and from which side): the port's own, from noise as the
+ * wind is.  A rumble -- noise through two low passes at kRumbleHz and a band
+ * round kRollHz -- swelling in over kAttack and dying away over the strike's
+ * seconds, rolling as its level wanders between kRollLeast and 1 every
+ * kRollStepLeast to kRollStepMost seconds; and for a near bolt a crack under
+ * it, noise through a low pass at kCrackHz, gone by e every kCrackSeconds.
+ * Panned to the bolt's side, and sent into the race's reverb as wet as the
+ * game's own channels are, so it booms in a tunnel too.  The game thread
+ * counts the strikes; a new count is a new thunder, and cuts off one still
+ * rolling. */
+std::atomic<unsigned> s_thunderCount{0};
+std::atomic<float> s_thunderLevel{0.0f}, s_thunderSeconds{0.0f}, s_thunderCrack{0.0f}, s_thunderPan{0.0f};
+
+namespace thunder
+{
+constexpr float kLevel = 9000.0f;       // the rumble's at loudness 1 (the accumulator's units; the wind is 7000)
+constexpr float kCrack = 7000.0f;       // the crack's
+constexpr float kRumbleHz = 85.0f;
+constexpr float kRollHz = 190.0f;
+constexpr float kCrackHz = 2600.0f;
+constexpr float kAttack = 0.25f;        // s: the rumble swelling in
+constexpr float kCrackSeconds = 0.12f;
+constexpr float kRollLeast = 0.35f;
+constexpr float kRollStepLeast = 0.12f, kRollStepMost = 0.5f;
+constexpr float kRollEase = 0.1f;       // s for the level to follow where it rolls to
+}  // namespace thunder
+
+struct Thunder
+{
+    std::uint32_t seed = 0x2f6b9a13u;
+    unsigned count = 0;
+    float at = -1.0f;      // s into it, -1 for none
+    float seconds = 0.0f, level = 0.0f, crack = 0.0f, pan = 0.0f;
+    float roll = 1.0f, rollTo = 1.0f, rollLeft = 0.0f;
+    float low[2] = {}, low2[2] = {}, band[2] = {}, bandLow[2] = {}, crackLow[2] = {};
+
+    float noise()
+    {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return float(seed >> 8) / 8388608.0f - 1.0f;
+    }
+    float random01() { return (noise() + 1.0f) * 0.5f; }
+};
+Thunder s_thunder;
 
 /* The nitro's own sounds, where there are files for them: nitro_ignition.wav
  * plays once as the bottle lights, nitro_loop.wav loops for as long as it burns
@@ -1904,6 +1953,91 @@ struct Mixer
         }
     }
 
+    /* The thunder (s_thunder, above) into the block, and into the reverb's
+     * send as wet as the game's channels are sent now (addWind's). */
+    void addThunder(u32 frames, u32 accumulator)
+    {
+        Thunder& th = s_thunder;
+        const unsigned count = s_thunderCount.load(std::memory_order_acquire);
+        if (count != th.count)
+        {
+            th.count = count;
+            th.at = 0.0f;
+            th.level = s_thunderLevel.load(std::memory_order_relaxed);
+            th.seconds = SDL_max(s_thunderSeconds.load(std::memory_order_relaxed), 0.5f);
+            th.crack = s_thunderCrack.load(std::memory_order_relaxed);
+            th.pan = SDL_clamp(s_thunderPan.load(std::memory_order_relaxed), -1.0f, 1.0f);
+            th.roll = th.rollTo = 1.0f;
+            th.rollLeft = 0.0f;
+        }
+        if (th.at < 0.0f || th.level <= 0.0f)
+            return;
+        const float rate = float(SDL_max(gameSoundRate(), 8000));
+        const float pi = 3.14159265f;
+        const float lowK = 1.0f - std::exp(-2.0f * pi * thunder::kRumbleHz / rate);
+        const float crackK = 1.0f - std::exp(-2.0f * pi * thunder::kCrackHz / rate);
+        const float f = 2.0f * std::sin(pi * thunder::kRollHz / rate);
+        const float rollK = 1.0f / (rate * thunder::kRollEase);
+        const float step = 1.0f / rate;
+        // Equal power, the far side kept a little.
+        const float gain[2] = { std::sqrt(0.5f * (1.0f - th.pan)), std::sqrt(0.5f * (1.0f + th.pan)) };
+        float sent = 0.0f, loud = 0.0f;
+        for (u32 i = 0; i < kChannelCount; ++i)
+        {
+            const u32 ch = channel(i);
+            if (r8(ch) == 0)
+                continue;
+            loud += float(SDL_max(SDL_abs(i32(s8(ch + 1))), SDL_abs(i32(s8(ch + 2)))));
+            sent += float(r8(ch + 8));
+        }
+        const bool reverbOn = r32(kBeforeOutput) == kReverb && r8(kReverbInts) != 0;
+        const float wet = reverbOn && loud > 0.0f ? SDL_min(sent / loud, 1.0f) : 0.0f;
+        for (u32 k = 0; k < frames; ++k)
+        {
+            if (th.at >= th.seconds)
+            {
+                th.at = -1.0f;
+                break;
+            }
+            const float life = 1.0f - th.at / th.seconds;
+            const float swell = SDL_min(1.0f, th.at / thunder::kAttack);
+            if ((th.rollLeft -= step) <= 0.0f)
+            {
+                th.rollTo = thunder::kRollLeast + (1.0f - thunder::kRollLeast) * th.random01();
+                th.rollLeft = thunder::kRollStepLeast + (thunder::kRollStepMost - thunder::kRollStepLeast) * th.random01();
+            }
+            th.roll += (th.rollTo - th.roll) * rollK;
+            const float rumble = thunder::kLevel * th.level * swell * life * life * th.roll;
+            const float crack = thunder::kCrack * th.level * th.crack * std::exp(-th.at / thunder::kCrackSeconds);
+            const float common = th.noise();
+            float out[2];
+            for (int side = 0; side < 2; ++side)
+            {
+                const float n = 0.8f * common + 0.4f * th.noise();
+                th.low[side] += (n - th.low[side]) * lowK;
+                th.low2[side] += (th.low[side] - th.low2[side]) * lowK;
+                const float high = n - th.bandLow[side] - 1.4f * th.band[side];
+                th.band[side] += f * high;
+                th.bandLow[side] += f * th.band[side];
+                th.crackLow[side] += (n - th.crackLow[side]) * crackK;
+                out[side] = gain[side] * 1.41f
+                            * (rumble * (8.0f * th.low2[side] + 2.5f * th.band[side]) + crack * th.crackLow[side]);
+            }
+            th.at += step;
+            const u32 at = accumulator + ((k << (r8(kShift) & 31)) << 2);
+            w16(at, u16(saturate(i32(s16(at)) + i32(out[0]))));
+            w16(at + 2, u16(saturate(i32(s16(at + 2)) + i32(out[1]))));
+            if (wet > 0.0f)
+            {
+                const u32 send = kSend + ((k << (r8(kShift) & 31)) << 2);
+                w16(send, u16(saturate(i32(s16(send)) + i32(out[0] * wet))));
+                w16(send + 2, u16(saturate(i32(s16(send + 2)) + i32(out[1] * wet))));
+            }
+        }
+        if (wet > 0.0f)
+            w32(kReverbIdle, 0);
+    }
+
     /* sub_5006f8: one block of at most 256 frames. */
     void block(u32 target, u32 frames)
     {
@@ -1933,6 +2067,7 @@ struct Mixer
         {
             addWind(frames, accumulator);
             addNitro(frames, accumulator);
+            addThunder(frames, accumulator);
         }
         beforeOutput(frames, accumulator);
         if (r32(kOutput) == 0x520920)
@@ -2136,6 +2271,17 @@ bool soundMix(win32::WinApplication* app, x86::CPU& cpu)
 void windSpeed(float speed)
 {
     s_windSpeed.store(speed == speed ? speed : 0.0f, std::memory_order_relaxed);
+}
+
+/* A thunder (native_lightning.cpp): the strikes' count, a new one a new
+ * thunder; its loudness, seconds, crack (0 to 1) and pan (-1 left to 1 right). */
+void thunderSound(unsigned strikes, float level, float seconds, float crack, float pan)
+{
+    s_thunderLevel.store(level == level ? SDL_max(0.0f, SDL_min(level, 3.0f)) : 0.0f, std::memory_order_relaxed);
+    s_thunderSeconds.store(seconds, std::memory_order_relaxed);
+    s_thunderCrack.store(SDL_clamp(crack, 0.0f, 1.0f), std::memory_order_relaxed);
+    s_thunderPan.store(pan, std::memory_order_relaxed);
+    s_thunderCount.store(strikes, std::memory_order_release);
 }
 
 /* How hard the nitro burns, 0 to 1, and how many times it has lit: from the

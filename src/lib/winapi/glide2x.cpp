@@ -189,6 +189,12 @@ void level(bool known, const float up[3])
         s_directRenderer->setLevel(known, up);
 }
 
+void lightning(float flash, float bolt, float seed, const float line[4])
+{
+    if (s_directRenderer)
+        s_directRenderer->setLightning(flash, bolt, seed, line);
+}
+
 void raceView(bool race)
 {
     if (s_directRenderer)

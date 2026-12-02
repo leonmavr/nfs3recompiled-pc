@@ -89,6 +89,10 @@ void paint(int effect);
 void carPaint(int effect);
 /* The world's up in the main view, for the height fog; on false, none known. */
 void level(bool known, const float up[3]);
+/* The lightning in night rain (native_lightning.cpp): the whole picture's flash,
+ * the bolt's brightness and seed, and its line -- top x, y, foot x, y -- in the
+ * picture's pixels, as the sun's glare is put. */
+void lightning(float flash, float bolt, float seed, const float line[4]);
 
 /* The texture atlas: free texels, whole 256x256 tiles among them, and its size
  * in texels.  False while no Glide window is open. */
