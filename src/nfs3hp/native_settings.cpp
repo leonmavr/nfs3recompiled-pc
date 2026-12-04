@@ -144,7 +144,7 @@ each one does.
 # NFS_SPEED_FOV = 1
 # NFS_HORIZON_WRAP = on
 # NFS_BLOCK_DETAIL = on
-# NFS_SPEED_SHAKE = 2.5
+# NFS_SPEED_SHAKE = 1.3
 # NFS_SPEED_SHAKE_RATE = 3.5
 
 [The driving]
