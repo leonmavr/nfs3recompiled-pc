@@ -388,27 +388,30 @@ bool projectionSet(win32::WinApplication* app, x86::CPU& cpu)
     return false;
 }
 
-/* Speed you can feel, 4: the camera's bumps at speed (NFS_SPEED_SHAKE, how
- * big: 2.5 by default, 0 or off for none, up to 5; NFS_SPEED_SHAKE_RATE, how
- * quick: 3.5, from 0.25 to 5 -- both picked by eye, 2026-11-19).
+/* Speed you can feel, 4: the camera's rumble at speed (NFS_SPEED_SHAKE, how
+ * big: 1.3 by default, 0 or off for none, up to 5; NFS_SPEED_SHAKE_RATE, how
+ * quick: 3.5, from 0.25 to 5, 3.5 being kHzA and kHzB as they are).
  *
- * Not a steady wobble: now and then -- a quiet gap of 0.5 to 1.6 s, then one
- * smooth bump, up and back down through one turn of a sine under a soft
- * window -- the way a fast car's body takes a seam in the road.  From 150 km/h
- * to 300 (held there) the bumps grow from 1.2 cm to twice that, and come 1.5
- * times as quick (shorter, with shorter gaps) -- each times its switch.  A shift up above 150 km/h
- * throws one at once, twice the size.  The first player's own views only (the
- * chase and the in-car), by the race's clock, so a pause or a replay's stop
- * holds it; the camera is moved along its own up. */
+ * A steady, small up and down for as long as the car is fast -- the body's
+ * vibration through the camera, not now-and-then bumps: those moved the
+ * camera centimetres at a time and read as the whole road jumping (2026-12-04).
+ * Two sines at unrelated rates, so it never settles into one beat.  It eases
+ * in over kEaseIn above 150 km/h, and grows to twice its size and kQuicker
+ * times as quick by 300 (held there) -- times its switches.  The first player's
+ * own views only (the chase and the in-car), by the race's clock, so a pause
+ * or a replay's stop holds it; the camera is moved along its own up. */
 namespace speedshake
 {
 constexpr float kFrom = 150.0f / 3.6f;    // m/s: none below
 constexpr float kFull = 300.0f / 3.6f;    // m/s: all of it from here
-constexpr float kSize = 0.012f;           // m: a bump at 150 km/h, twice at 300
-constexpr float kLength = 0.22f;          // s: a bump at 150 km/h, over 1.5 at 300
-constexpr float kGapLeast = 0.5f;         // s: between two bumps, at 150 km/h
-constexpr float kGapMost = 1.6f;
-constexpr float kShift = 2.0f;            // a shift up's bump, times an ordinary one
+constexpr float kSize = 0.012f;           // m: the shared measure (shakeHeight), also the nitro's
+constexpr float kRumble = 0.12f;          // the rumble's share of that measure: ~1.9 mm at 150 km/h, NFS_SPEED_SHAKE 1.3
+constexpr float kEaseIn = 30.0f / 3.6f;   // m/s over kFrom to come in fully
+constexpr float kHzA = 8.0f;              // its two rates at 150 km/h, NFS_SPEED_SHAKE_RATE 3.5
+constexpr float kHzB = 12.3f;
+constexpr float kShareB = 0.45f;          // the second sine's size, against the first's
+constexpr float kQuicker = 1.3f;          // how much quicker at 300 km/h
+constexpr float kDefaultRate = 3.5f;      // NFS_SPEED_SHAKE_RATE that keeps kHzA and kHzB
 }  // namespace speedshake
 
 static float shakeSetting(const char* name, float otherwise, float least, float most)
@@ -438,62 +441,28 @@ static float shakeHeight(win32::WinApplication* app, x86::reg32 car, float size)
  * last frame, < 0 or over 64 for a new race. */
 static float speedShake(win32::WinApplication* app, x86::reg32 car, x86::sreg32 passed)
 {
-    static const float size = shakeSetting("NFS_SPEED_SHAKE", 2.5f, 0.0f, 5.0f);
-    static const float rate = shakeSetting("NFS_SPEED_SHAKE_RATE", 3.5f, 0.25f, 5.0f);
-    static float s_gap = 1.0f;      // s until the next bump
-    static float s_age = -1.0f;     // s into the bump going, or < 0 for none
-    static float s_height = 0.0f;   // its size, m
-    static float s_length = 0.2f;   // and how long it lasts, s
-    static x86::reg32 s_gear = 0;
+    static const float size = shakeSetting("NFS_SPEED_SHAKE", 1.3f, 0.0f, 5.0f);
+    static const float rate = shakeSetting("NFS_SPEED_SHAKE_RATE", speedshake::kDefaultRate, 0.25f, 5.0f);
+    static float s_phaseA = 0.0f, s_phaseB = 0.0f;   // turns, kept going so the rates can change smoothly
     if (passed < 0 || passed > 64)
     {
-        s_age = -1.0f;
-        s_gap = 1.0f;
-        s_gear = 0;
+        s_phaseA = s_phaseB = 0.0f;
         return 0.0f;
     }
     if (size <= 0.0f || rate <= 0.0f)
         return 0.0f;
-    const float dt = float(passed) / 64.0f;
     const float speed = SDL_fabsf(app->getMemory<float>(car + 0xb8));
-    const float share = speed == speed ? SDL_clamp((speed - speedshake::kFrom) / (speedshake::kFull - speedshake::kFrom), 0.0f, 1.0f) : 0.0f;
-    const bool fast = speed >= speedshake::kFrom;
-    const float quick = rate * (1.0f + 0.5f * share);
-    const float height = shakeHeight(app, car, size);
-    const x86::reg32 gear = app->getMemory<x86::reg8>(car + 0x50b);
-    const bool shifted = s_gear >= 1 && s_gear <= 0x63 && gear > s_gear && gear >= 2;
-    s_gear = gear;
-    if (fast && shifted)
-    {
-        s_age = 0.0f;   // at once, whatever was going
-        s_height = height * speedshake::kShift;
-        s_length = speedshake::kLength / quick * 1.2f;
-    }
-    else if (s_age < 0.0f && dt > 0.0f)
-    {
-        s_gap -= dt;
-        if (s_gap <= 0.0f)
-        {
-            s_gap = (speedshake::kGapLeast + SDL_randf() * (speedshake::kGapMost - speedshake::kGapLeast)) / quick;
-            if (fast)
-            {
-                s_age = 0.0f;
-                s_height = height * (0.6f + 0.4f * SDL_randf());
-                s_length = speedshake::kLength / quick;
-            }
-        }
-    }
-    if (s_age < 0.0f)
+    if (!(speed > speedshake::kFrom))
         return 0.0f;
-    s_age += dt;
-    const float u = s_age / s_length;
-    if (u >= 1.0f)
-    {
-        s_age = -1.0f;
-        return 0.0f;
-    }
-    const float window = SDL_sinf(SDL_PI_F * u);   // soft at both ends
-    return s_height * SDL_sinf(2.0f * SDL_PI_F * u) * window;
+    const float share = SDL_clamp((speed - speedshake::kFrom) / (speedshake::kFull - speedshake::kFrom), 0.0f, 1.0f);
+    const float ease = SDL_clamp((speed - speedshake::kFrom) / speedshake::kEaseIn, 0.0f, 1.0f);
+    const float quick = rate / speedshake::kDefaultRate * (1.0f + (speedshake::kQuicker - 1.0f) * share);
+    const float dt = float(passed) / 64.0f;
+    s_phaseA = SDL_fmodf(s_phaseA + speedshake::kHzA * quick * dt, 1.0f);
+    s_phaseB = SDL_fmodf(s_phaseB + speedshake::kHzB * quick * dt, 1.0f);
+    const float height = shakeHeight(app, car, size) * speedshake::kRumble * ease * ease * (3.0f - 2.0f * ease);
+    const float wave = SDL_sinf(2.0f * SDL_PI_F * s_phaseA) + speedshake::kShareB * SDL_sinf(2.0f * SDL_PI_F * s_phaseB);
+    return height * wave / (1.0f + speedshake::kShareB);
 }
 
 /* Speed you can feel, 5: the bottle of nitro's rumble (NFS_NITRO_SHAKE, how
