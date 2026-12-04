@@ -2654,23 +2654,23 @@ button but Cancel (`onLeaveTuningKey`, `keepNitroSlider`). It is one setting
 for the player, not one for each car.
 
 The bottle on the screen (`native_nitro_gauge.cpp`, `NFS_NITRO_UI`, on) is
-drawn from the player's own SVG, `assets/nitro/nos_bottle.svg`, baked by
-`tools/generate_nitro_art.py` (cairosvg) into `assets/nitro/nitro-atlas.png`:
-two tiles of 184 by 465 texels, the silhouette filled solid and the bottle as
-drawn -- grey outline, blue valve, the label whose window is cut out. The first
-masks the liquid: nothing outside the outline is painted, and the window, the
-label's 40% blue and the lettering cut out of it behave as they do on a real
-bottle -- the window shows the liquid, the label tints it, the opaque parts
-hide it, and the second tile goes over the liquid to do so. The liquid rises
-from the bottom by the level (`nitroCharge`, 0 to 1), a straight surface across
-the bottle: both the quad and the texels it reads are cut, so the shape is
-never squashed and the top band is cut by the surface. Its colour runs up the
-bottle, fixed to the bottle and not to the liquid -- `#b8523b` at its bottom,
-`#47e000` at its top -- so the level reads twice over: how high the surface
-stands and what colour it shows, a nearly empty bottle being the red of its own
-bottom. `kBands` bands make the gradient without a new shader: one tinted quad
-of the mask each, at `kFillAlpha` -- 0.65, so the liquid is a third see-through
-and the bottle's own art and the road behind it show through it. As tall as the slipstream's icon (84 HUD units), as a layer of
+drawn from `assets/nitro/nos-bottle-day.png` and `-night.png`, baked by
+`tools/generate_hud_icon_art.py` into `assets/nitro/nitro-atlas.png`: three
+tiles of 150 by 246 texels -- the inside of the bottle filled solid (its body
+and the label's window, found by flooding the outside of the day picture from
+its edges; the cap left out), the white day picture and the green night one
+with its glow drawn in (`[0x6fd4c8]` picks). The first masks the liquid: nothing
+outside the outline is painted, and the picture goes over it. The liquid rises
+by the level (`nitroCharge`, 0 to 1) from the bottom of the body to its
+shoulder (`kInsideBottom`, `kInsideTop`, which the script prints), a straight
+surface across the bottle: both the quad and the texels it reads are cut, so the
+shape is never squashed and the top band is cut by the surface. Its colour runs
+up the bottle, fixed to the bottle and not to the liquid -- `#b8523b` at its
+bottom, `#47e000` at its top -- so the level reads twice over: how high the
+surface stands and what colour it shows, a nearly empty bottle being the red of
+its own bottom. `kBands` bands make the gradient without a new shader: one
+tinted quad of the mask each, at `kFillAlpha` -- 0.75, so the road shows faintly
+through the liquid. As tall as the slipstream's icon (84 HUD units), as a layer of
 the port's own overlay (`OverlayNitro`).
 
 It is an element of the HUD's own layout, so HUD -> Positions frames, drags and
@@ -2836,23 +2836,23 @@ once its last point has gone a new one starts at its place, a little off it
 At most three quarters opaque, times the slipstream. `NFS_SLIP_TEST=1` puts the player's car
 in a slipstream all the time from 10 km/h, and `NFS_SLIP_TRACE=1` logs it.
 
-The time in it, at the bottom left (`slipstreamTick`, `native_slipstream.cpp`;
-`NFS_SLIP_ICON`, on): `assets/slipstream/slip_icon.png`, two cars seen from
-above, one following the other through its wake, shaded white and pulsing -- a
-sine of 1.3 s, its opacity 0.30 to 0.80, faded in and out over a fifth of a
-second either way -- with "12.3" and SEC in the HUD's font (`native_hud_font.cpp`,
-the song panel's) printed over it and steady at 0.95. By day it is white and
-at night ([0x6fd4c8]) bright green, `(0.35, 1, 0.45)`, the shader tinting the
-icon's quads by their colour; at night a faint halo of the same green, its
-alpha blurred 10 texels along each way twice at load and kept as a second tile
-of the same picture, drawn 1.15 times the size at 0.20 to 0.42, so the glow is
-a quad and no pass. It is drawn 40 by 84 HUD units, `kLeft` 12 and `kBottom`
-14 from the picture's edges, from beside the executable (a desktop build copies
-it there) or the app's assets (Android), its picture kept a third of its texels
-(254 by 527). A spell's time is the race's clock's, so a pause does not count
-it, and every spell starts it again; a menu, a pause or a race's end shows
-none (a layer of the port's overlay, set for one frame at a time, `OverlaySlip`,
-under the song panel's).
+The HUD's action slot, at the bottom left (`slipstreamTick`,
+`native_slipstream.cpp`; `NFS_SLIP_ICON`, on): one icon at a time, the action
+that started last (`actionTick`, `native_actions.cpp`) -- a slipstream (while its
+air lines show), a drift (a bending line with the brake on or the tyres
+slipping), air (0.31 s or more off the ground), a near miss or a perfect start
+(full throttle and the revs at 85 to 99% of the redline as the countdown lets
+the cars go; `NFS_ACTION_TRACE=1` logs each launch). The pictures are
+`assets/actions/<name>-day.png` and `-night.png` (white; green with its glow
+drawn in, [0x6fd4c8] picks), baked by `tools/generate_hud_icon_art.py` into
+`assets/actions/action-atlas.png`, a column each, and drawn untinted: a square
+12 and 14 HUD units from the picture's left and bottom edges, as big as the room
+left of the nitro bottle allows (48 to 84), pulsing gently (0.75 to 1 over 1.3 s)
+and faded in and out over 0.2 and 0.3 s. A slipstream, a drift and air have
+their time over it, "12.3 SEC" in the HUD's font (`native_hud_font.cpp`), white
+at 0.95, on the race's clock -- a pause does not count it, every spell starts it
+again. A menu, a pause or a race's end shows none (a layer of the port's
+overlay, set for one frame at a time, `OverlaySlip`, under the song panel's).
 
 ### Trees and lamp posts knocked down
 

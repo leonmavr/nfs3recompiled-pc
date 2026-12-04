@@ -32,6 +32,10 @@ float nitroPull();
  * plays a whoosh each time the count goes up). */
 unsigned nitroIgnitions();
 
+/* How many near misses the player has made (passing traffic close and fast,
+ * untouched): its edge, for the action icon (native_slipstream.cpp). */
+unsigned nitroNearMisses();
+
 /* What the bottle pushes with, m/s2 before the taper by speed, the speed it is
  * gone by, m/s, and how long a full one burns, s: the player's switches
  * (NFS_NITRO, NFS_NITRO_PUSH, NFS_NITRO_SECONDS), which the opponents' own

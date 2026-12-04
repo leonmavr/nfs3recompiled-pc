@@ -122,9 +122,9 @@ android {
 
     sourceSets.main {
         // The game's data first; then the repository's own art (assets/ at the
-        // root: the minimap's and snowflakes' sprites, the slipstream's icon),
+        // root: the minimap's and snowflakes' sprites, the action icons),
         // which the port reads from the APK's assets when it finds no file
-        // beside itself (native_slipstream.cpp).
+        // beside itself (native_slipstream.cpp, native_nitro_gauge.cpp).
         assets.srcDirs = ['src/main/assets', '../../../assets']
     }
 
