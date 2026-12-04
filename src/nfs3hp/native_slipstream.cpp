@@ -33,8 +33,8 @@
  * overlay (lib/overlay.h, OverlaySlip) set again for each frame it is in
  * (glide2x::overlayFrame): a menu, a pause or a race's end shows none.
  *
- * When.  The player's slipstream (slipstreamOf, 0 to 1) at kStartSlip or more
- * shows the icon, and it stays until it falls under kKeepSlip.  A spell's time
+ * When.  Exactly while the air trails beside the car show (slipstreamShows,
+ * native_surface.cpp: the one test for both).  A spell's time
  * is the race's clock's ([0x7d3684], 64 a second), so a pause does not count
  * it, and it starts again with every spell; it stops at kMostSeconds.  In and
  * out over kFadeIn and kFadeOut.  NFS_SLIP_TEST makes the slipstream itself
@@ -48,7 +48,7 @@ namespace nfs3hp
 {
 
 bool raceIsRunning();                                            // nfs3hp_main.cpp
-float slipstreamOf(win32::WinApplication* app, x86::reg32 car);   // native_surface.cpp
+bool slipstreamShows(win32::WinApplication* app, x86::reg32 car);   // native_surface.cpp
 
 namespace
 {
@@ -84,8 +84,6 @@ constexpr float kTextGap = 1.5f;            // between it and SEC
 constexpr float kTextAlpha = 0.95f;
 constexpr float kMostSeconds = 99.9f;
 // When.
-constexpr float kStartSlip = 0.30f;   // the slipstream that shows it
-constexpr float kKeepSlip = 0.15f;    // and that keeps it, until
 constexpr float kFadeIn = 0.20f;      // seconds either fade takes
 constexpr float kFadeOut = 0.30f;
 constexpr float kPulsePeriod = 1.3f;  // seconds of the pulse
@@ -307,11 +305,7 @@ void slipstreamTick(win32::WinApplication* app)
         s_showing = s_wasShowing = false;
     }
     const x86::reg32 car = app->getMemory<x86::reg32>(kPlayerCars);
-    const float strength = car ? slipstreamOf(app, car) : 0.0f;
-    if (strength < kKeepSlip)
-        s_showing = false;
-    else if (strength >= kStartSlip)
-        s_showing = true;
+    s_showing = slipstreamShows(app, car);
     if (s_showing && !s_wasShowing)
         s_seconds = 0.0f;   // a new spell
     s_wasShowing = s_showing;

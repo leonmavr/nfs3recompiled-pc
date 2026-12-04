@@ -522,14 +522,37 @@ static void airRoll(win32::WinApplication* app, int ticks)
 
 /* Slipstreaming (NFS_SLIPSTREAM, 1; a number up to 3 for more, 0 or off for
  * none): a car close behind another meets less air.  Each tick, for every car
- * of the race over 80 km/h, the nearest car ahead of it -- 3 to 37.5 m along
+ * of the race over 80 km/h, the nearest car ahead of it -- 3 to 46.9 m along
  * its way, within 1.6 m to either side, heading the same way (their forward
  * axes within 25 degrees) and itself over 80 km/h -- gives it a push forward:
  * 0.5 m/s2 at 200 km/h when right behind, as the square of the speed and less
  * the further back and the further aside, which is about 5% more top speed
- * tucked in.  Every car, the opponents, cops and traffic too; the AI is not
- * told to look for one.  How strongly each car is in one, 0 to 1, is kept for
- * the air trails beside the player's car (native_particles.cpp). */
+ * tucked in.  Every car in the race's 16 slots (0x5e1120), the opponents,
+ * cops and traffic too, both behind and ahead; the AI is not told to look for
+ * one.  How strongly each car is in one, 0 to 1, is kept for the air trails
+ * beside the player's car (native_particles.cpp); slipstreamShows is the one
+ * test for when those trails and the icon (native_slipstream.cpp) show. */
+namespace slip
+{
+constexpr x86::reg32 kCars = 0x5e1120, kCarSize = 0x9ac, kSlots = 16;
+constexpr x86::reg32 kRecord = 0x220;                         // car: its record, in the race when set
+constexpr x86::reg32 kRecords = 0x6fd52c, kRecordSize = 0x6c;
+constexpr float kNearest = 3.0f;          // m ahead, the closest it counts
+constexpr float kFarthest = 37.5f * 1.25f;   // m ahead, where it starts (46.9)
+constexpr float kCentred = 0.6f;          // m aside, still all of it
+constexpr float kMostAside = 1.6f;        // m aside, none past it
+constexpr float kLeastFacing = 0.9f;      // cos of the most angle between their headings
+constexpr float kMostRise = 3.0f;         // m apart in height, none past it
+constexpr float kShows = 0.05f;           // the slipstream that shows the trails and the icon
+}  // namespace slip
+
+static bool slipInRace(win32::WinApplication* app, x86::reg32 car)
+{
+    const x86::reg32 record = word(app, car + slip::kRecord);
+    return record >= slip::kRecords && record < slip::kRecords + slip::kSlots * slip::kRecordSize
+           && (record - slip::kRecords) % slip::kRecordSize == 0;
+}
+
 static float slipSetting()
 {
     static const float value = [] {
@@ -554,6 +577,11 @@ float slipstreamOf(win32::WinApplication* app, x86::reg32 car)
     return s_slip[(car - 0x5e1120) / 0x9ac];
 }
 
+bool slipstreamShows(win32::WinApplication* app, x86::reg32 car)
+{
+    return car && slipstreamOf(app, car) >= slip::kShows;
+}
+
 static float speedOf(win32::WinApplication* app, x86::reg32 car)
 {
     // Out of its velocity: +0xb8 is kept up only for the cars the player drives.
@@ -566,14 +594,16 @@ static void slipstream(win32::WinApplication* app, int ticks)
     const float setting = slipSetting();
     if (ticks <= 0)
         return;
-    const x86::reg32 count = SDL_min(word(app, 0x5efda0), x86::reg32(16));
-    x86::reg32 cars[16];
+    // Every car of the race -- racers, cops and traffic -- not just the racers' list (0x5efc48).
+    x86::reg32 cars[slip::kSlots];
     x86::reg32 n = 0;
-    for (x86::reg32 k = 0; k < count; ++k)
+    for (x86::reg32 k = 0; k < slip::kSlots; ++k)
     {
-        const x86::reg32 car = word(app, 0x5efc48 + 4 * k);
-        if (car >= 0x5e1120 && car < 0x5e1120 + 16 * 0x9ac && (car - 0x5e1120) % 0x9ac == 0)
+        const x86::reg32 car = slip::kCars + k * slip::kCarSize;
+        if (slipInRace(app, car))
             cars[n++] = car;
+        else
+            s_slip[k] = 0.0f;
     }
     const float dt = float(ticks) / 64.0f;
     static const float minKmh = SDL_getenv("NFS_SLIP_TEST") ? 10.0f : 80.0f;   // test only: from 10 km/h
@@ -600,10 +630,11 @@ static void slipstream(win32::WinApplication* app, int ticks)
                 const float aside = std::fabs(d[0] * r[0] + d[1] * r[1] + d[2] * r[2]);
                 const float facing = f[0] * value(app, other + 0xd8) + f[1] * value(app, other + 0xdc)
                                      + f[2] * value(app, other + 0xe0);
-                if (along < 3.0f || along > 37.5f || aside > 1.6f || facing < 0.9f || std::fabs(d[1]) > 3.0f)
+                if (along < slip::kNearest || along > slip::kFarthest || aside > slip::kMostAside
+                    || facing < slip::kLeastFacing || std::fabs(d[1]) > slip::kMostRise)
                     continue;
-                const float close = 1.0f - smoothStep(3.0f, 37.5f, along);
-                const float centred = 1.0f - smoothStep(0.6f, 1.6f, aside);
+                const float close = 1.0f - smoothStep(slip::kNearest, slip::kFarthest, along);
+                const float centred = 1.0f - smoothStep(slip::kCentred, slip::kMostAside, aside);
                 best = SDL_max(best, close * centred);
             }
         }

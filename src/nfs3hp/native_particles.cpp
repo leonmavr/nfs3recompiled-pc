@@ -1723,6 +1723,7 @@ bool particleTakeOver(win32::WinApplication* app, x86::CPU& cpu)
  * sub_492370 turns a point into it; the projection at [0x56009c..a8]). */
 void pursuitFrame(win32::WinApplication* app, std::vector<std::array<float, 3>>& teeth);  // native_pursuit.cpp
 float slipstreamOf(win32::WinApplication* app, x86::reg32 car);                           // native_surface.cpp
+bool slipstreamShows(win32::WinApplication* app, x86::reg32 car);                         // native_surface.cpp
 
 namespace
 {
@@ -1788,7 +1789,7 @@ void noteTrail(win32::WinApplication* app, x86::sreg32 clock)
         const bool alive = strand.born >= 0 && clock - strand.born < strand.life;
         if (!alive)
         {
-            if (strength < 0.05f || !car || !points.empty())
+            if (!slipstreamShows(app, car) || !points.empty())
                 continue;   // a new one only once the last has gone
             // A new one, near its place, a little off it; staggered so they do not come and go together.
             const Slot& slot = kSlots[n];
