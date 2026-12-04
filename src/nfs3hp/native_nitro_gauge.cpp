@@ -11,18 +11,17 @@
 
 /* Port: the nitro bottle on the HUD (NFS_NITRO_UI, on).
  *
- * The picture is baked from the drawing the player made, assets/nitro/
- * nos_bottle.svg, by tools/generate_nitro_art.py: one atlas with two tiles of
- * the same size -- the bottle's silhouette filled solid, and the bottle as
- * drawn (grey outline, blue valve, the label whose window is cut out).  The
- * first is the liquid's mask: what is painted is inside the outline and
- * nothing else, and the label's window and the lettering cut out of it let the
- * liquid show through as a real bottle's do.  The second goes over it, so the
- * label's semi-transparent blue tints the liquid behind it and its opaque
- * parts, the white border and the outline, hide it.
+ * The picture is baked from assets/nitro/nos-bottle-day.png and -night.png by
+ * tools/generate_hud_icon_art.py: one atlas with three tiles of the same size --
+ * the inside of the bottle filled solid (its body and the label's window, not
+ * the cap), the bottle by day (white outline) and by night (green, its glow
+ * drawn in).  The first is the liquid's mask: what is painted is inside the
+ * outline and nothing else.  The day or night picture goes over it ([0x6fd4c8]),
+ * its outline and lettering hiding the liquid's edges.
  *
- * How full.  nitroCharge(), 0 to 1: the liquid rises from the bottle's bottom,
- * a straight surface across it, by cutting both the quad's rectangle and its
+ * How full.  nitroCharge(), 0 to 1: the liquid rises from the bottom of the
+ * bottle's body to its shoulder (kInsideBottom to kInsideTop of the tile), a
+ * straight surface across it, by cutting both the quad's rectangle and its
  * texels -- the mask's bottom `level` of itself, so the shape is never
  * squashed.  Its colour runs up the bottle: #b8523b at its bottom to #47e000 at
  * its top, fixed to the bottle rather than to the liquid (kLow, kHigh), so the
@@ -78,14 +77,19 @@ namespace gauge
 {
 constexpr const char* kAtlasFile = "assets/nitro/nitro-atlas.png";   // beside the executable
 constexpr const char* kAssetPath = "nitro/nitro-atlas.png";          // in an Android build's assets
-constexpr int kTileW = 184, kTileH = 465;   // the atlas's two tiles, texels
+constexpr int kTileW = 150, kTileH = 246;   // the atlas's three tiles, texels (generate_hud_icon_art.py)
 constexpr int kGutter = 8;                  // clear texels round them
-constexpr int kAtlasW = kTileW * 2 + kGutter * 3, kAtlasH = kTileH + kGutter * 2;
+constexpr int kAtlasW = kTileW * 3 + kGutter * 4, kAtlasH = kTileH + kGutter * 2;
 constexpr float kMaskU0 = float(kGutter) / float(kAtlasW);
 constexpr float kMaskU1 = float(kGutter + kTileW) / float(kAtlasW);
-constexpr float kArtU0 = float(kGutter * 2 + kTileW) / float(kAtlasW);
-constexpr float kArtU1 = float(kGutter * 2 + kTileW * 2) / float(kAtlasW);
+constexpr float kDayU0 = float(kGutter * 2 + kTileW) / float(kAtlasW);
+constexpr float kDayU1 = float(kGutter * 2 + kTileW * 2) / float(kAtlasW);
+constexpr float kNightU0 = float(kGutter * 3 + kTileW * 2) / float(kAtlasW);
+constexpr float kNightU1 = float(kGutter * 3 + kTileW * 3) / float(kAtlasW);
 constexpr float kV0 = float(kGutter) / float(kAtlasH), kV1 = float(kGutter + kTileH) / float(kAtlasH);
+constexpr float kInsideTop = 0.3089f;       // the body's top, a share of the tile down (the script prints it)
+constexpr float kInsideBottom = 0.9268f;    // and its bottom
+constexpr x86::reg32 kNight = 0x6fd4c8;     // nonzero at night
 // How big it is, HUD units: as tall as the slipstream's icon (84 there, 40
 // wide).  Where it stands comes from the HUD's layout; with none to read, right
 // of that icon, its bottom on the same line.
@@ -95,7 +99,7 @@ constexpr float kBottom = 14.0f;
 constexpr int kBands = 24;                               // the gradient's bands, bottom to top
 constexpr float kLow[3] = { 184.0f / 255.0f, 82.0f / 255.0f, 59.0f / 255.0f };    // #b8523b, nearly empty
 constexpr float kHigh[3] = { 71.0f / 255.0f, 224.0f / 255.0f, 0.0f / 255.0f };    // #47e000, full
-constexpr float kFillAlpha = 0.65f;                      // 35% see-through: the bottle's own art shows through the liquid
+constexpr float kFillAlpha = 0.75f;                      // a quarter see-through: the road shows faintly through the liquid
 constexpr float kLeastLevel = 0.004f;                    // below this nothing is drawn
 }  // namespace gauge
 
@@ -155,7 +159,7 @@ bool readAtlas(OverlayArt& out)
             const std::uint8_t* s = pixels + std::size_t(y) * rgba->pitch + std::size_t(x) * 4;
             std::uint8_t* o = &out.icon[(std::size_t(y) * kAtlasW + std::size_t(x)) * 4];
             const float a = float(s[3]) / 255.0f;
-            const bool mask = x >= kGutter && x < kGutter + kTileW;
+            const bool mask = x < kGutter * 2 + kTileW;   // the first tile and its gutter
             if (mask)
             {
                 // The mask: white, weighted by its own alpha, for the tint to colour.
@@ -245,7 +249,7 @@ void writeRect(win32::WinApplication* app, float x0, float y0, float x1, float y
     app->getMemory<x86::reg32>(rect + 12) = x86::reg32(SDL_lround(y1 * toPixels));
 }
 
-void draw(const Art& a, float charge)
+void draw(const Art& a, float charge, bool night)
 {
     using namespace gauge;
     auto overlay = std::make_shared<Overlay>();
@@ -267,10 +271,13 @@ void draw(const Art& a, float charge)
             if (low >= charge)
                 break;
             const float high = SDL_min(float(i + 1) / float(bands), charge);
-            const float y0 = bottom - kHeight * high;
-            const float y1 = bottom - kHeight * low;
-            const float v0 = kV1 - (kV1 - kV0) * high;
-            const float v1 = kV1 - (kV1 - kV0) * low;
+            // Shares of the tile down: the body's bottom at a level of 0, its top at 1.
+            const float down0 = kInsideBottom - (kInsideBottom - kInsideTop) * high;
+            const float down1 = kInsideBottom - (kInsideBottom - kInsideTop) * low;
+            const float y0 = top + kHeight * down0;
+            const float y1 = top + kHeight * down1;
+            const float v0 = kV0 + (kV1 - kV0) * down0;
+            const float v1 = kV0 + (kV1 - kV0) * down1;
             const float across = 0.5f * (low + high);
             float tint[3];
             for (int c = 0; c < 3; ++c)
@@ -278,8 +285,13 @@ void draw(const Art& a, float charge)
             overlay->quads.push_back({ left, y0, left + width, y1, kMaskU0, v0, kMaskU1, v1, tint[0], tint[1],
                                        tint[2], kFillAlpha, OverlayQuad::Icon });
         }
+        // The bottom of the body is the mask's own: everything under its bottom row is the outline.
+        const float y0 = top + kHeight * kInsideBottom, v0 = kV0 + (kV1 - kV0) * kInsideBottom;
+        overlay->quads.push_back({ left, y0, left + width, bottom, kMaskU0, v0, kMaskU1, kV1, kLow[0], kLow[1],
+                                   kLow[2], kFillAlpha, OverlayQuad::Icon });
     }
-    overlay->quads.push_back({ left, top, left + width, bottom, kArtU0, kV0, kArtU1, kV1, 1.0f, 1.0f, 1.0f, 1.0f,
+    const float u0 = night ? kNightU0 : kDayU0, u1 = night ? kNightU1 : kDayU1;
+    overlay->quads.push_back({ left, top, left + width, bottom, u0, kV0, u1, kV1, 1.0f, 1.0f, 1.0f, 1.0f,
                                OverlayQuad::Icon });
     win32::glide2x::overlayFrame(OverlayNitro, std::move(overlay));
 }
@@ -319,7 +331,14 @@ void nitroGaugeTick(win32::WinApplication* app)
         const float width = gauge::kHeight * float(gauge::kTileW) / float(gauge::kTileH);
         writeRect(app, s_left, s_bottom - gauge::kHeight, s_left + width, s_bottom);
     }
-    draw(*a, level());
+    draw(*a, level(), app->getMemory<x86::reg32>(gauge::kNight) != 0);
+}
+
+/* Where the bottle stands, HUD units from the picture's left edge: for the
+ * action slot to keep clear of it (native_slipstream.cpp); < 0 with it off. */
+float nitroGaugeLeft()
+{
+    return enabled() ? s_left : -1.0f;
 }
 
 }  // namespace nfs3hp

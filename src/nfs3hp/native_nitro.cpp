@@ -171,6 +171,7 @@ struct State
     float pull = 1.0f;          // the view's pull-back now, kKickPull down to 1
     float sinceLit = 0.0f;      // s since it last lit: the kick's own clock
     unsigned ignitions = 0;     // how many times it has lit: the sound's cue
+    unsigned nearMisses = 0;    // how many near misses the player has made: the action icon's cue
 };
 State s_state;
 
@@ -241,6 +242,11 @@ float nitroPull()
 unsigned nitroIgnitions()
 {
     return s_state.ignitions;
+}
+
+unsigned nitroNearMisses()
+{
+    return s_state.nearMisses;
 }
 
 float nitroPush()
@@ -356,6 +362,7 @@ float nearMisses(win32::WinApplication* app, x86::reg32 player)
             if (!pass.touched && pass.speedThen >= kMissSpeed)
             {
                 gain += kMissGain;
+                ++s_state.nearMisses;
                 if (SDL_getenv("NFS_NITRO_TRACE"))
                     SDL_Log("[NITRO] near miss: car %d, %.0f km/h of difference, %.1f m off", slot,
                             pass.speedThen * 3.6f, std::sqrt(pass.closest));
