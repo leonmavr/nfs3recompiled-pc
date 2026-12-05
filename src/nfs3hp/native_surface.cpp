@@ -1,5 +1,6 @@
 #include <nfs3hp.h>
 #include "native_nitro.h"
+#include "native_boost.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 
@@ -807,6 +808,7 @@ void surfaceFrame(win32::WinApplication* app)
         airPitch(app, ticks);
         airRollControl(app, ticks);
         slipstream(app, ticks);
+        boostFrame(app, ticks);
         nitroFrame(app, ticks);
         gyroscope(app, ticks);
     }

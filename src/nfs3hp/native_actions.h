@@ -16,6 +16,7 @@ enum ActionKind
     ActionAir,
     ActionNearMiss,
     ActionPerfectStart,
+    ActionSlingshot,
     ActionCount
 };
 

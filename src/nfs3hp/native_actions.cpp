@@ -1,6 +1,7 @@
 #include <nfs3hp.h>
 #include "native_actions.h"
 #include "native_nitro.h"
+#include "native_boost.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 
@@ -22,16 +23,15 @@
  * (not through a drift's or a landing's hold).
  *  - Near miss: each one the nitro counts (nitroNearMisses, native_nitro.cpp:
  *    traffic passed close and fast without a touch), shown kNearMissShow.
- *  - Perfect start: the launch with the most pull.  As the countdown lets the
- *    cars go (the race's clock passing kCountdownTo), the throttle at
- *    kPerfectThrottle or more and the engine's revs just under its redline --
- *    kPerfectLow to kPerfectHigh of it, the top of the torque, short of the
- *    limiter's bounce.  Shown kPerfectShow.
+ *  - Perfect start: each one native_boost.cpp's launch counts (boostPerfectStarts:
+ *    full throttle and the revs just under the redline as the cars are let
+ *    go), shown kPerfectShow.
+ *  - Slingshot: while native_boost.cpp's push out of a slipstream lasts
+ *    (boostSlingshotLeft), each new one shown afresh.
  *
  * One at a time: of those going on, the one that started last.  A drift with a
  * slipstream starting in it shows the slipstream; when that ends, the drift if
- * it is still going.  NFS_ACTION_TRACE says each start, and the revs at every
- * launch, to tune the perfect start by. */
+ * it is still going.  NFS_ACTION_TRACE says each start. */
 namespace nfs3hp
 {
 
@@ -45,19 +45,13 @@ namespace action
 // The game's.
 constexpr x86::reg32 kPlayerCar = 0x5efa48;      // the first player's car
 constexpr x86::reg32 kRaceClock = 0x7d3684;      // 64 ticks a second
-constexpr x86::reg32 kThrottle = 0x79c339;       // byte, the first player's, 0 to 255
 constexpr x86::reg32 kBrake = 0x79c33a;          // and its brake
 constexpr x86::reg32 kHandbrake = 0x79c33b;      // and the handbrake, its bit kHandbrakeBit
 constexpr x86::reg8 kHandbrakeBit = 0x04;
-constexpr x86::sreg32 kCountdownTo = 0x220;      // the cars are let go here (sub_482620)
 constexpr x86::reg32 kVelocity = 0xa4;           // car: floats x, y, z, m/s
 constexpr x86::reg32 kRight = 0xc0, kUp = 0xcc, kForward = 0xd8;   // its axes
 constexpr x86::reg32 kSpin = 0xe4;               // its spin in the world, rad/s
 constexpr x86::reg32 kAir = 0x164;               // word: ticks off the ground
-constexpr x86::reg32 kRevs = 0x590;              // the engine's rpm
-constexpr x86::reg32 kTable = 0x528;             // its data table: the redline at +0x1c4
-constexpr x86::reg32 kRedline = 0x1c4;
-constexpr x86::reg32 kGuestLow = 0x400000, kGuestHigh = 0x11000000;   // where a table can be
 // The port's.
 constexpr float kDriftLeastSpeed = 30.0f / 3.6f;   // m/s
 constexpr float kDriftSideways = 1.2f;             // m/s across its line: the tyre smoke's own start
@@ -68,9 +62,6 @@ constexpr float kDriftHold = 0.40f;                // s it stays after
 constexpr x86::reg32 kAirLeastTicks = 20;          // 0.31 s off the ground
 constexpr float kAirHold = 0.50f;                  // s after landing
 constexpr float kNearMissShow = 1.5f;              // s
-constexpr float kPerfectThrottle = 0.90f;          // of the pedal
-constexpr float kPerfectLow = 0.85f;               // of the redline
-constexpr float kPerfectHigh = 0.99f;
 constexpr float kPerfectShow = 2.0f;               // s
 }  // namespace action
 
@@ -89,7 +80,8 @@ float s_airLeft = 0.0f;
 float s_missLeft = 0.0f;
 float s_perfectLeft = 0.0f;
 unsigned s_misses = 0;
-x86::sreg32 s_lastClock = -1;
+unsigned s_perfects = 0;
+unsigned s_slingshots = 0;
 
 float valueAt(win32::WinApplication* app, x86::reg32 at) { return app->getMemory<float>(at); }
 
@@ -113,22 +105,9 @@ bool sliding(win32::WinApplication* app, x86::reg32 car)
     return speed > kDriftLeastSpeed && turn >= kDriftYaw && (braking || across >= kDriftSideways);
 }
 
-/* The revs as a share of the car's redline; < 0 when it has no table. */
-float revShare(win32::WinApplication* app, x86::reg32 car)
-{
-    using namespace action;
-    const x86::reg32 table = app->getMemory<x86::reg32>(car + kTable);
-    if (table < kGuestLow || table >= kGuestHigh)
-        return -1.0f;
-    const x86::sreg32 redline = app->getMemory<x86::sreg32>(table + kRedline);
-    if (redline < 2000 || redline > 20000)
-        return -1.0f;
-    return float(app->getMemory<x86::sreg32>(car + kRevs)) / float(redline);
-}
-
 const char* nameOf(int kind)
 {
-    static const char* names[ActionCount] = { "slipstream", "drift", "air", "near miss", "perfect start" };
+    static const char* names[ActionCount] = { "slipstream", "drift", "air", "near miss", "perfect start", "slingshot" };
     return kind >= 0 && kind < ActionCount ? names[kind] : "none";
 }
 
@@ -145,7 +124,8 @@ ActionNow actionTick(win32::WinApplication* app, float dt, bool restart)
             t = Track();
         s_driftFor = s_driftLeft = s_airLeft = s_missLeft = s_perfectLeft = 0.0f;
         s_misses = nitroNearMisses();
-        s_lastClock = -1;
+        s_perfects = boostPerfectStarts();
+        s_slingshots = boostSlingshots();
     }
     bool now[ActionCount] = {};
     bool again[ActionCount] = {};   // an event come again while it shows
@@ -183,22 +163,19 @@ ActionNow actionTick(win32::WinApplication* app, float dt, bool restart)
         s_misses = misses;
         now[ActionNearMiss] = s_missLeft > 0.0f;
 
-        if (s_lastClock >= 0 && s_lastClock <= kCountdownTo && clock > kCountdownTo)
-        {
-            const float throttle = float(app->getMemory<x86::reg8>(kThrottle)) / 255.0f;
-            const float revs = revShare(app, car);
-            const bool perfect = throttle >= kPerfectThrottle && revs >= kPerfectLow && revs <= kPerfectHigh;
-            if (perfect)
-                s_perfectLeft = kPerfectShow;
-            if (SDL_getenv("NFS_ACTION_TRACE"))
-                SDL_Log("[ACTION] launch: throttle %.2f, revs %.2f of the redline: %s", double(throttle),
-                        double(revs), perfect ? "perfect" : "not perfect");
-        }
+        const unsigned perfects = boostPerfectStarts();
+        if (perfects != s_perfects)
+            s_perfectLeft = kPerfectShow;
         else
             s_perfectLeft = SDL_max(0.0f, s_perfectLeft - dt);
+        s_perfects = perfects;
         now[ActionPerfectStart] = s_perfectLeft > 0.0f;
+
+        const unsigned slingshots = boostSlingshots();
+        now[ActionSlingshot] = boostSlingshotLeft() > 0.0f;
+        again[ActionSlingshot] = slingshots != s_slingshots && s_tracks[ActionSlingshot].on;
+        s_slingshots = slingshots;
     }
-    s_lastClock = clock;
 
     ActionNow shown;
     for (int k = 0; k < ActionCount; ++k)

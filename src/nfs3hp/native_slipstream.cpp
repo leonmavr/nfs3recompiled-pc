@@ -14,8 +14,9 @@
 /* Port: the HUD's action slot (NFS_SLIP_ICON, on).
  *
  * What is shown is native_actions.cpp's to say (actionTick): one action at a
- * time, the last to start -- a slipstream, a drift, air, a near miss or a
- * perfect start.  Each is a picture of its own, assets/actions/<name>-day.png
+ * time, the last to start -- a slipstream, a drift, air, a near miss, a
+ * perfect start or a slingshot.  Each is a picture of its own (the slingshot
+ * the slipstream's, with SLINGSHOT over it), assets/actions/<name>-day.png
  * and -night.png baked into action-atlas.png (tools/generate_hud_icon_art.py):
  * the day one white, the night one ([0x6fd4c8]) green with its glow drawn in,
  * so they are drawn as they are, untinted.
@@ -180,8 +181,8 @@ int columnOf(ActionKind kind)
 }
 
 /* The action's square, `shown` 0 to 1 of the way in, and its time over it
- * (`counter` seconds; < 0 for none). */
-void show(const Art& a, ActionKind kind, float shown, bool night, float counter)
+ * (`counter` seconds; < 0 for none) or a word (`label`, made to fit the square). */
+void show(const Art& a, ActionKind kind, float shown, bool night, float counter, const char* label)
 {
     using namespace slot;
     const float x0 = float(kGutter + columnOf(kind) * (kTile + kGutter));
@@ -209,6 +210,16 @@ void show(const Art& a, ActionKind kind, float shown, bool night, float counter)
                    numberScale, number, kWhite, kTextAlpha * shown);
         addHudText(overlay->quads, *a.pictures, a.font, x + numberW + kTextGap,
                    feet - kUnitCap - a.font.capTop * unitScale, unitScale, "SEC", kWhite, kTextAlpha * shown);
+    }
+    else if (label)
+    {
+        const float advance = hudTextAdvance(a.font, label);
+        const float cap = SDL_min(kNumberCap, advance > 0.0f ? size * a.font.capTexels / advance : kNumberCap);
+        const float scale = cap / a.font.capTexels;
+        const float x = kLeft + (size - advance * scale) * 0.5f;
+        const float feet = bottom - size - kTextAbove;
+        addHudText(overlay->quads, *a.pictures, a.font, x, feet - cap - a.font.capTop * scale, scale, label, kWhite,
+                   kTextAlpha * shown);
     }
     win32::glide2x::overlayFrame(OverlaySlip, std::move(overlay));
 }
@@ -263,7 +274,8 @@ void slipstreamTick(win32::WinApplication* app)
     if (!a || s_kind == ActionNone)
         return;
     const bool timed = s_kind == ActionSlipstream || s_kind == ActionDrift || s_kind == ActionAir;
-    show(*a, s_kind, s_shown, app->getMemory<x86::reg32>(kNight) != 0, timed ? s_seconds : -1.0f);
+    show(*a, s_kind, s_shown, app->getMemory<x86::reg32>(kNight) != 0, timed ? s_seconds : -1.0f,
+         s_kind == ActionSlingshot ? "SLINGSHOT" : nullptr);
 }
 
 }  // namespace nfs3hp

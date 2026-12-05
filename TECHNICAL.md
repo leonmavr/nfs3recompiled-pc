@@ -4219,6 +4219,13 @@ the next time the game starts.
 | `NFS_SUN_GLARE` | on (`1`) | `0`/`off`: no glare from the sun. A number up to 3: how strong (Sun glare); by day with no weather only. |
 | `NFS_GRIP_ON_OPPONENTS` | on (`1`) | `0`/`off`: grip by terrain for the player's car only, not every car (Grip by terrain). |
 | `NFS_SLIPSTREAM` | on (`1`) | `0`/`off`: no slipstream. A number up to 3: how strong the push behind another car (Slipstreaming). |
+| `NFS_SLINGSHOT` | `1` | The player's push on pulling out of a slipstream (`native_boost.cpp`): its strength, up to 3; `0`/`off` for none. |
+| `NFS_SLINGSHOT_PUSH`, `_SECONDS` | `3.5`, `2.5` | m/s² at its start, and the seconds it wears down to none over. |
+| `NFS_SLINGSHOT_FOLLOW`, `_FULL` | `1.5`, `4` | Seconds in a slipstream to earn one, and for all of it (less: that share). |
+| `NFS_LAUNCH` | `1` | The player's launch at the start: its strength, up to 3; `0`/`off` for none. |
+| `NFS_LAUNCH_PUSH`, `_SECONDS` | `3`, `1.5` | A perfect start's push, m/s², worn down over these seconds. |
+| `NFS_LAUNCH_REVS_LOW`, `_HIGH`, `_THROTTLE` | `0.85`, `0.99`, `0.9` | A perfect start: the revs as a share of the redline, and the throttle, as the cars are let go. Over `_HIGH`: wheelspin. `NFS_ACTION_TRACE=1` logs each launch. |
+| `NFS_LAUNCH_SPIN`, `_SECONDS` | `3`, `0.6` | Wheelspin's hold-back, m/s², and for how long. |
 | `NFS_SLIPSTREAM_TRAILS` | on (`1`) | `0`/`off`: no air lines round the player's car in a slipstream (Slipstreaming). |
 | `NFS_SLIP_ICON` | on | `0`/`off`: no icon with the slipstream's time at the bottom left (Slipstreaming). |
 | `NFS_NITRO` | on (`4`) | `0`/`off`: no nitro. A number up to 8: how hard it pushes -- 4 by default, twice the push it first had (Nitro). |
