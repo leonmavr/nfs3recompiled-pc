@@ -351,6 +351,13 @@ private:
     void drawOverlays(const std::array<std::shared_ptr<const Overlay>, OverlayLayerCount>& overlays, int width,
                       int height);
     void postProcess(const ThrashDraw& draw);
+    /* The world drawn smaller than the frame (NFS_RENDER_SCALE): its own
+     * target, made or remade to its size (false if it cannot be made); a
+     * frame that never reached its whole-picture pass blitted up from it at
+     * the end; and the target the world is drawn into now. */
+    bool sceneFor(int width, int height);
+    void sceneUp(int width, int height);
+    unsigned int worldFramebuffer() const { return m_sceneScaled ? m_sceneFramebuffer : m_framebuffer; }
     bool meterExposure();
     void meterSkyOpen(bool raining);
     float                   m_grade[5] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };  // the game thread's
@@ -362,6 +369,10 @@ private:
     unsigned int            m_postDepth = 0, m_depthFramebuffer = 0;  // the GL thread's: the depth, copied
     float                   m_haze = 0.0f;          // NFS_HAZE
     float                   m_sharpenAmount = 0.0f; // NFS_SHARPEN: the race picture's, on its way to the window
+    float                   m_renderScale = 1.0f;   // NFS_RENDER_SCALE: the world's share of the frame's size, each way
+    unsigned int            m_sceneFramebuffer = 0, m_sceneColor = 0, m_sceneDepth = 0;   // the scaled world's target
+    int                     m_sceneW = 0, m_sceneH = 0;   // its size
+    bool                    m_sceneScaled = false;  // this frame's world is drawn into it (from drawPending to swap)
     float                   m_heightFog = 0.0f;     // NFS_HEIGHT_FOG: how much
     float                   m_heightFogScale = 50.0f;   // NFS_HEIGHT_FOG_SCALE: metres the fog thins by e over
     float                   m_lightning[7] = {};    // the game thread's: setLightning's

@@ -3260,6 +3260,45 @@ What was done about the slow frames:
   and the time they took (`uploadTexture`, split out of `setTextureData` for
   it), to tell a GPU spike from a loading one.
 
+### Drawing the world smaller (`NFS_RENDER_SCALE`)
+
+For a weak GPU: the race's world drawn at a share of the frame's width and
+height and scaled up, the rest at the frame's own size. Off by default (`1`);
+`0.5` to `0.99` turns it on, `0.75` being a little over half the pixels.
+
+- **What is smaller**: the track, the cars, the sky, the port's particles and
+  rain, and the whole-picture pass over them -- glow, shadows, motion blur,
+  haze, lens rain, anti-aliasing, exposure, lamps' halo and trails -- so every
+  one of them costs that much less. Measured with everything on, night rain,
+  1080p, Intel UHD (2026-12-09): about 80 ms a frame on the GPU, most of it in
+  those (the world ~26 ms, particles ~8, the pass ~46).
+- **What is not**: the HUD (the game's own gauges and words), the rear-view
+  mirror, the port's overlay (minimap, standings, nitro, EMP, boxes, the
+  song's panel) and every menu. Those stay sharp.
+- **How**: `thrashrenderer.cpp`. Until the HUD begins -- the moment the
+  whole-picture pass runs, which is already the line between the world and the
+  HUD -- `drawPending` draws into a target of its own (`sceneFor`: an RGBA8
+  colour texture and a 16-bit depth buffer, the frame's formats) with a viewport
+  that size. The vertices stay in the frame's pixels and the frame's
+  projection; the viewport puts them in the smaller target. What the shaders
+  read in pixels of where they draw is put in the target's: `u_screen` (the wet
+  road's reflection, the haze's sky), the headlights' and height fog's
+  projection (`projection`, `projCentre`), the clip rectangles (scissors), and
+  in `postProcess` the sun's projection (`sun[4..7]`: shadows, glare, the
+  blur's and trails' centre) and the bolt's line. The particles keep their
+  places in the frame's pixels (`u_size`) and read the smaller depth through
+  `u_fragScale`. The pass reads the smaller picture and draws its composite
+  over the whole frame: that is the scaling up, bilinear, and `NFS_SHARPEN`
+  sharpens it on the way to the window. The HUD then draws at full size into
+  the frame. The sky, the wet road's reflection and the lamps' layer are kept
+  at the world's size.
+- **Never black**: a race frame that never reached its pass has its world
+  blitted up at the end (`sceneUp`, in `swap`). Menus are never scaled (they
+  have no pass). If the target cannot be made the scale is let go for the run,
+  said once (`[GFX]`).
+- The log says `[GFX] the race's world drawn at 1440x810` (at 0.75, 1080p) when
+  the target is made.
+
 ### A race loads in a moment
 
 Most of a race's loading time was waiting: the game flips its loading picture
@@ -4233,6 +4272,7 @@ the next time the game starts.
 | `NFS_HAZE` | on (`0.8`) | `0`/`off`: the fog worked out at the corners and mixed into its flat colour, as the game has it. A number: how far the fog fades towards the sky behind (Haze, glow, colour grade and anti-aliasing). |
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
+| `NFS_RENDER_SCALE` | `1` (off) | `0.5` to `0.99`: the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. `0.75` is a little over half the pixels, for a weak GPU (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |

@@ -56,6 +56,7 @@ PFNGLGENRENDERBUFFERSPROC        glGenRenderbuffers;
 PFNGLDELETERENDERBUFFERSPROC     glDeleteRenderbuffers;
 PFNGLBINDRENDERBUFFERPROC        glBindRenderbuffer;
 PFNGLRENDERBUFFERSTORAGEPROC     glRenderbufferStorage;
+PFNGLCHECKFRAMEBUFFERSTATUSPROC  glCheckFramebufferStatus;
 PFNGLDRAWBUFFERSPROC             glDrawBuffers;
 PFNGLGENSAMPLERSPROC             glGenSamplers;
 PFNGLDELETESAMPLERSPROC          glDeleteSamplers;
@@ -135,6 +136,7 @@ void loadGlFunctions()
     load(glDeleteRenderbuffers,     "glDeleteRenderbuffers");
     load(glBindRenderbuffer,        "glBindRenderbuffer");
     load(glRenderbufferStorage,     "glRenderbufferStorage");
+    load(glCheckFramebufferStatus,  "glCheckFramebufferStatus");
     load(glDrawBuffers,             "glDrawBuffers");
     load(glGenSamplers,             "glGenSamplers");
     load(glDeleteSamplers,          "glDeleteSamplers");

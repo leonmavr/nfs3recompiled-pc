@@ -61,6 +61,7 @@ each one does.
 # NFS_NIGHT_LIGHT = 0.6
 # NFS_AA = smaa
 # NFS_SHARPEN = 0.5
+# NFS_RENDER_SCALE = 1
 # NFS_HEIGHT_FOG = 0.7
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
