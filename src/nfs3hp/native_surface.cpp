@@ -263,6 +263,27 @@ static float airRollSetting()
  * and forward parts scaled up, its fall left to gravity.  Nothing is put back
  * when the loss is sudden -- a wall in the air is a hit, and a hit is meant --
  * and nothing at all once it is on its wheels. */
+static bool slipInRace(win32::WinApplication* app, x86::reg32 car);
+
+/* The cars the air's help is for -- the speed kept in the air (airSpeed), the
+ * roll damped (airRoll) and the self-righting (gyroscope): every car of the
+ * race but the traffic -- the racers, the player's car whichever it is, and
+ * the cops (a player who drives one among them).  Not the racers' list
+ * (0x5efc48), which has no cops in it, so a cop -- the player's own -- had
+ * none of it and tumbled where a racer did not.  In the race is its record's
+ * being one of the race's (slipInRace).  Into `out`, their number back. */
+static int airCars(win32::WinApplication* app, x86::reg32 out[16])
+{
+    int count = 0;
+    for (x86::reg32 k = 0; k < 16; ++k)
+    {
+        const x86::reg32 car = 0x5e1120 + k * 0x9ac;
+        if (slipInRace(app, car) && !(app->getMemory<x86::reg8>(car + 0x200) & 0x10))
+            out[count++] = car;
+    }
+    return count;
+}
+
 static float airSpeedSetting()
 {
     static const float value = [] {
@@ -281,12 +302,11 @@ static void airSpeed(win32::WinApplication* app, int ticks)
 {
     static float held[16] = {};   // the speed each car left the ground at, m/s; 0 when it is down
     const float setting = airSpeedSetting();
-    const x86::reg32 count = SDL_min(word(app, 0x5efda0), x86::reg32(16));
-    for (x86::reg32 k = 0; k < count; ++k)
+    x86::reg32 cars[16];
+    const int count = airCars(app, cars);
+    for (int k = 0; k < count; ++k)
     {
-        const x86::reg32 car = word(app, 0x5efc48 + 4 * k);
-        if (car < 0x5e1120 || car >= 0x5e1120 + 16 * 0x9ac || (car - 0x5e1120) % 0x9ac != 0)
-            continue;
+        const x86::reg32 car = cars[k];
         float& was = held[(car - 0x5e1120) / 0x9ac];
         if (setting <= 0.0f || app->getMemory<uint16_t>(car + 0x164) == 0)
         {
@@ -498,12 +518,11 @@ static void airRoll(win32::WinApplication* app, int ticks)
     if (setting <= 0.0f || ticks <= 0)
         return;
     const float keep = std::exp(-6.0f * setting * float(ticks) / 64.0f);
-    const x86::reg32 count = SDL_min(word(app, 0x5efda0), x86::reg32(16));
-    for (x86::reg32 k = 0; k < count; ++k)
+    x86::reg32 cars[16];
+    const int count = airCars(app, cars);
+    for (int k = 0; k < count; ++k)
     {
-        const x86::reg32 car = word(app, 0x5efc48 + 4 * k);
-        if (car < 0x5e1120 || car >= 0x5e1120 + 16 * 0x9ac || (car - 0x5e1120) % 0x9ac != 0)
-            continue;
+        const x86::reg32 car = cars[k];
         if (app->getMemory<uint16_t>(car + 0x164) == 0)
             continue;   // on the ground
         if (car == word(app, 0x5efa48) && airRollInput(app, car) != 0.0f)
@@ -715,12 +734,11 @@ static void gyroscope(win32::WinApplication* app, int ticks)
     if (setting <= 0.0f || ticks <= 0)
         return;
     const float dt = float(ticks) * gyro::kTickSeconds;
-    const x86::reg32 count = SDL_min(word(app, 0x5efda0), x86::reg32(16));
-    for (x86::reg32 k = 0; k < count; ++k)
+    x86::reg32 cars[16];
+    const int count = airCars(app, cars);
+    for (int k = 0; k < count; ++k)
     {
-        const x86::reg32 car = word(app, 0x5efc48 + 4 * k);
-        if (car < 0x5e1120 || car >= 0x5e1120 + 16 * 0x9ac || (car - 0x5e1120) % 0x9ac != 0)
-            continue;
+        const x86::reg32 car = cars[k];
         if (car == word(app, 0x5efa48) && airRollInput(app, car) != 0.0f)
             continue;   // the player is rolling it by hand in the air: not righted while he does
         float right[3], up[3], fwd[3], w[3];
