@@ -3131,6 +3131,16 @@ it all. A pad already rumbles on every hit with the game's own jolts.
 
 ### Cars roll less in the air
 
+**Which cars.** The speed kept in the air (`airSpeed`), the roll damped
+(`airRoll`) and the self-righting (`gyroscope`) are for every car of the race
+but the traffic (`airCars`, `native_surface.cpp`: a race record of the race's,
+`slipInRace`, and not `[car+0x200]` & 0x10) -- the racers, the cops, and the
+player's car whichever it is. Until 2026-12-09 they walked the racers' list
+(`0x5efc48`), which has no cops in it: a cop, and a player driving one, had
+none of it and tumbled in the air where a racer stayed level, the player's
+steering, pitching and rolling by hand (which act on `[0x5efa48]` whatever it
+drives) fighting a car with no damping under it.
+
 Off a ramp the game keeps whatever spin a car took off with until it lands:
 the word at `+0x164` counts its ticks in the air, and the spin (`+0xe4`, in
 the world's axes, and `+0x4f8` in the car's own) is left alone. A car that
