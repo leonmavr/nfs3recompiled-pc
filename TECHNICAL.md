@@ -1161,8 +1161,10 @@ charger fills in 10 s (`NFS_EMP_RECHARGE`) from empty. The key picks its
 target while it is not ready: the first press the racer the player chases --
 the game's own chase, the siren's (H as shipped): `[car+0x624]`, which
 `sub_4018b0` sets once the siren's bit (`+0x710` & 0x10) is on and the nearest
-speeder (`+0x730`) is near enough (`sub_4053b0`) -- then each press the next of
-the racers within 400 m, those ahead first and the nearest first.
+speeder (`+0x730`) is near enough (`sub_4053b0`) -- otherwise, and on each
+press after, the nearest racer ahead of the player (in the half in front of its
+car) within 400 m, the present target left out so a press changes it; with
+none ahead, no target.
 The lock on it builds while the target is ahead (in the half in front of the
 player's car) within 200 m (`NFS_EMP_LOCK_RANGE`), full in 2 s
 (`NFS_EMP_LOCK_SECONDS`), and drains at half that rate out of range, so a bend
