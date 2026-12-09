@@ -93,6 +93,9 @@ void level(bool known, const float up[3]);
  * the bolt's brightness and seed, and its line -- top x, y, foot x, y -- in the
  * picture's pixels, as the sun's glare is put. */
 void lightning(float flash, float bolt, float seed, const float line[4]);
+/* The EMP's flash (native_emp_gauge.cpp): how strong, 0 for none, and a seed
+ * for the bands it tears, changed as it flickers. */
+void empFlash(float flash, float seed);
 
 /* The texture atlas: free texels, whole 256x256 tiles among them, and its size
  * in texels.  False while no Glide window is open. */

@@ -3,6 +3,7 @@
 #include "native_ai.h"
 #include "native_exhausts.h"
 #include "native_nitro.h"
+#include "native_emp.h"
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -2331,6 +2332,77 @@ bool gameSprites(win32::WinApplication* app)
         || app->getMemory<x86::reg32>(0x6fd3b0) == 1;
 }
 
+/* The EMP's target and the racer the player chases (native_emp.cpp), each
+ * boxed on the screen: the eight corners of the car's box -- kBoxHalfWidth
+ * across, kBoxHalfLength along, kBoxBelow under its centre to kBoxAbove over
+ * it -- projected into the main view as the particles are (projectParticles),
+ * their bounds handed to the HUD (native_emp_gauge.cpp) in the game's pixels.
+ * A car with a corner behind the camera is not boxed. */
+void markTargets(win32::WinApplication* app, x86::reg32 view)
+{
+    constexpr float kBoxHalfWidth = 1.0f, kBoxHalfLength = 2.3f, kBoxBelow = 0.6f, kBoxAbove = 0.8f;
+    empClearTargetBoxes();
+    if (!view)
+        return;
+    const x86::reg32 cars[2] = { empTargetCar(), empChaseCar(app) };
+    if (!cars[0] && !cars[1])
+        return;
+    auto f = [app](x86::reg32 address) { return app->getMemory<float>(address); };
+    const float* m = &app->getMemory<float>(view + 0x44);
+    const float t[3] = { f(view + 0x38), f(view + 0x3c), f(view + 0x40) };
+    const float k1 = f(0x56009c), k2 = f(0x5600a0), c1 = f(0x5600a4), c2 = f(0x5600a8);
+    static const bool traced = SDL_getenv("NFS_EMP_TRACE") != nullptr;
+    static bool said = false;
+    if (traced && !said)
+    {
+        said = true;   // the projection's centre against the HUD's size: the boxes' pixels are the HUD's
+        SDL_Log("[EMP] the view's projection: centre %.1f %.1f, scale %.1f %.1f; the HUD %u x %u", double(c1),
+                double(c2), double(k1), double(k2), unsigned(app->getMemory<x86::reg32>(0x7cdac8)),
+                unsigned(app->getMemory<x86::reg32>(0x7cdacc)));
+    }
+    for (int which = 0; which < 2; ++which)
+    {
+        const x86::reg32 car = cars[which];
+        if (!car)
+            continue;
+        float centre[3], right[3], up[3], forward[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            const x86::reg32 o = 4 * x86::reg32(i);
+            centre[i] = f(car + 0x98 + o);
+            right[i] = f(car + 0xc0 + o);
+            up[i] = f(car + 0xcc + o);
+            forward[i] = f(car + 0xd8 + o);
+        }
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        bool seen = true;
+        for (int corner = 0; corner < 8 && seen; ++corner)
+        {
+            const float a = (corner & 1) ? kBoxHalfWidth : -kBoxHalfWidth;
+            const float b = (corner & 2) ? kBoxHalfLength : -kBoxHalfLength;
+            const float c = (corner & 4) ? kBoxAbove : -kBoxBelow;
+            float p[3];
+            for (int i = 0; i < 3; ++i)
+                p[i] = centre[i] + right[i] * a + forward[i] * b + up[i] * c;
+            const float x = p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + t[0];
+            const float y = p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + t[1];
+            const float z = p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + t[2];
+            if (!(z > 0.3f))
+            {
+                seen = false;
+                break;
+            }
+            const float sx = k1 * x / z + c1, sy = k2 * y / z + c2;
+            x0 = SDL_min(x0, sx);
+            x1 = SDL_max(x1, sx);
+            y0 = SDL_min(y0, sy);
+            y1 = SDL_max(y1, sy);
+        }
+        if (seen)
+            empSetTargetBox(which, x0, y0, x1, y1);
+    }
+}
+
 void particlesFrame(win32::WinApplication* app, x86::reg32 view)
 {
     s_frameOn = false;
@@ -2366,6 +2438,7 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
         s_wasLive = live;
     }
     pursuitFrame(app, s_teeth);   // Hot Pursuit's spike strips, their spikes drawn with them
+    markTargets(app, view);       // the EMP's target and the chase's, boxed on the HUD
     s_showTrails = trailsOn() && app->getMemory<x86::reg32>(0x6fd3b0) != 1;
     s_showFlames = exhaustFlamesOn();
     s_showCops = copLightsSetting() > 0.0f;

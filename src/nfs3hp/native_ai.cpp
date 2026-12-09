@@ -1,5 +1,6 @@
 #include "native_ai.h"
 #include "native_nitro.h"
+#include "native_emp.h"
 #include "native_car_handling.h"
 #include "native_car_classes.h"
 #include "native_guest.h"
@@ -245,6 +246,7 @@ struct Opponent
     x86::sreg32 rubberAt = 0;
     x86::sreg32 gripTick = 0;
     x86::sreg32 gyroTick = 0;    // the tick the extra grip (gripTick) last ran
+    x86::sreg32 copHitUntil = 0; // no gyro till this tick: a cop has hit it (copContact)
     x86::sreg32 forkPast = -1;   // keeping off a split in the road till past this node, or -1
     x86::sreg32 behindFrom = -1; // since when it has been held up behind the player, or -1
     x86::sreg32 behindLast = -1; // the last tick it was
@@ -2034,12 +2036,49 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
  * difference, at most half of it a frame.  Which way the yaw rate turns the
  * heading is learned from the cars themselves (a few seconds of racing) rather
  * than assumed, and nothing is done till it is sure: with it wrong the
- * controller would spin the cars. */
+ * controller would spin the cars.  A cop's hit takes it away for a moment
+ * (copContact): a pursuit's ram is meant to move the car. */
 constexpr float kGyroDead = 0.12f, kGyroYawDead = 0.7f;    // rad, rad/s left alone
 constexpr float kGyroKp = 3.0f, kGyroMaxYaw = 1.6f;        // 1/s on the error; rad/s at most asked of it
 constexpr float kGyroRate = 9.0f;                           // 1/s of the difference taken out
 constexpr float kGyroFull = 1.2f, kGyroGone = 2.0f;         // rad: strength falls off between them
 constexpr float kGyroLook = 12.0f, kGyroSlowest = 6.0f;     // m of track for its turn; m/s the car is going at least
+
+/* A cop's hit takes the gyro away: while a racer touches another car
+ * ([+0x170] nonzero and neither a wall nor a track object) with a cop's centre
+ * within kCopTouchReach of its own -- the game says what kind of thing it
+ * touched, not which car -- and kCopTouchHold after, so the push plays out. */
+constexpr float kCopTouchReach = 7.0f;       // m, centre to centre: touching, near enough
+constexpr float kCopTouchHold = 1.0f;        // s after the touch with no gyro
+
+bool copContact(win32::WinApplication* app, x86::reg32 car, Opponent& o, x86::sreg32 tick)
+{
+    const x86::reg32 touch = app->getMemory<x86::reg32>(car + kCarTouch);
+    const x86::reg32 kind = touch & kTouchKind;
+    if (touch != 0 && kind != kTouchWall && kind != kTouchObject)
+    {
+        const float x = app->getMemory<float>(car + 0x98), y = app->getMemory<float>(car + 0x9c),
+                    z = app->getMemory<float>(car + 0xa0);
+        for (int k = 0; k < kMaxCars; ++k)
+        {
+            const x86::reg32 other = kCars + kCarSize * x86::reg32(k);
+            if (other == car || !(app->getMemory<x86::reg8>(other + 0x200) & kFlagCop))
+                continue;
+            const float dx = app->getMemory<float>(other + 0x98) - x, dy = app->getMemory<float>(other + 0x9c) - y,
+                        dz = app->getMemory<float>(other + 0xa0) - z;
+            if (dx * dx + dy * dy + dz * dz <= kCopTouchReach * kCopTouchReach)
+            {
+                if (aiTracing() && tick >= o.copHitUntil)
+                    SDL_Log("[AI] car %x hit by cop %d: no gyro for %.1f s", unsigned(car), k, double(kCopTouchHold));
+                o.copHitUntil = tick + x86::sreg32(kCopTouchHold * kTicksPerSecond);
+                break;
+            }
+        }
+    }
+    // Only inside the window it was set for: a new race's clock starts again from 0.
+    const x86::sreg32 hold = x86::sreg32(kCopTouchHold * kTicksPerSecond);
+    return tick < o.copHitUntil && tick >= o.copHitUntil - hold;
+}
 
 float aiGyro()
 {
@@ -2083,7 +2122,7 @@ void gyroTick(win32::WinApplication* app, x86::reg32 car, int i)
         s_turns = SDL_clamp(s_turns + change * yaw * 4.0f, -400.0f, 400.0f);
     const float setting = aiGyro();
     if (setting <= 0.0f || SDL_fabsf(s_turns) < 1.0f || (app->getMemory<x86::reg8>(car + 0x200) & (kFlagCop | 0x10))
-        || app->getMemory<x86::reg32>(car + 0x7d4) == 1)
+        || app->getMemory<x86::reg32>(car + 0x7d4) == 1 || copContact(app, car, o, tick))
         return;
     const float sign = s_turns > 0.0f ? 1.0f : -1.0f;
     if (aiTracing())
@@ -2690,6 +2729,12 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
             }
         }
     }
+    /* Port: under an EMP (native_emp.cpp), its aim no faster than the cap. */
+    {
+        const float cap = empSpeedCap(car);
+        if (cap > 0.0f && app->getMemory<float>(car + 0x7b0) > cap)
+            app->getMemory<float>(car + 0x7b0) = cap;
+    }
     if (aiTuned() && !networkRace(app) && racer)
     {
         unstick(app, car, i);
@@ -2799,6 +2844,14 @@ bool aiPull(win32::WinApplication* app, x86::CPU& cpu)
             std::memcpy(&cpu.eax, &p, 4);
             cpu.fpu.st(0) = x86::Float(p);
         }
+    }
+    /* Port: under an EMP (native_emp.cpp): no pull at or over the cap. */
+    const float cap = empSpeedCap(car);
+    if (cap > 0.0f && app->getMemory<float>(car + 0x7c4) >= cap)
+    {
+        const float none = 0.0f;
+        std::memcpy(&cpu.eax, &none, 4);
+        cpu.fpu.st(0) = x86::Float(none);
     }
     return true;
 }

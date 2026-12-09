@@ -513,6 +513,7 @@ struct ThrashDraw
     float                               camera[13];   // setCameraMotion's
     float                               level[4];     // setLevel's
     float                               lightning[7]; // setLightning's
+    float                               emp[2];       // setEmpFlash's
     bool                                race;
     float                               speed;
     bool                                night;       // a night race: the night lift
@@ -1314,6 +1315,7 @@ void ThrashRenderer::renderPending()
     std::copy(m_camera, m_camera + 13, draw->camera);
     std::copy(m_level, m_level + 4, draw->level);
     std::copy(m_lightning, m_lightning + 7, draw->lightning);
+    std::copy(m_emp, m_emp + 2, draw->emp);
     draw->race = m_raceView;
     draw->speed = m_speed;
     draw->night = m_night;
@@ -1699,6 +1701,7 @@ static const char g_compositeShader[] =
 "uniform vec4 u_snow;"           // amount (0 to 1, eased), seconds, the speed's (1 to 2.5 times, eased), unused
 "uniform float u_stops;"
 "uniform vec3 u_lightning;"   // NFS_LIGHTNING: the flash, the bolt's brightness (0 for none), its seed
+"uniform vec2 u_emp;"         // NFS_EMP: the flash (0 for none), the seed of the bands it tears
 "uniform vec4 u_boltLine;"    // the bolt's top x, y and foot x, y, the picture's pixels (as u_glareAt)
 "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }"
 /* Rain on the lens (NFS_LENS_RAIN): drops on the view, in cells of two grids
@@ -2074,6 +2077,19 @@ NFS_SUN_SHADOW_GLSL
 "    c = mix(c, sqrt(max(c, vec3(0.0))) * cool, clamp(f * 0.6, 0.0, 0.8));"
 "    return c + cool * f * 0.03;"
 "}"
+/* The EMP's pulse (native_emp.cpp): a blue vignette -- the picture's edges
+ * lit blue, strongest in its corners and nothing at its middle, over what is
+ * there rather than darkening it -- as strong as u_emp.x, which native_emp.cpp
+ * pulses twice as it hits. */
+"vec3 empFlash(vec2 uv, vec3 c)"
+"{"
+"    float f = u_emp.x;"
+"    vec2 d = (uv - 0.5) * vec2(u_size.x / max(u_size.y, 1.0), 1.0);"
+"    float edge = smoothstep(0.28, 0.95, length(d));"
+"    vec3 blue = vec3(0.18, 0.5, 1.0);"
+"    c = mix(c, max(c, blue), edge * f * 0.8);"
+"    return c + blue * edge * edge * f * 0.45;"
+"}"
 "vec3 lightningSky(vec2 uv, vec3 c)"
 "{"
 "    if (texture(u_depth, uv).r < 0.996) return c;"
@@ -2143,6 +2159,8 @@ NFS_SUN_SHADOW_GLSL
 "    }"
 "    if (u_lightning.x > 0.0)"
 "        c = lightningFlash(c);"
+"    if (u_emp.x > 0.0)"
+"        c = empFlash(v_uv, c);"
 /* The lamps (initPost): a soft halo round each, from the light layer's
  * smaller levels -- wide and faint over narrow -- and, at speed, their
  * trails: what the lamps nearer the middle of the view than this pixel, on the
@@ -3869,6 +3887,12 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform2f(m_compositeSize, float(width), float(height));
     glUniform3f(glGetUniformLocation(m_compositeProgram, "u_lightning"), lightning ? draw.lightning[0] : 0.0f,
                 lightning ? draw.lightning[1] : 0.0f, draw.lightning[2]);
+    /* The EMP's flash (native_emp.cpp); u_size, which its scan lines want, is
+     * otherwise set only with the sun's glare. */
+    const float empFlash = draw.race ? draw.emp[0] : 0.0f;
+    glUniform2f(glGetUniformLocation(m_compositeProgram, "u_emp"), empFlash, draw.emp[1]);
+    if (empFlash > 0.0f)
+        glUniform2f(m_compositeSize, float(width), float(height));
     if (lightning)
         glUniform4f(glGetUniformLocation(m_compositeProgram, "u_boltLine"), draw.lightning[3], draw.lightning[4],
                     draw.lightning[5], draw.lightning[6]);
