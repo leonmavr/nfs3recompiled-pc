@@ -941,6 +941,22 @@ void ThrashRenderer::clearFrame(x86::reg32 color, x86::reg32 clipMinX, x86::reg3
                  float(color & 0xff) / 255.0f, 0.0f);
     glClearDepth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    /* The scaled world's target (NFS_RENDER_SCALE) cleared with the frame
+     * until the HUD begins -- its clip window in its own pixels -- so the
+     * world drawn into it starts as the frame's does. */
+    if (m_sceneFramebuffer && !m_hudBegun)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFramebuffer);
+        if (clipMaxX > clipMinX && clipMaxY > clipMinY)
+        {
+            const float sx = float(m_sceneW) / float(SDL_max(m_renderer->m_width, 1));
+            const float sy = float(m_sceneH) / float(SDL_max(m_renderer->m_height, 1));
+            const int x0 = int(std::floor(float(clipMinX) * sx)), y0 = int(std::floor(float(clipMinY) * sy));
+            const int x1 = int(std::ceil(float(clipMaxX) * sx)), y1 = int(std::ceil(float(clipMaxY) * sy));
+            glScissor(x0, y0, x1 - x0, y1 - y0);
+        }
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
     glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -1342,8 +1358,10 @@ void ThrashRenderer::takeReflection(int width, int height)
 {
     if (!m_reflection || m_reflectionW != width || m_reflectionH != height)
         return;
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+    // From the world's target: the scaled one (NFS_RENDER_SCALE), or the frame.
+    glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
+    if (!m_sceneScaled)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
     const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     glDisable(GL_SCISSOR_TEST);
     glActiveTexture(GL_TEXTURE2);
@@ -2815,6 +2833,20 @@ void ThrashRenderer::initPost()
     // Each on unless set to 0 (or "off"); a number for how much, where it has one.
     m_haze = SDL_min(onOff("NFS_HAZE", 0.8f), 1.0f);
     m_sharpenAmount = SDL_min(onOff("NFS_SHARPEN", 0.5f), 1.0f);
+    /* NFS_RENDER_SCALE (1, off): the race's world -- the track, the cars, the
+     * particles and the whole-picture pass over them -- drawn at this share of
+     * the frame's width and height (kLeastRenderScale to 1) and scaled up to
+     * it by the pass; the HUD, the mirror, the port's overlay and the menus
+     * stay at the frame's own size.  0.75 is a little over half the pixels. */
+    {
+        constexpr float kLeastRenderScale = 0.5f;
+        const char* text = SDL_getenv("NFS_RENDER_SCALE");
+        const float wanted = text && *text && SDL_strcasecmp(text, "off") != 0 ? float(SDL_atof(text)) : 1.0f;
+        m_renderScale = wanted >= kLeastRenderScale && wanted < 1.0f ? wanted : 1.0f;
+        if (m_renderScale < 1.0f)
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the race's world drawn at %.0f%% of the frame each way, "
+                        "the HUD at its full size", double(m_renderScale * 100.0f));
+    }
     m_heightFog = SDL_min(onOff("NFS_HEIGHT_FOG", 0.7f), 1.0f);
     {
         const char* value = SDL_getenv("NFS_HEIGHT_FOG_SCALE");
@@ -3246,7 +3278,7 @@ void ThrashRenderer::allocateLightLayer(int width, int height)
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_lightLayer, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_depthBuffer);
     glClear(GL_COLOR_BUFFER_BIT);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
 }
 
 /* The port's particles over the world (g_particleShader): a quad each, two
@@ -3360,7 +3392,8 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     glUseProgram(m_particleProgram);
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_source"), 0);
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_depth"), 2);
-    glUniform2f(glGetUniformLocation(m_particleProgram, "u_size"), float(width), float(height));
+    // Their places are in the frame's pixels; `width` and `height` are the world's target's (NFS_RENDER_SCALE).
+    glUniform2f(glGetUniformLocation(m_particleProgram, "u_size"), float(draw.width), float(draw.height));
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_open"), 7);
     if (!m_particleNoise)
         m_particleNoise = makeNoise();
@@ -3415,9 +3448,9 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), float(width) / float(halfW));
+        glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), float(draw.width) / float(halfW));
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(softCount));
-        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         glViewport(0, 0, width, height);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -3431,7 +3464,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glBindVertexArray(m_particleArray);
         glUseProgram(m_particleProgram);
     }
-    glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), 1.0f);
+    glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), float(draw.width) / float(SDL_max(width, 1)));
     glViewport(0, 0, width, height);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3494,7 +3527,7 @@ void ThrashRenderer::meterSkyOpen(bool raining)
     glBindVertexArray(m_postArray);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glActiveTexture(GL_TEXTURE0);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
 }
 
 /* Auto-exposure's meter and adaptation (g_meterShader, g_adaptShader): the
@@ -3571,8 +3604,81 @@ bool ThrashRenderer::meterExposure()
                 double(SDL_clamp(d, -exposure::kMostDown, exposure::kMostUp)));
     }
     glActiveTexture(GL_TEXTURE0);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
     return true;
+}
+
+/* The scaled world's target (NFS_RENDER_SCALE): a colour texture as the
+ * frame's (RGBA8, its alpha the cars' mask as in the frame) and a depth buffer
+ * of the frame's own precision, 16 bits -- what postProcess blits into its
+ * depth texture.  Made again when the size changes; if it cannot be made the
+ * scale is let go for the rest of the run, said once. */
+bool ThrashRenderer::sceneFor(int width, int height)
+{
+    if (m_sceneFramebuffer && m_sceneW == width && m_sceneH == height)
+        return true;
+    if (m_sceneFramebuffer)
+        glDeleteFramebuffers(1, &m_sceneFramebuffer);
+    if (m_sceneColor)
+        glDeleteTextures(1, &m_sceneColor);
+    if (m_sceneDepth)
+        glDeleteRenderbuffers(1, &m_sceneDepth);
+    m_sceneFramebuffer = m_sceneColor = m_sceneDepth = 0;
+    glGenTextures(1, &m_sceneColor);
+    glBindTexture(GL_TEXTURE_2D, m_sceneColor);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenRenderbuffers(1, &m_sceneDepth);
+    glBindRenderbuffer(GL_RENDERBUFFER, m_sceneDepth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, width, height);
+    glGenFramebuffers(1, &m_sceneFramebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFramebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_sceneColor, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_sceneDepth);
+    const GLenum drawBuffers[1] = { GL_COLOR_ATTACHMENT0 };
+    glDrawBuffers(1, drawBuffers);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status == GL_FRAMEBUFFER_COMPLETE)
+    {
+        // Cleared once as it is made: the frame's clear came before it was there.
+        glDisable(GL_SCISSOR_TEST);
+        glDepthMask(GL_TRUE);
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClearDepth(1.0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+    if (status != GL_FRAMEBUFFER_COMPLETE)
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] the scaled world's target %dx%d is not complete (0x%x): "
+                     "drawn at full size", width, height, unsigned(status));
+        glDeleteFramebuffers(1, &m_sceneFramebuffer);
+        glDeleteTextures(1, &m_sceneColor);
+        glDeleteRenderbuffers(1, &m_sceneDepth);
+        m_sceneFramebuffer = m_sceneColor = m_sceneDepth = 0;
+        m_renderScale = 1.0f;
+        return false;
+    }
+    m_sceneW = width;
+    m_sceneH = height;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the race's world drawn at %dx%d", width, height);
+    return true;
+}
+
+/* A frame whose world went into the scaled target and never reached its
+ * whole-picture pass (which scales it up): blitted up to the frame as it is,
+ * so it is never left out. */
+void ThrashRenderer::sceneUp(int width, int height)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_sceneFramebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_framebuffer);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glBlitFramebuffer(0, 0, m_sceneW, m_sceneH, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
 }
 
 void ThrashRenderer::postProcess(const ThrashDraw& draw)
@@ -3583,7 +3689,22 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         s_gpu.world += gpuLap();
     if (!m_compositeProgram)
         return;
-    const int width = int(draw.width), height = int(draw.height);
+    /* Its size is the world's: the scaled target's (NFS_RENDER_SCALE) or the
+     * frame's; what it is given in the frame's pixels -- the projection's
+     * scale and centre (sun 4 to 7), the bolt's line -- is put in the world's,
+     * and only the composite at the end is drawn at the frame's size: the
+     * world scaled up to it. */
+    const int frameW = int(draw.width), frameH = int(draw.height);
+    const int width = m_sceneScaled ? m_sceneW : frameW, height = m_sceneScaled ? m_sceneH : frameH;
+    const float sx = float(width) / float(SDL_max(frameW, 1)), sy = float(height) / float(SDL_max(frameH, 1));
+    float sun[12];
+    std::copy(draw.sun, draw.sun + 12, sun);
+    sun[4] *= sx;
+    sun[5] *= sy;
+    sun[6] *= sx;
+    sun[7] *= sy;
+    const float bolt[4] = { draw.lightning[3] * sx, draw.lightning[4] * sy, draw.lightning[5] * sx,
+                            draw.lightning[6] * sy };
     const int halfW = SDL_max(width / 2, 1), halfH = SDL_max(height / 2, 1);
     if (!m_postCopy || m_postW != width || m_postH != height)
     {
@@ -3609,7 +3730,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindFramebuffer(GL_FRAMEBUFFER, m_depthFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_postDepth, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         glGenTextures(1, &m_bright);
         glBindTexture(GL_TEXTURE_2D, m_bright);
         glTexStorage2D(GL_TEXTURE_2D, levelsFor(halfW, halfH), GL_RGBA8, halfW, halfH);
@@ -3640,7 +3761,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_postCopy);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
-    const bool shadows = draw.sun[0] > 0.0f;
+    const bool shadows = sun[0] > 0.0f;
     /* The motion blur (motionBlur): the speed's share from 80 km/h to 250,
      * smoothstepped and held from there -- how much (twice NFS_MOTION_BLUR at
      * the whole: four times what it first was, 2026-11-19) and how far the
@@ -3673,18 +3794,18 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     /* The sun's glare: where the sun is on the screen, and how strong it is
      * there -- faded out as it goes off the screen, none behind. */
     float glareAmount = 0.0f, glareX = 0.0f, glareY = 0.0f;
-    if (draw.sun[11] > 0.0f && draw.sun[3] > 0.05f && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f)
+    if (sun[11] > 0.0f && sun[3] > 0.05f && sun[4] != 0.0f && sun[5] != 0.0f)
     {
-        glareX = draw.sun[1] * draw.sun[4] / draw.sun[3] + draw.sun[6];
-        glareY = draw.sun[2] * draw.sun[5] / draw.sun[3] + draw.sun[7];
+        glareX = sun[1] * sun[4] / sun[3] + sun[6];
+        glareY = sun[2] * sun[5] / sun[3] + sun[7];
         const float out = SDL_max(SDL_max(-glareX, glareX - float(width)), SDL_max(-glareY, glareY - float(height)));
-        glareAmount = draw.sun[11] * (1.0f - smoothStep(0.0f, 0.3f, SDL_max(out, 0.0f) / float(height)));
+        glareAmount = sun[11] * (1.0f - smoothStep(0.0f, 0.3f, SDL_max(out, 0.0f) / float(height)));
     }
     /* The sun's sheen on the cars (NFS_CAR_SUN, carSheen): a race's, with a sun
      * to come from (none under a roof: noteSun sends none there) -- a little
      * of it in the rain and less at night. */
-    const float sunLength = std::sqrt(draw.sun[1] * draw.sun[1] + draw.sun[2] * draw.sun[2] + draw.sun[3] * draw.sun[3]);
-    const float carSun = draw.race && m_carSun > 0.0f && sunLength > 0.5f && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f
+    const float sunLength = std::sqrt(sun[1] * sun[1] + sun[2] * sun[2] + sun[3] * sun[3]);
+    const float carSun = draw.race && m_carSun > 0.0f && sunLength > 0.5f && sun[4] != 0.0f && sun[5] != 0.0f
                              ? kCarSunScale * m_carSun * (draw.night ? kCarSunNight : 1.0f)
                                    * (draw.wetness > 0.0f ? kCarSunWet : 1.0f)
                              : 0.0f;
@@ -3695,10 +3816,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     if (needDepth)
     {
         // The world's depth, for its shadows and its blur: a copy, as the buffer stays bound.
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, m_framebuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, worldFramebuffer());
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_depthFramebuffer);
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
     }
     if (particles)
     {
@@ -3757,10 +3878,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUseProgram(m_shadowProgram);
         glUniform1i(glGetUniformLocation(m_shadowProgram, "u_source"), 0);
         glUniform1i(glGetUniformLocation(m_shadowProgram, "u_depth"), 2);
-        glUniform3f(glGetUniformLocation(m_shadowProgram, "u_sun"), draw.sun[1], draw.sun[2], draw.sun[3]);
-        glUniform2f(glGetUniformLocation(m_shadowProgram, "u_scale"), draw.sun[4], draw.sun[5]);
-        glUniform2f(glGetUniformLocation(m_shadowProgram, "u_centre"), draw.sun[6], draw.sun[7]);
-        glUniform3f(glGetUniformLocation(m_shadowProgram, "u_up"), draw.sun[8], draw.sun[9], draw.sun[10]);
+        glUniform3f(glGetUniformLocation(m_shadowProgram, "u_sun"), sun[1], sun[2], sun[3]);
+        glUniform2f(glGetUniformLocation(m_shadowProgram, "u_scale"), sun[4], sun[5]);
+        glUniform2f(glGetUniformLocation(m_shadowProgram, "u_centre"), sun[6], sun[7]);
+        glUniform3f(glGetUniformLocation(m_shadowProgram, "u_up"), sun[8], sun[9], sun[10]);
         glUniform2f(glGetUniformLocation(m_shadowProgram, "u_size"), float(width), float(height));
         glUniform1f(glGetUniformLocation(m_shadowProgram, "u_wantShadow"), shadowsHalf ? 1.0f : 0.0f);
         glUniform1f(glGetUniformLocation(m_shadowProgram, "u_wantSheen"), sheenOn ? 1.0f : 0.0f);
@@ -3772,9 +3893,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     const bool smaaOn = m_smaa && !without(kPerfAa);
     if (smaaOn)
         runSmaa(width, height);
+    // The composite, at the frame's size: the world (scaled or not) drawn over the whole of it.
     glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
-    glViewport(0, 0, width, height);
+    glViewport(0, 0, frameW, frameH);
     glUseProgram(m_compositeProgram);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaa"), smaaOn ? 1 : 0);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaaResult"), smaa::kResultUnit);
@@ -3794,7 +3916,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform3f(m_compositeGrade, draw.grade[3], draw.grade[4], m_gradeOn ? 1.0f : 0.0f);
     glUniform3f(m_compositeTint, draw.grade[0], draw.grade[1], draw.grade[2]);
     glUniform1i(m_compositeAa, m_antialias && !without(kPerfAa) ? 1 : 0);
-    glUniform1f(m_compositeShadow, shadows && !without(kPerfShadows) ? draw.sun[0] : 0.0f);
+    glUniform1f(m_compositeShadow, shadows && !without(kPerfShadows) ? sun[0] : 0.0f);
     glUniform1f(m_compositeBlur, without(kPerfBlur) ? 0.0f : blur);
     glUniform1f(m_compositeBlurRadius, 1.0f - blurShare);
     glUniform1f(m_compositeBlurDepth, blurByDepth() ? 1.0f : 0.0f);
@@ -3806,7 +3928,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     for (int row = 0; row < 3; ++row)   // R row by row
         glUniform3f(m_compositeCamR[row], draw.camera[row * 3], draw.camera[row * 3 + 1], draw.camera[row * 3 + 2]);
     glUniform3f(m_compositeCamT, draw.camera[9], draw.camera[10], draw.camera[11]);
-    glUniform1f(m_compositeCamOn, draw.camera[12] > 0.5f && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f ? 1.0f : 0.0f);
+    glUniform1f(m_compositeCamOn, draw.camera[12] > 0.5f && sun[4] != 0.0f && sun[5] != 0.0f ? 1.0f : 0.0f);
     if (m_blurTrace)
     {
         static Uint64 s_lastNs = 0;
@@ -3822,10 +3944,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     if (needDepth)
     {
         glUniform1i(m_compositeDepth, 2);
-        glUniform3f(m_compositeSun, draw.sun[1], draw.sun[2], draw.sun[3]);
-        glUniform2f(m_compositeScale, draw.sun[4], draw.sun[5]);
-        glUniform2f(m_compositeCentre, draw.sun[6], draw.sun[7]);
-        glUniform3f(m_compositeUp, draw.sun[8], draw.sun[9], draw.sun[10]);
+        glUniform3f(m_compositeSun, sun[1], sun[2], sun[3]);
+        glUniform2f(m_compositeScale, sun[4], sun[5]);
+        glUniform2f(m_compositeCentre, sun[6], sun[7]);
+        glUniform3f(m_compositeUp, sun[8], sun[9], sun[10]);
         glUniform2f(m_compositeSize, float(width), float(height));
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, m_postDepth);
@@ -3894,8 +4016,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     if (empFlash > 0.0f)
         glUniform2f(m_compositeSize, float(width), float(height));
     if (lightning)
-        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_boltLine"), draw.lightning[3], draw.lightning[4],
-                    draw.lightning[5], draw.lightning[6]);
+        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_boltLine"), bolt[0], bolt[1],
+                    bolt[2], bolt[3]);
     if (lights)
     {
         glUniform1i(m_compositeLight, 4);
@@ -3903,9 +4025,9 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_lightLayer);
         glActiveTexture(GL_TEXTURE0);
         // The middle of the view the trails run from: the projection's, or the picture's.
-        const bool centred = draw.sun[6] != 0.0f || draw.sun[7] != 0.0f;
-        glUniform2f(m_compositeCentre, centred ? draw.sun[6] : 0.5f * float(width),
-                    centred ? draw.sun[7] : 0.5f * float(height));
+        const bool centred = sun[6] != 0.0f || sun[7] != 0.0f;
+        glUniform2f(m_compositeCentre, centred ? sun[6] : 0.5f * float(width),
+                    centred ? sun[7] : 0.5f * float(height));
         glUniform2f(m_compositeSize, float(width), float(height));
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -3992,10 +4114,37 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         if (perfCycling())
             s_perfLeftOut = int((s_gpu.frameStart / (2 * SDL_NS_PER_SECOND)) % kPerfCount);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+    /* A race only: a menu's turning car is 3D too, and the pass after it ran
+     * the glow and FXAA over the menu's lettering, ghosting it. */
+    const bool post = draw.race && m_compositeProgram
+                      && (m_bloom > 0.0f || m_gradeOn || m_antialias || draw.sun[0] > 0.0f || draw.sun[11] > 0.0f || m_motionBlur > 0.0f
+                          || m_lightGlow > 0.0f || m_lightTrails > 0.0f || (draw.night && m_nightLift > 0.0f));
+    /* NFS_RENDER_SCALE: until the HUD begins -- the moment of the whole-picture
+     * pass, which scales it up -- a race's world is drawn into a target of its
+     * own, the scale's share of the frame's size each way.  The vertices stay
+     * in the frame's pixels (the projection below is the frame's), the
+     * viewport takes them to the smaller target; what the shaders read in
+     * pixels of where they draw -- gl_FragCoord against u_screen, the
+     * headlights' and the height fog's projection, the clip rectangles -- is
+     * put in the target's (sx, sy).  Only with a pass to scale it up. */
+    if (!m_hudBegun && !m_postDone && post && m_renderScale < 1.0f)
+        m_sceneScaled = sceneFor(SDL_max(1, int(std::lround(float(draw.width) * m_renderScale))),
+                                 SDL_max(1, int(std::lround(float(draw.height) * m_renderScale))));
+    bool scaled = m_sceneScaled && !m_postDone;
+    int targetW = scaled ? m_sceneW : int(draw.width), targetH = scaled ? m_sceneH : int(draw.height);
+    float sx = float(targetW) / float(SDL_max(int(draw.width), 1)), sy = float(targetH) / float(SDL_max(int(draw.height), 1));
+    auto bindTarget = [&]() {
+        if (scaled)
+            glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFramebuffer);
+        else
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        }
+        glViewport(0, 0, targetW, targetH);
+    };
+    bindTarget();
     glBindVertexArray(m_vertexArray);
-    glViewport(0, 0, draw.width, draw.height);
     glUseProgram(m_program);
     // glOrtho(0, w, 0, h, 0, -65536), as GlideRenderer builds it.
     const float w = float(draw.width), h = float(draw.height);
@@ -4036,7 +4185,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_detailTexture);
         glActiveTexture(GL_TEXTURE0);
     }
-    glUniform2f(m_locations.screen, float(draw.width), float(draw.height));
+    glUniform2f(m_locations.screen, float(targetW), float(targetH));
     // The haze's sky: this frame's once taken (takeSky), until then none.
     /* The player's headlights, this frame's (setHeadlights): as strong as
      * NFS_HEADLIGHT_OBJECTS, and only where it is dark -- by the fog's colour,
@@ -4051,8 +4200,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform3f(m_locations.headOrigin, draw.head[1], draw.head[2], draw.head[3]);
         glUniform3f(m_locations.headDir, draw.head[4], draw.head[5], draw.head[6]);
         glUniform3f(m_locations.headUp, draw.head[11], draw.head[12], draw.head[13]);
-        glUniform2f(m_locations.projection, draw.head[7], draw.head[8]);
-        glUniform2f(m_locations.projCentre, draw.head[9], draw.head[10]);
+        glUniform2f(m_locations.projection, draw.head[7] * sx, draw.head[8] * sy);
+        glUniform2f(m_locations.projCentre, draw.head[9] * sx, draw.head[10] * sy);
     }
     // The cars' paint as last chosen (setPaint).
     if (const int paint = m_paintWanted.load(); paint != m_paint)
@@ -4068,8 +4217,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     {
         glUniform3f(m_locations.level, draw.level[0], draw.level[1], draw.level[2]);
         glUniform2f(m_locations.heightFog, m_heightFog, m_heightFogScale);
-        glUniform2f(m_locations.projection, draw.sun[4], draw.sun[5]);
-        glUniform2f(m_locations.projCentre, draw.sun[6], draw.sun[7]);
+        glUniform2f(m_locations.projection, draw.sun[4] * sx, draw.sun[5] * sy);
+        glUniform2f(m_locations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
     }
     else
         glUniform2f(m_locations.heightFog, 0.0f, 1.0f);
@@ -4083,14 +4232,9 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_sky);
         glActiveTexture(GL_TEXTURE0);
     }
-    /* A race only: a menu's turning car is 3D too, and the pass after it ran
-     * the glow and FXAA over the menu's lettering, ghosting it. */
-    const bool post = draw.race && m_compositeProgram
-                      && (m_bloom > 0.0f || m_gradeOn || m_antialias || draw.sun[0] > 0.0f || draw.sun[11] > 0.0f || m_motionBlur > 0.0f
-                          || m_lightGlow > 0.0f || m_lightTrails > 0.0f || (draw.night && m_nightLift > 0.0f));
     const float haze = draw.race ? m_haze : 0.0f;
-    const bool wet = draw.wetness > 0.0f && m_reflectionValid && m_reflectionW == int(draw.width)
-                     && m_reflectionH == int(draw.height);
+    const bool wet = draw.wetness > 0.0f && m_reflectionValid && m_reflectionW == targetW
+                     && m_reflectionH == targetH;
     glUniform1f(m_locations.wet, wet && !without(kPerfWet) ? draw.wetness : 0.0f);
     /* NFS_WET_TRACE: a wet frame drawn dry, and why. */
     const bool traced = wetTraced();
@@ -4106,7 +4250,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                 unsigned(draw.height));
     if (wet)
     {
-        glUniform2f(m_locations.screen, float(draw.width), float(draw.height));
+        glUniform2f(m_locations.screen, float(targetW), float(targetH));
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, m_reflection);
         glActiveTexture(GL_TEXTURE0);
@@ -4161,8 +4305,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             {
                 if (!m_sceneDrawn && !m_skyTaken && haze > 0.0f)
                 {
-                    const bool keep = !m_skyDrawn && m_skyValid && m_skyW == int(draw.width)
-                                      && m_skyH == int(draw.height);
+                    const bool keep = !m_skyDrawn && m_skyValid && m_skyW == targetW
+                                      && m_skyH == targetH;
                     static const bool s_traced = SDL_getenv("NFS_HAZE_TRACE") != nullptr;
                     static bool s_kept = false;
                     if (s_traced && keep != s_kept)
@@ -4171,7 +4315,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                     if (keep)
                         m_skyTaken = true;
                     else
-                        takeSky(int(draw.width), int(draw.height));
+                        takeSky(targetW, targetH);
                 }
                 m_sceneDrawn = true;
                 m_roadDrawn = m_roadDrawn || batch.detail;
@@ -4194,13 +4338,23 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                     glUniform1f(m_locations.headlight, 0.0f);
                 }
                 if (!m_reflectionTaken && (wet || draw.wetness > 0.0f))
-                    takeReflection(int(draw.width), int(draw.height));
+                    takeReflection(targetW, targetH);
                 if (post && !m_postDone)
                 {
                     postProcess(draw);
                     previous = nullptr;   // every state set again below
                     scissor = false;
                     fogTable = -1;
+                    // The HUD and the mirror at the frame's own size (NFS_RENDER_SCALE).
+                    if (scaled)
+                    {
+                        scaled = false;
+                        targetW = int(draw.width);
+                        targetH = int(draw.height);
+                        sx = sy = 1.0f;
+                        bindTarget();
+                        glUniform2f(m_locations.screen, float(targetW), float(targetH));
+                    }
                 }
             }
         }
@@ -4208,7 +4362,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
          * to it (alphaBlend off): a fogged additive layer -- the haze's own
          * sky added onto the sky -- only brightened it. */
         {
-            const float hazeHere = m_skyTaken && m_skyW == int(draw.width) && m_skyH == int(draw.height)
+            const float hazeHere = m_skyTaken && m_skyW == targetW && m_skyH == targetH
                                    && batch.alphaBlend && !without(kPerfHaze) ? haze : 0.0f;
             if (hazeHere != hazeSet)
             {
@@ -4370,20 +4524,23 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         if (clipped && (!previous || !scissor || batch.clipMinX != previous->clipMinX
                         || batch.clipMinY != previous->clipMinY || batch.clipMaxX != previous->clipMaxX
                         || batch.clipMaxY != previous->clipMaxY))
-            glScissor(batch.clipMinX, batch.clipMinY, batch.clipMaxX - batch.clipMinX,
-                      batch.clipMaxY - batch.clipMinY);
+        {
+            // In the target's pixels (sx, sy: 1 but for a scaled world), outward.
+            const int x0 = int(std::floor(float(batch.clipMinX) * sx)), y0 = int(std::floor(float(batch.clipMinY) * sy));
+            const int x1 = int(std::ceil(float(batch.clipMaxX) * sx)), y1 = int(std::ceil(float(batch.clipMaxY) * sy));
+            glScissor(x0, y0, x1 - x0, y1 - y0);
+        }
         scissor = clipped;
         previous = &batch;
         glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(batch.end - first));
         /* A lamp's glow, drawn again onto the lamps' layer (allocateLightLayer)
          * -- behind what stands before it, by the same depth -- for the halo
          * and the trails postProcess makes of it. */
-        if (batch.light && post && !m_postDone && m_lightLayer && m_postW == int(draw.width)
-            && m_postH == int(draw.height))
+        if (batch.light && post && !m_postDone && m_lightLayer && m_postW == targetW && m_postH == targetH)
         {
             glBindFramebuffer(GL_FRAMEBUFFER, m_lightFramebuffer);
             glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(batch.end - first));
-            glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         }
         first = batch.end;
     }
@@ -4743,21 +4900,23 @@ void ThrashRenderer::swap()
     glthread::post(m_renderer, [this, keepFrame, frameW, frameH, overlays]() {
         /* The texture the next frame's wet road reflects (only while the road
          * is wet); drawPending fills it as the HUD begins. */
+        // The world's size this frame: the scaled target's (NFS_RENDER_SCALE) or the frame's.
+        const int worldW = m_sceneScaled ? m_sceneW : frameW, worldH = m_sceneScaled ? m_sceneH : frameH;
         if (keepFrame)
         {
-            if (!m_reflection || m_reflectionW != frameW || m_reflectionH != frameH)
+            if (!m_reflection || m_reflectionW != worldW || m_reflectionH != worldH)
             {
                 if (m_reflection)
                     glDeleteTextures(1, &m_reflection);
                 glGenTextures(1, &m_reflection);
                 glBindTexture(GL_TEXTURE_2D, m_reflection);
-                glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, frameW, frameH);
+                glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, worldW, worldH);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                m_reflectionW = frameW;
-                m_reflectionH = frameH;
+                m_reflectionW = worldW;
+                m_reflectionH = worldH;
             }
             // A frame that never reached its HUD (a menu) keeps it whole.
             if (!m_reflectionTaken)
@@ -4766,13 +4925,17 @@ void ThrashRenderer::swap()
                     SDL_Log("[WET] a race frame with no HUD seen%s (%d draws; after the scene: %s): its reflection "
                             "taken at the end, HUD and all",
                             m_roadDrawn ? "" : " (no road drawn)", m_traceDraws, m_traceKinds.c_str());
-                takeReflection(frameW, frameH);
+                takeReflection(worldW, worldH);
             }
         }
         else
         {
             m_reflectionValid = false;
         }
+        /* A scaled world that never reached its whole-picture pass, which
+         * scales it up: blitted up as it is (NFS_RENDER_SCALE). */
+        if (m_sceneScaled && !m_postDone)
+            sceneUp(frameW, frameH);
         // Over the HUD, after the reflection was taken of the frame without it.
         if (m_sceneDrawn)
             drawOverlays(overlays, frameW, frameH);
@@ -4812,6 +4975,7 @@ void ThrashRenderer::swap()
         m_skyDrawn = false;
         m_postDone = false;
         m_hudBegun = false;
+        m_sceneScaled = false;
         glDisable(GL_SCISSOR_TEST);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glUseProgram(0);
