@@ -21,9 +21,9 @@
  * default; Controls lists it as EMP).  Its charger fills in kRecharge seconds
  * from empty -- empty at the start and after each shot.  The key picks its
  * target: the first press the racer the player chases (the game's own chase,
- * the siren's -- [car+0x624], set by sub_4018b0 -- when it has one), then each
- * press the next of the racers within kTargetRange, those ahead of the player
- * first and the nearest of them first.  The lock on it builds while the target
+ * the siren's -- [car+0x624], set by sub_4018b0 -- when it has one), otherwise
+ * and on each press after the nearest racer ahead of the player within
+ * kTargetRange other than the present target; none ahead, no target.  The lock on it builds while the target
  * is ahead of the player (in the half in front of it) and within kLockRange
  * (NFS_EMP_LOCK_RANGE, 200 m): full in kLockSeconds (NFS_EMP_LOCK_SECONDS, 2),
  * draining at kLockDrain of that out of range, so a bend that hides it a
@@ -553,49 +553,41 @@ float distanceTo(win32::WinApplication* app, x86::reg32 from, x86::reg32 to, flo
     return std::sqrt(dot(d, d));
 }
 
-/* The player's next target: the racers within kTargetRange, ahead of it first
- * and the nearest first; the one after the present target, or the first. */
+/* The player's next target, on a press of the key: the first press the racer
+ * it chases (the siren's) when it has one; otherwise -- and on every press
+ * after -- the nearest racer ahead of it (in the half in front of its car)
+ * within kTargetRange, the present target left out so a press changes it.
+ * None ahead: no target at all. */
 void pickTarget(win32::WinApplication* app, x86::reg32 player)
 {
-    int order[kMaxCars];
-    float score[kMaxCars];
-    int count = 0;
+    int next = -1, ahead = 0;
+    float nearest = kTargetRange;
     for (int slot = 0; slot < kMaxCars; ++slot)
     {
         const x86::reg32 car = carAt(slot);
-        if (car == player || !isRacer(app, car))
+        if (car == player || slot == s_state.target || !isRacer(app, car))
             continue;
         float along = 0.0f;
         const float distance = distanceTo(app, player, car, &along);
-        if (distance > kTargetRange)
+        if (along <= 0.0f || distance > kTargetRange)
             continue;
-        score[slot] = distance + (along > 0.0f ? 0.0f : kTargetRange);   // ahead before behind
-        int at = count++;
-        while (at > 0 && score[order[at - 1]] > score[slot])
+        ++ahead;
+        if (distance <= nearest)
         {
-            order[at] = order[at - 1];
-            --at;
+            nearest = distance;
+            next = slot;
         }
-        order[at] = slot;
     }
-    int next = count > 0 ? order[0] : -1;
-    // The first pick: the racer the player chases, when it has one.
     const int chased = slotOf(empChaseCar(app));
     if (s_state.target < 0 && chased >= 0)
         next = chased;
-    for (int k = 0; k < count && s_state.target >= 0; ++k)
-        if (order[k] == s_state.target)
-        {
-            next = order[(k + 1) % count];
-            break;
-        }
     if (next != s_state.target)
         s_state.lock = 0.0f;
     s_state.target = next;
     if (next < 0)
         ++s_state.refusals;
     if (tracing())
-        SDL_Log("[EMP] the player targets car %d (%d racers in reach)", next, count);
+        SDL_Log("[EMP] the player targets car %d (%d other racers ahead in reach)", next, ahead);
 }
 
 /* The lock on the player's target: up while it is ahead within lockRange,
