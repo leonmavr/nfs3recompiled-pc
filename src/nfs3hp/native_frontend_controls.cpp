@@ -1,14 +1,16 @@
 #include "native_frontend.h"
 #include "native_nitro.h"
+#include "native_emp.h"
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 
 /* The Controls screen's list of the keys a player drives with (a widget of
  * the type "controls", 0x14: control1.mnu and the race's pause screen
- * pscntl1.mnu), decompiled to take two rows more than the game's thirteen --
- * Next Song (native_now_playing.cpp, NFS_NEXT_SONG_KEY) and Nitro
- * (native_nitro.cpp, NFS_NITRO_KEY) -- and to scroll, the list already filling
+ * pscntl1.mnu), decompiled to take three rows more than the game's thirteen --
+ * Next Song (native_now_playing.cpp, NFS_NEXT_SONG_KEY), Nitro
+ * (native_nitro.cpp, NFS_NITRO_KEY) and EMP (native_emp.cpp, NFS_EMP_KEY,
+ * E by default: a cop's) -- and to scroll, the list already filling
  * the screen:
  *
  *   sub_43c900   drawn: the heading, each row's bar, its key and its name, the
@@ -21,7 +23,7 @@
  * at a time as up or down goes past its ends, and a yellow triangle of the
  * menus' own (mmnu.qfs: yup1, ydn1) just right of the first or last row
  * says there is more that way.  The game's thirteen are each player's control
- * set (sub_4904d0); the port's two are kept by their own modules.  With two players (split
+ * set (sub_4904d0); the port's three are kept by their own modules.  With two players (split
  * screen, [0x6fd3b0] 1) the list has two columns and both stay the game's own:
  * the generated functions run. */
 namespace nfs3hp
@@ -96,6 +98,7 @@ struct PortRow
 constexpr PortRow kPortRows[] = {
     { "Next song", nextSongKey, setNextSongKey },
     { "Nitro", nitroKey, setNitroKey },
+    { "EMP", empKey, setEmpKey },
 };
 constexpr int kPortRowCount = int(std::size(kPortRows));
 constexpr int kRows = kGameRows + kPortRowCount;

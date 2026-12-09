@@ -1121,6 +1121,7 @@ void nowPlayingSwap(win32::WinApplication* app, x86::CPU& cpu);
 void slipstreamTick(win32::WinApplication* app);      // native_slipstream.cpp, the slipstream's icon
 void standingsTick(win32::WinApplication* app);       // native_standings.cpp, the opponents' list
 void nitroGaugeTick(win32::WinApplication* app);      // native_nitro_gauge.cpp, the bottle of nitro
+void empGaugeTick(win32::WinApplication* app);        // native_emp_gauge.cpp, the EMP's charger and flash
 float nitroBurning();                                 // native_nitro.cpp, how hard it burns, 0 to 1
 unsigned nitroIgnitions();                            // and how many times it has lit
 
@@ -2799,6 +2800,7 @@ void onSwap(win32::WinApplication* app)
     nfs3hp::slipstreamTick(app);
     nfs3hp::standingsTick(app);
     nfs3hp::nitroGaugeTick(app);
+    nfs3hp::empGaugeTick(app);   // after the bottle: it stands beside it
 #ifndef __ANDROID__
     scriptTick();
 #endif

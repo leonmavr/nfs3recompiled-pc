@@ -28,6 +28,7 @@
  * and the queue are called by address. */
 namespace nfs3hp
 {
+bool empHandbrakeHeld();                                   // native_emp.cpp
 void fillZero(win32::WinApplication* app, x86::CPU& cpu);  // 0x4e070c, native_game.cpp
 
 namespace controls
@@ -69,6 +70,8 @@ constexpr reg32 kAxis = 1, kKey = 4;
 // the players' four bytes each from 0x79c338.
 constexpr reg32 kSlots = 0x79c340, kSlotsBytes = 0x160;
 constexpr reg32 kActions = 0x79c338, kSecondActions = 0x79c33c;
+constexpr reg32 kActionBitsByte = 3;         // the 8 actions' bits, after the steering and the pedals
+constexpr reg8 kHandbrakeBit = 0x04;         // among them, the handbrake's
 constexpr reg32 kFunctionKeys = 0x79c3a0, kFunctionKeyCount = 0x20;
 constexpr reg32 kFunctionKeyRing = 0x79c2b8, kFunctionKeyFrame = 0x79c4ac;
 constexpr reg32 kHeldBefore = 0x79c1b0, kHeldBeforeBytes = 8;
@@ -774,6 +777,10 @@ void readRaceControls(win32::WinApplication* app, x86::CPU& cpu)
     cpu.edx &= 0x1f;
     put(app, kFunctionKeyFrame, cpu.eax);
     put(app, cpu.edx * 4 + kFunctionKeyRing, cpu.ebx);
+    /* Port: an EMP just hit the player's car: its handbrake pulled hard
+     * (native_emp.cpp), the bit set before the bytes are handed on. */
+    if (at(app, kGameMode) == 0 && empHandbrakeHeld())
+        putByte(app, kActions + kActionBitsByte, byte(app, kActions + kActionBitsByte) | kHandbrakeBit);
     if (!direct(app, cpu, queueRaceControls))
         return;
     cpu.esp = cpu.ebp;

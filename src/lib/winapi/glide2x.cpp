@@ -195,6 +195,12 @@ void lightning(float flash, float bolt, float seed, const float line[4])
         s_directRenderer->setLightning(flash, bolt, seed, line);
 }
 
+void empFlash(float flash, float seed)
+{
+    if (s_directRenderer)
+        s_directRenderer->setEmpFlash(flash, seed);
+}
+
 void raceView(bool race)
 {
     if (s_directRenderer)

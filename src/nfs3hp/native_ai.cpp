@@ -1,5 +1,6 @@
 #include "native_ai.h"
 #include "native_nitro.h"
+#include "native_emp.h"
 #include "native_car_handling.h"
 #include "native_car_classes.h"
 #include "native_guest.h"
@@ -2166,6 +2167,12 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
             }
         }
     }
+    /* Port: under an EMP (native_emp.cpp), its aim no faster than the cap. */
+    {
+        const float cap = empSpeedCap(car);
+        if (cap > 0.0f && app->getMemory<float>(car + 0x7b0) > cap)
+            app->getMemory<float>(car + 0x7b0) = cap;
+    }
     if (aiTuned() && !networkRace(app) && racer)
     {
         unstick(app, car, i);
@@ -2272,6 +2279,14 @@ bool aiPull(win32::WinApplication* app, x86::CPU& cpu)
             std::memcpy(&cpu.eax, &p, 4);
             cpu.fpu.st(0) = x86::Float(p);
         }
+    }
+    /* Port: under an EMP (native_emp.cpp): no pull at or over the cap. */
+    const float cap = empSpeedCap(car);
+    if (cap > 0.0f && app->getMemory<float>(car + 0x7c4) >= cap)
+    {
+        const float none = 0.0f;
+        std::memcpy(&cpu.eax, &none, 4);
+        cpu.fpu.st(0) = x86::Float(none);
     }
     return true;
 }

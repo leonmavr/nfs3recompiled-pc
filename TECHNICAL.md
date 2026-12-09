@@ -1115,6 +1115,97 @@ runs out -- times `pull`, and its aim is times `top`: the Pursuit Corvette
 gave it (`[car+0x1e4]`). On Redrock's Hot Pursuit the patrolling cops' top
 speeds went from 34.6-37.3 m/s to 37.4-41.5 m/s.
 
+### The cops' EMP
+
+`src/nfs3hp/native_emp.cpp` (`NFS_EMP`, on), each frame after the nitro
+(`surfaceFrame`). A cop (`[car+0x200] & 0x20`) that keeps behind a racer
+(`& 8`, the player or an opponent) -- 5 to 35 m ahead along the cop's line,
+within 2.5 m across it, both going the same way (cosine 0.92), level -- for
+3 s on end fires an EMP at it, once its own charge is full (10 s, from the
+start and after each shot). A racer under an EMP, or out of one by less than
+3 s, is not fired at. None in a network race; `NFS_EMP_AI=off` keeps the cops'
+to themselves.
+
+**What it does**, for 15 s (`NFS_EMP_SECONDS`):
+
+- **Its speed held under half its top speed** (`NFS_EMP_SPEED`, 0.5), the
+  player's car as much as an opponent's. Its top speed is its own table's
+  (`[car+0x528]`, each car's own copy, loaded each race by `sub_42c700`):
+  where its pull by speed (`+0x2ec`, a float a m/s to 111, what the opponents'
+  driving reads, `sub_4064f0`) comes to nothing, or failing that its top
+  gear's reach at the redline (`+0x1c4` over `+0x94 + gear*4`). Faster than
+  that as it is hit, it slows to it at 6 m/s2; there, it cannot go over it
+  again. Its velocity is held so each frame; an opponent's own speed too
+  (`[car+0x7c4]`: its driving keeps that and puts the velocity back from it),
+  and each step of its driving its aim (`[car+0x7b0]`) is cut to the cap
+  (`aiDrive`) and its pull is none at or over it (`aiPull`, `native_ai.cpp`,
+  through `empSpeedCap`). The gears are not touched (until 2026-12-09 they
+  were cut short, by lowering the gear count at `[table+8]` that every
+  gearbox reads -- which slowed the player, but not the opponents, whose
+  speed is their driving's).
+- **The handbrake pulled**, hard, for the first 1.5 s
+  (`NFS_EMP_HANDBRAKE_SECONDS`). The player's is its own handbrake bit (`0x04`
+  of `0x79c33b`) set as the controls are read each frame, before they are
+  queued (`readRaceControls`, `native_controls_pipeline.cpp`), so the game's
+  own physics locks the rear. An opponent's driving reads no such bit, so a
+  locked rear is made for it: 7 m/s2 off its speed along its way and its turn
+  pushed on (2 a second, up to 2 rad/s), the tail stepping out.
+- **The steering fought.** 2 s of the yaw rate (`[car+0xe8]`) taken hard (5 a
+  second: the car hardly turns), then 1 s of it pushed on (3 a second, up to
+  2 rad/s: it turns far more than steered), by turns until it is spent. On the
+  ground only, as the surfaces' own feel.
+
+**The player's own.** Driving a cop in Hot Pursuit (one player), the player
+has one on a key of its own (`NFS_EMP_KEY`, E; Controls lists it as EMP). Its
+charger fills in 10 s (`NFS_EMP_RECHARGE`) from empty. The key picks its
+target while it is not ready: the first press the racer the player chases --
+the game's own chase, the siren's (H as shipped): `[car+0x624]`, which
+`sub_4018b0` sets once the siren's bit (`+0x710` & 0x10) is on and the nearest
+speeder (`+0x730`) is near enough (`sub_4053b0`) -- then each press the next of
+the racers within 400 m, those ahead first and the nearest first.
+The lock on it builds while the target is ahead (in the half in front of the
+player's car) within 200 m (`NFS_EMP_LOCK_RANGE`), full in 2 s
+(`NFS_EMP_LOCK_SECONDS`), and drains at half that rate out of range, so a bend
+that hides it costs little. Charged and locked, it fires by itself; the lock
+starts again after.
+
+**The two targets boxed.** So the EMP's target and the chase's are not taken
+for each other, each has a square round it on the screen with its name over
+it: CHASE, white, and EMP in the lock's colour (amber while it comes, cyan
+locked, red under an EMP already), the lock's bar under it. One car both: the
+EMP's square inside the chase's, CHASE over its left, EMP over its right. The
+car's box (2 m across, 4.6 m long, 1.4 m high) is projected into the main view
+as the particles are (`markTargets`, `native_particles.cpp`, with the view's
+matrix at `+0x44`, its place at `+0x38` and the projection at
+`[0x56009c..a8]`), its bounds handed to the HUD in the game's pixels
+(`empSetTargetBox`) and made HUD units by the HUD's height (`[0x7cdacc]`); the
+square is 1.15 times the larger side, 14 to 240 units. A car with a corner
+behind the camera is not boxed.
+
+**On the screen** (`native_emp_gauge.cpp`, `NFS_EMP_UI`). A cell right of the
+nitro bottle (`nitroGaugeRight`), as tall as it, its own overlay layer
+(`OverlayEmp`): ten bars lit from the bottom as it charges, electric blue to
+cyan, a bolt over them; a thin bar right of it fills amber to cyan as the lock
+on the target comes (`empLock`). Over it: CHARGING while it fills (first,
+whatever the target is doing), then NO TARGET, TOO FAR 340M, TARGET HIT
+(under an EMP already), LOCKING, and EMP READY, the cell pulsing white-cyan. A press that cannot
+fire turns the words red and shakes them. Which cars are in the race is told
+by their race record (`[car+0x220]`, one of `0x6fd52c`'s), as the cops' lights
+tell it -- not by the count at `[0x6fd510]`, which is the racers': the cops,
+the player's own cop car among them, stand in the slots past it. Whether the
+player has an EMP is logged once as it changes (`[EMP] the player drives a
+cop`). The player's own car hit shows it in red,
+draining, with the seconds left (`EMP 12`). Flat quads and triangles and the
+HUD's font: no art of its own. The flash -- the player hit (full) or firing
+(about half) -- is the whole-picture pass's (`empFlash` in the composite
+shader, `glide2x::empFlash`): a blue vignette, the picture's edges lit blue
+and its middle left alone, pulsing twice over 1 s (each pulse a squared sine,
+the second a third weaker) -- lit, never darkened.
+
+`NFS_EMP_TEST`: the first cop fires at the player 5 s into the race, wherever
+it is. `NFS_EMP_TRACE`: who fires at whom, the gears cut and put back, and
+once a second the player's charger.
+
 ### Blocks held at less detail
 
 The track is drawn from the list of the block the camera is in (`sub_41cdc0`,
@@ -4264,6 +4355,18 @@ the next time the game starts.
 | `NFS_COP_WEIGHT` | `1.25` | How heavy the cops are against the game's, 0.1 to 3; `0`/`off` for the game's (Traffic lighter, cops heavier and faster). |
 | `NFS_COP_PACE` | on (`1`) | `0`/`off`: the cops' cars as the game has them. A number up to 3: how much of the tuning (Traffic lighter, cops heavier and faster). |
 | `NFS_SPIKE_STRIPS` | off | `1`: cops lay spike strips (in the making; Spike strips). |
+| `NFS_EMP` | on | `0`/`off`: no EMP at all, the cops' or the player's (The cops' EMP). |
+| `NFS_EMP_AI` | on | `0`/`off`: the cops never fire theirs; a player driving a cop still has one. |
+| `NFS_EMP_KEY` | `0x65001204` | The key a player driving a cop picks its target with (it fires by itself, charged and locked): a binding's character, scan code and device. E as shipped; Controls writes it (EMP). |
+| `NFS_EMP_LOCK_RANGE` | `200` | m: the target ahead within this to lock on, up to 1000. |
+| `NFS_EMP_LOCK_SECONDS` | `2` | Seconds to a full lock, up to 30. |
+| `NFS_EMP_SPEED` | `0.5` | The share of its top speed a car under an EMP is held under, up to 1. |
+| `NFS_EMP_HANDBRAKE_SECONDS` | `1.5` | How long the handbrake is pulled as an EMP hits, up to 5. |
+| `NFS_EMP_SECONDS` | `15` | How long an EMP lasts, up to 60. |
+| `NFS_EMP_RECHARGE` | `10` | Seconds a charger takes from empty to full, the cops' and the player's, up to 120. |
+| `NFS_EMP_UI` | on | `0`/`off`: no charger on the HUD (the flash stays). |
+| `NFS_EMP_TEST` | off | Set: the first cop fires at the player 5 s into the race. |
+| `NFS_EMP_TRACE` | off | Set: logs every shot, the gears cut and put back, and the player's charger once a second (`[EMP]`). |
 | `NFS_CAMERA_PULL` | `1.2` | How far back, in metres, the chase camera eases under full throttle; `0`/`off` for none. |
 | `NFS_WALL_SLIDE` | `0.8` | A wall a car glances off: the speed along it and the way the car faces kept, a slight push off it (at most 0.4 m/s); how much of the push, 0 to 1; `0`/`off` the game's own (Walls a car glances off). |
 | `NFS_SPARKS` | `2` | How many times the sparks of a burst, and whether walls throw them on hits and scrapes; `0`/`off`: the game's own (Sparks off walls). |

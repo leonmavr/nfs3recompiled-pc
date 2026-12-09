@@ -636,14 +636,51 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     player) and `NFS_PURSUIT_GRID` (Hot Pursuit's full grid: six opponents,
     the most the cops' radio banks allow). The opponents' tuning no longer
     pushes traffic and cops about.
-- [ ] Cops EMP: cops have an EMP mechanism in their AI - if they stay behind a
-  driver and aligned for too long, they can attach with EMP. To the player, this
-  is shown as a brief flash post-processing visual affect. This intriduces
-  handling glitches for some duration, not only to player, but whatever opponent
-  they do it on. Bonus: this should be able to be implemented if player chooses
-  to be a cop (have a hotkey for it to), incl. its visual effect and HUD -
-  should be an EMP charger that replenishes with time and if we driving behind
-  someone (like slip streaming but less strict) for some time we can use EMP. 
+- [x] Cops EMP: cops have an EMP mechanism in their AI - if they stay behind a
+  driver and aligned for too long, they can attack with EMP. To the player, this
+  is shown as a brief flash post-processing visual affect. EMP effects last for
+  15 sec by default. EMP effects on the victim (incl. opponent cars): If car has 6 gears,
+  cannot switch past 4th (and if already moving with a speed above emp gear
+  limit, just switch to highest gear that emp allows), if car has 5 gears then up to 3rd,
+  if 4 up to 2nd, if 3 up to 2nd. Turning becomes much harder (respones is very damped ) 
+  for 2 sec, then extremely unerdamped and overly turns for 1 sec, switch form
+  one to another until emp effect is over.   this should be able to be implemented if player chooses
+  to be a cop too (have a hotkey for it to configurable in options by default E), incl. its visual effect and HUD -
+  should be an EMP charger  at the bottom left (next to nitro bottle )that replenishes with time 
+  (10 sec) and if we driving behind
+  someone (like slip streaming but less strict) for some time we can use EMP ->
+  show 'EMP READY' text above charger icon. 
+  - Done, to be tested (2026-12-08; `native_emp.cpp`, `native_emp_gauge.cpp`):
+    a cop 5-35 m behind a racer, lined up, for 3 s fires (10 s charge); 15 s
+    of gears cut (6->3rd, 5->2nd, 4/3->1st since 2026-12-09, a gear lower than first asked, by lowering the car's own gear
+    count, `[car+0x528]+8`, which every gearbox reads) and steering damped
+    2 s / pushed on 1 s by turns. A player driving a cop has it on E
+    (Controls: EMP), a charger right of the nitro bottle, EMP READY when
+    charged and 1 s lined up behind a racer (to 50 m). The flash is the
+    composite pass's. The player's own car hit shows the cell in red with
+    the seconds left. `NFS_EMP_TEST=1` makes the first cop fire at the
+    player at 5 s, `NFS_EMP_TRACE=1` logs it.
+  - Changed (2026-12-09): the player's lock was too strict (50 m, lined
+    up). Now a target is picked with H (Controls: EMP target; the racers
+    within 400 m, ahead first, each press the next), marked by a glow over its
+    roof, and the lock builds while it is ahead within 200 m: full in 2 s.
+  - Added (2026-12-09): the hit pulls the handbrake hard for 1.5 s -- the
+    player's own handbrake bit; an opponent's as a locked rear acts.
+  - Fixed (2026-12-09): opponents hit kept 250 km/h -- their velocity was
+    scaled, but their driving keeps its own speed ([+0x7c4]) and puts the
+    velocity back. Now their aim and pull are held under a cap too
+    (aiDrive/aiPull): the top gear's reach, at most that gear's share of their
+    speed (6->3rd from 250: 125 km/h), at least 54 km/h.
+  - Changed (2026-12-09): no separate target key -- E picks the EMP target
+    (first the chased racer, then the next), and charged and locked it fires
+    by itself. The EMP target and the chase target (the siren's, H, the
+    game's [+0x624]) each get a square on screen, EMP / CHASE over it; the
+    roof glow is gone.
+  - Changed (2026-12-09): no gears cut any more -- a car hit is held under
+    half its top speed (its table's pull curve, else its top gear's reach),
+    player and opponents alike, and cannot go over it while the EMP lasts.
+    The HUD says CHARGING again after a shot (it stayed on TARGET HIT).
+  - [ ] Next: a sound for the shot and the hit.
 - [ ] Better police AI; based on chased player's style, how far he is, whether
   he is in their vision or not, adjust number of vehicles, strategy (e.g. rush
   to catch up, ram from side, trap from sides like a block, brake/drift in front

@@ -26,7 +26,9 @@
  * squashed.  Its colour runs up the bottle: #b8523b at its bottom to #47e000 at
  * its top, fixed to the bottle rather than to the liquid (kLow, kHigh), so the
  * level reads twice over -- how high the surface is, and what colour it shows:
- * a nearly empty bottle is the red of its own bottom.  `kBands` bands make the
+ * a nearly empty bottle is the red of its own bottom.  Dark lines cross the
+ * liquid at each tenth of the body (kSegments), as between the EMP charger's
+ * bars, so it reads as cells filling.  `kBands` bands make the
  * gradient without a new shader: each is one tinted quad of the mask.
  *
  * Where.  An element of the HUD's own layout, so HUD -> Positions frames,
@@ -101,6 +103,12 @@ constexpr float kLow[3] = { 184.0f / 255.0f, 82.0f / 255.0f, 59.0f / 255.0f };  
 constexpr float kHigh[3] = { 71.0f / 255.0f, 224.0f / 255.0f, 0.0f / 255.0f };    // #47e000, full
 constexpr float kFillAlpha = 0.75f;                      // a quarter see-through: the road shows faintly through the liquid
 constexpr float kLeastLevel = 0.004f;                    // below this nothing is drawn
+// Dark lines across the liquid, as the EMP's charger has between its bars
+// (native_emp_gauge.cpp): kSegments cells, a line of kSegmentGap HUD units
+// between each two, drawn only where the liquid is.
+constexpr int kSegments = 10;
+constexpr float kSegmentGap = 1.5f;
+constexpr float kSegmentLine[4] = { 0.0f, 0.0f, 0.0f, 0.7f };   // black, mostly opaque
 }  // namespace gauge
 
 struct Art
@@ -289,6 +297,22 @@ void draw(const Art& a, float charge, bool night)
         const float y0 = top + kHeight * kInsideBottom, v0 = kV0 + (kV1 - kV0) * kInsideBottom;
         overlay->quads.push_back({ left, y0, left + width, bottom, kMaskU0, v0, kMaskU1, kV1, kLow[0], kLow[1],
                                    kLow[2], kFillAlpha, OverlayQuad::Icon });
+        /* The lines between the cells, over the liquid and cut by the mask as
+         * it is: one at each kSegments-th of the body's height that the liquid
+         * has risen past. */
+        const float body = kHeight * (kInsideBottom - kInsideTop);
+        for (int k = 1; k < kSegments; ++k)
+        {
+            const float at = float(k) / float(kSegments);
+            if (at >= charge)
+                break;
+            const float mid = top + kHeight * kInsideBottom - body * at;
+            const float g0 = mid - kSegmentGap * 0.5f, g1 = mid + kSegmentGap * 0.5f;
+            const float gv0 = kV0 + (kV1 - kV0) * ((g0 - top) / kHeight);
+            const float gv1 = kV0 + (kV1 - kV0) * ((g1 - top) / kHeight);
+            overlay->quads.push_back({ left, g0, left + width, g1, kMaskU0, gv0, kMaskU1, gv1, kSegmentLine[0],
+                                       kSegmentLine[1], kSegmentLine[2], kSegmentLine[3], OverlayQuad::Icon });
+        }
     }
     const float u0 = night ? kNightU0 : kDayU0, u1 = night ? kNightU1 : kDayU1;
     overlay->quads.push_back({ left, top, left + width, bottom, u0, kV0, u1, kV1, 1.0f, 1.0f, 1.0f, 1.0f,
@@ -339,6 +363,18 @@ void nitroGaugeTick(win32::WinApplication* app)
 float nitroGaugeLeft()
 {
     return enabled() ? s_left : -1.0f;
+}
+
+/* Where its right edge and its bottom are, HUD units: for the EMP's charger to
+ * stand beside it (native_emp_gauge.cpp); < 0 with it off. */
+float nitroGaugeRight()
+{
+    return enabled() ? s_left + gauge::kHeight * float(gauge::kTileW) / float(gauge::kTileH) : -1.0f;
+}
+
+float nitroGaugeBottom()
+{
+    return enabled() ? s_bottom : -1.0f;
 }
 
 }  // namespace nfs3hp

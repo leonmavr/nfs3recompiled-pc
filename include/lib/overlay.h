@@ -27,7 +27,8 @@ enum OverlayLayer
     OverlayStandings = 1,
     OverlaySlip = 2,
     OverlayNitro = 3,
-    OverlayNowPlaying = 4,
+    OverlayEmp = 4,           // the EMP's charger beside the bottle (src/nfs3hp/native_emp_gauge.cpp)
+    OverlayNowPlaying = 5,
     OverlayLayerCount
 };
 
