@@ -489,12 +489,21 @@ spin) -- as if a hand set the car a little aside:
   it faces. The spin goes where the game keeps it, the world's (`+0xe4`) and
   the car's own (`+0x4f8`, `+0x4fc`, `+0x500`).
 
+- A glancing hit keeps the car's whole level speed, turned along the wall:
+  up to 30 degrees into it (`kKeepAngle`) all of it goes on along the wall,
+  from 50 (`kLoseAngle`) only what ran along it, as before, and a smoothstep
+  between. The walls are straight pieces from one road slice to the next; where
+  a curve's pieces meet, more where the wall's distance from the road steps
+  between two slices, the next piece stands across the car's way. A car sliding
+  along one piece met the next as a hit at that angle and lost much of its
+  speed at once -- an abrupt stop in the middle of a slide (2026-12-10).
+
 `NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push.
 Hooks at the top of the two functions (`wallTest`, `wallFriction` in
 `native_effects.cpp`, `tools/apply_native_effects.py`), for that car's wall
 only -- ground contacts, track objects and network races are the game's.
-`NFS_WALL_TRACE=1` logs each hit: its speed into the wall, off it and along
-it. Before it (2026-11-25, 2026-11-27): most of `sub_42e9c0`'s damping taken
+`NFS_WALL_TRACE=1` logs each hit: the car's speed, its angle into the wall,
+its speed into the wall, off it and along it. Before it (2026-11-25, 2026-11-27): most of `sub_42e9c0`'s damping taken
 away and a nudge of at most 1.2 m/s -- the corner's impulse still turned the
 car into the wall, sticky; then a bounce of 0.8 to 2.5 m/s and the car turned
 parallel to the wall -- far too much bounce, and the car's direction changed.

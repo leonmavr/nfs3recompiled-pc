@@ -568,6 +568,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done on Hometown and Country Woods (`NFS_LEAVES`; TECHNICAL.md, "Leaves on
     the wind"): eight leaf sprites (`tools/generate_leaves.py`), gusts every 5
     to 15 s that blow them across the road. To be tested.
+- [x] Sliding along a wall in a curve sometimes stops the car abruptly, as if it
+  hit a wall (2026-12-10).
+  - Done: a glancing hit keeps the whole speed turned along the
+    wall, up to 30 degrees in, blended to the old loss by 50 (TECHNICAL.md,
+    "Walls a car glances off"). The cause: the next straight piece of the
+    curve's wall met as a hit.
 - [x] The road still shifts back and forth at high speed, worse with the motion
   blur (2026-12-10).
   - Done: the rumble at speed is off by default (`NFS_SPEED_SHAKE=0`), which
