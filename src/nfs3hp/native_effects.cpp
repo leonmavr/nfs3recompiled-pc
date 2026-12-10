@@ -389,7 +389,8 @@ bool projectionSet(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 /* Speed you can feel, 4 and 5: the camera's rumble -- at speed
- * (NFS_SPEED_SHAKE, 1: how much of its size; 0 or off for none, up to 5) and
+ * (NFS_SPEED_SHAKE, off by default -- 2026-12-10, Leo: the road read as
+ * shaking with it; on or 1 for its size, up to 5) and
  * while the bottle of nitro burns (NFS_NITRO_SHAKE, 1.5: against the shared
  * measure, kBump, below; 0 or off for none, up to 5; NFS_NITRO_SHAKE_RATE, 9 a
  * second, from 1 to 30).
@@ -454,7 +455,13 @@ static float nitroSize(win32::WinApplication* app, x86::reg32 car)
 /* The speed's rumble's size this frame, m (0 below kFrom). */
 static float speedShakeSize(win32::WinApplication* app, x86::reg32 car)
 {
-    static const float size = shakeSetting("NFS_SPEED_SHAKE", 1.0f, 0.0f, 5.0f);
+    static const float size = [] {
+        constexpr float kOff = 0.0f, kOn = 1.0f;   // unset: none; "on": its full size
+        const char* text = SDL_getenv("NFS_SPEED_SHAKE");
+        if (!text || !*text)
+            return kOff;
+        return shakeSetting("NFS_SPEED_SHAKE", kOn, 0.0f, 5.0f);
+    }();
     const float speed = SDL_fabsf(app->getMemory<float>(car + 0xb8));
     if (size <= 0.0f || !(speed > speedshake::kFrom))
         return 0.0f;
@@ -486,6 +493,239 @@ static float cameraRumble(win32::WinApplication* app, x86::reg32 car, x86::sreg3
     return height * wave;
 }
 
+/* Port: the world drawn where it is now, not where the last tick left it
+ * (NFS_SMOOTH_MOTION, off by default -- 2026-12-10, Leo: the frames came out
+ * smoother as the game has them; 1 or on to try it).
+ *
+ * The race moves in ticks, 64 a second ([0x7d3684]), and a frame shows the
+ * state of the last tick it caught up to.  The frames do not come in whole
+ * ticks: at 30 to 45 ms a frame, one shows 2 ticks of motion and the next 3,
+ * now and then 1 or 4 -- 50% more or less ground covered from one frame to the
+ * next at the same speed.  At 300 km/h a tick is 1.3 m, so the road lurched on
+ * and held back by a metre or so several times a second: the road shifting back
+ * and forth, and the motion blur, made of each frame's own motion, pulsing with
+ * it (2026-12-10; the fence of NFS_FRAMES_IN_FLIGHT evened out the frames'
+ * lengths, but not the whole ticks in them).
+ *
+ * So each frame is drawn as of the moment it is drawn.  A steady clock is kept
+ * against the real time: its offset (s_lagBase) is the least lag of the race's
+ * clock behind the real time seen lately -- the moment just after a tick --
+ * creeping up by kBaseRise a second so a slower timer is followed.  How far the
+ * frame is past its last tick is the lag now over that, at most kMostAhead.  As
+ * the frame's drawing begins (the first camera put into a view, cameraToView),
+ * every race car's centre (+0x98), the place its body is drawn at (+0x910) and
+ * its four wheels' contacts (the suspension records' +4, 16.16) are moved along its velocity (+0xa4) by that
+ * much, and the player's chase camera with its car; at the swap (onSwap,
+ * smoothFrameDone) the same amounts are taken off again, before the race's
+ * next tick can read them.  The physics, the AI and the collisions never see
+ * them.  The cars' turning is not carried forward, only their travel.
+ *
+ * The first try moved +0x98 alone (2026-12-10): the cars were drawn from
+ * +0x910, where they had been, and the cameras carried on ahead of them -- the
+ * camera pulled in and out several times a second.
+ *
+ * NFS_SMOOTH_TRACE logs, once a frame, the ticks the frame moved, how far past
+ * its tick it was drawn and the player's car moved by that. */
+namespace smooth
+{
+constexpr x86::reg32 kClock = 0x7d3684;            // the race's ticks, 64 a second
+constexpr x86::reg32 kCars = 0x5e1120, kCarSize = 0x9ac, kSlots = 16;
+constexpr x86::reg32 kRecords = 0x6fd52c, kRecordSize = 0x6c, kRecord = 0x220;
+constexpr x86::reg32 kPosition = 0x98, kVelocity = 0xa4;
+/* Where the car is drawn: its centre carried to its body's own (sub_401b50, each
+ * tick), which the drawing of its body, its lights and its shadow reads
+ * (sub_4b9bc0, carLightsNative), not +0x98. */
+constexpr x86::reg32 kDrawPosition = 0x910;
+constexpr x86::reg32 kWheels = 0x300, kWheelSize = 0x78, kContact = 4;   // 16.16 fixed
+constexpr x86::reg32 kSplit = 0x6fd3b0;            // 1: the frame's views are not the one player's (as the particles take it)
+constexpr double kTick = 1.0 / 64.0;               // s
+constexpr double kMostAhead = 1.5 * kTick;         // s past the last tick a frame is drawn as of, at most
+constexpr double kBaseRise = 0.002;                // s a second the least lag creeps up by
+constexpr double kStall = 0.1;                     // s with the clock standing: a pause, nothing carried forward
+constexpr float kMostSpeed = 150.0f;               // m/s: past it a velocity is a reset, not motion
+constexpr int kCameras = 4;
+}  // namespace smooth
+
+namespace
+{
+bool smoothSetting()
+{
+    static const bool on = [] {
+        const char* text = SDL_getenv("NFS_SMOOTH_MOTION");
+        return text && *text && SDL_strcmp(text, "0") != 0 && SDL_strcasecmp(text, "off") != 0;
+    }();
+    return on;
+}
+
+struct SmoothCar
+{
+    float moved[3];
+    x86::sreg32 wheel[3];
+};
+struct SmoothCamera
+{
+    x86::reg32 address;
+    float moved[3];
+};
+bool s_smoothApplied = false;                       // this frame's travel is in the cars' records
+SmoothCar s_smoothCars[smooth::kSlots];
+bool s_smoothMoved[smooth::kSlots];
+SmoothCamera s_smoothCameras[smooth::kCameras];
+int s_smoothCameraCount = 0;
+double s_smoothAhead = 0.0;                         // s this frame is drawn past its tick
+double s_lagBase = -1.0;                            // s: the least lag of the clock behind real time, lately
+double s_lagSeen = 0.0;                             // the real time it was last worked out at
+x86::sreg32 s_smoothClock = -1;
+double s_clockMovedAt = 0.0;
+
+bool smoothInRace(win32::WinApplication* app, x86::reg32 car)
+{
+    const x86::reg32 record = app->getMemory<x86::reg32>(car + smooth::kRecord);
+    return record >= smooth::kRecords && record < smooth::kRecords + smooth::kSlots * smooth::kRecordSize
+           && (record - smooth::kRecords) % smooth::kRecordSize == 0;
+}
+
+/* How far past its last tick the frame drawn now is, s (0 when paused). */
+double smoothAhead(win32::WinApplication* app)
+{
+    const double now = double(SDL_GetTicksNS()) * 1e-9;
+    const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(smooth::kClock));
+    if (clock != s_smoothClock)
+    {
+        if (clock < s_smoothClock || s_smoothClock < 0 || now - s_clockMovedAt > smooth::kStall)
+            s_lagBase = -1.0;   // a new race, or out of a pause: the clock's place against real time afresh
+        s_smoothClock = clock;
+        s_clockMovedAt = now;
+    }
+    else if (now - s_clockMovedAt > smooth::kStall)
+        return 0.0;   // the clock stands: paused, or in a menu
+    const double lag = now - double(clock) * smooth::kTick;
+    if (s_lagBase < 0.0)
+        s_lagBase = lag;
+    else
+    {
+        s_lagBase += smooth::kBaseRise * SDL_max(0.0, now - s_lagSeen);
+        s_lagBase = SDL_min(s_lagBase, lag);
+    }
+    s_lagSeen = now;
+    return SDL_clamp(lag - s_lagBase, 0.0, smooth::kMostAhead);
+}
+
+/* As the frame's drawing begins: each race car carried forward along its
+ * velocity by how far past its tick the frame is. */
+void smoothFrameBegin(win32::WinApplication* app)
+{
+    if (s_smoothApplied || !smoothSetting() || !raceIsRunning() || app->getMemory<x86::reg32>(smooth::kSplit) == 1)
+        return;
+    s_smoothAhead = smoothAhead(app);
+    s_smoothApplied = true;
+    s_smoothCameraCount = 0;
+    const float ahead = float(s_smoothAhead);
+    for (x86::reg32 k = 0; k < smooth::kSlots; ++k)
+    {
+        const x86::reg32 car = smooth::kCars + k * smooth::kCarSize;
+        s_smoothMoved[k] = false;
+        if (ahead <= 0.0f || !smoothInRace(app, car))
+            continue;
+        float v[3];
+        bool sane = true;
+        for (int i = 0; i < 3; ++i)
+        {
+            v[i] = app->getMemory<float>(car + smooth::kVelocity + 4 * x86::reg32(i));
+            sane = sane && v[i] == v[i] && SDL_fabsf(v[i]) < smooth::kMostSpeed;
+        }
+        if (!sane)
+            continue;
+        SmoothCar& s = s_smoothCars[k];
+        for (int i = 0; i < 3; ++i)
+        {
+            s.moved[i] = v[i] * ahead;
+            s.wheel[i] = x86::sreg32(s.moved[i] * 65536.0f);
+            app->getMemory<float>(car + smooth::kPosition + 4 * x86::reg32(i)) += s.moved[i];
+            app->getMemory<float>(car + smooth::kDrawPosition + 4 * x86::reg32(i)) += s.moved[i];
+            for (x86::reg32 w = 0; w < 4; ++w)
+            {
+                app->getMemory<x86::sreg32>(car + smooth::kWheels + w * smooth::kWheelSize + smooth::kContact
+                                            + 4 * x86::reg32(i)) += s.wheel[i];
+            }
+        }
+        s_smoothMoved[k] = true;
+    }
+}
+
+/* The player's car's travel this frame (0 when it was not carried). */
+void smoothCarMoved(x86::reg32 car, float moved[3])
+{
+    moved[0] = moved[1] = moved[2] = 0.0f;
+    if (!s_smoothApplied || car < smooth::kCars || (car - smooth::kCars) % smooth::kCarSize)
+        return;
+    const x86::reg32 k = (car - smooth::kCars) / smooth::kCarSize;
+    if (k >= smooth::kSlots || !s_smoothMoved[k])
+        return;
+    for (int i = 0; i < 3; ++i)
+        moved[i] = s_smoothCars[k].moved[i];
+}
+
+/* A camera put where it stood carried forward with its car, until the swap. */
+void smoothCamera(win32::WinApplication* app, x86::reg32 camera, const float moved[3])
+{
+    if (s_smoothCameraCount >= smooth::kCameras || (moved[0] == 0.0f && moved[1] == 0.0f && moved[2] == 0.0f))
+        return;
+    for (int c = 0; c < s_smoothCameraCount; ++c)
+        if (s_smoothCameras[c].address == camera)
+            return;   // carried already this frame
+    SmoothCamera& c = s_smoothCameras[s_smoothCameraCount++];
+    c.address = camera;
+    for (int i = 0; i < 3; ++i)
+    {
+        c.moved[i] = moved[i];
+        app->getMemory<float>(camera + 4 * x86::reg32(i)) += moved[i];
+    }
+}
+}  // namespace
+
+/* At the swap: what smoothFrameBegin moved, moved back, before the race's next
+ * tick (nfs3hp_main.cpp's onSwap). */
+void smoothFrameDone(win32::WinApplication* app)
+{
+    if (!s_smoothApplied)
+        return;
+    s_smoothApplied = false;
+    static const bool s_traced = SDL_getenv("NFS_SMOOTH_TRACE") != nullptr;
+    if (s_traced)
+    {
+        static x86::sreg32 s_tracedClock = -1;
+        const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(smooth::kClock));
+        const float* m = s_smoothMoved[0] ? s_smoothCars[0].moved : nullptr;
+        SDL_Log("[SMOOTH] t %d +%d ticks: drawn %.1f ms past its tick, the player's car carried %.2f m", int(clock),
+                s_tracedClock < 0 ? 0 : int(clock - s_tracedClock), s_smoothAhead * 1000.0,
+                m ? double(SDL_sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2])) : 0.0);
+        s_tracedClock = clock;
+    }
+    for (x86::reg32 k = 0; k < smooth::kSlots; ++k)
+    {
+        if (!s_smoothMoved[k])
+            continue;
+        s_smoothMoved[k] = false;
+        const x86::reg32 car = smooth::kCars + k * smooth::kCarSize;
+        const SmoothCar& s = s_smoothCars[k];
+        for (int i = 0; i < 3; ++i)
+        {
+            app->getMemory<float>(car + smooth::kPosition + 4 * x86::reg32(i)) -= s.moved[i];
+            app->getMemory<float>(car + smooth::kDrawPosition + 4 * x86::reg32(i)) -= s.moved[i];
+            for (x86::reg32 w = 0; w < 4; ++w)
+            {
+                app->getMemory<x86::sreg32>(car + smooth::kWheels + w * smooth::kWheelSize + smooth::kContact
+                                            + 4 * x86::reg32(i)) -= s.wheel[i];
+            }
+        }
+    }
+    for (int c = 0; c < s_smoothCameraCount; ++c)
+        for (int i = 0; i < 3; ++i)
+            app->getMemory<float>(s_smoothCameras[c].address + 4 * x86::reg32(i)) -= s_smoothCameras[c].moved[i];
+    s_smoothCameraCount = 0;
+}
+
 bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
 {
     const float most = pullSetting();
@@ -493,8 +733,27 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
     const x86::reg32 view = camera - 8;
     auto word = [&](x86::reg32 a) { return x86::reg32(app->getMemory<x86::reg32>(a)); };
     auto value = [&](x86::reg32 a) { return app->getMemory<float>(a); };
+    // The frame's cars carried to the moment it is drawn, as its first view is set (NFS_SMOOTH_MOTION).
+    smoothFrameBegin(app);
     if (word(view) != 0 || word(view + 4) != 0 || app->getMemory<x86::reg32>(0x6fd3b0) == 1)
+    {
+        /* Another of the player's views -- the rear-view mirror, at the car --
+         * carried with the car too; a camera standing off (a replay's) not. */
+        const x86::reg32 player = word(0x5efa48);
+        if (player && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
+        {
+            float moved[3], d2 = 0.0f;
+            smoothCarMoved(player, moved);
+            for (int k = 0; k < 3; ++k)
+            {
+                const float d = value(camera + 4 * k) - value(player + 0x98 + 4 * k);
+                d2 += d * d;
+            }
+            if (d2 < 15.0f * 15.0f)
+                smoothCamera(app, camera, moved);
+        }
         return false;
+    }
     const x86::reg32 car = word(0x5efa48);
     if (!car)
         return false;
@@ -588,6 +847,12 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
         place[k] += up[k] * bump;
     for (int k = 0; k < 3; ++k)
         app->getMemory<float>(camera + 4 * k) = place[k];
+    // With its car, to the moment the frame is drawn (smoothFrameBegin); taken off at the swap.
+    {
+        float moved[3];
+        smoothCarMoved(car, moved);
+        smoothCamera(app, camera, moved);
+    }
     return false;
 }
 
