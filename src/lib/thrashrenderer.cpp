@@ -105,6 +105,7 @@ static const char g_fragmentShader[] =
 "uniform float u_nightLift;"   /* the mirror's world at night: the composite's lift (u_nightLift there) */
 "uniform float u_haze;"
 "uniform float u_headlight;"
+"uniform float u_retro;"      /* a road sign (recogniseSign): how much it shines back under the headlights, 0 none */
 "uniform vec3 u_headOrigin;"
 "uniform vec3 u_headDir;"
 "uniform vec3 u_headUp;"
@@ -274,6 +275,18 @@ static const char g_fragmentShader[] =
 "        float level = smoothstep(0.6, 0.9, abs(dot(nn, u_headUp)));"
 "        float lit = u_headlight * cone * reach * (0.3 + 0.7 * facing) * mix(1.0, kLevelShare, level);"
 "        color.rgb += textureColor.rgb * vec3(1.0, 0.96, 0.86) * lit;"
+/* A road sign (u_retro, NFS_SIGN_REFLECT): its sheeting sends the lamps'
+ * light straight back the way it came, to the driver just behind them -- so
+ * it shines many times brighter than paint would, much farther off (kRetroNear
+ * metres to half of it, gone from kRetroFrom to kRetroTo), and nearly however
+ * it is turned to the lamps.  Its own colour lit: the yellow blazes, the black
+ * of its symbol stays black. */
+"        if (u_retro > 0.0) {"
+"            const float kRetroNear = 60.0, kRetroFrom = 110.0, kRetroTo = 150.0, kRetroFacing = 0.4;"
+"            float distant = 1.0 / (1.0 + dist * dist / (kRetroNear * kRetroNear)) * (1.0 - smoothstep(kRetroFrom, kRetroTo, dist));"
+"            float back = u_headlight * u_retro * cone * distant * mix(kRetroFacing, 1.0, facing);"
+"            color.rgb += textureColor.rgb * vec3(1.0, 0.97, 0.9) * back;"
+"        }"
 "    }"
 /* The rest of the world's grain (initGl, NFS_OBJECT_DETAIL): the same noise,
  * fainter and twice to a texture, on the walls, the buildings, the grass and
@@ -808,6 +821,7 @@ void ThrashRenderer::initGl()
     glUniform1f(m_locations.haze, 0.0f);
     glUniform1i(m_locations.sky, 3);
     glUniform1f(m_locations.headlight, 0.0f);
+    glUniform1f(m_locations.retro, 0.0f);
     glUniform1f(m_locations.detailScale, 8.0f);
     glUniform1f(m_locations.detail, 0.0f);
     glUniform1i(m_locations.reflection, 2);
@@ -899,6 +913,7 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.headOrigin = glGetUniformLocation(m_program, "u_headOrigin");
     m_locations.headDir = glGetUniformLocation(m_program, "u_headDir");
     m_locations.headUp = glGetUniformLocation(m_program, "u_headUp");
+    m_locations.retro = glGetUniformLocation(m_program, "u_retro");
     m_locations.projection = glGetUniformLocation(m_program, "u_projScale");
     m_locations.projCentre = glGetUniformLocation(m_program, "u_projCentre");
     m_locations.level = glGetUniformLocation(m_program, "u_level");
@@ -1153,6 +1168,8 @@ void ThrashRenderer::flush()
     // The player's headlights on the world: the road and its walls (most of
     // the track, `detail`) and everything else in it; not the cars, not light.
     batch.headlit = !m_carSurface && m_zTest && !m_chromaKey && m_alphaBlend;
+    // A road sign shines back under them (recogniseSign), cut out by a chroma key or not.
+    batch.sign = m_textureSign && !m_carSurface && m_zTest && m_retroStrength > 0.0f;
     /* The cars, and what the race adds over the world from gamedata/render --
      * smoke, dust, spray, sparks: 8888 and 4444 pictures where the track's are
      * 1555 and 565 -- are not things that stand in the sun's way. */
@@ -2925,6 +2942,36 @@ static unsigned int loadLeafAtlas()
 }
 #endif
 
+/* Port: the road signs shine back under the player's headlights at night
+ * (NFS_SIGN_REFLECT, kReflect; 0 or off for none, up to kReflectMost), as the
+ * sheeting of a real one does.  The game has no list of its signs, so they are
+ * known by their texels as they are uploaded (recogniseSign): the warning
+ * signs -- the curves' arrows, the chevrons, SLOW, the clearances, the hazard
+ * stripes -- are all a saturated yellow with a black symbol or border, which
+ * nothing else on the tracks is but fire, which is orange too.  A picture is a
+ * sign when it is opaque (kOpaque of it), at least kLeastSize texels a side,
+ * kYellow of it that yellow, kBlack of it black and at most kFire of it orange.
+ * The white signs (the speed limits) look too much like the buildings'
+ * windows to be told apart this way; NFS_SIGNS_ADD takes the hashes of more
+ * pictures, NFS_SIGNS_NOT of pictures to leave out (comma-separated, as
+ * NFS_SIGN_TRACE logs them: each sign found, and at 2 each white-and-black
+ * picture that might be one).  The shader's part is u_retro. */
+namespace signs
+{
+constexpr float kReflect = 3.0f;          // NFS_SIGN_REFLECT: times the headlights' own light on objects
+constexpr float kReflectMost = 10.0f;
+constexpr x86::reg32 kLeastSize = 16;     // texels a side
+constexpr float kOpaque = 0.9f;           // the share of its texels at half alpha or more
+constexpr float kYellow = 0.35f, kBlack = 0.10f, kFire = 0.15f;   // shares of the opaque texels
+// The colours, 0 to 255: black under kDark; yellow and orange as tools/export_textures.py's PNGs measured them.
+constexpr int kDark = 70;
+constexpr int kYellowRed = 150, kYellowGreen = 110, kYellowBlue = 100, kYellowRedOverBlue = 90, kYellowGreenOverBlue = 60;
+constexpr int kFireRed = 150, kFireGreen = 160, kFireRedOverGreen = 45;
+// NFS_SIGN_TRACE 2's white-and-black pictures: white over kWhite, grey within kWhiteSpread.
+constexpr int kWhite = 170, kWhiteSpread = 45, kColourful = 60;
+constexpr float kMaybeWhite = 0.4f, kMaybeBlack = 0.08f, kMaybeColourful = 0.08f;
+}  // namespace signs
+
 void ThrashRenderer::initPost()
 {
     // Each on unless set to 0 (or "off"); a number for how much, where it has one.
@@ -2952,6 +2999,7 @@ void ThrashRenderer::initPost()
             m_heightFogScale = scale;
     }
     m_headStrength = onOff("NFS_HEADLIGHT_OBJECTS", 1.6f);
+    m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     {
@@ -4487,8 +4535,11 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glUniform1f(m_locations.detail, batch.detail && !without(kPerfGrain) ? m_detailStrength : 0.0f);
         if (m_detailTexture && (!previous || batch.surface != previous->surface))
             glUniform1f(m_locations.surface, batch.surface && !without(kPerfGrain) ? m_surfaceStrength : 0.0f);
-        if (!previous || batch.headlit != previous->headlit)
-            glUniform1f(m_locations.headlight, batch.headlit && !without(kPerfHeadlights) ? headlight : 0.0f);
+        if (!previous || batch.headlit != previous->headlit || batch.sign != previous->sign)
+            glUniform1f(m_locations.headlight,
+                        (batch.headlit || batch.sign) && !without(kPerfHeadlights) ? headlight : 0.0f);
+        if (!previous || batch.sign != previous->sign)
+            glUniform1f(m_locations.retro, batch.sign && !without(kPerfHeadlights) ? m_retroStrength : 0.0f);
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
         /* The paint of this batch's car (setCarPaint): its own in a race, an
@@ -5324,6 +5375,7 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_textureShadow = found->second.shadow;
         m_textureLight = found->second.light;
         m_textureWetStreak = found->second.wetStreak;
+        m_textureSign = found->second.sign;
     }
     found->second.useStamp = m_renderStamp;
 }
@@ -5577,6 +5629,88 @@ static void soften(std::vector<x86::reg8>& texels, x86::reg32 size, x86::reg32 l
         rebuildLevels(texels, size, levels);
 }
 
+static void decodeTexel(const x86::reg8* p, TextureFormat format, float (&out)[4]);   // below
+
+/* Hashes from an NFS_SIGNS_ADD or NFS_SIGNS_NOT: hexadecimal, comma-separated. */
+static std::vector<std::uint32_t> signHashes(const char* name)
+{
+    std::vector<std::uint32_t> hashes;
+    const char* text = SDL_getenv(name);
+    while (text && *text)
+    {
+        char* end = nullptr;
+        const unsigned long value = SDL_strtoul(text, &end, 16);
+        if (end == text)
+            ++text;
+        else
+        {
+            hashes.push_back(std::uint32_t(value));
+            text = end;
+        }
+    }
+    return hashes;
+}
+
+/* Whether a picture is a road sign (the signs namespace above), by its top
+ * level's texels as upload() keeps them. */
+static bool recogniseSign(const std::vector<x86::reg8>& texels, x86::reg32 size, TextureFormat format)
+{
+    static const std::vector<std::uint32_t> s_add = signHashes("NFS_SIGNS_ADD");
+    static const std::vector<std::uint32_t> s_not = signHashes("NFS_SIGNS_NOT");
+    static const int s_trace = [] {
+        const char* text = SDL_getenv("NFS_SIGN_TRACE");
+        return text && *text ? SDL_max(1, SDL_atoi(text)) : 0;
+    }();
+    if (size < signs::kLeastSize)
+        return false;
+    const x86::reg32 texelBytes = format == TF_ARGB_8888 ? 4 : 2;
+    const std::size_t count = std::size_t(size) * size;
+    if (texels.size() < count * texelBytes)
+        return false;
+    std::size_t opaque = 0, yellow = 0, black = 0, fire = 0, white = 0, colourful = 0;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        float t[4];
+        decodeTexel(&texels[i * texelBytes], format, t);
+        if (t[3] < 0.5f)
+            continue;
+        ++opaque;
+        const int r = int(t[0] * 255.0f + 0.5f), g = int(t[1] * 255.0f + 0.5f), b = int(t[2] * 255.0f + 0.5f);
+        const int most = SDL_max(r, SDL_max(g, b)), least = SDL_min(r, SDL_min(g, b));
+        if (most < signs::kDark)
+        {
+            ++black;
+            continue;
+        }
+        if (least > signs::kWhite && most - least < signs::kWhiteSpread)
+        {
+            ++white;
+            continue;
+        }
+        colourful += most - least > signs::kColourful ? 1 : 0;
+        yellow += r > signs::kYellowRed && g > signs::kYellowGreen && b < signs::kYellowBlue
+                  && r - b > signs::kYellowRedOverBlue && g - b > signs::kYellowGreenOverBlue;
+        fire += r > signs::kFireRed && g < signs::kFireGreen && r - g > signs::kFireRedOverGreen;
+    }
+    if (float(opaque) < signs::kOpaque * float(count))
+        return false;
+    const float n = float(opaque);
+    const std::uint32_t hash = texelHash(texels.data(), count * texelBytes);
+    const bool listedNot = std::find(s_not.begin(), s_not.end(), hash) != s_not.end();
+    const bool listedAdd = std::find(s_add.begin(), s_add.end(), hash) != s_add.end();
+    const bool yellowSign = float(yellow) >= signs::kYellow * n && float(black) >= signs::kBlack * n
+                            && float(fire) <= signs::kFire * n;
+    const bool sign = !listedNot && (yellowSign || listedAdd);
+    if (s_trace && (sign || listedNot))
+        SDL_Log("[SIGN] %08x, %ux%u (format %d): %s%s", unsigned(hash), unsigned(size), unsigned(size), int(format),
+                sign ? "a sign" : "left out (NFS_SIGNS_NOT)", listedAdd ? " (NFS_SIGNS_ADD)" : "");
+    else if (s_trace >= 2 && float(white) >= signs::kMaybeWhite * n && float(black) >= signs::kMaybeBlack * n
+             && float(colourful) <= signs::kMaybeColourful * n)
+        SDL_Log("[SIGN] %08x, %ux%u (format %d): white and black, maybe a sign (NFS_SIGNS_ADD to make it one)",
+                unsigned(hash), unsigned(size), unsigned(size), int(format));
+    return sign;
+}
+
 void ThrashRenderer::setTextureData(x86::reg32 tmu, x86::reg32 address, const void* data, x86::reg32 largeMipmap,
                                     x86::reg32 smallMipmap, TextureFormat format)
 {
@@ -5703,6 +5837,10 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
             copied[i * 2 + 1] = x86::reg8(q >> 8);
         }
     }
+    // A road sign (recogniseSign): the texels as upload() keeps them, 1555 turned round.
+    texture.sign = recogniseSign(copied, size, format);
+    if (texture.index == m_texture)
+        m_textureSign = texture.sign;
     const x86::reg32 index = texture.index;
     glthread::post(m_renderer, [this, index, size, levels, format, fresh, copied = std::move(copied)]() mutable {
         if (fresh && index < m_glTextures.size() && m_glTextures[index])

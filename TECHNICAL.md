@@ -369,6 +369,26 @@ that is added. Only where it is dark (by the fog's colour), only on what is
 blended over the picture, not on the cars or after the HUD has begun (the
 mirror). `NFS_HEADLIGHT_OBJECTS`, 1.6.
 
+**The road signs shine back** (`NFS_SIGN_REFLECT`, 3; 0 or `off` for none, up
+to 10). A real sign's sheeting sends the lamps' light back the way it came, to
+the driver; here a sign gets, besides the light above, its texture's colour lit
+by `u_retro` times the headlights' strength in the same cone, falling off far
+more slowly (to half at 60 m, gone from 110 to 150 m) and nearly however the
+sign is turned to the lamps. The yellow blazes; the black of its symbol stays
+black. The game has no list of its signs, so they are known by their texels as
+they are uploaded (`recogniseSign`, thrashrenderer.cpp): opaque, 16 texels a
+side or more, 35% or more of a saturated yellow, 10% or more black and at most
+15% orange. That is the warning signs on every track -- the curves' arrows, the
+chevrons (Redrock's and Lost Canyons' `0116`, `0117`), SLOW, the clearances --
+and the yellow and black hazard stripes, and leaves out the fire (orange too);
+measured on every track's pictures exported with `tools/export_textures.py`.
+The white signs (the speed limits) cannot be told from the buildings' windows
+this way: `NFS_SIGN_TRACE=2` logs each white-and-black picture as it is
+uploaded, with its hash, and `NFS_SIGNS_ADD=hash,hash` makes those signs too;
+`NFS_SIGNS_NOT` leaves pictures out. `NFS_SIGN_TRACE=1` logs each sign found.
+A sign is lit so even where it is cut out by the chroma key, which the rest of
+the headlights' light leaves out.
+
 ### Shadows of what stands by the road
 
 The cars cast shadows (quads the game lays under them, stretched away from the
@@ -804,6 +824,36 @@ brown -- browned by how dry it is. Darker at night and in the weather. Without
 the atlas (Android) no leaves are drawn. `NFS_LEAVES_TEST` blows them on every
 track, a gust every 1 to 3 s; `NFS_LEAVES_TRACE` logs each gust and, once a
 second, how many are in the air.
+
+### Dust on the wind
+
+`NFS_DUST` (on; a number up to 3 for more, 0 or `off` for none). On the
+desert's tracks -- Redrock Ridge and Lost Canyons (`dust::kTracks`,
+`native_particles.cpp`) -- and only with the weather off, gusts blow dust
+across the road as the leaves blow on Hometown's, more often and thicker: every
+3 to 9 s (the first 2 to 6 s into the race), for 3 to 7 s, at 6 to 14 m/s
+(`dust::kTimes`). The gust, and where what it carries starts, are worked out as
+the leaves' are (`stepGust`, `gustStart`; the two kinds keep their own gusts,
+`s_gust` and `s_dustGust`). While it blows, two things start on the side it
+comes from, 2 to 14 m out and 2 to 25 m (plus the gust's speed) ahead
+(`windDust`):
+
+- specks of sand, 5 to 10 cm across, some 110 a second at its fullest (the
+  leaves' 40), 1100 in the air at most, 10 cm to 2.5 m up and most of them low
+  (the height's share squared);
+- clouds of dust (the wheels' `Puff`), 3 to 5.6 m across and growing, 28 to
+  45% thick, some 12 a second, 120 at most, rolling along the ground.
+
+Both go with the air nearly at its speed (75% and more of it) and swirl in it;
+a speck falls out of it at 0.35 m/s once it drops and lies on the road 0.3 s
+(`moveDust`). They fade in over 0.3 and 0.7 s, so none pops up ahead. The dust
+is the track's sand (`dust::kColour`: Redrock's red, the canyons' ochre) a
+quarter lighter, lit in the air (`kLighter`), darker at night; none starts
+under a roof (Lost Canyons' tunnel). The first try (2026-12-10) showed nothing:
+grains 1.6 to 4 cm across were under a pixel from a few metres on, sand on the
+sand behind them, and its clouds were 10 to 22% thick. `NFS_DUST_TEST` blows it
+on every track, a gust every 1 to 3 s; `NFS_DUST_TRACE` logs each gust and, once
+a second, how much is in the air.
 
 ### The game's own sprites are not drawn
 
@@ -4488,6 +4538,9 @@ the next time the game starts.
 | `NFS_RADIO` | on | `0`/`off`: the game's own music, no radio. On, a race plays the MP3s in `USER/MUSIC` instead (The radio). |
 | `NFS_RADIO_TRACE` | off | `1`: which channel the race music's frames go to -- its decoder, the rate and the resampler's step, and the channel's volume and reverb send, the first time one does, whether the radio's or the game's own music's; and how much of each radio track there was as it plays out (`[RADIO]`). |
 | `NFS_HEADLIGHT_OBJECTS` | on (`1.6`) | `0`/`off`: the player's headlights light only the road, as the game has them. A number: how bright they are on the walls, fences, trees and buildings (Headlights on what stands by the road). |
+| `NFS_SIGN_REFLECT` | on (`3`) | `0`/`off`: the road signs are lit as anything else. A number up to 10: how much they shine back under the headlights (Headlights on what stands by the road). |
+| `NFS_SIGN_TRACE` | unset | `1`: log each picture taken for a sign, with its hash; `2`: each white-and-black picture that might be one too. |
+| `NFS_SIGNS_ADD`, `NFS_SIGNS_NOT` | unset | Hashes (hexadecimal, comma-separated, as `NFS_SIGN_TRACE` logs them) of pictures to take for signs, or to leave out. |
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
@@ -4513,6 +4566,9 @@ the next time the game starts.
 | `NFS_LEAVES` | on (`1`) | `0`/`off`: no leaves on the wind on Hometown and Country Woods. A number up to 3: more of them (Leaves on the wind). |
 | `NFS_LEAVES_TEST` | unset | `1`: leaves on every track, a gust every 1 to 3 s. |
 | `NFS_LEAVES_TRACE` | unset | `1`: log each gust and, once a second, how many leaves are in the air. |
+| `NFS_DUST` | on (`1`) | `0`/`off`: no dust on the wind on Redrock Ridge and Lost Canyons (weather off only). A number up to 3: more of it (Dust on the wind). |
+| `NFS_DUST_TEST` | unset | `1`: dust on every track, a gust every 1 to 3 s. |
+| `NFS_DUST_TRACE` | unset | `1`: log each gust and, once a second, how much dust is in the air. |
 | `NFS_GAME_SPRITES` | off | `1`/`on`: the game's own particle sprites drawn again -- the pool's turned squares and the drops that land on the camera, none of them cut out by anything. Off, they are drawn only where the port leaves a kind to the game: its particles or one of their switches off, or split screen (The game's own sprites are not drawn). |
 | `NFS_SUN_GLARE` | on (`1`) | `0`/`off`: no glare from the sun. A number up to 3: how strong (Sun glare); by day with no weather only. |
 | `NFS_GRIP_ON_OPPONENTS` | on (`1`) | `0`/`off`: grip by terrain for the player's car only, not every car (Grip by terrain). |

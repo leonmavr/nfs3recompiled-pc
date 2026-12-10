@@ -109,6 +109,7 @@ struct Particle
     // A leaf's (windLeaves): how it lies in the picture and how it spins, how
     // far it has tumbled about its length and how fast, and how dry it is.
     float turn, spin, tumble, tumbleRate, dry;
+    bool blown;            // dust on the wind (windDust): moved by its gust (moveDust)
 };
 
 /* Snow throws a great many more grains than the first frost did; the pool grew
@@ -882,32 +883,167 @@ void fallWeather(win32::WinApplication* app, float dt)
 }
 
 
+/* Port: the gusts that blow things across the road -- the leaves on the tracks
+ * of trees (windLeaves) and the dust on the desert's (windDust).  Each kind has
+ * its own gust, its own times (GustTimes), and its own things in the air; the
+ * gust and the place a thing starts are worked out the same way for both.
+ *
+ * Every now and then a gust (gapLeast to gapMost seconds apart, the first
+ * firstLeast to firstMost seconds into a race) blows across the road for
+ * gustLeast to gustMost seconds, at speedLeast to speedMost m/s, from one side
+ * of the camera's way to the other, slanted along the road by at most across;
+ * it rises and dies away over rise seconds.  While it blows, things start on
+ * the side it comes from, ahead of the camera, and it carries them over the
+ * road. */
+struct GustTimes
+{
+    float firstLeast, firstMost;        // s into a race to the first gust
+    float gapLeast, gapMost;            // s from one gust's end to the next
+    float testGapLeast, testGapMost;    // the same, under the kind's _TEST switch
+    float gustLeast, gustMost;          // s a gust blows
+    float rise;                         // s it takes to rise and to die away
+    float speedLeast, speedMost;        // m/s
+    float densityLeast;                 // a gust's things, against the fullest
+    float across;                       // the wind's slant along the road, most
+    float liftLeast, liftMost;          // m/s up: a gust lifts what it carries a little
+};
+
+struct Gust
+{
+    float clock = -1.0f;       // the race's seconds, as last seen (-1: none yet)
+    float next = -1.0f;        // when the next gust starts (-1: none planned)
+    float from = 0.0f, to = 0.0f;   // the gust blowing now, its start and end
+    float wind[3] = {};        // where it blows, m/s at its fullest
+    float density = 0.0f;
+    float owed = 0.0f;         // the share of a thing not yet started
+    float owedMore = 0.0f;     // and of a second kind of thing (dust: its clouds)
+    float now[3] = {};         // the air's motion this frame, m/s (moveLeaf, moveDust)
+};
+
+Gust s_gust;       // the leaves' (windLeaves)
+Gust s_dustGust;   // the dust's (windDust)
+
+/* The level way the camera looks, of unit length. */
+void levelForward(float level[3])
+{
+    level[0] = s_forward[0];
+    level[1] = 0.0f;
+    level[2] = s_forward[2];
+    const float length = std::sqrt(level[0] * level[0] + level[2] * level[2]);
+    if (length > 1e-3f)
+    {
+        level[0] /= length;
+        level[2] /= length;
+    }
+    else
+        level[0] = 1.0f;
+}
+
+/* The gust this frame: a new race starts a new plan; a gust is started when
+ * one is due and `blowing` (the kind's track, its switch on, the camera
+ * known).  Sets g.now, the air's motion, and returns how much of the gust
+ * blows (0 to 1).  `tag` names the kind in the trace (nullptr: none). */
+float stepGust(Gust& g, float seconds, const GustTimes& t, bool blowing, bool test, const char* tag)
+{
+    if (seconds < g.clock || g.clock < 0.0f)
+    {
+        g = Gust{};   // a new race
+        g.next = seconds + randomRange(t.firstLeast, t.firstMost);
+    }
+    g.clock = seconds;
+    if (blowing && s_cameraKnown && seconds >= g.next && seconds >= g.to)
+    {
+        // A new gust, across the way the camera looks: from its left or its right, a little slanted.
+        float level[3];
+        levelForward(level);
+        const float side = random01() < 0.5f ? -1.0f : 1.0f;
+        const float slant = randomRange(-t.across, t.across);
+        const float speed = randomRange(t.speedLeast, t.speedMost);
+        float dir[3] = { side * level[2] + slant * level[0], 0.0f, -side * level[0] + slant * level[2] };
+        const float d = std::sqrt(dir[0] * dir[0] + dir[2] * dir[2]);
+        for (int i = 0; i < 3; ++i)
+            g.wind[i] = dir[i] / d * speed;
+        g.wind[1] = randomRange(t.liftLeast, t.liftMost);
+        g.from = seconds;
+        g.to = seconds + randomRange(t.gustLeast, t.gustMost);
+        g.density = randomRange(t.densityLeast, 1.0f);
+        g.next = g.to + (test ? randomRange(t.testGapLeast, t.testGapMost) : randomRange(t.gapLeast, t.gapMost));
+        if (tag)
+            SDL_Log("[%s] t %.1f: a gust from the %s at %.1f m/s for %.1f s, %.0f%% of the most; the next at %.1f", tag,
+                    double(seconds), side < 0.0f ? "right" : "left", double(speed), double(g.to - g.from),
+                    double(g.density * 100.0f), double(g.next));
+    }
+    // The air now: the gust's rise, its fullness and its dying away.
+    const float rise = smoothStep(g.from, g.from + t.rise, seconds) * (1.0f - smoothStep(g.to - t.rise, g.to, seconds));
+    for (int i = 0; i < 3; ++i)
+        g.now[i] = g.wind[i] * rise;
+    return rise;
+}
+
+/* Where the things a gust carries start, this frame: the level way the camera
+ * looks, the way upwind, the road's height (the lowest of the player's
+ * wheels), and how far the car goes in `aheadOfCar` seconds -- so they start
+ * where the car will be, not where it was. */
+struct GustStart
+{
+    float level[3], upwind[3], ahead[3];
+    float ground, speed;
+};
+
+bool gustStart(win32::WinApplication* app, const Gust& g, float aheadOfCar, GustStart& s)
+{
+    s.speed = std::sqrt(g.wind[0] * g.wind[0] + g.wind[2] * g.wind[2]);
+    if (s.speed < 1e-3f)
+        return false;
+    s.upwind[0] = -g.wind[0] / s.speed;
+    s.upwind[1] = 0.0f;
+    s.upwind[2] = -g.wind[2] / s.speed;
+    levelForward(s.level);
+    const x86::reg32 car = playerCar(app);
+    s.ground = s_camera[1] - 1.5f;
+    s.ahead[0] = s.ahead[1] = s.ahead[2] = 0.0f;
+    if (car)
+    {
+        float low = 1e9f;
+        for (int w = 0; w < 4; ++w)
+        {
+            float contact[3];
+            wheelContact(app, car, w, contact);
+            low = SDL_min(low, contact[1]);
+        }
+        if (low < 1e8f)
+            s.ground = low;
+        for (int i = 0; i < 3; i += 2)
+            s.ahead[i] = app->getMemory<float>(car + 0xa4 + 4 * x86::reg32(i)) * aheadOfCar;
+    }
+    return true;
+}
+
 /* Port: leaves on the wind (NFS_LEAVES, on; a number up to 3 for more, 0 or
  * off for none), on the tracks of trees -- Hometown and Country Woods
- * (kTracks) -- in any weather and at any hour.  Every now and then a gust
- * (kGapLeast to kGapMost seconds apart, the first kFirstLeast to kFirstMost
- * seconds into a race) blows across the road for kGustLeast to kGustMost
- * seconds, at kSpeedLeast to kSpeedMost m/s, from one side of the camera's way
- * to the other; while it blows, leaves start on the side it comes from, at
- * every distance ahead of the camera and at every height up to a tree's, and
- * it carries them over the road, fluttering, spinning and tumbling as they
- * fall.  Between gusts the last of them settle on the road and are gone.  Each
- * is one of the atlas's eight (tools/generate_leaves.py), its colour picked
- * from green through yellow and orange to brown (kPalette), darker at night
- * and in the weather.  None start under a roof (s_skyless).  NFS_LEAVES_TEST
- * blows them on every track, a gust every few seconds; NFS_LEAVES_TRACE logs
- * each gust. */
+ * (kTracks) -- in any weather and at any hour.  While a gust blows (kTimes),
+ * leaves start on the side it comes from, at every distance ahead of the
+ * camera and at every height up to a tree's, and it carries them over the
+ * road, fluttering, spinning and tumbling as they fall.  Between gusts the
+ * last of them settle on the road and are gone.  Each is one of the atlas's
+ * eight (tools/generate_leaves.py), its colour picked from green through
+ * yellow and orange to brown (kPalette), darker at night and in the weather.
+ * None start under a roof (s_skyless).  NFS_LEAVES_TEST blows them on every
+ * track, a gust every few seconds; NFS_LEAVES_TRACE logs each gust. */
 namespace leaves
 {
 constexpr x86::reg32 kTracks[] = { 0, 4 };              // [0x6fd4ac]: Hometown, Country Woods
-constexpr float kFirstLeast = 3.0f, kFirstMost = 8.0f;  // s into a race to the first gust
-constexpr float kGapLeast = 5.0f, kGapMost = 15.0f;     // s from one gust's end to the next
-constexpr float kTestGapLeast = 1.0f, kTestGapMost = 3.0f;
-constexpr float kGustLeast = 3.0f, kGustMost = 8.0f;    // s a gust blows
-constexpr float kRiseSeconds = 1.0f;                    // s it takes to rise and to die away
-constexpr float kSpeedLeast = 4.0f, kSpeedMost = 12.0f; // m/s
-constexpr float kDensityLeast = 0.4f;                   // a gust's leaves, against the fullest
-constexpr float kAcross = 0.25f;                        // the wind's slant along the road, most
+constexpr GustTimes kTimes = {
+    3.0f, 8.0f,     // the first gust, s into a race
+    5.0f, 15.0f,    // s between gusts
+    1.0f, 3.0f,     // and under NFS_LEAVES_TEST
+    3.0f, 8.0f,     // s a gust blows
+    1.0f,           // s to rise and to die away
+    4.0f, 12.0f,    // m/s
+    0.4f,           // a gust's leaves, against the fullest
+    0.25f,          // the wind's slant along the road, most
+    0.2f, 0.8f,     // m/s: a gust lifts them a little
+};
 constexpr float kRate = 40.0f;                          // leaves a second, a full gust at NFS_LEAVES 1
 constexpr std::size_t kMost = 400;                      // in the air at once
 constexpr float kAheadLeast = 4.0f, kAheadMore = 30.0f; // m ahead of the camera they start: to this plus the gust's speed
@@ -929,31 +1065,23 @@ constexpr float kPalette[][3] = {
 constexpr int kColours = int(sizeof kPalette / sizeof kPalette[0]);
 }  // namespace leaves
 
-/* NFS_LEAVES: 1 on; up to 3, more of them; 0 or off, none. */
-float leavesSetting()
+/* NFS_LEAVES, NFS_DUST: 1 on; up to 3, more of them; 0 or off, none. */
+float windSetting(const char* name)
 {
-    static const float value = [] {
-        const char* text = SDL_getenv("NFS_LEAVES");
-        if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
-            return 1.0f;
-        if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
-            return 0.0f;
-        const float parsed = float(SDL_atof(text));
-        return parsed > 0.0f ? SDL_min(parsed, 3.0f) : 1.0f;
-    }();
-    return value;
+    const char* text = SDL_getenv(name);
+    if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
+        return 1.0f;
+    if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
+        return 0.0f;
+    const float parsed = float(SDL_atof(text));
+    return parsed > 0.0f ? SDL_min(parsed, 3.0f) : 1.0f;
 }
 
-struct Gust
+float leavesSetting()
 {
-    float clock = -1.0f;       // the race's seconds, as last seen (-1: none yet)
-    float next = -1.0f;        // when the next gust starts (-1: none planned)
-    float from = 0.0f, to = 0.0f;   // the gust blowing now, its start and end
-    float wind[3] = {};        // where it blows, m/s at its fullest
-    float density = 0.0f;
-    float owed = 0.0f;         // the share of a leaf not yet started
-    float now[3] = {};         // the air's motion this frame, m/s (moveLeaf)
-} s_gust;
+    static const float value = windSetting("NFS_LEAVES");
+    return value;
+}
 
 /* A leaf in the air: it goes with the air (s_gust.now) a little behind it, as
  * much of it as it catches (its seed), falls as a leaf does, and flutters --
@@ -998,96 +1126,31 @@ void windLeaves(win32::WinApplication* app, float dt)
         trees = trees || track == k;
     const float seconds = float(app->getMemory<x86::reg32>(0x7d3684)) / 64.0f;
     Gust& g = s_gust;
-    if (seconds < g.clock || g.clock < 0.0f)
-    {
-        g = Gust{};   // a new race
-        g.next = seconds + randomRange(leaves::kFirstLeast, leaves::kFirstMost);
-    }
-    g.clock = seconds;
-    // The air now: the gust's rise, its fullness and its dying away.
-    const float rise = smoothStep(g.from, g.from + leaves::kRiseSeconds, seconds)
-                       * (1.0f - smoothStep(g.to - leaves::kRiseSeconds, g.to, seconds));
-    for (int i = 0; i < 3; ++i)
-        g.now[i] = g.wind[i] * rise;
+    const float rise = stepGust(g, seconds, leaves::kTimes, trees && setting > 0.0f, s_test, s_trace ? "LEAVES" : nullptr);
     if (!trees || setting <= 0.0f || !s_cameraKnown)
         return;
-    if (seconds >= g.next && seconds >= g.to)
-    {
-        // A new gust, across the way the camera looks: from its left or its right, a little slanted.
-        float level[3] = { s_forward[0], 0.0f, s_forward[2] };
-        const float length = std::sqrt(level[0] * level[0] + level[2] * level[2]);
-        if (length > 1e-3f)
-        {
-            level[0] /= length;
-            level[2] /= length;
-        }
-        else
-            level[0] = 1.0f;
-        const float side = random01() < 0.5f ? -1.0f : 1.0f;
-        const float slant = randomRange(-leaves::kAcross, leaves::kAcross);
-        const float speed = randomRange(leaves::kSpeedLeast, leaves::kSpeedMost);
-        float dir[3] = { side * level[2] + slant * level[0], 0.0f, -side * level[0] + slant * level[2] };
-        const float d = std::sqrt(dir[0] * dir[0] + dir[2] * dir[2]);
-        for (int i = 0; i < 3; ++i)
-            g.wind[i] = dir[i] / d * speed;
-        g.wind[1] = randomRange(0.2f, 0.8f);   // a gust lifts them a little
-        g.from = seconds;
-        g.to = seconds + randomRange(leaves::kGustLeast, leaves::kGustMost);
-        g.density = randomRange(leaves::kDensityLeast, 1.0f);
-        g.next = g.to + (s_test ? randomRange(leaves::kTestGapLeast, leaves::kTestGapMost)
-                                : randomRange(leaves::kGapLeast, leaves::kGapMost));
-        if (s_trace)
-            SDL_Log("[LEAVES] t %.1f: a gust from the %s at %.1f m/s for %.1f s, %.0f%% of the leaves; the next at %.1f",
-                    double(seconds), side < 0.0f ? "right" : "left", double(speed), double(g.to - g.from),
-                    double(g.density * 100.0f), double(g.next));
-    }
     if (seconds >= g.to || s_skyless)
     {
         g.owed = 0.0f;
         return;
     }
     g.owed += leaves::kRate * setting * g.density * rise * dt;
-    const float speed = std::sqrt(g.wind[0] * g.wind[0] + g.wind[2] * g.wind[2]);
-    if (speed < 1e-3f)
+    GustStart s;
+    if (!gustStart(app, g, leaves::kAheadOfCar, s))
         return;
-    const float upwind[3] = { -g.wind[0] / speed, 0.0f, -g.wind[2] / speed };
-    float level[3] = { s_forward[0], 0.0f, s_forward[2] };
-    {
-        const float length = std::sqrt(level[0] * level[0] + level[2] * level[2]);
-        if (length > 1e-3f)
-            for (float& v : level)
-                v /= length;
-    }
-    // The road: the lowest of the player's wheels; and where the car is going.
-    const x86::reg32 car = playerCar(app);
-    float ground = s_camera[1] - 1.5f, ahead[3] = {};
-    if (car)
-    {
-        float low = 1e9f;
-        for (int w = 0; w < 4; ++w)
-        {
-            float contact[3];
-            wheelContact(app, car, w, contact);
-            low = SDL_min(low, contact[1]);
-        }
-        if (low < 1e8f)
-            ground = low;
-        for (int i = 0; i < 3; i += 2)
-            ahead[i] = app->getMemory<float>(car + 0xa4 + 4 * x86::reg32(i)) * leaves::kAheadOfCar;
-    }
     const bool night = app->getMemory<x86::reg32>(0x6fd4c8) != 0;
     const bool weather = app->getMemory<x86::reg32>(0x6fd4cc) != 0;
     const float dim = (night ? leaves::kNight : 1.0f) * (weather ? leaves::kWeather : 1.0f);
     int made = 0;
     for (; g.owed >= 1.0f && s_leafCount < leaves::kMost; g.owed -= 1.0f, ++made, ++s_leafCount)
     {
-        const float forward = randomRange(leaves::kAheadLeast, leaves::kAheadMore + speed);
+        const float forward = randomRange(leaves::kAheadLeast, leaves::kAheadMore + s.speed);
         const float out = randomRange(leaves::kSideLeast, leaves::kSideMost);
         Particle q{};
         for (int i = 0; i < 3; i += 2)
-            q.p[i] = s_camera[i] + ahead[i] + level[i] * forward + upwind[i] * out;
-        q.floor = ground;
-        q.p[1] = ground + randomRange(leaves::kLowest, leaves::kHighest);
+            q.p[i] = s_camera[i] + s.ahead[i] + s.level[i] * forward + s.upwind[i] * out;
+        q.floor = s.ground;
+        q.p[1] = s.ground + randomRange(leaves::kLowest, leaves::kHighest);
         for (int i = 0; i < 3; ++i)
         {
             q.origin[i] = q.p[i];
@@ -1121,6 +1184,204 @@ void windLeaves(win32::WinApplication* app, float dt)
             said = seconds;
             SDL_Log("[LEAVES] t %.1f: the gust at %.0f%%, %d started this frame, %zu in the air", double(seconds),
                     double(rise * 100.0f), made, s_leafCount);
+        }
+    }
+}
+
+/* Port: dust on the wind (NFS_DUST, on; a number up to 3 for more, 0 or off
+ * for none), on the desert's tracks -- Redrock Ridge and Lost Canyons
+ * (kTracks) -- as the leaves blow on Hometown's (windLeaves), but more often
+ * and thicker (kTimes against the leaves').  While a gust blows, two things
+ * start on the side it comes from: a great many fine grains of sand, low over
+ * the road and thinning out up to kGrainHighest, and a few soft clouds of
+ * dust that roll along the ground, growing and fading as they go.  The wind
+ * takes both nearly at its own speed, the grains swirling in it and falling out
+ * of it slowly once it drops.  The sand's colour is the track's (kColour),
+ * lighter than the ground (kLighter) and darker at night.  Only with the
+ * weather off: wet sand does not blow.  None starts under a roof (s_skyless,
+ * Lost Canyons' tunnel).  NFS_DUST_TEST blows it on every
+ * track, a gust every few seconds; NFS_DUST_TRACE logs each gust. */
+namespace dust
+{
+constexpr x86::reg32 kTracks[] = { 1, 5 };              // [0x6fd4ac]: Redrock Ridge, Lost Canyons
+constexpr float kColour[][3] = {                        // the sand's, kTracks' in order
+    { 0.80f, 0.56f, 0.38f },                            // Redrock's red
+    { 0.78f, 0.64f, 0.46f },                            // the canyons' ochre
+};
+constexpr float kTestColour[3] = { 0.78f, 0.62f, 0.45f };   // NFS_DUST_TEST on another track
+constexpr GustTimes kTimes = {
+    2.0f, 6.0f,     // the first gust, s into a race
+    3.0f, 9.0f,     // s between gusts: more often than the leaves' 5 to 15
+    1.0f, 3.0f,     // and under NFS_DUST_TEST
+    3.0f, 7.0f,     // s a gust blows
+    1.2f,           // s to rise and to die away
+    6.0f, 14.0f,    // m/s
+    0.5f,           // a gust's dust, against the thickest
+    0.3f,           // the wind's slant along the road, most
+    0.1f, 0.5f,     // m/s: a gust lifts it a little
+};
+/* Seen from the car, which is what counts: grains of a real size (a
+ * millimetre) are under a pixel from a few metres on, and sand on the sand
+ * behind it.  So a grain here is a speck the size of a small leaf's half, lit
+ * lighter than the ground (kLighter), and the clouds are thick enough to see
+ * the road through them dimmed (2026-12-10: the first, 1 to 4 cm grains and 10
+ * to 22% clouds, showed nothing). */
+constexpr float kGrainRate = 110.0f;                    // grains a second, a full gust at NFS_DUST 1 (the leaves' 40)
+constexpr float kPuffRate = 12.0f;                      // clouds a second, the same
+constexpr std::size_t kMostGrains = 1100;               // in the air at once
+constexpr std::size_t kMostPuffs = 120;
+constexpr float kAheadLeast = 2.0f, kAheadMore = 25.0f; // m ahead of the camera they start: to this plus the gust's speed
+constexpr float kAheadOfCar = 0.6f;                     // s along the player's way the start is put
+constexpr float kSideLeast = 2.0f, kSideMost = 14.0f;   // m upwind of the camera's line
+constexpr float kGrainLowest = 0.1f, kGrainHighest = 2.5f;    // m over the road; most of them low (squared)
+constexpr float kPuffLowest = 0.3f, kPuffHighest = 1.5f;      // m over the road, the cloud's centre
+constexpr float kGrainSizeLeast = 0.025f, kGrainSizeMost = 0.05f;   // m: a speck's half-width
+constexpr float kPuffSizeLeast = 1.5f, kPuffSizeMost = 2.8f;        // m: a cloud's half-width as it starts
+constexpr float kPuffGrowLeast = 0.4f, kPuffGrowMost = 0.8f;        // m a second it grows by
+constexpr float kGrainAlphaLeast = 0.7f, kGrainAlphaMost = 1.0f;
+constexpr float kPuffAlphaLeast = 0.28f, kPuffAlphaMost = 0.45f;
+constexpr float kLighter = 1.25f;                       // the dust's colour against the sand's: lit in the air
+constexpr float kGrainLifeLeast = 3.0f, kGrainLifeMost = 5.0f;      // s
+constexpr float kPuffLifeLeast = 4.0f, kPuffLifeMost = 7.0f;        // s
+constexpr float kGrainFall = 0.35f;                     // m/s down, a grain's, in still air
+constexpr float kPuffRise = 0.05f;                      // m/s up, a cloud's
+constexpr float kSwirl = 0.9f;                          // m/s: a grain's swirl in the wind; a cloud's half of it
+constexpr float kGrip = 2.2f;                           // a second: how fast the air takes a grain; a cloud kPuffGrip of it
+constexpr float kPuffGrip = 0.6f;
+constexpr float kCatch = 0.75f;                         // the least share of the wind's speed it takes
+constexpr float kLying = 0.3f;                          // s a grain lies on the road before it is gone
+constexpr float kGrainFadeIn = 0.3f, kPuffFadeIn = 0.7f;   // s to come into sight (projectParticles)
+constexpr float kNight = 0.35f;                         // its colour at night
+}  // namespace dust
+
+std::size_t s_dustGrains = 0, s_dustPuffs = 0;   // dust in the air (windDust)
+
+float dustSetting()
+{
+    static const float value = windSetting("NFS_DUST");
+    return value;
+}
+
+/* Dust in the air: it goes with the air (s_dustGust.now), nearly at its speed,
+ * swirling in it; a grain falls out of it slowly and lies on the road a moment,
+ * a cloud rolls along low and grows as it goes. */
+void moveDust(Particle& q, float dt)
+{
+    if (q.settled)
+        return;
+    const bool puff = q.type == EffectParticle::Puff;
+    const float catches = dust::kCatch + (1.0f - dust::kCatch) * q.seed;
+    const float phase = q.seed * 53.0f + q.age * (1.5f + 2.5f * q.seed);
+    const float swirl = dust::kSwirl * (puff ? 0.5f : 1.0f);
+    const float* now = s_dustGust.now;
+    const float target[3] = {
+        now[0] * catches + swirl * std::sin(phase * 0.8f),
+        now[1] * catches + (puff ? dust::kPuffRise : -dust::kGrainFall) + swirl * 0.6f * std::sin(phase),
+        now[2] * catches + swirl * std::cos(phase * 0.9f),
+    };
+    const float take = 1.0f - std::exp(-dust::kGrip * (puff ? dust::kPuffGrip : 1.0f) * dt);
+    for (int i = 0; i < 3; ++i)
+    {
+        q.v[i] += (target[i] - q.v[i]) * take;
+        q.p[i] += q.v[i] * dt;
+    }
+    if (puff)
+    {
+        q.size += q.grow * dt;
+        q.p[1] = SDL_max(q.p[1], q.floor + 0.3f * q.size);   // rolling along the ground, not into it
+        return;
+    }
+    if (q.p[1] < q.floor)
+    {
+        q.p[1] = q.floor;
+        q.v[0] = q.v[1] = q.v[2] = 0.0f;
+        q.settled = true;
+        q.life = SDL_min(q.life, q.age + dust::kLying);
+    }
+}
+
+void windDust(win32::WinApplication* app, float dt)
+{
+    static const bool s_test = SDL_getenv("NFS_DUST_TEST") != nullptr;
+    static const bool s_trace = SDL_getenv("NFS_DUST_TRACE") != nullptr;
+    const float setting = dustSetting();
+    const x86::reg32 track = app->getMemory<x86::reg32>(0x6fd4ac);
+    const float* colour = s_test ? dust::kTestColour : nullptr;
+    for (std::size_t k = 0; k < sizeof dust::kTracks / sizeof dust::kTracks[0]; ++k)
+        if (track == dust::kTracks[k])
+            colour = dust::kColour[k];
+    const bool desert = colour != nullptr;
+    const float seconds = float(app->getMemory<x86::reg32>(0x7d3684)) / 64.0f;
+    Gust& g = s_dustGust;
+    const float rise = stepGust(g, seconds, dust::kTimes, desert && setting > 0.0f, s_test, s_trace ? "DUST" : nullptr);
+    if (!desert || setting <= 0.0f || !s_cameraKnown)
+        return;
+    const bool weather = app->getMemory<x86::reg32>(0x6fd4cc) != 0;
+    if (seconds >= g.to || s_skyless || weather)
+    {
+        g.owed = g.owedMore = 0.0f;
+        return;
+    }
+    const bool night = app->getMemory<x86::reg32>(0x6fd4c8) != 0;
+    const float blow = setting * g.density * rise * dt;
+    g.owed += dust::kGrainRate * blow;
+    g.owedMore += dust::kPuffRate * blow;
+    GustStart s;
+    if (!gustStart(app, g, dust::kAheadOfCar, s))
+        return;
+    const float dim = night ? dust::kNight : 1.0f;
+    auto start = [&](Particle& q, float lowest, float highest, bool low) {
+        const float forward = randomRange(dust::kAheadLeast, dust::kAheadMore + s.speed);
+        const float out = randomRange(dust::kSideLeast, dust::kSideMost);
+        for (int i = 0; i < 3; i += 2)
+            q.p[i] = s_camera[i] + s.ahead[i] + s.level[i] * forward + s.upwind[i] * out;
+        q.floor = s.ground;
+        const float u = random01();
+        q.p[1] = s.ground + lowest + (highest - lowest) * (low ? u * u : u);
+        for (int i = 0; i < 3; ++i)
+        {
+            q.origin[i] = q.p[i];
+            q.v[i] = g.now[i] * 0.7f;
+        }
+        q.seed = random01();
+        q.noGround = true;
+        q.blown = true;
+        const float shade = randomRange(0.9f, 1.1f) * dust::kLighter;
+        for (int i = 0; i < 3; ++i)
+            q.colour[i] = SDL_min(colour[i] * shade, 1.0f) * dim;
+    };
+    int grains = 0, puffs = 0;
+    for (; g.owed >= 1.0f && s_dustGrains < dust::kMostGrains; g.owed -= 1.0f, ++grains, ++s_dustGrains)
+    {
+        Particle q{};
+        start(q, dust::kGrainLowest, dust::kGrainHighest, true);
+        q.life = randomRange(dust::kGrainLifeLeast, dust::kGrainLifeMost);
+        q.size = randomRange(dust::kGrainSizeLeast, dust::kGrainSizeMost);
+        q.alpha = randomRange(dust::kGrainAlphaLeast, dust::kGrainAlphaMost);
+        q.type = EffectParticle::Grain;
+        add(q);
+    }
+    for (; g.owedMore >= 1.0f && s_dustPuffs < dust::kMostPuffs; g.owedMore -= 1.0f, ++puffs, ++s_dustPuffs)
+    {
+        Particle q{};
+        start(q, dust::kPuffLowest, dust::kPuffHighest, false);
+        q.life = randomRange(dust::kPuffLifeLeast, dust::kPuffLifeMost);
+        q.size = randomRange(dust::kPuffSizeLeast, dust::kPuffSizeMost);
+        q.grow = randomRange(dust::kPuffGrowLeast, dust::kPuffGrowMost);
+        q.alpha = randomRange(dust::kPuffAlphaLeast, dust::kPuffAlphaMost);
+        q.type = EffectParticle::Puff;
+        add(q);
+    }
+    g.owed = SDL_min(g.owed, 1.0f);
+    g.owedMore = SDL_min(g.owedMore, 1.0f);
+    if (s_trace)
+    {
+        static float said = 0.0f;
+        if (seconds - said >= 1.0f || seconds < said)
+        {
+            said = seconds;
+            SDL_Log("[DUST] t %.1f: the gust at %.0f%%, %d grains and %d clouds started this frame, %zu and %zu in the air",
+                    double(seconds), double(rise * 100.0f), grains, puffs, s_dustGrains, s_dustPuffs);
         }
     }
 }
@@ -1515,11 +1776,14 @@ void move(float dt)
     s_weatherCount = 0;
     s_frostCount = 0;
     s_leafCount = 0;
+    s_dustGrains = s_dustPuffs = 0;
     for (const Particle& q : s_particles)
     {
         s_weatherCount += q.type == EffectParticle::Droplet || q.type == EffectParticle::Flake ? 1 : 0;
         s_frostCount += q.frost ? 1 : 0;
         s_leafCount += q.type == EffectParticle::Leaf ? 1 : 0;
+        s_dustGrains += q.blown && q.type == EffectParticle::Grain ? 1 : 0;
+        s_dustPuffs += q.blown && q.type == EffectParticle::Puff ? 1 : 0;
     }
     for (Flame& flame : s_flames)
         flame.age += dt;
@@ -1550,6 +1814,11 @@ void move(float dt)
         if (q.type == EffectParticle::Leaf)
         {
             moveLeaf(q, dt);
+            continue;
+        }
+        if (q.blown)
+        {
+            moveDust(q, dt);
             continue;
         }
         if (q.settled)
@@ -2148,7 +2417,10 @@ void frameParticles(win32::WinApplication* app)
         if (setting() > 0.0f && weatherSetting() && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
             fallWeather(app, dt);
         if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
+        {
             windLeaves(app, dt);
+            windDust(app, dt);
+        }
         if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
         {
             grassFromWheels(app, dt);
@@ -2314,7 +2586,9 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
         e.r = q.colour[0];
         e.g = q.colour[1];
         e.b = q.colour[2];
-        const float in = SDL_min(1.0f, q.age / 0.08f) * near;
+        // Blown dust comes into sight slowly: it starts in the open, ahead (windDust).
+        const float fadeIn = !q.blown ? 0.08f : q.type == EffectParticle::Puff ? dust::kPuffFadeIn : dust::kGrainFadeIn;
+        const float in = SDL_min(1.0f, q.age / fadeIn) * near;
         const bool puffing = q.type == EffectParticle::Puff || q.type == EffectParticle::Smoke;
         e.a = q.alpha * in * (puffing ? left * left : SDL_min(1.0f, left * 3.0f));
         float oz;
