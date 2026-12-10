@@ -561,6 +561,13 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   pronounced, higher quality and smoothly and proceduraly slowly move and glow.
   At day time in hometown and rocky pass u can add moving clouds which occlude 
   sun and reduce glare when in front of it.
+- [x] In hometown and rocky pass have windy weather. What that means?
+  Occasionally and at variable density and speed, we see leaves at different
+  distance flying left to right or right to left. Obviously leaves get the same
+  'moving towards the camera' effect as snowflakes or rain drops.
+  - Done on Hometown and Country Woods (`NFS_LEAVES`; TECHNICAL.md, "Leaves on
+    the wind"): eight leaf sprites (`tools/generate_leaves.py`), gusts every 5
+    to 15 s that blow them across the road. To be tested.
 
 ### Oppponents and AI
 - [x] Opponents crash into walls at high speed. Done (to be tested): braking for

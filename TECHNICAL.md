@@ -758,7 +758,48 @@ Three things come of it:
 The timings, angles and levels are the constants at the top of
 `native_lightning.cpp` (`bolt::`) and `native_mixer.cpp` (`thunder::`).
 `NFS_LIGHTNING_TEST` makes every race stormy, by day too, with a strike every
-3 s, to look at it. `NFS_LIGHTNING_TRACE` logs each thunder.
+3 s, to look at it. `NFS_LIGHTNING_TRACE` logs each thunder, and once a second
+whether the race is stormy and whether the view had a sky and the bolt a place
+on it.
+
+On some tracks and nights the game draws its view with no sky at all
+(`sub_47a880` leaves `sub_47a190` out -- the horizon's mode `[0x6fbc2c]` 2,
+among others), and every frame looked like one under a roof: the flash a
+quarter, no bolt, no rain starting. Lightning showed on Hometown only. A roof
+is short, so a run of frames with no sky longer than 6 s (`kSkylessIsOpen`,
+`native_render.cpp`'s `skylessFrameDone`) is taken for open sky: the weather
+falls, the flash is whole, and the bolt is drawn on the pixels nothing was drawn
+on (the depth's far plane, as the sky's).
+
+### Leaves on the wind
+
+`NFS_LEAVES` (on; a number up to 3 for more, 0 or `off` for none). On the tracks
+of trees -- Hometown and Country Woods (`leaves::kTracks`,
+`native_particles.cpp`) -- in any weather and at any hour, a gust blows across
+the road every 5 to 15 s (the first 3 to 8 s into the race), for 3 to 8 s, at 4
+to 12 m/s, from the left or the right of the way the camera looks and a little
+slanted. While it blows, leaves start on the side it comes from, 6 to 16 m out,
+4 to 30 m (plus the gust's speed) ahead of the camera and 0.2 to 5 m up, some
+40 a second at its fullest, 400 in the air at most (`windLeaves`). Each goes
+with the air, a little behind it, as much of it as it catches, falls at 0.7
+m/s and flutters up, down and sideways; it spins in the picture and tumbles end
+over end; on the road it lies 1.2 s and is gone (`moveLeaf`). None start under
+a roof. As the drops and the flakes do, they come at the camera as the car
+drives into them.
+
+The sprites are `tools/generate_leaves.py`'s: eight leaves (beech, willow,
+birch, oak, maple, linden, elm, a curled dry one), each with a bent midrib, a
+twisted blade, a thin stem and veins, in a 4 by 2 atlas of 128-texel tiles
+(`assets/leaves/leaf-atlas.png`, copied beside the executable by CMake;
+`--preview` draws them coloured). The atlas holds no colour: red is the light
+on the leaf, green where it browns first (its rim, its tip, a few spots), blue
+the stem and the midrib. The shader (`kLeaf`) picks the leaf by its seed, turns
+it as it spins, squeezes it across as it tumbles (its back in shade), and
+colours it with the leaf's own colour -- green through yellow and orange to
+brown -- browned by how dry it is. Darker at night and in the weather. Without
+the atlas (Android) no leaves are drawn. `NFS_LEAVES_TEST` blows them on every
+track, a gust every 1 to 3 s; `NFS_LEAVES_TRACE` logs each gust and, once a
+second, how many are in the air.
 
 ### The game's own sprites are not drawn
 
@@ -4368,6 +4409,9 @@ the next time the game starts.
 | `NFS_EXHAUSTS_TRACE` | unset | `1`: print each car's exhausts, every tip's place and the flame colour, as the loader read them, before the game starts, and during a race a line for each car the first time it shifts up, pops on a downshift, crackles on the overrun, revs at a standstill, or is given the defaults -- and the revs a car at rest climbs to, every 1000 rpm. |
 | `NFS_WHEEL_SPRAY` | on | `0`/`off`: the game's own spray off a wet road instead of the port's (Grass, and spray off a wet road). |
 | `NFS_SNOW_SPRAY` | on | `0`/`off`: no frost off a tyre on snow (Frost off snow). |
+| `NFS_LEAVES` | on (`1`) | `0`/`off`: no leaves on the wind on Hometown and Country Woods. A number up to 3: more of them (Leaves on the wind). |
+| `NFS_LEAVES_TEST` | unset | `1`: leaves on every track, a gust every 1 to 3 s. |
+| `NFS_LEAVES_TRACE` | unset | `1`: log each gust and, once a second, how many leaves are in the air. |
 | `NFS_GAME_SPRITES` | off | `1`/`on`: the game's own particle sprites drawn again -- the pool's turned squares and the drops that land on the camera, none of them cut out by anything. Off, they are drawn only where the port leaves a kind to the game: its particles or one of their switches off, or split screen (The game's own sprites are not drawn). |
 | `NFS_SUN_GLARE` | on (`1`) | `0`/`off`: no glare from the sun. A number up to 3: how strong (Sun glare); by day with no weather only. |
 | `NFS_GRIP_ON_OPPONENTS` | on (`1`) | `0`/`off`: grip by terrain for the player's car only, not every car (Grip by terrain). |

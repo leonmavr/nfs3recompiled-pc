@@ -397,6 +397,7 @@ private:
     Uint64                  m_adaptNs = 0, m_exposureSaidNs = 0;
     unsigned int            m_sky = 0;              // the GL thread's, from here on
     unsigned int            m_snowAtlas = 0;
+    unsigned int            m_leafAtlas = 0;        // the flying leaves' sprites (loadLeafAtlas); 0: no leaves drawn
     float                   m_snowAmount = 0.0f, m_snowSpeed = 0.0f;   // the snow on the glass's shares, eased
     Uint64                  m_snowEasedNs = 0;
     int                     m_skyW = 0, m_skyH = 0;

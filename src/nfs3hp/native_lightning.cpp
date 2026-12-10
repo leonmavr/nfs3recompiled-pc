@@ -308,6 +308,24 @@ void lightningTick(win32::WinApplication* app, bool stormy)
     // NFS_LIGHTNING_TEST: every race stormy, a strike every few seconds -- to look at it by day too.
     static const bool s_test = SDL_getenv("NFS_LIGHTNING_TEST") != nullptr;
     stormy = stormy || s_test;
+    /* NFS_LIGHTNING_TRACE: once a second of a race, whether it is stormy and
+     * what the last view gave the bolt -- a sky (or a long run without one,
+     * taken for open sky: native_render.cpp's skylessFrameDone) and its line
+     * on the picture. */
+    if (SDL_getenv("NFS_LIGHTNING_TRACE") && raceIsRunning())
+    {
+        static Uint64 s_saidNs = 0;
+        const Uint64 nowNs = SDL_GetTicksNS();
+        if (nowNs - s_saidNs >= 1000000000ull)
+        {
+            s_saidNs = nowNs;
+            SDL_Log("[LIGHTNING] track %u, night %u, weather %u: %s; sky %s, bolt %s; next strike in %.1f s",
+                    unsigned(app->getMemory<x86::reg32>(0x6fd4ac)), unsigned(app->getMemory<x86::reg32>(0x6fd4c8)),
+                    unsigned(app->getMemory<x86::reg32>(0x6fd4cc)), stormy ? "stormy" : "no storm",
+                    s.skyDrawn ? "open" : "roofed (flash dimmed, no bolt)", s.lineSeen ? "in view" : "out of view",
+                    s.next < 0.0 ? -1.0 : s.next - s.time);
+        }
+    }
     if (!stormy || !raceIsRunning() || (setting <= 0.0f && thunderSetting() <= 0.0f))
     {
         s.strike.on = false;

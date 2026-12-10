@@ -592,7 +592,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_shadowMask })
+        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -2300,7 +2300,7 @@ static std::string particleTypeNames()
         { "kFlame", EffectParticle::Flame },     { "kGlow", EffectParticle::Glow },
         { "kSmoke", EffectParticle::Smoke },     { "kDroplet", EffectParticle::Droplet },
         { "kFlake", EffectParticle::Flake },
-        { "kFrost", EffectParticle::Frost },
+        { "kFrost", EffectParticle::Frost },     { "kLeaf", EffectParticle::Leaf },
     };
     std::string names;
     for (const auto& type : types)
@@ -2330,6 +2330,7 @@ static const char g_particleShader[] =
 "uniform sampler2D u_open;"   /* how much sky is overhead (g_skyOpenShader), 0 to 1 */
 "uniform float u_fragScale;"  /* the picture's pixels to one of the target's: 2 in the half-size layer */
 "uniform vec2 u_openFade;"    /* from, to: none of the weather below the first, all of it from the second */
+"uniform sampler2D u_leaves;"  /* the leaves' sprites (loadLeafAtlas): leaves::kColumns by leaves::kRows */
 "float overhead() { return smoothstep(u_openFade.x, u_openFade.y, texture(u_open, vec2(0.5)).r); }"
 /* Value noise, its lattice's values a table (u_noise, 256 by 256, made once:
  * makeNoise) rather than worked out with sin() at each of four corners: the
@@ -2433,6 +2434,32 @@ static const char g_particleShader[] =
 "        float a = along * across;"
 "        if (a <= 0.002) discard;"
 "        o_color = vec4(v_color.rgb, a * v_color.a * clamp(room / 0.1 + 0.5, 0.0, 1.0) * overhead());"
+"        return;"
+"    }"
+/* A fallen leaf on the wind: one of the atlas's eight (by its seed), turned
+ * in the picture as it spins (v_params.w) and squeezed across as it tumbles
+ * (v_from.x, the cosine of its tumble: edge on at 0, its back towards the
+ * camera below it -- mirrored and in shade).  The atlas holds no colour: its
+ * red is the light on the leaf, its green where it browns first, its blue the
+ * stem and the midrib (tools/generate_leaves.py); the colour is the leaf's own
+ * (v_color, green to brown), browned by how dry it is (v_from.y).  Blended. */
+"    if (type == kLeaf) {"
+"        float c = cos(v_params.w), s = sin(v_params.w);"
+"        vec2 q = vec2(c * v_uv.x - s * v_uv.y, s * v_uv.x + c * v_uv.y);"
+"        float flip = v_from.x;"
+"        q.x /= sign(flip + 1e-4) * max(abs(flip), 0.1);"
+"        if (abs(q.x) >= 1.0) discard;"
+"        int kind = min(int(seed * float(LEAF_KINDS)), LEAF_KINDS - 1);"
+"        vec2 tile = vec2(float(kind % LEAF_COLUMNS), float(kind / LEAF_COLUMNS));"
+"        vec2 at = (tile + q * vec2(0.5, -0.5) + 0.5) / vec2(float(LEAF_COLUMNS), float(LEAF_KINDS / LEAF_COLUMNS));"
+"        vec4 t = texture(u_leaves, at);"
+"        if (t.a < 0.03) discard;"
+"        vec3 m = t.rgb / t.a;"
+"        vec3 dry = vec3(0.42, 0.27, 0.14);"
+"        vec3 col = mix(v_color.rgb, dry, clamp(m.g * (0.35 + v_from.y), 0.0, 1.0));"
+"        col = mix(col, dry * 0.8, m.b * 0.7);"
+"        col *= (0.35 + 0.85 * m.r) * (flip < 0.0 ? 0.75 : 1.0);"
+"        o_color = vec4(col, t.a * v_color.a * clamp(room / 0.1 + 0.5, 0.0, 1.0));"
 "        return;"
 "    }"
 /* Tyre smoke: a dark cloud off a wheel spinning or locked, ragged by its
@@ -2828,6 +2855,76 @@ static unsigned int loadSnowflakeAtlas()
 }
 #endif
 
+/* The flying leaves' sprites (native_particles.cpp's windLeaves; the shader's
+ * kLeaf): tools/generate_leaves.py's atlas, kColumns by kRows tiles of kTile
+ * texels, read filtered -- a leaf is drawn from a few pixels to a hundred --
+ * with its smaller levels, its colour premultiplied so the edges blend clean. */
+namespace leaves
+{
+constexpr int kTile = 128;
+constexpr int kColumns = 4, kRows = 2;   // tools/generate_leaves.py's COLUMNS, ROWS
+constexpr int kUnit = 11;                // the texture unit drawParticles binds them to
+}  // namespace leaves
+
+static std::string leafConstants()
+{
+    return "const int LEAF_COLUMNS = " + std::to_string(leaves::kColumns) + ";\nconst int LEAF_KINDS = "
+           + std::to_string(leaves::kColumns * leaves::kRows) + ";\n";
+}
+
+#if !defined(__ANDROID__)
+static unsigned int loadLeafAtlas()
+{
+    const char* basePath = SDL_GetBasePath();
+    if (!basePath)
+        return 0;
+    const std::string path = std::string(basePath) + "assets/leaves/leaf-atlas.png";
+    SDL_Surface* loaded = SDL_LoadPNG(path.c_str());
+    if (!loaded)
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] leaf sprites: cannot load %s: %s (no flying leaves)", path.c_str(),
+                     SDL_GetError());
+        return 0;
+    }
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba)
+        return 0;
+    const int w = leaves::kColumns * leaves::kTile, h = leaves::kRows * leaves::kTile;
+    if (rgba->w != w || rgba->h != h)
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] leaf sprites: %s is %dx%d, expected %dx%d", path.c_str(), rgba->w,
+                     rgba->h, w, h);
+        SDL_DestroySurface(rgba);
+        return 0;
+    }
+    std::vector<x86::reg8> pixels(std::size_t(w) * h * 4);
+    for (int y = 0; y < h; ++y)
+        std::memcpy(pixels.data() + std::size_t(y) * w * 4,
+                    static_cast<const x86::reg8*>(rgba->pixels) + std::size_t(y) * rgba->pitch, std::size_t(w) * 4);
+    SDL_DestroySurface(rgba);
+    for (std::size_t i = 0; i < pixels.size(); i += 4)
+        for (std::size_t channel = 0; channel < 3; ++channel)
+            pixels[i + channel] = x86::reg8((unsigned(pixels[i + channel]) * pixels[i + 3] + 127) / 255);
+    unsigned int texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    // Down to 8 texels a leaf, no further: below that the tiles' levels run into each other.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 4);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] leaf sprites: loaded %s", path.c_str());
+    return texture;
+}
+#endif
+
 void ThrashRenderer::initPost()
 {
     // Each on unless set to 0 (or "off"); a number for how much, where it has one.
@@ -2899,6 +2996,7 @@ void ThrashRenderer::initPost()
     m_lensRain = onOff("NFS_LENS_RAIN", lens::kAmount);
 #if !defined(__ANDROID__)
     m_snowAtlas = loadSnowflakeAtlas();
+    m_leafAtlas = loadLeafAtlas();
 #endif
     m_exposureTrace = SDL_getenv("NFS_EXPOSURE_TRACE") != nullptr;
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] auto-exposure %.2f", double(m_exposure));
@@ -2917,7 +3015,7 @@ void ThrashRenderer::initPost()
             const char* particles = SDL_getenv("NFS_PARTICLES");
             m_particlesOn = !(particles && (SDL_strcmp(particles, "0") == 0 || SDL_strcasecmp(particles, "off") == 0));
             const GLuint vertex = compileShader(GL_VERTEX_SHADER, "", g_particleVertexShader);
-            const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, particleTypeNames(), g_particleShader);
+            const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, particleTypeNames() + leafConstants(), g_particleShader);
             m_particleProgram = glCreateProgram();
             glAttachShader(m_particleProgram, vertex);
             glAttachShader(m_particleProgram, fragment);
@@ -3327,6 +3425,8 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     added.reserve(list.size() * 6);
     for (const EffectParticle& p : list)
     {
+        if (p.type == EffectParticle::Leaf && !m_leafAtlas)
+            continue;   // no sprites (Android, or the atlas missing): no leaves
         /* A spark, a streak, a drop and a flake are quads stretched from where
          * they were to where they are -- white hot at its head, a drop and a
          * flake soft at both ends; a flame is a quad like a puff's, but added
@@ -3400,6 +3500,9 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_noise"), 8);
     glActiveTexture(GL_TEXTURE8);
     glBindTexture(GL_TEXTURE_2D, m_particleNoise);
+    glUniform1i(glGetUniformLocation(m_particleProgram, "u_leaves"), leaves::kUnit);
+    glActiveTexture(GL_TEXTURE0 + leaves::kUnit);
+    glBindTexture(GL_TEXTURE_2D, m_leafAtlas);
     glActiveTexture(GL_TEXTURE7);
     if (m_skyOpen[0])
     {
