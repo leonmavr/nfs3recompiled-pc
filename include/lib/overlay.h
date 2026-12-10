@@ -29,6 +29,7 @@ enum OverlayLayer
     OverlayNitro = 3,
     OverlayEmp = 4,           // the EMP's charger beside the bottle (src/nfs3hp/native_emp_gauge.cpp)
     OverlayNowPlaying = 5,
+    OverlayBackup = 6,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
     OverlayLayerCount
 };
 

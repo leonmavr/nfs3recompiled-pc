@@ -138,6 +138,8 @@ each one does.
 # NFS_NITRO_SHAKE_RATE = 9
 # NFS_NITRO_AI = on
 # NFS_NITRO_AI_FILL = 30
+# NFS_COP_BACKUP = 2
+# NFS_BACKUP_UI = on
 # NFS_EMP = on
 # NFS_EMP_AI = on
 # NFS_EMP_KEY = 0x65001204

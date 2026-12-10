@@ -2701,8 +2701,13 @@ static void weigh(win32::WinApplication* app, x86::reg32 car, int i)
                 double(s_set[i]));
 }
 
+bool copBackupStep(win32::WinApplication* app, x86::CPU& cpu);   // native_backup.cpp
+
 bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
 {
+    // The player's cop's backup (native_backup.cpp): the registers kept; a benched cop not driven.
+    if (copBackupStep(app, cpu) || cpu.terminate)
+        return true;
     const x86::reg32 car = cpu.eax;
     const int i = opponentIndex(car);
     if (i < 0)
@@ -2949,8 +2954,11 @@ void gridTraffic(win32::WinApplication* app)
     SDL_Log("[GRID] a full grid of %d with %d of traffic", int(racers), int(traffic));
 }
 
+void backupGrid(win32::WinApplication* app);   // native_backup.cpp
+
 void pursuitGrid(win32::WinApplication* app)
 {
+    backupGrid(app);   // the player a cop: its backup's cops (native_backup.cpp)
     auto word = [app](x86::reg32 address) -> decltype(auto) { return app->getMemory<x86::reg32>(address); };
     if (!pursuitGridOn() || networkRace(app) || word(kRaceType) != 3 || word(kOpponentNumber) != 2)
         return;
@@ -2978,8 +2986,12 @@ void pursuitGrid(win32::WinApplication* app)
  * 0x1f7) and every fourth one 0x1f8, or 0x1f9 at [0x55eb2e] & 0x20.
  * In a full grid's Hot Pursuit (pursuitGrid) the last four cops are the
  * force's best: two Pursuit Corvettes, then two Pursuit Diablos. */
+bool backupCopModel(win32::WinApplication* app, x86::reg32 record);   // native_backup.cpp
+
 void copModel(win32::WinApplication* app, x86::reg32 record)
 {
+    if (backupCopModel(app, record))
+        return;   // the player-cop's backup: the track's own car
     if (!s_pursuitGrid)
         return;
     const int k = s_copsMade++;

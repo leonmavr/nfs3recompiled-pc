@@ -1163,6 +1163,78 @@ speeds went from 34.6-37.3 m/s to 37.4-41.5 m/s.
 7 m of its own, and for 1 s after (`copContact`, `native_ai.cpp`), so the push
 moves it as it should.
 
+### Backup for the player's cop
+
+`src/nfs3hp/native_backup.cpp` (`NFS_COP_BACKUP`, 2; `0`/`off` for none, up to
+4). With the player driving a cop, Hot Pursuit has no cops of the game's own
+(`sub_474640` sets `[0x6fd524]` to 0: six racers and one car of traffic), so
+there is no one to call. `backupGrid`, called where the race's counts come
+together (`pursuitGrid`, 0x474b15), adds the backup's cops to the count --
+within the sixteen slots and the eight cops the game can drive -- and the game
+makes and places them as it does any race's cops. They are the track's own
+cop car: the game makes every fourth cop the Pursuit Corvette (`sub_473890`,
+from its caller's count), so `backupCopModel` (from `copModel`) gives the
+backup's cops the car the track's region would (`[0x6fd4ac]` through the jump
+table at 0x473868: 0x1f5, 0x1f6, 0x1f7, else 0x1f4), unless the game's own flag
+makes every cop a Diablo.
+
+**Benched.** From the start they wait off the road: put on the road (below) at
+the node half the track away from the player, then held 60 m over it
+(`kParkLift`), standing, out of every pursuit (`sub_401a80` ends a chase the
+game starts for one), their driving step left out. Nothing hits them, the map
+does not show them (it shows the cops that chase) and nobody sees them. When
+the player comes within 400 m (`kParkClear`), they move on.
+
+**Called.** Pressing H (the siren) on a racer starts the game's chase:
+`sub_4018b0` puts the cop in the racer's pursuit (`[racer+0x628]`), sets
+`[cop+0x624]` to the racer and the siren's bit (`[cop+0x710]` & 0x10). When the
+player's chase turns to a racer, or its siren comes on again, and the backup is
+ready, it is called for 20 s (`kActiveSeconds`). Each cop is put on the road
+ahead of the racer -- the first 50 m on along the track's nodes, the next 75 m,
+100 m at most (`kAheadFirst`, `kAheadStep`, `kAheadMost`) -- as the game puts
+a car back on the road (`sub_429100`: `sub_428d60` at the node, lifted by
+`[0x5efdd0]`, less where `sub_420bf0` says it is covered, then `sub_428970`),
+and joins the racer's pursuit through `sub_4018b0`. Which way a car drives is
+the game's driving's (`sub_4076b0`): along the track's nodes, against their
+order when bit 0x10 of `[car+0x621]` exclusive-or'd with the race's
+`[0x6fd4c0]` is set. A cop keeps the way it was made with, so one put on the
+road could set off away from the racer, and one turned round by hand alone
+fought its driving and spun on the spot. So each is given the racer's way --
+by the racer's velocity against the road from its node to the next (`carWay`,
+`setWay`) -- before it is put on the road, turned round about its up (its right
+and forward axes negated) if `sub_428d60` left it facing the other way
+(`faceWay`), and started at 75% of the racer's speed (`kStartShare`).
+
+Every tick of the call each cop is kept on the target: the racer the player
+chases now (switching with H moves the backup too), or the one it was called
+after. The game's own cops' logic hands a cop whatever racer it comes across
+once its chase ends, so a cop found in another pursuit, or chasing another car,
+is taken out of it (`sub_401a80`) and joined to the target's again
+(`keepOnTarget`), and its way is kept the racer's. Ahead of the racer a cop
+aims at 85% of its speed, to be caught (`kLetBy`); behind it, 10 m/s faster
+(`kRamFaster`), and within 40 m it is pushed sideways onto the racer's line at
+up to 6 m/s2 (`kRamRange`, `kRamPush`). After 20 s the cops are
+benched again, and the backup cannot be called for 15
+s more (`kCooldownSeconds`).
+
+The calls into the game are made at the top of a car's driving step
+(`aiDrive`), the registers saved and put back round them. Not in a network race
+or split screen. `NFS_COP_BACKUP_TRACE` logs the cops added, each call and
+each cop put on the road, and each benching.
+
+**On the HUD** (`native_backup_gauge.cpp`, `NFS_BACKUP_UI`, on): right of the
+EMP's charger and its lock bar (`empGaugeRight`), on the nitro bottle's line
+and as tall as the charger, BACKUP UNITS in the HUD's font over two police light
+bars, one over the other, and a thin bar right of them. Charging, the lights are
+dark and the bar fills from slate to white; ready, the bar is full and both
+lights glow, pulsing gently; called (20 s), each light flashes blue then red, the two
+out of step, and the bar drains with the call's time, swinging from blue to red
+and back. The light bars are `tools/generate_backup_lights.py`'s: SVGs
+(`assets/backup/light-bar-*.svg`) rendered into one atlas of four tiles --
+dark, blue lit, red lit, both lit (`assets/backup/backup-atlas.png`, copied
+beside the executable by CMake) -- drawn on their own overlay layer,
+`OverlayBackup`.
+
 ### The cops' EMP
 
 `src/nfs3hp/native_emp.cpp` (`NFS_EMP`, on), each frame after the nitro
@@ -4462,6 +4534,9 @@ the next time the game starts.
 | `NFS_COP_PACE` | on (`1`) | `0`/`off`: the cops' cars as the game has them. A number up to 3: how much of the tuning (Traffic lighter, cops heavier and faster). |
 | `NFS_SPIKE_STRIPS` | off | `1`: cops lay spike strips (in the making; Spike strips). |
 | `NFS_EMP` | on | `0`/`off`: no EMP at all, the cops' or the player's (The cops' EMP). |
+| `NFS_COP_BACKUP` | `2` | Cops added to a Hot Pursuit where the player is a cop, called by H to ram the chased racer for 20 s, then 15 s to be ready again (up to 4); `0`/`off` for none (Backup for the player's cop). |
+| `NFS_BACKUP_UI` | on | `0`/`off`: no BACKUP UNITS gauge on the HUD (Backup for the player's cop). |
+| `NFS_COP_BACKUP_TRACE` | unset | `1`: log each call for backup and what became of each cop. |
 | `NFS_EMP_AI` | on | `0`/`off`: the cops never fire theirs; a player driving a cop still has one. |
 | `NFS_EMP_KEY` | `0x65001204` | The key a player driving a cop picks its target with (it fires by itself, charged and locked): a binding's character, scan code and device. E as shipped; Controls writes it (EMP). |
 | `NFS_EMP_LOCK_RANGE` | `200` | m: the target ahead within this to lock on, up to 1000. |

@@ -1196,8 +1196,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   disabled on its own. However the player should be able to manually control the
   airborne roll with the brake+turn left/brake+right right keys. The amount/ease
   of roll when doing it depends on car's mass
-- [ ] Police mod: call police backup when pressing H on a player - other cops
+- [x] Police mod: call police backup when pressing H on a player - other cops
   spawn near u and chase him.
+  - Done, to be tested (`NFS_COP_BACKUP`, 2; TECHNICAL.md, "Backup for the
+    player's cop"): two cops are added to the race and wait off the road; H
+    puts them on the road 50-100 m ahead of the chased racer for 20 s to ram it,
+    then they wait again, ready 15 s later.
 - [ ] Better weight distribution consideration in collision: most cars have the
   engine on the front so most of the weight (consider 3/4?) is distributed on the
   front. Some higher-class cars like ferraris and lambos and the A-class jaguar,
