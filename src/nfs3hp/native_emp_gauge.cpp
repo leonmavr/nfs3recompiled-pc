@@ -314,6 +314,15 @@ void draw(const Art& a, bool night, float level, const float* solid, float bolt,
 
 }  // namespace
 
+/* Where the charger and its lock bar end on the right, HUD units, for what
+ * stands beside it (native_backup_gauge.cpp). */
+float empGaugeRight()
+{
+    const float right = nitroGaugeRight();
+    const float x0 = right > 0.0f ? right + kGap : kLeft;
+    return x0 + kWidth + kLockGap + kLockWidth;
+}
+
 void empClearTargetBoxes()
 {
     for (Box& b : s_boxes)
