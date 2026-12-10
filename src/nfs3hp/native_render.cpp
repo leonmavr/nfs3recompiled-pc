@@ -15917,6 +15917,7 @@ bool colouredTriangles(win32::WinApplication* app, x86::CPU& cpu)
  * strength is NFS_OBJECT_SHADOWS (0.45, 0 or off for none), fainter in the
  * rain and at night as the cars' own are (NFS_SHADOW_RAIN, NFS_SHADOW_NIGHT). */
 static bool s_sunNoted = false;
+static bool s_atSwap = false;   // noteSun called by skylessFrameDone, at the swap
 
 static float settingOr(const char* name, float fallback, float most)
 {
@@ -16000,15 +16001,30 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
     else
         for (float& v : sun)
             v /= length;
+    /* The main view's projection, kept from a frame whose sky was drawn: a
+     * frame with none (skylessFrameDone) is noted at the swap, when [0x56009c]
+     * .. [0x5600a8] are the last pass's -- the mirror's or the HUD's -- and the
+     * shadows worked out through them were cast somewhere else on the picture
+     * each such frame (2026-12-10). */
+    static float s_projection[4] = {};
+    static bool s_projectionKept = false;
+    float projection[4] = { f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8) };
+    if (skyDrawn && !s_atSwap)
+    {
+        std::copy(projection, projection + 4, s_projection);
+        s_projectionKept = true;
+    }
+    else if (s_atSwap && s_projectionKept)
+        std::copy(s_projection, s_projection + 4, projection);
     if (const char* test = SDL_getenv("NFS_GLARE_TEST"))
     {
         // Test only: the sun put straight ahead of the view, a little up.
         (void)test;
         sun[0] = 0.15f; sun[1] = 0.25f; sun[2] = 0.956f;
     }
-    win32::glide2x::sunShadows(amount, sun, up, f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8), glare);
+    win32::glide2x::sunShadows(amount, sun, up, projection[0], projection[1], projection[2], projection[3], glare);
     // The lightning's bolt put on the picture as the sun is (native_lightning.cpp).
-    lightningView(app, view, skyDrawn, f(0x56009c), f(0x5600a0), f(0x5600a4), f(0x5600a8));
+    lightningView(app, view, skyDrawn, projection[0], projection[1], projection[2], projection[3]);
     /* The world's up in the view, for the height fog (thrashrenderer.cpp,
      * u_heightFog): which of the world's axes is up, and which way, is found
      * once from the player's car standing on its wheels (its up, +0xcc, within
@@ -16642,7 +16658,9 @@ void skylessFrameDone(win32::WinApplication* app)
                 double(clock - s_skylessFrom) / 64.0, open ? ", taken for open sky" : ", under a roof");
     }
     particlesSkyless(!open);
+    s_atSwap = true;
     noteSun(app, s_mainView, open);
+    s_atSwap = false;
     particlesSkyless(false);
     s_sunNoted = true;   // as a frame with its sky: the shadows' sun is the one noteSun set
 }

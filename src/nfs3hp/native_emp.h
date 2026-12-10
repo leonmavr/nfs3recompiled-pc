@@ -73,6 +73,11 @@ bool empHandbrakeHeld();
  * aim and its pull are held to it as it drives (native_ai.cpp). */
 float empSpeedCap(x86::reg32 car);
 float empLength();
+/* The player's shot taking (its target to be held within reach for
+ * NFS_EMP_ACTIVATE_SECONDS): how far, 0 to 1; -1 none. */
+float empFiring();
+/* Whether the player's last shot failed a moment ago: the HUD says FAILED. */
+bool empFailed();
 
 /* The key that picks its target and so arms it (it fires by itself, charged
  * and locked), in the game's own shape for a binding: a character, a scan

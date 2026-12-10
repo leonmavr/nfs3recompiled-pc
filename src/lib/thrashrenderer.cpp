@@ -4953,8 +4953,9 @@ void ThrashRenderer::swap()
         const double ms = s_last ? double(now - s_last) * 1e-6 : 0.0;
         s_last = now;
         if (ms > kSlowFrameMs)
-            SDL_Log("[PERF] slow frame: %.1f ms on the game thread; %u textures uploaded in it, %.0f KB, %.2f ms",
-                    ms, s_uploads, s_uploadKB, s_uploadMs);
+            SDL_Log("[PERF] slow frame: %.1f ms on the game thread (%.1f of it waiting for the GL thread's last "
+                    "present); %u textures uploaded in it, %.0f KB, %.2f ms",
+                    ms, double(m_renderer->m_presentNs) * 1e-6, s_uploads, s_uploadKB, s_uploadMs);
         s_uploads = 0;
         s_uploadKB = s_uploadMs = 0.0;
     }

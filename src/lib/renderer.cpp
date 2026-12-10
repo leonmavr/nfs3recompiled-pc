@@ -665,7 +665,48 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
     glFlush();
     maybeGrabFrame(w, h);
     maybeGrabInterestingFrame(w, h);
-    if (!SDL_GL_SwapWindow(m_window->m_window))
+    const Uint64 swapStart = SDL_GetTicksNS();
+    const bool swapped = SDL_GL_SwapWindow(m_window->m_window);
+    /* NFS_PERF_TRACE: a swap that held the GL thread over 40 ms, and the
+     * GL thread's whole present, at once. */
+    {
+        static const bool traced = SDL_getenv("NFS_PERF_TRACE") != nullptr;
+        const Uint64 swapEnd = SDL_GetTicksNS();
+        if (traced && swapEnd - swapStart > 40 * SDL_NS_PER_MS)
+            SDL_Log("[PERF] slow swap: %.1f ms in SDL_GL_SwapWindow (the present %.1f ms on the GL thread)",
+                    double(swapEnd - swapStart) * 1e-6, double(swapEnd - presentStart) * 1e-6);
+    }
+    /* At most kFramesInFlight frames queued on the GPU (NFS_FRAMES_IN_FLIGHT, 1;
+     * 0 for the driver's own).  A GPU slower than the pace (an Intel UHD at ~45
+     * ms a frame against 33) let the driver queue frames until something forced
+     * it to catch up all at once: every eighth frame or so held the GL thread
+     * ~80 ms and the next one carried 7-9 of the race's ticks -- the road
+     * jumping back and forth (2026-12-10, NFS_PERF_TRACE).  Waited for here,
+     * after each swap, on the fence of the frame before, the wait is spread
+     * over every frame instead: a steady rate. */
+    {
+        static const int inFlight = [] {
+            const char* value = SDL_getenv("NFS_FRAMES_IN_FLIGHT");
+            if (!value || !*value)
+                return 1;
+            const int parsed = SDL_atoi(value);
+            return parsed >= 0 && parsed <= 4 ? parsed : 1;
+        }();
+        static GLsync s_fences[4] = {};
+        static int s_next = 0;
+        if (inFlight > 0)
+        {
+            GLsync& slot = s_fences[s_next];
+            if (slot)
+            {
+                glClientWaitSync(slot, GL_SYNC_FLUSH_COMMANDS_BIT, 200ull * SDL_NS_PER_MS);
+                glDeleteSync(slot);
+            }
+            slot = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            s_next = (s_next + 1) % inFlight;
+        }
+    }
+    if (!swapped)
     {
         static unsigned s_failures = 0;
         if (++s_failures <= 8u || (s_failures % 600u) == 0u)
