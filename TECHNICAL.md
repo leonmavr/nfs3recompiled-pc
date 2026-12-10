@@ -1442,6 +1442,37 @@ jumped back and forth as it switched; a row that is not level is left flat.
 `NFS_HORIZON_WRAP` (on; `0`/`off` the
 game's flat strip); `NFS_HORIZON_TRACE=1` says once a second how far the rows stand.
 
+### The world drawn as of the moment it is drawn
+
+The race moves in ticks, 64 a second (`[0x7d3684]`), and a frame shows the
+state of the last tick it caught up to. Frames do not hold whole ticks: at 30
+to 45 ms a frame, one carries 2 ticks of motion and the next 3, now and then 1
+or 4 -- half as much ground again from one frame to the next at the same speed.
+A tick at 300 km/h is 1.3 m, so the road surged and held back by about a metre
+several times a second, and the motion blur, made of each frame's own motion,
+pulsed with it. The fence of `NFS_FRAMES_IN_FLIGHT` evened out how long the
+frames take, but not the whole ticks in them (2026-12-10).
+
+`NFS_SMOOTH_MOTION` (off; `1`/`on` to try it) draws each frame as of
+the moment it is drawn (`native_effects.cpp`, `smoothFrameBegin`). A steady
+clock is kept against the real time: the least lag of the race's clock behind
+it seen lately -- the moment just after a tick -- creeping up by 2 ms a second
+so a slower timer is followed. The frame is the lag now over that past its last
+tick, at most 1.5 ticks, and 0 with the clock standing (a pause). As the frame's
+first view is set (`cameraToView`, `sub_422850`), every race car's centre
+(`+0x98`), the place its body is drawn at (`+0x910`, worked out from the centre
+each tick by `sub_401b50` and read by `sub_4b9bc0` for its body, lights and
+shadow) and its wheels' contacts (the suspension records' `+4`, 16.16) are
+moved along its velocity (`+0xa4`) by that much, and the player's cameras --
+the chase or the cockpit, and the mirror -- with its car; a camera standing off
+(a replay's) is not. At the swap (`onSwap`, `smoothFrameDone`) the same amounts
+are taken off again, before the race's next tick, so the physics, the AI and
+the collisions never see them. The cars' turning is not carried forward, only
+their travel. Off by default (2026-12-10): with the rumble at speed off too
+(`NFS_SPEED_SHAKE`), the road runs smooth without it. The first try moved `+0x98` alone: the cars were drawn where they
+had been and the cameras ran on ahead of them, pulling in and out. `NFS_SMOOTH_TRACE` logs each frame's ticks, how far past its tick
+it was drawn and how far the player's car was carried.
+
 ### Speed you can feel
 
 **The camera pulled back.** `sub_422850` turns a camera -- its place, then its
@@ -2993,7 +3024,8 @@ It is felt as well as used (`native_nitro.cpp`'s `nitroPull`, `nitroBurning`):
   down, one sine a turn, 1.15 times what it first was (`kNitroBoost`,
   2026-12-10), growing by half again from 150 to 300 km/h, eased in and out
   with the burn, by the race's clock so a pause holds it. The rumble at speed
-  (`NFS_SPEED_SHAKE`, 1; 0 or off for none, up to 5) is the same sine at half
+  (`NFS_SPEED_SHAKE`, off by default since 2026-12-10 -- the road read as shaking
+  with it; on or 1 for its size, up to 5) is the same sine at half
   the nitro's first size (`kSpeedShare`), easing in over 30 km/h above 150
   km/h: its two sines at 8 and 12 a second, unrelated, beat into the road
   shifting back and forth (2026-12-10; `NFS_SPEED_SHAKE_RATE` is gone). The two
@@ -4453,6 +4485,8 @@ the next time the game starts.
 |---|---|---|
 | `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. |
 | `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. Android's EGL refuses it and keeps plain vsync. |
+| `NFS_SMOOTH_MOTION` | off | `1`/`on`: each frame drawn as of the moment it is drawn, the cars and cameras carried past the last tick (The world drawn as of the moment it is drawn). Off by default: the frames looked smoother without it. |
+| `NFS_SMOOTH_TRACE` | unset | `1`: log each frame's ticks, how far past its tick it was drawn, and how far the player's car was carried. |
 | `NFS_FRAMES_IN_FLIGHT` | `1` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
 | `NFS_WINDOW` | unset | Desktop only: the window's size as `WIDTHxHEIGHT`, e.g. `1600x900`. Unset, 1280x720 fitted to the display. |
 | `NFS_FULLSCREEN` | on | Desktop only: `0` opens a window instead of the whole screen; `1` or unset starts borderless fullscreen, as Alt+Enter's is. |
@@ -4582,7 +4616,7 @@ the next time the game starts.
 | `NFS_NITRO_CHARGE` | unset | `0` to `1`: pins the bottle's level there, for a look at the gauge (Nitro). |
 | `NFS_NITRO_SHAKE` | `1.5` | `0`/`off`: no rumble of the camera while it burns. A number up to 5: how big, against the bumps at speed (Nitro). |
 | `NFS_NITRO_SHAKE_RATE` | `9` | How quick the rumble is, a second, from 1 to 30 -- the rumble at speed's too (Nitro). |
-| `NFS_SPEED_SHAKE` | `1` | `0`/`off`: no rumble of the camera at speed. A number up to 5: how much of its size, half the nitro's first (Nitro). |
+| `NFS_SPEED_SHAKE` | `0` | No rumble of the camera at speed. `on`/`1`, or a number up to 5: how much of its size, half the nitro's first (Nitro). |
 | `NFS_NITRO_SOUND` | `2` | `0`/`off`: no nitro sound. A number up to 3: how loud the whoosh as it lights and the hiss while it burns (Nitro). |
 | `NFS_NITRO_AI` | on | `0`/`off`: the opponents have no nitro of their own (Nitro). |
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
