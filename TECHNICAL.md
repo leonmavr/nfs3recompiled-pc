@@ -1550,6 +1550,18 @@ along itself, what stands close beside it hard, the distance hardly at all,
 and a turn smears the picture sideways; the outward stretch stays radial. Cars
 -- moving with the camera -- are left sharp as before.
 
+The motion is the same span of time every frame (2026-12-10): as many ticks as
+the frames hold on average, eased over about a second (1 to 4 ticks), not the
+ticks this frame holds. A frame holds whole ticks -- at 30 to 45 ms one holds 2
+and the next 3 -- and the motion handed over was the frame's whole, so the
+streaks were half as long again on one frame as on the next: the picture
+stretched out and back by the blur several times a second at speed, which read
+as the road in front shifting back and forth. A frame of more than four ticks
+(a hitch) had no blur at all. Now the frame's motion is cut to one tick's (the
+rotation's difference from none and the translation divided by its ticks, the
+rotation made orthonormal again) and taken over the span; up to 12 ticks count
+as motion. `NFS_BLUR_TRACE` adds the frame's ticks and the span once a second.
+
 The speed sent used to be 0 on any frame where the race's clock (64 ticks a
 second) had not moved since the last one -- at a frame rate over 64 most
 frames, so the blur was mostly not there. It now keeps the last speed, and goes
