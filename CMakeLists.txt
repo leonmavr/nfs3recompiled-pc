@@ -256,6 +256,14 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/snowflakes"
         COMMENT "Copying snowflake sprites beside nfs3hp"
         VERBATIM)
+    set(LEAF_ATLAS "${NFS_ROOT_DIR}/assets/leaves/leaf-atlas.png")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${LEAF_ATLAS}")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/leaves"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/leaves"
+        COMMENT "Copying leaf sprites beside nfs3hp"
+        VERBATIM)
     set(MINIMAP_ATLAS "${NFS_ROOT_DIR}/assets/minimap/minimap-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${MINIMAP_ATLAS}")
     add_custom_command(TARGET nfs3hp POST_BUILD

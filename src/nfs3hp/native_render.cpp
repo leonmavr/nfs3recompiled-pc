@@ -16613,23 +16613,36 @@ bool raceIsRunning();                  // nfs3hp_main.cpp
  * what it hands over is drawn the next frame, a frame late under the roof --
  * with no sun, and no weather starting.  A menu, a pause: the clock stands,
  * nothing is done. */
+/* A roof is short: a run of frames with no sky longer than this (race ticks,
+ * 64 a second) is not a tunnel but a track, or a night, whose view the game
+ * draws without its sky at all (sub_47a880 leaves sub_47a190 out when the
+ * horizon's mode [0x6fbc2c] is 2, among others).  There it is open sky: the
+ * weather falls and the lightning strikes as under the sky -- they did on
+ * Hometown alone, the night's rain elsewhere a roof's (2026-12-09). */
+constexpr x86::reg32 kSkylessIsOpen = 6 * 64;
+
 void skylessFrameDone(win32::WinApplication* app)
 {
     static x86::reg32 s_clockWas = 0;
+    static x86::reg32 s_skylessFrom = 0;   // the clock when the sky was last drawn
     const x86::reg32 clock = app->getMemory<x86::reg32>(0x7d3684);
     const bool moved = clock != s_clockWas;
     s_clockWas = clock;
+    if (s_sunNoted || clock < s_skylessFrom || clock == 0)
+        s_skylessFrom = clock;
     if (s_sunNoted || !s_mainView || !moved || clock == 0 || !raceIsRunning())
         return;
-    static const bool s_traced = SDL_getenv("NFS_HAZE_TRACE") != nullptr;
+    const bool open = clock - s_skylessFrom > kSkylessIsOpen;
+    static const bool s_traced = SDL_getenv("NFS_HAZE_TRACE") != nullptr || SDL_getenv("NFS_LIGHTNING_TRACE") != nullptr;
     static x86::reg32 s_saidAt = 0;
     if (s_traced && clock - s_saidAt >= 64)
     {
         s_saidAt = clock;
-        SDL_Log("[HAZE] t %u no sky this frame: the frame's work done at the swap", unsigned(clock));
+        SDL_Log("[HAZE] t %u no sky this frame (for %.1f s%s): the frame's work done at the swap", unsigned(clock),
+                double(clock - s_skylessFrom) / 64.0, open ? ", taken for open sky" : ", under a roof");
     }
-    particlesSkyless(true);
-    noteSun(app, s_mainView, false);
+    particlesSkyless(!open);
+    noteSun(app, s_mainView, open);
     particlesSkyless(false);
     s_sunNoted = true;   // as a frame with its sky: the shadows' sun is the one noteSun set
 }

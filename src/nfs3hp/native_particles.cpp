@@ -106,6 +106,9 @@ struct Particle
     bool light;            // snow: it drifts down, lighter and spreading more than dirt
     bool frost;            // off a tyre on snow (s_frostCount)
     int type;              // EffectParticle::Type
+    // A leaf's (windLeaves): how it lies in the picture and how it spins, how
+    // far it has tumbled about its length and how fast, and how dry it is.
+    float turn, spin, tumble, tumbleRate, dry;
 };
 
 /* Snow throws a great many more grains than the first frost did; the pool grew
@@ -120,6 +123,7 @@ constexpr std::size_t kMostWeather = 2200;   // enough for the heaviest shower (
  * clouds), so that it too leaves the smoke and the weather their room. */
 std::size_t s_frostCount = 0;
 constexpr std::size_t kMostFrost = 6000;
+std::size_t s_leafCount = 0;   // leaves in the air (windLeaves)
 
 /* An exhaust flame: which of the car's exhausts it burns at, in the car's own
  * space, and how far through its second of life it is.  It does not move --
@@ -877,6 +881,250 @@ void fallWeather(win32::WinApplication* app, float dt)
     }
 }
 
+
+/* Port: leaves on the wind (NFS_LEAVES, on; a number up to 3 for more, 0 or
+ * off for none), on the tracks of trees -- Hometown and Country Woods
+ * (kTracks) -- in any weather and at any hour.  Every now and then a gust
+ * (kGapLeast to kGapMost seconds apart, the first kFirstLeast to kFirstMost
+ * seconds into a race) blows across the road for kGustLeast to kGustMost
+ * seconds, at kSpeedLeast to kSpeedMost m/s, from one side of the camera's way
+ * to the other; while it blows, leaves start on the side it comes from, at
+ * every distance ahead of the camera and at every height up to a tree's, and
+ * it carries them over the road, fluttering, spinning and tumbling as they
+ * fall.  Between gusts the last of them settle on the road and are gone.  Each
+ * is one of the atlas's eight (tools/generate_leaves.py), its colour picked
+ * from green through yellow and orange to brown (kPalette), darker at night
+ * and in the weather.  None start under a roof (s_skyless).  NFS_LEAVES_TEST
+ * blows them on every track, a gust every few seconds; NFS_LEAVES_TRACE logs
+ * each gust. */
+namespace leaves
+{
+constexpr x86::reg32 kTracks[] = { 0, 4 };              // [0x6fd4ac]: Hometown, Country Woods
+constexpr float kFirstLeast = 3.0f, kFirstMost = 8.0f;  // s into a race to the first gust
+constexpr float kGapLeast = 5.0f, kGapMost = 15.0f;     // s from one gust's end to the next
+constexpr float kTestGapLeast = 1.0f, kTestGapMost = 3.0f;
+constexpr float kGustLeast = 3.0f, kGustMost = 8.0f;    // s a gust blows
+constexpr float kRiseSeconds = 1.0f;                    // s it takes to rise and to die away
+constexpr float kSpeedLeast = 4.0f, kSpeedMost = 12.0f; // m/s
+constexpr float kDensityLeast = 0.4f;                   // a gust's leaves, against the fullest
+constexpr float kAcross = 0.25f;                        // the wind's slant along the road, most
+constexpr float kRate = 40.0f;                          // leaves a second, a full gust at NFS_LEAVES 1
+constexpr std::size_t kMost = 400;                      // in the air at once
+constexpr float kAheadLeast = 4.0f, kAheadMore = 30.0f; // m ahead of the camera they start: to this plus the gust's speed
+constexpr float kAheadOfCar = 0.6f;                     // s along the player's way the start is put
+constexpr float kSideLeast = 6.0f, kSideMost = 16.0f;   // m upwind of the camera's line
+constexpr float kLowest = 0.2f, kHighest = 5.0f;        // m over the road
+constexpr float kSizeLeast = 0.06f, kSizeMost = 0.1f;   // m: half a leaf's length
+constexpr float kLife = 10.0f;                          // s at most in the air
+constexpr float kLying = 1.2f;                          // s on the road before it is gone
+constexpr float kFall = 0.7f;                           // m/s down, in still air
+constexpr float kFlutter = 1.1f;                        // m/s: its flutter up and down, and across
+constexpr float kGrip = 1.6f;                           // a second: how fast the air takes it
+constexpr float kCatch = 0.6f;                          // the least share of the wind's speed a leaf takes
+constexpr float kNight = 0.38f, kWeather = 0.8f;        // its colour, at night and in the weather
+constexpr float kPalette[][3] = {
+    { 0.33f, 0.52f, 0.16f }, { 0.58f, 0.62f, 0.18f }, { 0.82f, 0.66f, 0.16f },
+    { 0.80f, 0.42f, 0.12f }, { 0.55f, 0.22f, 0.10f }, { 0.42f, 0.30f, 0.17f },
+};
+constexpr int kColours = int(sizeof kPalette / sizeof kPalette[0]);
+}  // namespace leaves
+
+/* NFS_LEAVES: 1 on; up to 3, more of them; 0 or off, none. */
+float leavesSetting()
+{
+    static const float value = [] {
+        const char* text = SDL_getenv("NFS_LEAVES");
+        if (!text || !*text || SDL_strcasecmp(text, "on") == 0)
+            return 1.0f;
+        if (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0)
+            return 0.0f;
+        const float parsed = float(SDL_atof(text));
+        return parsed > 0.0f ? SDL_min(parsed, 3.0f) : 1.0f;
+    }();
+    return value;
+}
+
+struct Gust
+{
+    float clock = -1.0f;       // the race's seconds, as last seen (-1: none yet)
+    float next = -1.0f;        // when the next gust starts (-1: none planned)
+    float from = 0.0f, to = 0.0f;   // the gust blowing now, its start and end
+    float wind[3] = {};        // where it blows, m/s at its fullest
+    float density = 0.0f;
+    float owed = 0.0f;         // the share of a leaf not yet started
+    float now[3] = {};         // the air's motion this frame, m/s (moveLeaf)
+} s_gust;
+
+/* A leaf in the air: it goes with the air (s_gust.now) a little behind it, as
+ * much of it as it catches (its seed), falls as a leaf does, and flutters --
+ * up and down and from side to side; it spins in the picture and tumbles end
+ * over end.  On the road it lies a moment and is gone. */
+void moveLeaf(Particle& q, float dt)
+{
+    if (q.settled)
+        return;
+    const float catches = leaves::kCatch + (1.0f - leaves::kCatch) * q.seed;
+    const float phase = q.seed * 37.0f + q.age * (2.0f + 3.0f * q.seed);
+    const float target[3] = {
+        s_gust.now[0] * catches + leaves::kFlutter * std::sin(phase * 0.7f) * 0.6f,
+        s_gust.now[1] * catches - leaves::kFall + leaves::kFlutter * std::sin(phase),
+        s_gust.now[2] * catches + leaves::kFlutter * std::cos(phase * 0.9f) * 0.6f,
+    };
+    const float take = 1.0f - std::exp(-leaves::kGrip * dt);
+    for (int i = 0; i < 3; ++i)
+    {
+        q.v[i] += (target[i] - q.v[i]) * take;
+        q.p[i] += q.v[i] * dt;
+    }
+    q.turn += q.spin * dt;
+    q.tumble += q.tumbleRate * dt;
+    if (q.p[1] < q.floor)
+    {
+        q.p[1] = q.floor;
+        q.v[0] = q.v[1] = q.v[2] = 0.0f;
+        q.settled = true;
+        q.life = SDL_min(q.life, q.age + leaves::kLying);
+    }
+}
+
+void windLeaves(win32::WinApplication* app, float dt)
+{
+    static const bool s_test = SDL_getenv("NFS_LEAVES_TEST") != nullptr;
+    static const bool s_trace = SDL_getenv("NFS_LEAVES_TRACE") != nullptr;
+    const float setting = leavesSetting();
+    const x86::reg32 track = app->getMemory<x86::reg32>(0x6fd4ac);
+    bool trees = s_test;
+    for (const x86::reg32 k : leaves::kTracks)
+        trees = trees || track == k;
+    const float seconds = float(app->getMemory<x86::reg32>(0x7d3684)) / 64.0f;
+    Gust& g = s_gust;
+    if (seconds < g.clock || g.clock < 0.0f)
+    {
+        g = Gust{};   // a new race
+        g.next = seconds + randomRange(leaves::kFirstLeast, leaves::kFirstMost);
+    }
+    g.clock = seconds;
+    // The air now: the gust's rise, its fullness and its dying away.
+    const float rise = smoothStep(g.from, g.from + leaves::kRiseSeconds, seconds)
+                       * (1.0f - smoothStep(g.to - leaves::kRiseSeconds, g.to, seconds));
+    for (int i = 0; i < 3; ++i)
+        g.now[i] = g.wind[i] * rise;
+    if (!trees || setting <= 0.0f || !s_cameraKnown)
+        return;
+    if (seconds >= g.next && seconds >= g.to)
+    {
+        // A new gust, across the way the camera looks: from its left or its right, a little slanted.
+        float level[3] = { s_forward[0], 0.0f, s_forward[2] };
+        const float length = std::sqrt(level[0] * level[0] + level[2] * level[2]);
+        if (length > 1e-3f)
+        {
+            level[0] /= length;
+            level[2] /= length;
+        }
+        else
+            level[0] = 1.0f;
+        const float side = random01() < 0.5f ? -1.0f : 1.0f;
+        const float slant = randomRange(-leaves::kAcross, leaves::kAcross);
+        const float speed = randomRange(leaves::kSpeedLeast, leaves::kSpeedMost);
+        float dir[3] = { side * level[2] + slant * level[0], 0.0f, -side * level[0] + slant * level[2] };
+        const float d = std::sqrt(dir[0] * dir[0] + dir[2] * dir[2]);
+        for (int i = 0; i < 3; ++i)
+            g.wind[i] = dir[i] / d * speed;
+        g.wind[1] = randomRange(0.2f, 0.8f);   // a gust lifts them a little
+        g.from = seconds;
+        g.to = seconds + randomRange(leaves::kGustLeast, leaves::kGustMost);
+        g.density = randomRange(leaves::kDensityLeast, 1.0f);
+        g.next = g.to + (s_test ? randomRange(leaves::kTestGapLeast, leaves::kTestGapMost)
+                                : randomRange(leaves::kGapLeast, leaves::kGapMost));
+        if (s_trace)
+            SDL_Log("[LEAVES] t %.1f: a gust from the %s at %.1f m/s for %.1f s, %.0f%% of the leaves; the next at %.1f",
+                    double(seconds), side < 0.0f ? "right" : "left", double(speed), double(g.to - g.from),
+                    double(g.density * 100.0f), double(g.next));
+    }
+    if (seconds >= g.to || s_skyless)
+    {
+        g.owed = 0.0f;
+        return;
+    }
+    g.owed += leaves::kRate * setting * g.density * rise * dt;
+    const float speed = std::sqrt(g.wind[0] * g.wind[0] + g.wind[2] * g.wind[2]);
+    if (speed < 1e-3f)
+        return;
+    const float upwind[3] = { -g.wind[0] / speed, 0.0f, -g.wind[2] / speed };
+    float level[3] = { s_forward[0], 0.0f, s_forward[2] };
+    {
+        const float length = std::sqrt(level[0] * level[0] + level[2] * level[2]);
+        if (length > 1e-3f)
+            for (float& v : level)
+                v /= length;
+    }
+    // The road: the lowest of the player's wheels; and where the car is going.
+    const x86::reg32 car = playerCar(app);
+    float ground = s_camera[1] - 1.5f, ahead[3] = {};
+    if (car)
+    {
+        float low = 1e9f;
+        for (int w = 0; w < 4; ++w)
+        {
+            float contact[3];
+            wheelContact(app, car, w, contact);
+            low = SDL_min(low, contact[1]);
+        }
+        if (low < 1e8f)
+            ground = low;
+        for (int i = 0; i < 3; i += 2)
+            ahead[i] = app->getMemory<float>(car + 0xa4 + 4 * x86::reg32(i)) * leaves::kAheadOfCar;
+    }
+    const bool night = app->getMemory<x86::reg32>(0x6fd4c8) != 0;
+    const bool weather = app->getMemory<x86::reg32>(0x6fd4cc) != 0;
+    const float dim = (night ? leaves::kNight : 1.0f) * (weather ? leaves::kWeather : 1.0f);
+    int made = 0;
+    for (; g.owed >= 1.0f && s_leafCount < leaves::kMost; g.owed -= 1.0f, ++made, ++s_leafCount)
+    {
+        const float forward = randomRange(leaves::kAheadLeast, leaves::kAheadMore + speed);
+        const float out = randomRange(leaves::kSideLeast, leaves::kSideMost);
+        Particle q{};
+        for (int i = 0; i < 3; i += 2)
+            q.p[i] = s_camera[i] + ahead[i] + level[i] * forward + upwind[i] * out;
+        q.floor = ground;
+        q.p[1] = ground + randomRange(leaves::kLowest, leaves::kHighest);
+        for (int i = 0; i < 3; ++i)
+        {
+            q.origin[i] = q.p[i];
+            q.v[i] = g.now[i] * 0.5f;
+        }
+        q.life = leaves::kLife * randomRange(0.7f, 1.0f);
+        q.size = randomRange(leaves::kSizeLeast, leaves::kSizeMost);
+        q.seed = random01();
+        q.alpha = 1.0f;
+        q.noGround = true;
+        q.type = EffectParticle::Leaf;
+        // Its colour: between two of the palette's neighbours, at random.
+        const float pick = random01() * float(leaves::kColours - 1);
+        const int k = SDL_min(int(pick), leaves::kColours - 2);
+        const float u = pick - float(k);
+        for (int i = 0; i < 3; ++i)
+            q.colour[i] = (leaves::kPalette[k][i] + (leaves::kPalette[k + 1][i] - leaves::kPalette[k][i]) * u) * dim;
+        q.dry = random01() * 0.6f + 0.15f * float(k);
+        q.turn = randomRange(0.0f, 6.2832f);
+        q.spin = randomRange(-4.0f, 4.0f);
+        q.tumble = randomRange(0.0f, 6.2832f);
+        q.tumbleRate = randomRange(2.0f, 9.0f) * (random01() < 0.5f ? -1.0f : 1.0f);
+        add(q);
+    }
+    g.owed = SDL_min(g.owed, 1.0f);
+    if (s_trace)
+    {
+        static float said = 0.0f;
+        if (seconds - said >= 1.0f || seconds < said)
+        {
+            said = seconds;
+            SDL_Log("[LEAVES] t %.1f: the gust at %.0f%%, %d started this frame, %zu in the air", double(seconds),
+                    double(rise * 100.0f), made, s_leafCount);
+        }
+    }
+}
+
 /* One flame out of one of a car's exhausts, where the marking tool put it, in
  * the model's own space -- x to the car's right, y up, z forward -- which is the
  * car's own space here: its centre is at +0x98 and its axes at +0xc0 (right),
@@ -1266,10 +1514,12 @@ void move(float dt)
 {
     s_weatherCount = 0;
     s_frostCount = 0;
+    s_leafCount = 0;
     for (const Particle& q : s_particles)
     {
         s_weatherCount += q.type == EffectParticle::Droplet || q.type == EffectParticle::Flake ? 1 : 0;
         s_frostCount += q.frost ? 1 : 0;
+        s_leafCount += q.type == EffectParticle::Leaf ? 1 : 0;
     }
     for (Flame& flame : s_flames)
         flame.age += dt;
@@ -1297,6 +1547,11 @@ void move(float dt)
     for (Particle& q : s_particles)
     {
         q.age += dt;
+        if (q.type == EffectParticle::Leaf)
+        {
+            moveLeaf(q, dt);
+            continue;
+        }
         if (q.settled)
             continue;
         const bool billowing = q.type == EffectParticle::Smoke && q.sizeMax > 0.0f;
@@ -1893,6 +2148,8 @@ void frameParticles(win32::WinApplication* app)
         if (setting() > 0.0f && weatherSetting() && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
             fallWeather(app, dt);
         if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
+            windLeaves(app, dt);
+        if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
         {
             grassFromWheels(app, dt);
             dirtFromWheels(app, dt);
@@ -2028,6 +2285,23 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                 q.hasLast = true;
             }
             s_sparks.push_back(e);
+            continue;
+        }
+        if (q.type == EffectParticle::Leaf)
+        {
+            /* A leaf: its quad turned as it spins, squeezed as it tumbles (the
+             * renderer's kLeaf, tx the tumble's cosine and ty how dry it is). */
+            e.size = SDL_min(scale * q.size / z, 200.0f);
+            if (e.size < 0.6f)
+                continue;
+            e.turn = q.turn;
+            e.tx = std::cos(q.tumble);
+            e.ty = q.dry;
+            e.r = q.colour[0];
+            e.g = q.colour[1];
+            e.b = q.colour[2];
+            e.a = q.alpha * near * SDL_min(1.0f, q.age / 0.3f) * SDL_min(1.0f, left * 3.0f);
+            s_out.push_back(e);
             continue;
         }
         // A grain's quad is twice it: on grass the renderer draws a blade in it.
