@@ -16060,10 +16060,26 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
      * +0x44, rows of three; t at +0x38), so one in this view was at
      * p (M^T M') + (t' - t M^T M') in the last tick's, M' and t' that tick's.
      * Kept from tick to tick -- a frame between two ticks has the camera where
-     * the last one left it -- and none on a new race, a jump of more than four
-     * ticks or 8 m (a replay's cut), or once the clock has stood a quarter of a
-     * second. */
+     * the last one left it -- and none on a new race, a jump of more than
+     * kMostTicks ticks or 8 m a tick (a replay's cut), or once the clock has
+     * stood a quarter of a second.
+     *
+     * The motion is the same span of time every frame: the frames' own span,
+     * as many ticks as they hold on average (s_span, eased over kSpanSeconds),
+     * not this frame's.  A frame holds whole ticks -- at 30 to 45 ms one holds
+     * 2 and the next 3 -- and the motion was this frame's whole: the streaks a
+     * half longer on one frame than on the next, the picture stretched out and
+     * back by the blur several times a second at speed, the road in front
+     * seeming to shift (2026-12-10).  And a hitch of more than four ticks left
+     * that frame with no blur at all.  Now this frame's motion is cut to one
+     * tick's (the rotation's difference from none and the translation by the
+     * ticks it holds, the rotation made orthonormal again) and taken over the
+     * span. */
     {
+        constexpr x86::sreg32 kMostTicks = 12;   // a longer frame is a jump, not motion
+        constexpr float kSpanSeconds = 1.0f;     // the frames' span eased over about this
+        constexpr float kSpanLeast = 1.0f, kSpanMost = 4.0f, kSpanFirst = 2.5f;   // ticks
+        static float s_span = kSpanFirst;
         static float s_M[9], s_t[3], s_R[9], s_T[3];
         static x86::sreg32 s_clock = -1;
         static bool s_known = false, s_have = false;
@@ -16079,7 +16095,7 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
         {
             const x86::sreg32 ticks = clock - s_clock;
             s_known = false;
-            if (s_have && ticks > 0 && ticks <= 4)
+            if (s_have && ticks > 0 && ticks <= kMostTicks)
             {
                 float R[9];
                 for (int i = 0; i < 3; ++i)
@@ -16098,9 +16114,43 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
                                  + (cam[2] - was[2]) * (cam[2] - was[2]);
                 if (d2 < 64.0f * float(ticks * ticks))
                 {
-                    SDL_memcpy(s_R, R, sizeof R);
-                    SDL_memcpy(s_T, T, sizeof T);
+                    // The frames' span, in ticks, eased; this frame's motion taken over it.
+                    const float frameSeconds = float(ticks) / 64.0f;
+                    s_span += (float(ticks) - s_span) * (1.0f - std::exp(-frameSeconds / kSpanSeconds));
+                    s_span = SDL_clamp(s_span, kSpanLeast, kSpanMost);
+                    const float share = s_span / float(ticks);
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            s_R[i * 3 + j] = (i == j ? 1.0f : 0.0f) + (R[i * 3 + j] - (i == j ? 1.0f : 0.0f)) * share;
+                    // Its rows orthonormal again (Gram-Schmidt): a rotation, not a shear.
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        float* row = s_R + i * 3;
+                        for (int j = 0; j < i; ++j)
+                        {
+                            const float* other = s_R + j * 3;
+                            const float d = row[0] * other[0] + row[1] * other[1] + row[2] * other[2];
+                            for (int k = 0; k < 3; ++k)
+                                row[k] -= d * other[k];
+                        }
+                        const float length = std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
+                        for (int k = 0; k < 3; ++k)
+                            row[k] = length > 1e-6f ? row[k] / length : (i == k ? 1.0f : 0.0f);
+                    }
+                    for (int j = 0; j < 3; ++j)
+                        s_T[j] = T[j] * share;
                     s_known = true;
+                    static const bool s_traced = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
+                    if (s_traced)
+                    {
+                        static x86::sreg32 s_said = -1000;
+                        if (clock - s_said >= 64 || clock < s_said)
+                        {
+                            s_said = clock;
+                            SDL_Log("[BLUR] t %d: this frame %d ticks, the blur's span %.2f ticks", int(clock), int(ticks),
+                                    double(s_span));
+                        }
+                    }
                 }
             }
             SDL_memcpy(s_M, M, sizeof M);

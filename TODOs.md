@@ -568,6 +568,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done on Hometown and Country Woods (`NFS_LEAVES`; TECHNICAL.md, "Leaves on
     the wind"): eight leaf sprites (`tools/generate_leaves.py`), gusts every 5
     to 15 s that blow them across the road. To be tested.
+- [x] The road in front shifting back and forth at speed came with the motion
+  blur (2026-12-10).
+  - Done: the blur's motion is the same span every frame, the
+    frames' average ticks, not this frame's 2 or 3 (TECHNICAL.md, "Motion
+    blur").
 - [x] Sliding along a wall in a curve sometimes stops the car abruptly, as if it
   hit a wall (2026-12-10).
   - Done: a glancing hit keeps the whole speed turned along the
