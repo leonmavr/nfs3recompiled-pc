@@ -85,6 +85,16 @@ bool crashHit(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);   // n
  *     the wall turns the car neither into itself nor away: the car keeps the
  *     way it faces.  The spin goes where the game keeps it, the world's
  *     (+0xe4) and the car's own (+0x4f8, +0x4fc, +0x500).
+ *   - a glancing hit keeps the car's speed, turned along the wall, rather than
+ *     only the part of it that ran along the wall: the walls are straight
+ *     pieces from one road slice to the next, and where a curve's pieces meet
+ *     -- more where the wall's distance from the road steps between two slices
+ *     -- the next piece stands across the car's way by up to tens of degrees.
+ *     A car sliding along one piece met the next as a wall hit at that angle:
+ *     the part of its speed into it, and much of the speed along, gone at
+ *     once -- an abrupt stop in the middle of a slide (2026-12-10).  So up to
+ *     kKeepAngle into the wall the whole level speed goes on along it; from
+ *     kLoseAngle what ran along it alone, as before; between the two a blend.
  * NFS_WALL_SLIDE (0.8) scales the push, 0/off the game's own.
  * Not in a network race, where every machine must drive alike.
  * NFS_WALL_TRACE logs each hit. */
@@ -100,6 +110,8 @@ constexpr float kGameUnder = 0.9f;           // [0x5373cc]: up . normal over thi
 constexpr float kSlideDefault = 0.8f;        // NFS_WALL_SLIDE's
 constexpr float kScrape = 0.997f;            // of the speed along the wall kept, a tick of contact
 constexpr float kPush = 0.4f;                // m/s off the wall at most: a hand setting it aside
+constexpr float kKeepAngle = 0.52f;          // rad (30 degrees) into the wall or less: the whole speed turned along it
+constexpr float kLoseAngle = 0.87f;          // rad (50 degrees) or more: only what ran along it kept
 
 float wallSlideSetting()
 {
@@ -166,6 +178,19 @@ bool wallFriction(win32::WinApplication* app, x86::CPU& cpu)
     const float* before = s_wallBefore;
     const float into = -(before[0] * nx + before[2] * nz);
     float tx = before[0] + into * nx, tz = before[2] + into * nz;   // along the wall
+    /* A glancing hit -- a slide meeting the next straight piece of a curve's
+     * wall -- keeps the whole level speed, turned along the wall. */
+    const float level = SDL_sqrtf(before[0] * before[0] + before[2] * before[2]);
+    const float along = SDL_sqrtf(tx * tx + tz * tz);
+    const float angle = level > 1e-3f ? SDL_asinf(SDL_clamp(into / level, -1.0f, 1.0f)) : 0.0f;
+    if (into > 0.0f && along > 1e-3f)
+    {
+        const float t = SDL_clamp((angle - kKeepAngle) / (kLoseAngle - kKeepAngle), 0.0f, 1.0f);
+        const float lose = t * t * (3.0f - 2.0f * t);
+        const float speed = level + (along - level) * lose;
+        tx *= speed / along;
+        tz *= speed / along;
+    }
     tx *= kScrape;
     tz *= kScrape;
     float v[3];
@@ -184,8 +209,9 @@ bool wallFriction(win32::WinApplication* app, x86::CPU& cpu)
         own[k] = s_ownSpinBefore[k];
     }
     if (SDL_getenv("NFS_WALL_TRACE"))
-        SDL_Log("[WALL] car %08x into the wall at %.1f m/s, off it at %.2f, along it %.1f", unsigned(car),
-                double(into), double(away), double(SDL_sqrtf(tx * tx + tz * tz)));
+        SDL_Log("[WALL] car %08x at %.1f m/s, %.0f degrees into the wall (%.1f m/s), off it at %.2f, along it %.1f",
+                unsigned(car), double(level), double(angle * 57.2958f), double(into), double(away),
+                double(SDL_sqrtf(tx * tx + tz * tz)));
     for (int k = 0; k < 3; ++k)
     {
         app->getMemory<float>(car + kCarVelocity + 4 * k) = v[k];
