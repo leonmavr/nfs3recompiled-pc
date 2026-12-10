@@ -17,7 +17,9 @@
  * them, dim until it is charged.  A thin bar right of it fills amber to cyan
  * as the lock on the player's target comes (empLock).  Over it, in the HUD's
  * own font: CHARGING while the charger fills (first, whatever the target is
- * doing); charged, NO TARGET until one is picked (its key, E), TOO FAR 340M
+ * doing); EMP FIRING while a shot takes, FAILED (red, shaken) for a moment
+ * when its target got out of reach before it did (empFiring, empFailed);
+ * charged, NO TARGET until one is picked (its key, E), TOO FAR 340M
  * while it is beyond the lock's reach, TARGET HIT while it is under an EMP
  * already, and LOCKING, and EMP READY -- the cell and its bolt
  * pulsing white-cyan -- once it may be fired (and it fires by itself).  A
@@ -355,7 +357,18 @@ void empGaugeTick(win32::WinApplication* app)
         s_clockMovedNs = now;
     s_lastClock = clock;
     const bool paused = now - s_clockMovedNs > kPausedNs;
-    win32::glide2x::empFlash(paused ? 0.0f : empFlash(), empFlashSeed());
+    const float flash = paused ? 0.0f : empFlash();
+    win32::glide2x::empFlash(flash, empFlashSeed());
+    /* NFS_EMP_TRACE: the vignette sent, once a second while it shows. */
+    {
+        static const bool traced = SDL_getenv("NFS_EMP_TRACE") != nullptr;
+        static Uint64 s_saidNs = 0;
+        if (traced && flash > 0.0f && now - s_saidNs >= SDL_NS_PER_SECOND)
+        {
+            s_saidNs = now;
+            SDL_Log("[EMP] the vignette at %.2f (the player's EMP %.1f s left)", double(flash), double(empPlayerHitLeft()));
+        }
+    }
     if (!enabled() || (paused && !hudEditorUp()))
         return;
     const Art* a = art();
@@ -390,6 +403,23 @@ void empGaugeTick(win32::WinApplication* app)
     const float shake = s_refusedFor > 0.0f ? kShake * std::sin(s_refusedFor * kShakeRate) : 0.0f;
     const float charge = empCharge();
     const float lock = empLock();
+    /* A shot taking: EMP FIRING, the lock bar full and the bolt pulsing; one
+     * that failed (its target out of reach before it took): FAILED, red and
+     * shaken, over the charger filling again. */
+    const float firing = empFiring();
+    if (firing >= 0.0f)
+    {
+        const float pulse = kPulseLeast + (1.0f - kPulseLeast) * wave;
+        draw(*a, night, empCharge(), nullptr, pulse, 1.0f, "EMP FIRING", kReady, pulse, 1.0f);
+        return;
+    }
+    if (empFailed())
+    {
+        const float failShake = kShake * std::sin(s_pulse * kShakeRate);
+        draw(*a, night, empCharge(), nullptr, kBoltDim, 1.0f, "FAILED", kRefused, 1.0f, SDL_max(0.0f, empLock()),
+             failShake);
+        return;
+    }
     if (empReady())
     {
         const float pulse = kPulseLeast + (1.0f - kPulseLeast) * wave;

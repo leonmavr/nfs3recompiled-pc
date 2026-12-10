@@ -6,15 +6,18 @@
 
 /* Port: the cops' EMP (NFS_EMP, on; off for none).
  *
- * Who fires.  A cop -- a car of the race with [car+0x200] & 0x20 -- that keeps
- * behind a racer ([car+0x200] & 8: an opponent, or the player driving one) and
- * lined up with it for kCopLock seconds on end: the racer kMinRange to
- * kCopRange ahead along the cop's own line, within kCopAcross of it across,
- * the two going the same way (their forward axes within kCopAlign) and at
- * nearly the same height.  A cop's EMP charges for kRecharge seconds (from the
- * start, and again after each shot), and a racer still under one, or out of
- * one by less than kRehit seconds, is not fired at.  No cop fires in a network
- * race (the other machines would not know), nor with NFS_EMP_AI off.
+ * Who fires.  Every cop -- a car of the race with [car+0x200] & 0x20 -- and
+ * greedily: it locks as the player does and fires the moment it is charged
+ * and locked.  Its target is the racer ([car+0x200] & 8: an opponent, or the
+ * player driving one) it chases ([cop+0x624], the game's own pursuit), or
+ * failing that the nearest racer ahead of it (in the half in front of its car)
+ * within lockRange that may be fired at; the lock on it builds while it is
+ * ahead within lockRange -- full in lockSeconds, draining at kLockDrain of
+ * that out of it (copHunt).  A target beyond kTargetRange is let go.  A cop's
+ * EMP charges for kRecharge seconds (from the start, and again after each
+ * shot), and a racer still under one, or out of one by less than kRehit
+ * seconds, is not fired at.  No cop fires in a network race (the other
+ * machines would not know), nor with NFS_EMP_AI off.
  *
  * The player's own.  A player who drives a cop in Hot Pursuit (the first
  * player, no split screen) has one, on a key of its own (NFS_EMP_KEY, E by
@@ -67,6 +70,7 @@ namespace nfs3hp
 {
 
 bool raceIsRunning();   // nfs3hp_main.cpp
+bool backupHeld(x86::reg32 car);   // native_backup.cpp: a backup cop waiting off the road
 
 namespace
 {
@@ -94,6 +98,7 @@ constexpr x86::reg32 kCarAir = 0x164;            // word: nonzero off the ground
 constexpr x86::reg32 kCarKind = 0x200;           // byte: 8 a racer, 0x10 traffic, 0x20 a cop
 constexpr x86::reg8 kRacerKind = 0x08;
 constexpr x86::reg8 kCopKind = 0x20;
+constexpr x86::reg8 kTrafficKind = 0x10;
 constexpr x86::reg32 kCarRaceRecord = 0x220;     // its race record: one of kRecords' when it is in the race
 constexpr x86::reg32 kRecords = 0x6fd52c;        // the race records, kRecordSize apiece
 constexpr x86::reg32 kRecordSize = 0x6c;
@@ -111,12 +116,10 @@ constexpr float kMostSeconds = 60.0f;
 constexpr float kRecharge = 10.0f;               // s: a charger from empty to full, NFS_EMP_RECHARGE
 constexpr float kMostRecharge = 120.0f;
 constexpr float kRehit = 3.0f;                   // s after an EMP before the car may be fired at again
-// The cops lining up on a racer.
-constexpr float kMinRange = 5.0f;                // m ahead along the cop's line, centre to centre
-constexpr float kCopRange = 35.0f;
-constexpr float kCopAcross = 2.5f;               // m across it
-constexpr float kCopAlign = 0.92f;               // the cosine between their forward axes
-constexpr float kCopLock = 3.0f;                 // s on end
+constexpr float kPlayerShare = 0.5f;             // of kSeconds, an EMP on the player's own car lasts
+constexpr float kActivate = 1.5f;                // s a shot takes to take: the target held within reach, NFS_EMP_ACTIVATE_SECONDS
+constexpr float kMostActivate = 10.0f;
+constexpr float kFailedSeconds = 2.0f;           // s the player's HUD says FAILED
 // The player's target and lock.
 constexpr x86::reg32 kCarChasing = 0x624;        // a cop's: the car it chases (sub_4018b0), 0 for none
 constexpr float kTargetRange = 400.0f;           // m: racers further off are not picked
@@ -125,8 +128,6 @@ constexpr float kMostLockRange = 1000.0f;
 constexpr float kLockSeconds = 2.0f;             // s to a full lock, NFS_EMP_LOCK_SECONDS
 constexpr float kMostLockSeconds = 30.0f;
 constexpr float kLockDrain = 0.5f;               // of the lock's rate, lost a second out of range
-constexpr float kLevel = 3.0f;                   // m of height apart at most
-constexpr float kLostGrace = 0.35f;              // s out of line before a lock is lost
 // The top speed's checks.
 constexpr float kOverDrag = 6.0f;                // m/s2: an opponent above its cap slows so
 constexpr float kLeastCap = 15.0f;               // m/s: no cap lower than this (54 km/h)
@@ -158,6 +159,12 @@ constexpr float kHitFlash = 1.0f;
 constexpr float kFireFlash = 0.45f;
 constexpr float kFlashSeconds = 1.0f;            // the blue vignette's two pulses take this long
 constexpr int kFlashPulses = 2;
+// The player's car under an EMP: the vignette stays on, pulsing gently, until it is spent.
+constexpr float kHitGlowLeast = 0.3f;            // its strength at a pulse's low
+constexpr float kHitGlowMost = 0.65f;            // and at its high
+constexpr float kHitGlowPeriod = 1.6f;           // s: one pulse
+constexpr float kHitGlowIn = 0.6f;               // s it takes to come in, under the hit's own flash
+constexpr float kHitGlowOut = 1.0f;              // s it fades over at the EMP's end
 constexpr float kFlashFade = 0.35f;              // the second pulse this much weaker than the first
 constexpr float kFlashSeedRate = 30.0f;          // new glitch bands a second
 // Testing.
@@ -207,6 +214,12 @@ float empSeconds()
     return seconds;
 }
 
+float activateSeconds()
+{
+    static const float seconds = settingOf("NFS_EMP_ACTIVATE_SECONDS", kActivate, kMostActivate);
+    return seconds;
+}
+
 float handbrakeSeconds()
 {
     static const float seconds = settingOf("NFS_EMP_HANDBRAKE_SECONDS", kHandbrakeSeconds, kMostHandbrakeSeconds);
@@ -251,9 +264,10 @@ struct Hit
 struct Hunter
 {
     float chargedAt = 0.0f;      // the race's seconds its charger is full at
-    int target = -1;             // the slot it is lined up on
-    float since = 0.0f;          // since when
-    float lostAt = -1.0f;        // when it last fell out of line (< 0: in line)
+    int target = -1;             // the slot it is locking on
+    float lock = 0.0f;           // and the lock on it, 0 to 1 (copHunt)
+    int shot = -1;               // a shot taking: at whom (fire, takeShots), -1 none
+    float shotAt = 0.0f;         // when it was fired
 };
 
 struct State
@@ -272,6 +286,8 @@ struct State
     float flashStrength = 0.0f;
     bool testDone = false;
     unsigned refusals = 0;       // presses that could not fire: the HUD shakes its words
+    int copSaid[kMaxCars] = {};
+    float failedAt = -100.0f;    // when the player's last shot failed: the HUD says FAILED  // the second NFS_EMP_TRACE last spoke of each cop
     int traceSecond = -1;
 };
 State s_state;
@@ -328,26 +344,14 @@ bool isCop(win32::WinApplication* app, x86::reg32 car)
     return inRace(app, car) && (kindOf(app, car) & kCopKind);
 }
 
+/* A racer: an opponent ([car+0x200] & 8), or the player's own car when it is
+ * not a cop -- whose kind is 5, without the 8 (2026-12-10: so no cop ever
+ * aimed at the player, only at the opponents). */
 bool isRacer(win32::WinApplication* app, x86::reg32 car)
 {
-    return inRace(app, car) && (kindOf(app, car) & kRacerKind) && !(kindOf(app, car) & kCopKind);
-}
-
-/* Whether `target` is ahead of `hunter`, lined up with it as asked. */
-bool linedUp(win32::WinApplication* app, x86::reg32 hunter, x86::reg32 target, float range, float across, float align)
-{
-    float p[3], q[3], forward[3], right[3], targetForward[3];
-    vec(app, hunter + kCarCentre, p);
-    vec(app, target + kCarCentre, q);
-    vec(app, hunter + kCarForward, forward);
-    vec(app, hunter + kCarRight, right);
-    vec(app, target + kCarForward, targetForward);
-    const float d[3] = { q[0] - p[0], q[1] - p[1], q[2] - p[2] };
-    if (SDL_fabsf(d[1]) > kLevel)
+    if (!inRace(app, car) || (kindOf(app, car) & (kCopKind | kTrafficKind)))
         return false;
-    const float along = d[0] * forward[0] + d[2] * forward[2];
-    const float aside = d[0] * right[0] + d[2] * right[2];
-    return along >= kMinRange && along <= range && SDL_fabsf(aside) <= across && dot(forward, targetForward) >= align;
+    return (kindOf(app, car) & kRacerKind) || car == s_state.player;
 }
 
 void putBack(win32::WinApplication*, int, Hit& hit)
@@ -419,7 +423,8 @@ void hit(win32::WinApplication* app, int slot, int by)
         putBack(app, slot, h);
     h.on = true;
     h.from = s_state.time;
-    h.until = s_state.time + empSeconds();
+    // On the player's own car half as long (kPlayerShare); on an opponent the whole.
+    h.until = s_state.time + empSeconds() * (car == s_state.player ? kPlayerShare : 1.0f);
     h.clearUntil = h.until + kRehit;
     // Its speed held under half its top speed for the while (no gears are touched).
     const char* from = "";
@@ -491,47 +496,58 @@ void fightSteering(win32::WinApplication* app, x86::reg32 car, const Hit& h, flo
     app->getMemory<float>(car + kCarYawRate) = yaw;
 }
 
-/* Hunter `slot` (a cop's, or the player's) lined up on whom now: the racer it
- * has kept in line longest, held for kLostGrace after it falls out. */
-void track(win32::WinApplication* app, int slot, float range, float across, float align)
-{
-    Hunter& hunter = s_state.hunters[slot];
-    const x86::reg32 car = carAt(slot);
-    if (hunter.target >= 0)
-    {
-        const x86::reg32 target = carAt(hunter.target);
-        if (isRacer(app, target) && linedUp(app, car, target, range, across, align))
-            hunter.lostAt = -1.0f;
-        else if (hunter.lostAt < 0.0f)
-            hunter.lostAt = s_state.time;
-        if (hunter.lostAt >= 0.0f && s_state.time - hunter.lostAt > kLostGrace)
-            hunter.target = -1;
-    }
-    if (hunter.target >= 0)
-        return;
-    for (int other = 0; other < kMaxCars; ++other)
-    {
-        const x86::reg32 target = carAt(other);
-        if (other == slot || !isRacer(app, target) || !linedUp(app, car, target, range, across, align))
-            continue;
-        hunter.target = other;
-        hunter.since = s_state.time;
-        hunter.lostAt = -1.0f;
-        return;
-    }
-}
-
 bool canFireAt(int target)
 {
     return target >= 0 && !s_state.hits[target].on && s_state.time >= s_state.hits[target].clearUntil;
 }
 
-void fire(win32::WinApplication* app, int slot)
+/* A shot fired: the charge spent now, the EMP taking only if the target
+ * stays within reach (lockRange) for activateSeconds (takeShots). */
+void fire(win32::WinApplication*, int slot)
 {
     Hunter& hunter = s_state.hunters[slot];
-    hit(app, hunter.target, slot);
+    hunter.shot = hunter.target;
+    hunter.shotAt = s_state.time;
     hunter.chargedAt = s_state.time + rechargeSeconds();
     hunter.target = -1;
+    hunter.lock = 0.0f;
+}
+
+float distanceTo(win32::WinApplication* app, x86::reg32 from, x86::reg32 to, float* along);   // below
+
+/* Each frame, every shot taking: the target gone out of reach (lockRange) or
+ * out of the race before activateSeconds, and it fails -- nothing comes of
+ * it, the charge spent all the same (the player's HUD says FAILED); held that
+ * long, the EMP takes. */
+void takeShots(win32::WinApplication* app, int playerSlot)
+{
+    for (int slot = 0; slot < kMaxCars; ++slot)
+    {
+        Hunter& hunter = s_state.hunters[slot];
+        if (hunter.shot < 0)
+            continue;
+        const int target = hunter.shot;
+        const x86::reg32 car = carAt(slot), aimed = carAt(target);
+        const bool held = inRace(app, car) && inRace(app, aimed) && distanceTo(app, car, aimed, nullptr) <= lockRange();
+        if (!held)
+        {
+            hunter.shot = -1;
+            if (slot == playerSlot)
+                s_state.failedAt = s_state.time;
+            if (tracing())
+                SDL_Log("[EMP] %s %d's shot at car %d failed: out of reach before it took", slot == playerSlot ? "the player" : "cop",
+                        slot, target);
+            continue;
+        }
+        if (s_state.time - hunter.shotAt < activateSeconds())
+            continue;
+        hunter.shot = -1;
+        if (!canFireAt(target))
+            continue;   // hit by another meanwhile
+        hit(app, target, slot);
+        if (slot == playerSlot)
+            flash(kFireFlash);
+    }
 }
 
 bool keyHeld(win32::WinApplication* app, x86::reg32 key)
@@ -611,6 +627,58 @@ void keepLock(win32::WinApplication* app, x86::reg32 player, float dt)
         s_state.lock = SDL_min(1.0f, s_state.lock + rate);
     else
         s_state.lock = SDL_max(0.0f, s_state.lock - rate * kLockDrain);
+}
+
+/* A cop's target and lock, each frame, greedily: the racer it chases (the
+ * game's pursuit) when it has one, else the one it has, else the nearest racer
+ * ahead within lockRange that may be fired at; the lock up while the target is
+ * ahead within lockRange, slowly down out of it; a target that has left the
+ * race, or gone beyond kTargetRange, let go. */
+void copHunt(win32::WinApplication* app, int slot, float dt)
+{
+    Hunter& hunter = s_state.hunters[slot];
+    const x86::reg32 cop = carAt(slot);
+    const int chased = slotOf(app->getMemory<x86::reg32>(cop + kCarChasing));
+    auto aim = [&](int target) {
+        if (target != hunter.target)
+            hunter.lock = 0.0f;
+        hunter.target = target;
+    };
+    if (hunter.target >= 0)
+    {
+        float along = 0.0f;
+        if (!isRacer(app, carAt(hunter.target)) || distanceTo(app, cop, carAt(hunter.target), &along) > kTargetRange)
+            aim(-1);
+    }
+    if (chased >= 0 && chased != slot && isRacer(app, carAt(chased)))
+        aim(chased);
+    else if (hunter.target < 0)
+    {
+        int nearest = -1;
+        float best = lockRange();
+        for (int other = 0; other < kMaxCars; ++other)
+        {
+            if (other == slot || !isRacer(app, carAt(other)) || !canFireAt(other))
+                continue;
+            float along = 0.0f;
+            const float d = distanceTo(app, cop, carAt(other), &along);
+            if (along > 0.0f && d <= best)
+            {
+                best = d;
+                nearest = other;
+            }
+        }
+        aim(nearest);
+    }
+    if (hunter.target < 0)
+        return;
+    float along = 0.0f;
+    const float d = distanceTo(app, cop, carAt(hunter.target), &along);
+    const float rate = dt / lockSeconds();
+    if (along > 0.0f && d <= lockRange())
+        hunter.lock = SDL_min(1.0f, hunter.lock + rate);
+    else
+        hunter.lock = SDL_max(0.0f, hunter.lock - rate * kLockDrain);
 }
 
 void newRace(win32::WinApplication* app, x86::reg32 player)
@@ -709,14 +777,31 @@ x86::reg32 empChaseCar(win32::WinApplication* app)
 
 float empFlash()
 {
-    const float age = s_state.time - s_state.flashAt;
-    if (age < 0.0f || age >= kFlashSeconds || !raceIsRunning())
+    if (!raceIsRunning())
         return 0.0f;
-    /* kFlashPulses humps, each in and out smoothly (a squared sine), the later
-     * ones a little weaker. */
-    const float t = age / kFlashSeconds;
-    const float hump = std::sin(SDL_PI_F * float(kFlashPulses) * t);
-    return s_state.flashStrength * hump * hump * (1.0f - kFlashFade * t);
+    const float age = s_state.time - s_state.flashAt;
+    float flash = 0.0f;
+    if (age >= 0.0f && age < kFlashSeconds)
+    {
+        /* kFlashPulses humps, each in and out smoothly (a squared sine), the
+         * later ones a little weaker. */
+        const float t = age / kFlashSeconds;
+        const float hump = std::sin(SDL_PI_F * float(kFlashPulses) * t);
+        flash = s_state.flashStrength * hump * hump * (1.0f - kFlashFade * t);
+    }
+    /* The player's car under an EMP: a gentle pulse of the same vignette from
+     * the hit to the EMP's end, come in under the flash and faded out at the
+     * end. */
+    const int slot = slotOf(s_state.player);
+    if (slot >= 0 && s_state.hits[slot].on)
+    {
+        const Hit& hit = s_state.hits[slot];
+        const float since = s_state.time - hit.from, left = hit.until - s_state.time;
+        const float wave = 0.5f - 0.5f * std::cos(2.0f * SDL_PI_F * since / kHitGlowPeriod);
+        const float envelope = SDL_clamp(since / kHitGlowIn, 0.0f, 1.0f) * SDL_clamp(left / kHitGlowOut, 0.0f, 1.0f);
+        flash = SDL_max(flash, (kHitGlowLeast + (kHitGlowMost - kHitGlowLeast) * wave) * envelope);
+    }
+    return flash;
 }
 
 unsigned empRefusals()
@@ -754,9 +839,24 @@ bool empHandbrakeHeld()
     return h.on && s_state.time - h.from < handbrakeSeconds();
 }
 
+/* The player's shot taking: how far, 0 to 1; -1 none. */
+float empFiring()
+{
+    const int slot = slotOf(s_state.player);
+    if (slot < 0 || s_state.hunters[slot].shot < 0)
+        return -1.0f;
+    return SDL_clamp((s_state.time - s_state.hunters[slot].shotAt) / activateSeconds(), 0.0f, 1.0f);
+}
+
+/* Whether the player's last shot failed within kFailedSeconds. */
+bool empFailed()
+{
+    return s_state.time - s_state.failedAt < kFailedSeconds && s_state.time >= s_state.failedAt;
+}
+
 float empLength()
 {
-    return empSeconds();
+    return empSeconds() * kPlayerShare;   // the player's own car's (the HUD's red cell)
 }
 
 void empFrame(win32::WinApplication* app, int ticks)
@@ -807,6 +907,8 @@ void empFrame(win32::WinApplication* app, int ticks)
             handbrake(app, car, dt);   // the player's is its own handbrake bit (empHandbrakeHeld)
     }
 
+    takeShots(app, playerSlot);
+
     // The cops.
     if (copsFire() && !network)
     {
@@ -814,7 +916,7 @@ void empFrame(win32::WinApplication* app, int ticks)
         for (int slot = 0; slot < kMaxCars; ++slot)
         {
             const x86::reg32 car = carAt(slot);
-            if (car == player || !isCop(app, car))
+            if (car == player || !isCop(app, car) || backupHeld(car))
             {
                 s_state.hunters[slot].target = -1;
                 continue;
@@ -826,11 +928,27 @@ void empFrame(win32::WinApplication* app, int ticks)
                 fire(app, slot);
                 continue;
             }
-            track(app, slot, kCopRange, kCopAcross, kCopAlign);
-            const Hunter& hunter = s_state.hunters[slot];
-            if (s_state.time >= hunter.chargedAt && hunter.target >= 0 && hunter.lostAt < 0.0f
-                && s_state.time - hunter.since >= kCopLock && canFireAt(hunter.target))
+            copHunt(app, slot, dt);
+            Hunter& hunter = s_state.hunters[slot];
+            /* NFS_EMP_TRACE: once a second, each cop's target, lock and charge. */
+            if (tracing() && int(s_state.time) != s_state.copSaid[slot])
+            {
+                s_state.copSaid[slot] = int(s_state.time);
+                float along = 0.0f;
+                const float away = hunter.target >= 0 ? distanceTo(app, car, carAt(hunter.target), &along) : -1.0f;
+                SDL_Log("[EMP] cop %d: target %d (%s, %.0f m, %s), lock %.2f, charged %s", slot, hunter.target,
+                        slotOf(app->getMemory<x86::reg32>(car + kCarChasing)) == hunter.target ? "its chase" : "nearest ahead",
+                        double(away), along > 0.0f ? "ahead" : "behind", double(hunter.lock),
+                        s_state.time >= hunter.chargedAt ? "yes" : "not yet");
+            }
+            // Greedy: charged and locked, it fires at once.
+            if (s_state.time >= hunter.chargedAt && hunter.target >= 0 && hunter.lock >= 1.0f
+                && canFireAt(hunter.target))
+            {
+                if (tracing())
+                    SDL_Log("[EMP] cop %d fires at car %d", slot, hunter.target);
                 fire(app, slot);
+            }
         }
     }
 
@@ -858,7 +976,6 @@ void empFrame(win32::WinApplication* app, int ticks)
             s_state.hunters[playerSlot].target = s_state.target;
             fire(app, playerSlot);
             s_state.lock = 0.0f;
-            flash(kFireFlash);
         }
         if (tracing() && int(s_state.time) != s_state.traceSecond)
         {

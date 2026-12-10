@@ -388,31 +388,39 @@ bool projectionSet(win32::WinApplication* app, x86::CPU& cpu)
     return false;
 }
 
-/* Speed you can feel, 4: the camera's rumble at speed (NFS_SPEED_SHAKE, how
- * big: 1.3 by default, 0 or off for none, up to 5; NFS_SPEED_SHAKE_RATE, how
- * quick: 3.5, from 0.25 to 5, 3.5 being kHzA and kHzB as they are).
+/* Speed you can feel, 4 and 5: the camera's rumble -- at speed
+ * (NFS_SPEED_SHAKE, 1: how much of its size; 0 or off for none, up to 5) and
+ * while the bottle of nitro burns (NFS_NITRO_SHAKE, 1.5: against the shared
+ * measure, kBump, below; 0 or off for none, up to 5; NFS_NITRO_SHAKE_RATE, 9 a
+ * second, from 1 to 30).
  *
- * A steady, small up and down for as long as the car is fast -- the body's
- * vibration through the camera, not now-and-then bumps: those moved the
- * camera centimetres at a time and read as the whole road jumping (2026-12-04).
- * Two sines at unrelated rates, so it never settles into one beat.  It eases
- * in over kEaseIn above 150 km/h, and grows to twice its size and kQuicker
- * times as quick by 300 (held there) -- times its switches.  The first player's
- * own views only (the chase and the in-car), by the race's clock, so a pause
- * or a replay's stop holds it; the camera is moved along its own up. */
+ * Both are one steady up and down, one sine a turn at the nitro's rate -- the
+ * body's vibration through the camera, not now-and-then bumps: those moved the
+ * camera centimetres at a time and read as the whole road jumping
+ * (2026-12-04), and the speed's own two sines at 8 and 12 a second, unrelated,
+ * still beat into the road shifting back and forth (2026-12-10).  The nitro's
+ * is kNitroBoost times what it was; the speed's is kSpeedShare of the nitro's
+ * as it was, easing in over kEaseIn above 150 km/h.  Both grow by half again
+ * from 150 to 300 km/h (shakeHeight).  They share the one sine, so the larger
+ * of the two shows, not their sum.  The first player's own views only (the
+ * chase and the in-car), by the race's clock, so a pause or a replay's stop
+ * holds it; the camera is moved along its own up. */
 namespace speedshake
 {
-constexpr float kFrom = 150.0f / 3.6f;    // m/s: none below
-constexpr float kFull = 300.0f / 3.6f;    // m/s: all of it from here
-constexpr float kSize = 0.012f;           // m: the shared measure (shakeHeight), also the nitro's
-constexpr float kRumble = 0.12f;          // the rumble's share of that measure: ~1.9 mm at 150 km/h, NFS_SPEED_SHAKE 1.3
-constexpr float kEaseIn = 30.0f / 3.6f;   // m/s over kFrom to come in fully
-constexpr float kHzA = 8.0f;              // its two rates at 150 km/h, NFS_SPEED_SHAKE_RATE 3.5
-constexpr float kHzB = 12.3f;
-constexpr float kShareB = 0.45f;          // the second sine's size, against the first's
-constexpr float kQuicker = 1.3f;          // how much quicker at 300 km/h
-constexpr float kDefaultRate = 3.5f;      // NFS_SPEED_SHAKE_RATE that keeps kHzA and kHzB
+constexpr float kFrom = 150.0f / 3.6f;    // m/s: no rumble at speed below
+constexpr float kFull = 300.0f / 3.6f;    // m/s: half again as big from here
+constexpr float kSize = 0.012f;           // m: the shared measure (shakeHeight)
+constexpr float kBump = 2.5f;             // the measure's size the nitro's is against
+constexpr float kEaseIn = 30.0f / 3.6f;   // m/s over kFrom for the speed's to come in fully
+constexpr float kSpeedShare = 0.5f;       // the speed's, of the nitro's as it was, NFS_SPEED_SHAKE 1
 }  // namespace speedshake
+
+namespace nitrorumble
+{
+constexpr float kSize = 1.5f;             // times kBump's size, NFS_NITRO_SHAKE
+constexpr float kNitroBoost = 1.15f;      // and this much more (2026-12-10)
+constexpr float kRate = 9.0f;             // a second, NFS_NITRO_SHAKE_RATE: the speed's too
+}  // namespace nitrorumble
 
 static float shakeSetting(const char* name, float otherwise, float least, float most)
 {
@@ -426,7 +434,7 @@ static float shakeSetting(const char* name, float otherwise, float least, float 
 }
 
 /* How big a bump is at this car's speed, m: `size` times kSize, and half again
- * from kFrom to kFull.  The nitro's rumble is the same measure. */
+ * from kFrom to kFull. */
 static float shakeHeight(win32::WinApplication* app, x86::reg32 car, float size)
 {
     const float speed = SDL_fabsf(app->getMemory<float>(car + 0xb8));
@@ -436,66 +444,46 @@ static float shakeHeight(win32::WinApplication* app, x86::reg32 car, float size)
     return size * speedshake::kSize * (1.0f + share);
 }
 
-/* Speed you can feel, 4, continued: how far the camera is moved up (down when
- * less than 0) this frame; `passed` the race's ticks (64 a second) since the
- * last frame, < 0 or over 64 for a new race. */
-static float speedShake(win32::WinApplication* app, x86::reg32 car, x86::sreg32 passed)
+/* The nitro's rumble's size before kNitroBoost, m: what the speed's is half of. */
+static float nitroSize(win32::WinApplication* app, x86::reg32 car)
 {
-    static const float size = shakeSetting("NFS_SPEED_SHAKE", 1.3f, 0.0f, 5.0f);
-    static const float rate = shakeSetting("NFS_SPEED_SHAKE_RATE", speedshake::kDefaultRate, 0.25f, 5.0f);
-    static float s_phaseA = 0.0f, s_phaseB = 0.0f;   // turns, kept going so the rates can change smoothly
-    if (passed < 0 || passed > 64)
-    {
-        s_phaseA = s_phaseB = 0.0f;
-        return 0.0f;
-    }
-    if (size <= 0.0f || rate <= 0.0f)
-        return 0.0f;
-    const float speed = SDL_fabsf(app->getMemory<float>(car + 0xb8));
-    if (!(speed > speedshake::kFrom))
-        return 0.0f;
-    const float share = SDL_clamp((speed - speedshake::kFrom) / (speedshake::kFull - speedshake::kFrom), 0.0f, 1.0f);
-    const float ease = SDL_clamp((speed - speedshake::kFrom) / speedshake::kEaseIn, 0.0f, 1.0f);
-    const float quick = rate / speedshake::kDefaultRate * (1.0f + (speedshake::kQuicker - 1.0f) * share);
-    const float dt = float(passed) / 64.0f;
-    s_phaseA = SDL_fmodf(s_phaseA + speedshake::kHzA * quick * dt, 1.0f);
-    s_phaseB = SDL_fmodf(s_phaseB + speedshake::kHzB * quick * dt, 1.0f);
-    const float height = shakeHeight(app, car, size) * speedshake::kRumble * ease * ease * (3.0f - 2.0f * ease);
-    const float wave = SDL_sinf(2.0f * SDL_PI_F * s_phaseA) + speedshake::kShareB * SDL_sinf(2.0f * SDL_PI_F * s_phaseB);
-    return height * wave / (1.0f + speedshake::kShareB);
+    static const float share = shakeSetting("NFS_NITRO_SHAKE", nitrorumble::kSize, 0.0f, 5.0f);
+    return shakeHeight(app, car, speedshake::kBump) * share;
 }
 
-/* Speed you can feel, 5: the bottle of nitro's rumble (NFS_NITRO_SHAKE, how
- * big: 1.5 -- against the bumps at speed, so a bottle burning shakes the camera
- * half again as hard as a 150 km/h car bumps it, and up to 5; 0 or off for
- * none.  NFS_NITRO_SHAKE_RATE, how quick the rumble is: 9 a second, from 1 to
- * 30 -- a shaking of the body rather than a bump).
- *
- * Not a bump now and then but a steady up and down for as long as it burns,
- * one sine a turn -- the engine's own vibration through the camera -- eased in
- * and out with the burn (nitroBurning), and by the race's clock, so a pause
- * holds it.  Its size follows the bumps' own by the speed of the car, so a car
- * already over 150 km/h shakes half again as much as one getting up to speed;
- * a standing car still rumbles, which is where the bottle is worth the most. */
-namespace nitrorumble
+/* The speed's rumble's size this frame, m (0 below kFrom). */
+static float speedShakeSize(win32::WinApplication* app, x86::reg32 car)
 {
-constexpr float kSize = 1.5f;      // times the bumps at speed's own size, NFS_NITRO_SHAKE
-constexpr float kRate = 9.0f;      // a second, NFS_NITRO_SHAKE_RATE
-}  // namespace nitrorumble
-
-/* How far the camera is moved up (down when less than 0) by the bottle this
- * frame; 0 when it is not burning. */
-static float nitroRumble(win32::WinApplication* app, x86::reg32 car, x86::sreg32 tick)
-{
-    static const float size = shakeSetting("NFS_SPEED_SHAKE", 2.5f, 0.0f, 5.0f);   // the bumps' own
-    static const float share = shakeSetting("NFS_NITRO_SHAKE", nitrorumble::kSize, 0.0f, 5.0f);
-    static const float rate = shakeSetting("NFS_NITRO_SHAKE_RATE", nitrorumble::kRate, 1.0f, 30.0f);
-    const float burning = nitroBurning();
-    if (size <= 0.0f || share <= 0.0f || rate <= 0.0f || burning <= 0.001f || tick < 0)
+    static const float size = shakeSetting("NFS_SPEED_SHAKE", 1.0f, 0.0f, 5.0f);
+    const float speed = SDL_fabsf(app->getMemory<float>(car + 0xb8));
+    if (size <= 0.0f || !(speed > speedshake::kFrom))
         return 0.0f;
-    const float height = shakeHeight(app, car, size) * share;
-    const float phase = float(tick) / 64.0f * rate * 2.0f * SDL_PI_F;
-    return height * burning * SDL_sinf(phase);
+    const float ease = SDL_clamp((speed - speedshake::kFrom) / speedshake::kEaseIn, 0.0f, 1.0f);
+    return nitroSize(app, car) * speedshake::kSpeedShare * size * ease * ease * (3.0f - 2.0f * ease);
+}
+
+/* The bottle's rumble's size this frame, m: 0 when it is not burning. */
+static float nitroRumbleSize(win32::WinApplication* app, x86::reg32 car)
+{
+    const float burning = nitroBurning();
+    if (burning <= 0.001f)
+        return 0.0f;
+    return nitroSize(app, car) * nitrorumble::kNitroBoost * burning;
+}
+
+/* How far the camera is moved up (down when less than 0) this frame: the
+ * larger of the two rumbles, on the one sine. */
+static float cameraRumble(win32::WinApplication* app, x86::reg32 car, x86::sreg32 tick, float& nitroPart)
+{
+    static const float rate = shakeSetting("NFS_NITRO_SHAKE_RATE", nitrorumble::kRate, 1.0f, 30.0f);
+    nitroPart = 0.0f;
+    if (rate <= 0.0f || tick < 0)
+        return 0.0f;
+    const float nitro = nitroRumbleSize(app, car);
+    const float height = SDL_max(nitro, speedShakeSize(app, car));
+    const float wave = SDL_sinf(float(tick) / 64.0f * rate * 2.0f * SDL_PI_F);
+    nitroPart = nitro * wave;
+    return height * wave;
 }
 
 bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
@@ -542,6 +530,27 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
     if (distance > 15.0f || (distance >= 3.0f && ahead < 0.7f * distance))
         return false;  // a television camera of the replay
     const bool chase = distance >= 3.0f;   // not in the car or on its bumper
+    /* NFS_CAMERA_TRACE: each frame, the race's ticks it moved, the real time
+     * since the last, and where the camera stands from the car -- how far
+     * behind it along the way it looks, and up -- before the port moves it:
+     * the road shifting back and forth shows here as that distance swinging
+     * with the ticks a frame covers. */
+    {
+        static const bool traced = SDL_getenv("NFS_CAMERA_TRACE") != nullptr;
+        if (traced)
+        {
+            static Uint64 s_lastNs = 0;
+            const Uint64 nowNs = SDL_GetTicksNS();
+            const float carSpeed = SDL_fabsf(value(car + 0xb8));
+            float carUp = 0.0f;
+            for (int k = 0; k < 3; ++k)
+                carUp += toCar[k] * up[k];
+            SDL_Log("[CAMERA] t %d +%d ticks, %.1f ms: %.2f m behind the car, %.2f m over it, %.0f km/h, pull %.2f",
+                    int(tick), int(passed), s_lastNs ? double(nowNs - s_lastNs) / 1e6 : 0.0, double(ahead),
+                    double(-carUp), double(carSpeed * 3.6f), double(s_pull));
+            s_lastNs = nowNs;
+        }
+    }
     if (passed > 0 && passed <= 64)
     {
         const float speed = SDL_fabsf(value(car + 0xb8));
@@ -555,8 +564,9 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
             place[k] = place[k] - forward[k] * s_pull + up[k] * s_pull * 0.25f;
     // A crash's shake, in any of the player's own views (native_crash.cpp).
     crashShake(app, place, right, up);
-    // The bumps at speed (speedShake), and the bottle of nitro's rumble under them.
-    const float rumble = nitroRumble(app, car, tick);
+    // The rumble at speed and the bottle of nitro's, on one sine (cameraRumble).
+    float rumble = 0.0f;
+    const float bump = passed >= 0 && passed <= 64 ? cameraRumble(app, car, tick, rumble) : 0.0f;
     /* NFS_NITRO_SHAKE_TRACE: how far the rumble has swung each second, and at
      * what speed -- what to tune the two switches by. */
     if (SDL_getenv("NFS_NITRO_SHAKE_TRACE"))
@@ -574,7 +584,6 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
             s_least = s_most = 0.0f;
         }
     }
-    const float bump = speedShake(app, car, passed) + rumble;
     for (int k = 0; k < 3; ++k)
         place[k] += up[k] * bump;
     for (int k = 0; k < 3; ++k)

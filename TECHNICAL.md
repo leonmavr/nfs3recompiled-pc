@@ -769,7 +769,11 @@ quarter, no bolt, no rain starting. Lightning showed on Hometown only. A roof
 is short, so a run of frames with no sky longer than 6 s (`kSkylessIsOpen`,
 `native_render.cpp`'s `skylessFrameDone`) is taken for open sky: the weather
 falls, the flash is whole, and the bolt is drawn on the pixels nothing was drawn
-on (the depth's far plane, as the sky's).
+on (the depth's far plane, as the sky's). The sun of such a frame, noted at
+the swap, takes the main view's projection kept from the last frame whose sky
+was drawn: by the swap `[0x56009c]` .. `[0x5600a8]` are the last pass's (the
+mirror's, the HUD's), and the object shadows worked out through them were cast
+elsewhere on the picture each skyless frame -- jumping (2026-12-10).
 
 ### Leaves on the wind
 
@@ -1238,15 +1242,31 @@ beside the executable by CMake) -- drawn on their own overlay layer,
 ### The cops' EMP
 
 `src/nfs3hp/native_emp.cpp` (`NFS_EMP`, on), each frame after the nitro
-(`surfaceFrame`). A cop (`[car+0x200] & 0x20`) that keeps behind a racer
-(`& 8`, the player or an opponent) -- 5 to 35 m ahead along the cop's line,
-within 2.5 m across it, both going the same way (cosine 0.92), level -- for
-3 s on end fires an EMP at it, once its own charge is full (10 s, from the
-start and after each shot). A racer under an EMP, or out of one by less than
-3 s, is not fired at. None in a network race; `NFS_EMP_AI=off` keeps the cops'
-to themselves.
+(`surfaceFrame`). Every cop (`[car+0x200] & 0x20`) fires greedily, locking as
+the player does (`copHunt`): its target is the racer (an opponent, `& 8`, or the
+player's own car when it is not a cop -- its kind is 5, without the 8, so until
+2026-12-10 no cop ever aimed at the player) it chases (`[cop+0x624]`, the game's pursuit), or failing that the
+nearest racer ahead of it (in the half in front of its car) within the lock's
+range (200 m, `NFS_EMP_LOCK_RANGE`) that may be fired at; the lock builds while
+the target is ahead within that range, full in 2 s (`NFS_EMP_LOCK_SECONDS`),
+and drains at half that rate out of it; a target beyond 400 m is let go. The
+moment the cop is charged (10 s, from the start and after each shot) and
+locked, it fires. A racer under an EMP, or out of one by less than 3 s, is not
+fired at. A backup cop waiting off the road (Backup for the player's cop) does
+not. None in a network race; `NFS_EMP_AI=off` keeps the cops' to themselves.
+(Until 2026-12-10 a cop had to keep 5 to 35 m behind its racer, within 2.5 m
+across, both going the same way, for 3 s on end -- seldom met, so the cops all
+but never fired.)
 
-**What it does**, for 15 s (`NFS_EMP_SECONDS`):
+**A shot takes 1.5 s** (`NFS_EMP_ACTIVATE_SECONDS`, `takeShots`): fired, the
+charge is spent at once, but the EMP lands only if the target stays within the
+lock's reach (200 m) of the car that fired it all that while; out of reach, or
+out of the race, before then and it fails -- nothing comes of it. The player's
+charger says EMP FIRING while its shot takes, and FAILED, red and shaken, for
+2 s when one fails.
+
+**What it does**, for 15 s on an opponent and half that, 7.5 s, on the
+player's own car (`NFS_EMP_SECONDS`, `kPlayerShare`):
 
 - **Its speed held under half its top speed** (`NFS_EMP_SPEED`, 0.5), the
   player's car as much as an opponent's. Its top speed is its own table's
@@ -1322,7 +1342,10 @@ HUD's font: no art of its own. The flash -- the player hit (full) or firing
 (about half) -- is the whole-picture pass's (`empFlash` in the composite
 shader, `glide2x::empFlash`): a blue vignette, the picture's edges lit blue
 and its middle left alone, pulsing twice over 1 s (each pulse a squared sine,
-the second a third weaker) -- lit, never darkened.
+the second a third weaker) -- lit, never darkened. While the player's own car
+is under an EMP the same vignette stays on after that, pulsing gently between
+0.3 and 0.65 of the flash's strength every 1.6 s, coming in over 0.6 s and
+fading over the EMP's last second (`kHitGlow*`).
 
 `NFS_EMP_TEST`: the first cop fires at the player 5 s into the race, wherever
 it is. `NFS_EMP_TRACE`: who fires at whom, the gears cut and put back, and
@@ -2922,11 +2945,16 @@ It is felt as well as used (`native_nitro.cpp`'s `nitroPull`, `nitroBurning`):
   to 1.1 over a quarter, which it holds while it burns, and home to 1 when it
   goes out -- both halves eased in and out (a smoothstepped hump on the race's
   clock), rather than the one frame the kick first was.
-- The camera rumbles while it burns (`native_effects.cpp`'s `nitroRumble`,
+- The camera rumbles while it burns (`native_effects.cpp`'s `cameraRumble`,
   `NFS_NITRO_SHAKE` 1.5, `NFS_NITRO_SHAKE_RATE` 9 a second): a steady up and
-  down, one sine a turn, not the occasional bumps the speed gives -- half again
-  the size of a 150 km/h bump (and following them by the speed of the car), eased
-  in and out with the burn, by the race's clock so a pause holds it.
+  down, one sine a turn, 1.15 times what it first was (`kNitroBoost`,
+  2026-12-10), growing by half again from 150 to 300 km/h, eased in and out
+  with the burn, by the race's clock so a pause holds it. The rumble at speed
+  (`NFS_SPEED_SHAKE`, 1; 0 or off for none, up to 5) is the same sine at half
+  the nitro's first size (`kSpeedShare`), easing in over 30 km/h above 150
+  km/h: its two sines at 8 and 12 a second, unrelated, beat into the road
+  shifting back and forth (2026-12-10; `NFS_SPEED_SHAKE_RATE` is gone). The two
+  share the one sine, the larger of them showing, not their sum.
   `NFS_NITRO_SHAKE_TRACE` says how far it swings each second.
 - A jet out of every exhaust while it burns (`native_particles.cpp`,
   `throwJet`, from `engineFlames`): one every 0.12 s, drawn out along the pipe
@@ -4382,6 +4410,7 @@ the next time the game starts.
 |---|---|---|
 | `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. |
 | `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. Android's EGL refuses it and keeps plain vsync. |
+| `NFS_FRAMES_IN_FLIGHT` | `1` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
 | `NFS_WINDOW` | unset | Desktop only: the window's size as `WIDTHxHEIGHT`, e.g. `1600x900`. Unset, 1280x720 fitted to the display. |
 | `NFS_FULLSCREEN` | on | Desktop only: `0` opens a window instead of the whole screen; `1` or unset starts borderless fullscreen, as Alt+Enter's is. |
 | `NFS_GAMMA`, `NFS_BRIGHTNESS`, `NFS_CONTRAST` | `1.0` | Applied to the finished frame in the final blit, so menus and movies are covered as well as a race. |
@@ -4506,7 +4535,8 @@ the next time the game starts.
 | `NFS_NITRO_PRESET` | `0` | `0` (Endurance) to `1` (Power): the player's bottle empties up to 30% faster and pushes up to 40% harder; the Car Tuning screen's Nitro slider writes it (Nitro). |
 | `NFS_NITRO_CHARGE` | unset | `0` to `1`: pins the bottle's level there, for a look at the gauge (Nitro). |
 | `NFS_NITRO_SHAKE` | `1.5` | `0`/`off`: no rumble of the camera while it burns. A number up to 5: how big, against the bumps at speed (Nitro). |
-| `NFS_NITRO_SHAKE_RATE` | `9` | How quick the rumble is, a second, from 1 to 30 (Nitro). |
+| `NFS_NITRO_SHAKE_RATE` | `9` | How quick the rumble is, a second, from 1 to 30 -- the rumble at speed's too (Nitro). |
+| `NFS_SPEED_SHAKE` | `1` | `0`/`off`: no rumble of the camera at speed. A number up to 5: how much of its size, half the nitro's first (Nitro). |
 | `NFS_NITRO_SOUND` | `2` | `0`/`off`: no nitro sound. A number up to 3: how loud the whoosh as it lights and the hiss while it burns (Nitro). |
 | `NFS_NITRO_AI` | on | `0`/`off`: the opponents have no nitro of their own (Nitro). |
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
@@ -4543,7 +4573,8 @@ the next time the game starts.
 | `NFS_EMP_LOCK_SECONDS` | `2` | Seconds to a full lock, up to 30. |
 | `NFS_EMP_SPEED` | `0.5` | The share of its top speed a car under an EMP is held under, up to 1. |
 | `NFS_EMP_HANDBRAKE_SECONDS` | `1.5` | How long the handbrake is pulled as an EMP hits, up to 5. |
-| `NFS_EMP_SECONDS` | `15` | How long an EMP lasts, up to 60. |
+| `NFS_EMP_SECONDS` | `15` | How long an EMP lasts on an opponent, up to 60; on the player's own car half that. |
+| `NFS_EMP_ACTIVATE_SECONDS` | `1.5` | s a fired EMP takes to land, its target held within the lock's reach all that while, or it fails; up to 10. |
 | `NFS_EMP_RECHARGE` | `10` | Seconds a charger takes from empty to full, the cops' and the player's, up to 120. |
 | `NFS_EMP_UI` | on | `0`/`off`: no charger on the HUD (the flash stays). |
 | `NFS_EMP_TEST` | off | Set: the first cop fires at the player 5 s into the race. |

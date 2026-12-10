@@ -635,7 +635,14 @@ bool copBackupStep(win32::WinApplication* app, x86::CPU& cpu)
     const x86::reg32 player = word(app, kPlayerCar);
     if (!player || word(app, kRaceType) != kHotPursuit || word(app, kSplitScreen) != 0
         || !(app->getMemory<x86::reg8>(player + kCarKind) & kCopKind))
+    {
+        /* Not the player-cop's race: nothing of the last one's kept -- a
+         * benched cop's slot taken for one still was a cop of this race's
+         * held back from its EMP (backupHeld, 2026-12-10). */
+        if (s_state.duty != Duty::Unseen)
+            s_state = State{};
         return false;
+    }
     const x86::reg32 car = cpu.eax;
     const x86::reg32 clock = word(app, kRaceClock);
     if (clock < s_state.clock)
@@ -698,6 +705,14 @@ float backupCalledLeft(win32::WinApplication* app)
         return -1.0f;
     const float now = float(word(app, kRaceClock)) / 64.0f;
     return SDL_clamp((s_state.until - now) / kActiveSeconds, 0.0f, 1.0f);
+}
+
+/* Whether `car` is a backup cop waiting off the road (benched): no EMP from
+ * one (native_emp.cpp). */
+bool backupHeld(x86::reg32 car)
+{
+    const int slot = slotOf(car);
+    return slot >= 0 && s_state.duty == Duty::Benched && s_state.parked[slot];
 }
 
 }  // namespace nfs3hp
