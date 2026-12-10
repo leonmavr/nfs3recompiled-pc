@@ -568,6 +568,18 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done on Hometown and Country Woods (`NFS_LEAVES`; TECHNICAL.md, "Leaves on
     the wind"): eight leaf sprites (`tools/generate_leaves.py`), gusts every 5
     to 15 s that blow them across the road. To be tested.
+- [x] Dust on the wind on the desert tracks: like Hometown's leaves, a bit more
+  often and thicker (2026-12-10).
+  - Done on Redrock Ridge and Lost Canyons (`NFS_DUST`; TECHNICAL.md, "Dust on
+    the wind"), weather off only: gusts every 3 to 9 s blow sand specks and
+    dust clouds across the road. The first try showed nothing (too small, too
+    faint); bigger and thicker now. To be tested.
+- [x] Road signs very reflective at night under the headlights, the chevrons
+  first, ideally every sign (2026-12-10).
+  - Done for every yellow warning sign and hazard stripe, found by their texels
+    (`NFS_SIGN_REFLECT`; TECHNICAL.md, "Headlights on what stands by the road").
+    The white speed-limit signs need their hashes given (`NFS_SIGN_TRACE=2`,
+    `NFS_SIGNS_ADD`). To be tested.
 
 ### Oppponents and AI
 - [x] Opponents crash into walls at high speed. Done (to be tested): braking for
