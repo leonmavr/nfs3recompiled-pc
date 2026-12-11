@@ -568,6 +568,14 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done on Hometown and Country Woods (`NFS_LEAVES`; TECHNICAL.md, "Leaves on
     the wind"): eight leaf sprites (`tools/generate_leaves.py`), gusts every 5
     to 15 s that blow them across the road. To be tested.
+- [x] Pearl and iridescent paints look ghostly at night (2026-12-11).
+  - Done: pearl's whitening and iridescent's glow at the edges
+    scaled by the light on the car (TECHNICAL.md, "The cars' paint").
+- [x] Low frame rate on an Intel UHD (2026-12-11): no regression -- every build
+  since 12-05 benches the same; render scale and the motion blur were the cost.
+  - Done: the motion blur at half the world's size
+    (`NFS_BLUR_HALF`, TECHNICAL.md "Motion blur at half size"); `NFS_FPS_METER`
+    to watch the rate; `NFS_BLUR_BENCH` so `tools/bench_fps.sh` sees the blur.
 - [x] The road in front shifting back and forth at speed came with the motion
   blur (2026-12-10).
   - Done: the blur's motion is the same span every frame, the

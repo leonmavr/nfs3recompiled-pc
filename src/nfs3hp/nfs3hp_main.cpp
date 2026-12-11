@@ -1124,6 +1124,7 @@ void standingsTick(win32::WinApplication* app);       // native_standings.cpp, t
 void nitroGaugeTick(win32::WinApplication* app);      // native_nitro_gauge.cpp, the bottle of nitro
 void empGaugeTick(win32::WinApplication* app);        // native_emp_gauge.cpp, the EMP's charger and flash
 void backupGaugeTick(win32::WinApplication* app);     // native_backup_gauge.cpp, the player-cop's backup units
+void fpsMeterTick(win32::WinApplication* app);        // native_fps_meter.cpp, NFS_FPS_METER
 float nitroBurning();                                 // native_nitro.cpp, how hard it burns, 0 to 1
 unsigned nitroIgnitions();                            // and how many times it has lit
 
@@ -2806,6 +2807,7 @@ void onSwap(win32::WinApplication* app)
     nfs3hp::nitroGaugeTick(app);
     nfs3hp::empGaugeTick(app);   // after the bottle: it stands beside it
     nfs3hp::backupGaugeTick(app);   // after the charger: it stands beside that
+    nfs3hp::fpsMeterTick(app);
 #ifndef __ANDROID__
     scriptTick();
 #endif

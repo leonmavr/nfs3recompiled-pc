@@ -1,0 +1,195 @@
+diff --git a/src/lib/renderer.cpp b/src/lib/renderer.cpp
+index 7e134da..5a6514d 100644
+--- a/src/lib/renderer.cpp
++++ b/src/lib/renderer.cpp
+@@ -917,7 +917,19 @@ void Renderer::ensureFramePacing()
+         const char* value = SDL_getenv("NFS_VSYNC");
+         return !(value && SDL_strcasecmp(value, "strict") == 0);
+     }();
++    /* NFS_HEADLESS: a hidden window is never shown, and a swap waiting for
++     * its refresh may wait for good; the clock alone paces it. */
++    static const bool headless = [] {
++        const char* value = SDL_getenv("NFS_HEADLESS");
++        return value && *value && SDL_strcmp(value, "0") != 0 && SDL_strcasecmp(value, "off") != 0;
++    }();
+     glthread::post(this, []() {
++        if (headless)
++        {
++            SDL_GL_SetSwapInterval(0);
++            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "frame pacing: headless, no vsync");
++            return;
++        }
+         const bool late = adaptive && SDL_GL_SetSwapInterval(-1);
+         if (!late)
+             SDL_GL_SetSwapInterval(1);
+@@ -925,7 +937,17 @@ void Renderer::ensureFramePacing()
+     });
+     m_swapInterval = 1;
+     const char* capEnv = SDL_getenv("NFS_FPS_CAP");
+-    const int cap = capEnv ? SDL_atoi(capEnv) : 30;
++    int cap = capEnv ? SDL_atoi(capEnv) : 30;
++    /* With the race's clock sped up (NFS_TIME_SCALE, lib/timer.cpp) the frames
++     * are sped up as much, so each frame has the race's ticks it would have
++     * had in real time: the port's work done once a frame for the ticks since
++     * the last does as it would. */
++    if (const char* scaleEnv = SDL_getenv("NFS_TIME_SCALE"))
++    {
++        const float scale = float(SDL_atof(scaleEnv));
++        if (cap > 0 && scale > 1.0f && scale <= 16.0f)
++            cap = int(float(cap) * scale + 0.5f);
++    }
+     /* 0: no cap, the display's own refresh the only pace. */
+     m_frameNs = cap > 0 ? SDL_NS_PER_SECOND / Uint64(cap) : 0;
+     if (cap > 0)
+diff --git a/src/lib/sdl-backend/file.cpp b/src/lib/sdl-backend/file.cpp
+index cd343f7..ce31b65 100644
+--- a/src/lib/sdl-backend/file.cpp
++++ b/src/lib/sdl-backend/file.cpp
+@@ -451,6 +451,26 @@ File::File(const char* path, x86::reg32 mode, x86::reg32 flags, x86::reg32 creat
+         if (!substitute.empty())
+             m_filename = std::move(substitute);
+     }
++    /* NFS_AUTORACE, an automatic race (native_autorace.cpp): the game's files
++     * are not written, its settings above all, which the run changed for its
++     * race -- a file opened to be written is a copy of it in the temporary
++     * folder, the same name with this run's number, made from the original
++     * when there is one.  Several runs may go at once. */
++    if ((openFlags & (O_WRONLY | O_RDWR)) != 0)
++        if (const char* automatic = SDL_getenv("NFS_AUTORACE"))
++            if (*automatic && SDL_strcmp(automatic, "0") != 0)
++            {
++                static const std::string run = std::to_string(SDL_GetTicksNS());
++                std::string base = m_filename;
++                for (char& c : base)
++                    if (c == '/' || c == '\\' || c == ':')
++                        c = '_';
++                const char* tmp = SDL_getenv("TMPDIR");
++                const std::string copy = std::string(tmp && *tmp ? tmp : "/tmp") + "/nfs3hp-autorace-" + run + "-" + base;
++                if (SDL_GetPathInfo(copy.c_str(), nullptr) == false && SDL_GetPathInfo(m_filename.c_str(), nullptr))
++                    SDL_CopyFile(m_filename.c_str(), copy.c_str());
++                m_filename = copy;
++            }
+     m_file = _open(m_filename.c_str(), openFlags, 0664);
+ #ifndef _WIN32
+     /* The original install had its directory tree laid down by the installer,
+diff --git a/src/lib/timer.cpp b/src/lib/timer.cpp
+index 34cc57f..78346c0 100644
+--- a/src/lib/timer.cpp
++++ b/src/lib/timer.cpp
+@@ -57,11 +57,28 @@ x86::reg32 timeGetTickCount()
+     return result;
+ }
+ 
++/* NFS_TIME_SCALE (1; up to 16), for an automatic race run headless
++ * (native_autorace.cpp): the game's timers come that much sooner -- the race's clock
++ * among them (sub_42dcb0's, re-armed every 8 ms), so the race runs that much
++ * faster than real time.  Nothing else is timed by them. */
++static x86::reg32 scaledDelay(x86::reg32 delay)
++{
++    static const float scale = [] {
++        const char* text = SDL_getenv("NFS_TIME_SCALE");
++        const float parsed = text && *text ? float(SDL_atof(text)) : 1.0f;
++        return parsed >= 1.0f && parsed <= 16.0f ? parsed : 1.0f;
++    }();
++    if (scale == 1.0f)
++        return delay;
++    const x86::reg32 scaled = x86::reg32(float(delay) / scale + 0.5f);
++    return scaled > 0 ? scaled : 1;
++}
++
+ Timer::Timer(x86::reg32 delay, WinApplication* app, x86::reg32 proc, x86::reg32 param)
+     :   m_app(app)
+     ,   m_callback(proc)
+     ,   m_parameter(param)
+-    ,   m_id(SDL_AddTimer(delay, &timerCallback, this))
++    ,   m_id(SDL_AddTimer(scaledDelay(delay), &timerCallback, this))
+ {
+     //SDL_Log("Started timer %d (%d ms)", m_id, delay);
+ }
+diff --git a/src/lib/window.cpp b/src/lib/window.cpp
+index ed852e6..56bbc29 100644
+--- a/src/lib/window.cpp
++++ b/src/lib/window.cpp
+@@ -223,7 +223,13 @@ Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
+ #ifndef __ANDROID__
+     desktopWindowSize(w, h);
+ #endif
+-    m_window = SDL_CreateWindow(title, w, h, requestGlContext());
++    SDL_WindowFlags flags = requestGlContext();
++    /* NFS_HEADLESS: no window on the screen -- an automatic race run
++     * by tools/tune_difficulty.py (native_autorace.cpp) draws all the same. */
++    if (const char* headless = SDL_getenv("NFS_HEADLESS"))
++        if (*headless && SDL_strcmp(headless, "0") != 0 && SDL_strcasecmp(headless, "off") != 0)
++            flags |= SDL_WINDOW_HIDDEN;
++    m_window = SDL_CreateWindow(title, w, h, flags);
+     if (!m_window)
+     {
+         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Failed to create window: %s", SDL_GetError());
+diff --git a/src/nfs3hp/native_frontend.h b/src/nfs3hp/native_frontend.h
+index 66c8540..6de1eb8 100644
+--- a/src/nfs3hp/native_frontend.h
++++ b/src/nfs3hp/native_frontend.h
+@@ -64,6 +64,7 @@ class Guest
+ {
+ public:
+     Guest(win32::WinApplication* app, x86::CPU& cpu) : m_app(app), m_cpu(cpu) {}
++    win32::WinApplication* app() const { return m_app; }
+ 
+     std::uint8_t byte(x86::reg32 address) const { return m_app->getMemory<x86::reg8>(address); }
+     std::uint16_t word(x86::reg32 address) const { return m_app->getMemory<x86::reg16>(address); }
+diff --git a/src/nfs3hp/native_frontend_loop.cpp b/src/nfs3hp/native_frontend_loop.cpp
+index bec7ca3..5b5a5c6 100644
+--- a/src/nfs3hp/native_frontend_loop.cpp
++++ b/src/nfs3hp/native_frontend_loop.cpp
+@@ -23,6 +23,8 @@ namespace nfs3hp
+ 
+ // Port: Hot Pursuit's number of opponents chosen (native_ai.cpp).
+ bool pursuitGridOn();
++// Port: an automatic race goes straight into the race (native_autorace.cpp).
++bool autoRaceNow(win32::WinApplication* app, bool afterRace);
+ 
+ namespace
+ {
+@@ -1422,6 +1424,12 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
+ 
+         while (guest.dword(action) == 0)
+         {
++            // An automatic race (NFS_AUTORACE): into the race at once; back from it, the end.
++            if (autoRaceNow(guest.app(), afterRace != 0))
++            {
++                guest.setDword(action, kRace);
++                break;
++            }
+             guest.call(kPollEvents);
+             const x86::reg32 menu = guest.dword(kCurrentMenu);
+             if (guest.dword(menu + fe::menu::kOnFrame) != 0)
+diff --git a/src/nfs3hp/nfs3hp_main.cpp b/src/nfs3hp/nfs3hp_main.cpp
+index 6fc3bce..d1a05c0 100644
+--- a/src/nfs3hp/nfs3hp_main.cpp
++++ b/src/nfs3hp/nfs3hp_main.cpp
+@@ -60,8 +61,15 @@ void moviePlaying(bool playing)
+ #endif
+ }
+ 
++// native_autorace.cpp: an automatic race (NFS_AUTORACE), a hidden window (NFS_HEADLESS).
++bool autoRaceRunning();
++bool autoRaceHeadless();
++
+ bool movieSkipRequested()
+ {
++    // An automatic race (NFS_AUTORACE) shows no films: each ends as it starts.
++    if (autoRaceRunning())
++        return true;
+     return s_movieSkip.load(std::memory_order_acquire);
+ }
+ 
+@@ -2869,6 +2883,9 @@ Uint32 SDLCALL pressEscape(void*, SDL_TimerID, Uint32)
+ bool SDLCALL backgroundWatch(void* userdata, SDL_Event* event)
+ {
+     win32::WinApplication* app = static_cast<win32::WinApplication*>(userdata);
++    // An automatic race or a hidden window (native_autorace.cpp) has no focus to lose: it runs on.
++    if (nfs3hp::autoRaceRunning() || nfs3hp::autoRaceHeadless())
++        return true;
+ #ifndef __ANDROID__
+     /* A desktop has no background, only focus: another window in front is the
+      * same thing to the game, which goes on running -- a race under it at that

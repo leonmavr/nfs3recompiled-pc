@@ -1532,6 +1532,23 @@ car and the verges as well as what is to the sides). The direction is the
 camera-motion reprojection below, which was already how the streaks ran, so the
 streak follows how each pixel really moved (2026-11-28, `u_blurDepth`).
 
+**Motion blur at half size** (`NFS_BLUR_HALF`, on; `0` for the whole size).
+The blur is worked out in a draw of its own before the composite, into a
+target half the world's width and height (`m_blurHalf`): the composite's own
+program with `u_blurPass` 1, each pixel at the corner of four of the world's,
+so its one read of the picture is their average. It writes what the blur made
+of the pixel times how much it smeared it, and how much (`g_blurTook`: 1 where
+the eight samples were taken, 0 where it was left sharp). The composite reads
+it back scaled up (`u_blurred`, unit 9) and adds it over the picture by that
+share -- but on a car's own pixels (0 in the picture's alpha), which stay
+sharp at full size. Done in the composite, the blur's eight samples a pixel
+ran at the frame's size even with `NFS_RENDER_SCALE`, and on an Intel UHD it
+cost about a third of the frame (2026-12-11); at half the world's size it is a
+quarter of the pixels or less, and what it smears is soft anyway.
+`NFS_BLUR_BENCH=1` draws the blur whole whatever the speed, its streaks
+straight out from the middle, for `tools/bench_fps.sh`, whose own car stands
+on the grid.
+
 The blurred part of the older, `triangles` mode is the left and right of the four triangles the picture's
 two diagonals cut it into (2026-11-19, after side bands): each grows with the
 speed, a triangle of the same shape whose tip moves in from the middle of its
@@ -1675,7 +1692,9 @@ blended, 1; the reflection, added, 2) and works on each:
 - Iridescent. The gloss, coloured by a thin film whose hue turns with the angle
   (a cosine spectrum, one hue face-on, round to others by the edges), and a
   little of that colour added at the edges by itself, so a black car shows the
-  film as well as a white one.
+  film as well as a white one -- as much of it as the sphere map is bright there
+  (all of it from 0.3, `kFilmLit`): added whatever the light, it glowed pale
+  over a car at night (2026-12-11).
 
 - Candy. The body deeper and richer: 40% more saturated about its grey, then
   darkened in its middle tones (a power of 1.25), as the colour under a
@@ -1684,7 +1703,10 @@ blended, 1; the reflection, added, 2) and works on each:
   0.55 (2.2 (l - 0.55)^2 / 0.2) for the highlights, a third more at the edges,
   at most 2 -- the same for each channel, so a highlight is the paint made
   brighter: a red car's burn red, where an added one goes white.
-- Pearl. The body milky: 15% towards its grey and 8% towards white. Its
+- Pearl. The body milky: 15% towards its grey and 8% towards white, the white
+  by as much as the body is lit (all of it from a brightness of 0.35,
+  `kPearlLit`): a fixed 8% lifted a dark car at night into a pale ghost
+  (2026-12-11). Its
   reflection is chrome's blend, the body times a factor that tints it by
   which way the body there turns from the view: mint (0.5, 1.22, 0.96) where
   it turns to the screen's left, pink (1.28, 0.58, 0.96) where to its right --
@@ -3514,8 +3536,10 @@ What was done about the slow frames:
 ### Drawing the world smaller (`NFS_RENDER_SCALE`)
 
 For a weak GPU: the race's world drawn at a share of the frame's width and
-height and scaled up, the rest at the frame's own size. Off by default (`1`);
-`0.5` to `0.99` turns it on, `0.75` being a little over half the pixels.
+height and scaled up, the rest at the frame's own size. `0.7` by default
+(about half the pixels; since 2026-12-11, when the whole size could not keep a
+night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
+`1`, `0` or `off` for the whole size.
 
 - **What is smaller**: the track, the cars, the sky, the port's particles and
   rain, and the whole-picture pass over them -- glow, shadows, motion blur,
@@ -4526,7 +4550,7 @@ the next time the game starts.
 | `NFS_HAZE` | on (`0.8`) | `0`/`off`: the fog worked out at the corners and mixed into its flat colour, as the game has it. A number: how far the fog fades towards the sky behind (Haze, glow, colour grade and anti-aliasing). |
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
-| `NFS_RENDER_SCALE` | `1` (off) | `0.5` to `0.99`: the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. `0.75` is a little over half the pixels, for a weak GPU (Drawing the world smaller). |
+| `NFS_RENDER_SCALE` | `0.7` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. `0.7`, the default since 2026-12-11, is about half the pixels: at the whole size an Intel UHD could not keep a night race at 1080p smooth (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
@@ -4597,6 +4621,8 @@ the next time the game starts.
 | `NFS_SIGN_TRACE` | unset | `1`: log each picture taken for a sign, with its hash; `2`: each white-and-black picture that might be one too. |
 | `NFS_SIGNS_ADD`, `NFS_SIGNS_NOT` | unset | Hashes (hexadecimal, comma-separated, as `NFS_SIGN_TRACE` logs them) of pictures to take for signs, or to leave out. |
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
+| `NFS_BLUR_HALF` | on | `0`/`off`: the motion blur worked out in the composite at the frame's size, as before; on, at half the world's size and read back (Motion blur at half size). |
+| `NFS_BLUR_BENCH` | unset | `1`: the motion blur whole whatever the speed, its streaks straight out from the middle -- for `tools/bench_fps.sh`, whose car stands still (Motion blur at half size). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
 | `NFS_LIGHT_FLARE` | on (`1`) | `0`/`off`: no sideways lens streak on the lamps. A number up to 3: how strong. |
@@ -4611,6 +4637,7 @@ the next time the game starts.
 | `NFS_LENS_RAIN` | `1` | How many raindrops on the view in the rain, magnifying what is behind them, streaking off at speed, none under a roof; up to `2`, `0`/`off` none (The weather's flakes and drops, the port's own). |
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
 | `NFS_PERF_TRACE` | unset | `1`: once a second, what the port's particles cost the game thread (and the mirror's), how many there are and how many are added a frame, and where the GL thread's time goes in a race frame -- the world, the particles, the rest of the whole-picture pass -- each ended by a `glFinish`, so slower while it is on (`[PERF]`); and at once, any frame over 35 ms on the game thread, with the textures the game uploaded in it, their size and the time they took (`[PERF] slow frame`). `2`: each costly effect left out in turn, two seconds each -- haze, bicubic textures, grain, the wet road, headlights on objects, object shadows, motion blur, FXAA, glow, the lamps' halo, light trails, lens rain, auto-exposure -- and a line for each of the times without it, to find what each costs on this GPU; the picture changes as it goes. |
+| `NFS_FPS_METER` | unset | `1`/`on`: a frame rate meter in the picture's top right corner over a race, over the rest of the overlay -- the frames a second of the last half second (red under 20), and a line of the last 30 s from 0 to 30 (more held at the top), in bins of a quarter second; the game thread's rate, a frame each swap (`native_fps_meter.cpp`). |
 | `NFS_WEATHER_PARTICLES` | on | `0`/`off`: the game's own flakes and drops, drawn as squares cut out of nothing, instead of the port's (The weather's flakes and drops, the port's own). |
 | `NFS_SPRITE_TRACE` | unset | `1`: one line for each kind of draw in the frame -- the texture the game gave it, its format and levels, whether and by what colour it is cut out, what it is blended by, its depth and clip. For finding a sprite that is cut out by nothing. |
 | `NFS_CHROMA_TRACE` | unset | `1`: print each colour the game cuts its pictures out by, once each (`[CHROMA] keyed out: 0x0000f800 (0,248,0)`), for telling one picture's key from another's. |

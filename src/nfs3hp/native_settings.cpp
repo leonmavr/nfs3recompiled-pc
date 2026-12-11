@@ -61,7 +61,7 @@ each one does.
 # NFS_NIGHT_LIGHT = 0.6
 # NFS_AA = smaa
 # NFS_SHARPEN = 0.5
-# NFS_RENDER_SCALE = 1
+# NFS_RENDER_SCALE = 0.7
 # NFS_HEIGHT_FOG = 0.7
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
@@ -71,6 +71,7 @@ each one does.
 # NFS_MIRROR_FULL = on
 # NFS_MOTION_BLUR = 2
 # NFS_BLUR_FRINGE = 0.6
+# NFS_BLUR_HALF = on
 
 [The cars, and the light round them]
 # NFS_CAR_SHINE = 1
@@ -215,6 +216,7 @@ each one does.
 # NFS_SPIKE_STRIPS = off
 
 [Traces, for working on the port]
+# NFS_FPS_METER = on
 # NFS_AI_TRACE = 1
 # NFS_EXHAUSTS_TRACE = 1
 # NFS_SURFACE_TRACE = 1
