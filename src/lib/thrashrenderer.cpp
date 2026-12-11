@@ -389,8 +389,13 @@ static const char g_fragmentShader[] =
 "                color.rgb = pow(max(mix(vec3(luma), color.rgb, 0.7), vec3(0.0)), vec3(0.85));"
 "            else if (u_paint == 2)"
 "                color.rgb = mix(color.rgb, vec3(luma), 0.12) * 0.96;"
-"            else if (u_paint == 5)"
-"                color.rgb = mix(mix(color.rgb, vec3(luma), 0.15), vec3(1.0), 0.08);"
+/* Pearl's paler body: towards white by as much as the body is lit -- a fixed
+ * share of white lifted a dark body at night into a pale ghost (2026-12-11). */
+"            else if (u_paint == 5) {"
+"                const float kPearlPale = 0.08, kPearlLit = 0.35;"
+"                vec3 soft = mix(color.rgb, vec3(luma), 0.15);"
+"                color.rgb = soft + (vec3(1.0) - soft) * kPearlPale * clamp(luma / kPearlLit, 0.0, 1.0);"
+"            }"
 "            else if (u_paint == 4)"
 "                color.rgb = pow(clamp(mix(vec3(luma), color.rgb, 1.4), 0.0, 1.0), vec3(1.25));"
 "        } else {"
@@ -423,7 +428,12 @@ static const char g_fragmentShader[] =
 "            } else {"
 "                vec3 film = 0.5 + 0.5 * cos(6.2832 * (1.3 * edge + 0.15 + vec3(0.0, 0.33, 0.67)));"
 "                vec3 shaped = (r * 0.4 + r * r * 1.6) * (0.35 + 1.8 * edge * edge * edge);"
-"                color = vec4(shaped * mix(vec3(1.0), film * 1.6, 0.7) + film * 0.22 * edge * edge, 1.0);"
+/* The film's own glow at the edges as strong as the light the sphere map
+ * gives there: added whatever the light, it glowed pale over a car at night
+ * (2026-12-11). */
+"                const float kFilmLit = 0.3;"
+"                float lit = clamp(dot(r, vec3(1.0 / 3.0)) / kFilmLit, 0.0, 1.0);"
+"                color = vec4(shaped * mix(vec3(1.0), film * 1.6, 0.7) + film * 0.22 * edge * edge * lit, 1.0);"
 "            }"
 "        }"
 "    }"
@@ -605,7 +615,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask })
+        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask, m_blurHalf })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -1712,6 +1722,10 @@ static const char g_compositeShader[] =
 "uniform vec3 u_up;"
 "uniform vec2 u_size;"
 "uniform float u_blur;"
+"uniform int u_blurPass;"        // 1: this draw is the blur's own, at half size (blurHalf), into u_blurred
+"uniform float u_blurHalf;"      // 1: the blur is read from u_blurred, not worked out here
+"uniform sampler2D u_blurred;"   // the half-size blur: rgb times how much, a how much
+"float g_blurTook = 0.0;"        // motionBlur's: 1 where it smeared the pixel
 "uniform vec3 u_camR0;"   // R's rows: a point in this view was at p.x R0 + p.y R1 + p.z R2 + u_camT a tick ago
 "uniform vec3 u_camR1;"
 "uniform vec3 u_camR2;"
@@ -2003,6 +2017,7 @@ NFS_SUN_SHADOW_GLSL
 "        sum += s.rgb * wc;"
 "        n += wc;"
 "    }"
+"    g_blurTook = n.g > 0.0 ? 1.0 : 0.0;"
 "    return n.g > 0.0 ? sum / max(n, vec3(1e-4)) : c;"
 "}"
 "vec3 fxaa(vec2 uv)"
@@ -2162,12 +2177,25 @@ NFS_SUN_SHADOW_GLSL
 "}"
 "void main()"
 "{"
+/* The blur's own draw (blurHalf): each pixel of the half-size target, at the
+ * corner of four of the picture's, so the one read of u_source is their
+ * average; what the blur made of it, times how much it smeared, and how much. */
+"    if (u_blurPass == 1) {"
+"        vec3 b = motionBlur(v_uv, texture(u_source, v_uv).rgb);"
+"        o_color = vec4(b * g_blurTook, g_blurTook);"
+"        return;"
+"    }"
 "    float drop = 0.0;"
 "    vec2 seen = u_lens.x > 0.0 ? lensDrops(v_uv, drop) : v_uv;"
 "    vec3 c = u_smaa ? texture(u_smaaResult, v_uv).rgb : u_aa ? fxaa(v_uv) : texture(u_source, v_uv).rgb;"
 "    if (drop > 0.0)"
 "        c = mix(c, texture(u_source, seen).rgb * 1.06, drop);"
-"    if (u_blur > 0.0 || u_blurDebug > 0.0)"
+"    if (u_blurHalf > 0.5) {"
+"        if (texture(u_source, v_uv).a >= 0.5) {"   /* a car's pixel stays sharp */
+"            vec4 b = texture(u_blurred, v_uv);"
+"            c = c * (1.0 - b.a) + b.rgb;"
+"        }"
+"    } else if (u_blur > 0.0 || u_blurDebug > 0.0)"
 "        c = motionBlur(v_uv, c);"
 "    if (u_shadow > 0.0)"
 "        c *= 1.0 - u_shadow * (u_shadowHalf ? sunShadowHalf(v_uv) : sunShadow(v_uv));"
@@ -2801,6 +2829,9 @@ constexpr float kRestartAfter = 0.5f;    // seconds without a race's picture: st
 constexpr float kLongestStep = 0.1f;     // seconds: a frame's step, at most
 }  // namespace exposure
 
+// The texture unit the composite reads the half-size motion blur from (u_blurred).
+constexpr GLint kBlurHalfUnit = 9;
+
 static float onOff(const char* name, float otherwise)
 {
     const char* value = SDL_getenv(name);
@@ -2977,16 +3008,23 @@ void ThrashRenderer::initPost()
     // Each on unless set to 0 (or "off"); a number for how much, where it has one.
     m_haze = SDL_min(onOff("NFS_HAZE", 0.8f), 1.0f);
     m_sharpenAmount = SDL_min(onOff("NFS_SHARPEN", 0.5f), 1.0f);
-    /* NFS_RENDER_SCALE (1, off): the race's world -- the track, the cars, the
-     * particles and the whole-picture pass over them -- drawn at this share of
-     * the frame's width and height (kLeastRenderScale to 1) and scaled up to
-     * it by the pass; the HUD, the mirror, the port's overlay and the menus
-     * stay at the frame's own size.  0.75 is a little over half the pixels. */
+    /* NFS_RENDER_SCALE (kDefaultRenderScale; 1, 0 or off for the whole size):
+     * the race's world -- the track, the cars, the particles and the
+     * whole-picture pass over them -- drawn at this share of the frame's width
+     * and height (kLeastRenderScale to 1) and scaled up to it by the pass; the
+     * HUD, the mirror, the port's overlay and the menus stay at the frame's own
+     * size.  0.7 by default, about half the pixels: at the whole size an Intel
+     * UHD could not keep a night race at 1080p smooth (2026-12-11). */
     {
         constexpr float kLeastRenderScale = 0.5f;
+        constexpr float kDefaultRenderScale = 0.7f;
         const char* text = SDL_getenv("NFS_RENDER_SCALE");
-        const float wanted = text && *text && SDL_strcasecmp(text, "off") != 0 ? float(SDL_atof(text)) : 1.0f;
-        m_renderScale = wanted >= kLeastRenderScale && wanted < 1.0f ? wanted : 1.0f;
+        float wanted = kDefaultRenderScale;
+        if (text && *text && SDL_strcasecmp(text, "on") != 0)
+            wanted = SDL_strcasecmp(text, "off") == 0 || SDL_strcmp(text, "0") == 0 ? 1.0f : float(SDL_atof(text));
+        if (!(wanted >= kLeastRenderScale && wanted <= 1.0f))
+            wanted = kDefaultRenderScale;
+        m_renderScale = wanted < 1.0f ? wanted : 1.0f;
         if (m_renderScale < 1.0f)
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the race's world drawn at %.0f%% of the frame each way, "
                         "the HUD at its full size", double(m_renderScale * 100.0f));
@@ -3002,6 +3040,8 @@ void ThrashRenderer::initPost()
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
+    m_blurHalfOn = onOff("NFS_BLUR_HALF", 1.0f) > 0.0f;
+    m_blurBench = SDL_getenv("NFS_BLUR_BENCH") && onOff("NFS_BLUR_BENCH", 1.0f) > 0.0f;
     {
         // NFS_BLUR_FRINGE: the lens fringe in the blur, 0.6 by default, 0 or off for none, up to 1.
         const char* value = SDL_getenv("NFS_BLUR_FRINGE");
@@ -3918,7 +3958,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
      * the whole: four times what it first was, 2026-11-19) and how far the
      * sharp middle band has narrowed.  At night too. */
     const float ramp = SDL_max(0.0f, SDL_min(1.0f, (draw.speed - 80.0f / 3.6f) / (170.0f / 3.6f)));
-    const float blurShare = ramp * ramp * (3.0f - 2.0f * ramp);
+    /* NFS_BLUR_BENCH: the blur whole whatever the speed, its streaks straight
+     * out from the middle (the camera's motion left out) -- for
+     * tools/bench_fps.sh, whose own car stands on the grid and would see none. */
+    const float blurShare = m_blurBench ? 1.0f : ramp * ramp * (3.0f - 2.0f * ramp);
     const float blur = 2.0f * m_motionBlur * blurShare * (1.0f + draw.nitro);
     const bool particles = m_particlesOn && draw.particles && !draw.particles->empty();
     float snowAmount = 0.0f;
@@ -4079,7 +4122,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     for (int row = 0; row < 3; ++row)   // R row by row
         glUniform3f(m_compositeCamR[row], draw.camera[row * 3], draw.camera[row * 3 + 1], draw.camera[row * 3 + 2]);
     glUniform3f(m_compositeCamT, draw.camera[9], draw.camera[10], draw.camera[11]);
-    glUniform1f(m_compositeCamOn, draw.camera[12] > 0.5f && sun[4] != 0.0f && sun[5] != 0.0f ? 1.0f : 0.0f);
+    glUniform1f(m_compositeCamOn, !m_blurBench && draw.camera[12] > 0.5f && sun[4] != 0.0f && sun[5] != 0.0f ? 1.0f : 0.0f);
     if (m_blurTrace)
     {
         static Uint64 s_lastNs = 0;
@@ -4180,6 +4223,44 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform2f(m_compositeCentre, centred ? sun[6] : 0.5f * float(width),
                     centred ? sun[7] : 0.5f * float(height));
         glUniform2f(m_compositeSize, float(width), float(height));
+    }
+    /* The motion blur at half the world's size (NFS_BLUR_HALF, on; 0 for the
+     * whole size): its eight reads a pixel were the composite's dearest part,
+     * at the frame's size even with NFS_RENDER_SCALE, and on an Intel UHD the
+     * blur alone cost about a third of the frame (2026-12-11).  What it smears
+     * is soft anyway; the composite reads it back, scaled up, and leaves the
+     * cars' own pixels sharp at full size. */
+    const bool blurHalf = m_blurHalfOn && blur > 0.0f && !without(kPerfBlur) && !m_blurDebug;
+    glUniform1f(glGetUniformLocation(m_compositeProgram, "u_blurHalf"), blurHalf ? 1.0f : 0.0f);
+    if (blurHalf)
+    {
+        if (!m_blurHalf || m_blurHalfW != halfW || m_blurHalfH != halfH)
+        {
+            if (m_blurHalf)
+                glDeleteTextures(1, &m_blurHalf);
+            glGenTextures(1, &m_blurHalf);
+            glBindTexture(GL_TEXTURE_2D, m_blurHalf);
+            glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            m_blurHalfW = halfW;
+            m_blurHalfH = halfH;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_blurHalf, 0);
+        glViewport(0, 0, halfW, halfH);
+        glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurPass"), 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurPass"), 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glViewport(0, 0, frameW, frameH);
+        glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurred"), kBlurHalfUnit);
+        glActiveTexture(GL_TEXTURE0 + kBlurHalfUnit);
+        glBindTexture(GL_TEXTURE_2D, m_blurHalf);
+        glActiveTexture(GL_TEXTURE0);
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (lights)

@@ -30,6 +30,7 @@ enum OverlayLayer
     OverlayEmp = 4,           // the EMP's charger beside the bottle (src/nfs3hp/native_emp_gauge.cpp)
     OverlayNowPlaying = 5,
     OverlayBackup = 6,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
+    OverlayFps = 7,           // NFS_FPS_METER: the frame rate, over all the rest (src/nfs3hp/native_fps_meter.cpp)
     OverlayLayerCount
 };
 

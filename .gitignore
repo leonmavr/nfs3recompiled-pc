@@ -55,3 +55,4 @@ build-dbg/
 
 # Dev environment
 .justfile
+build-bench/

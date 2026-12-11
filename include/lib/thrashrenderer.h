@@ -428,6 +428,10 @@ private:
     float                   m_motionBlur = 0.0f;    // NFS_MOTION_BLUR
     bool                    m_blurTrace = false;    // NFS_BLUR_TRACE: [BLUR] once a second
     bool                    m_blurDebug = false;    // NFS_BLUR_TRACE=2: the blur's decisions drawn in colours
+    bool                    m_blurHalfOn = true;    // NFS_BLUR_HALF: the blur worked out at half size
+    bool                    m_blurBench = false;    // NFS_BLUR_BENCH: the blur whole, standing still (tools/bench_fps.sh)
+    unsigned int            m_blurHalf = 0;         // and its target, the world's half size
+    int                     m_blurHalfW = 0, m_blurHalfH = 0;
     float                   m_lightGlow = 0.0f;     // NFS_LIGHT_GLOW
     float                   m_lightTrails = 0.0f;   // NFS_LIGHT_TRAILS
     // The GL thread's: the frame's lamps alone (the halo's and the trails').
