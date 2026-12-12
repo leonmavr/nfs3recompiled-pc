@@ -576,6 +576,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done: the motion blur at half the world's size
     (`NFS_BLUR_HALF`, TECHNICAL.md "Motion blur at half size"); `NFS_FPS_METER`
     to watch the rate; `NFS_BLUR_BENCH` so `tools/bench_fps.sh` sees the blur.
+  - Done, to be tested: the whole-picture pass at the scaled world's size
+    (`NFS_POST_SMALL`); `tools/bench_fps.sh` logs the CPU a frame;
+    `NFS_GPU_TIMERS` times each stage on the GPU.
 - [x] The road in front shifting back and forth at speed came with the motion
   blur (2026-12-10).
   - Done: the blur's motion is the same span every frame, the
@@ -725,6 +728,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     player and opponents alike, and cannot go over it while the EMP lasts.
     The HUD says CHARGING again after a shot (it stayed on TARGET HIT).
   - [ ] Next: a sound for the shot and the hit.
+- [ ] Roadblock trap for cops: cops can spawn cement roadblocks (you will need
+  to design the model for them) that are 200kg heavy, 1m tall, 3m wide, and break upon conctact if
+  hit hard enough but: slow down/completely stop car hitting them or derail it,
+  according to momentum physics. You will need a key for it and an icon for it
+  (they replenish every 15 sec like emp does but no need to aim someone to use
+  them). They take 1 sec to settle their spawning (flashing on position, then
+  spawning) and spawn behind player in direction perpendicular to player's car,
+  e.g. if driving straight along the road, they'll be spawned across road
+  instead of along road.
 - [ ] Better police AI; based on chased player's style, how far he is, whether
   he is in their vision or not, adjust number of vehicles, strategy (e.g. rush
   to catch up, ram from side, trap from sides like a block, brake/drift in front
