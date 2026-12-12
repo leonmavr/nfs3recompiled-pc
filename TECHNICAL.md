@@ -4053,6 +4053,19 @@ The tables are sized **512**, twice the id range, because the game asks
 the traffic code — a traffic body's id, which runs to `0x1f3`. Sized for the
 first only — 260 entries — a 256-car race crashed mid-race; 512 holds both.
 
+A race car's texture had the same limit: `sub_4b7d30` paints a car's
+`car00.tga` in its race colour only for a number up to 49, and gave any other
+the shared, uncoloured one -- so every car past the fiftieth (the Eleanor,
+`gt5e`, at place 60, and many opponents) raced in its texture's own grey,
+whatever colour was chosen, while its dot on the minimap had the colour. A
+number up to 0x1f3 with a car loaded at that place is painted now, a traffic
+record excepted: in the port's native `sub_4b7d30`, the one that runs
+(`carTexturesNative`, `paintedPastFifty`, `native_render.cpp`), and in the
+generated one for when the native is off (`tools/apply_car_paint.py`) -- the
+first fix went into the generated one alone and changed nothing.
+`NFS_PAINT_TRACE=1` logs each car past 0x31: its number, record, the path
+and its colour.
+
 **What is left**: the traffic bodies. Their ids are 50 to 66, their names are
 in the game's own table at `0x55cfb0` ("0008", "0009", … the folders under
 `carmodel/traffic`), and they are not loaded cars, so the game names them by
@@ -4068,7 +4081,10 @@ from `0x55cfb0` (`nfs3hp.7.cpp`, marked PORT). A player car past the fiftieth
 place went down the traffic folder's path too (a traffic body came up in its
 place); `sub_42c950`, which builds a race car's model path, now takes the car's
 own folder for a number of 50 or more that has a car loaded at that place
-(`tools/apply_car_model_path.py`). Its name in the race summary was blank for the same
+(`tools/apply_car_model_path.py`) -- for a racer or a cop only: a traffic
+record (the last `[0x6fd528]` of the race's records) keeps the traffic path,
+since its ids, 50 to 66, are places that hold a car too, and traffic came up
+as player cars (a Zonda) before. Its name in the race summary was blank for the same
 reason: `sub_439250` answers a number from 50 to 0x1f3 with a traffic body's
 blank text; it takes the record's name where a car is loaded there
 (`tools/apply_car_name.py`). The whole fix means letting `sub_439a50` answer by id — the record's own

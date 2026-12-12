@@ -1,6 +1,7 @@
 #include <nfs3hp.h>
 #include "native_thrash.h"
 #include "dynamic_fullscreen.h"
+#include "car_slots.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <winapi/glide2x.h>
@@ -13414,6 +13415,39 @@ void hudNative(win32::WinApplication* app, x86::CPU& cpu)
     finish();
 }
 
+/* Port: whether a car whose number is past 0x31 is painted all the same --
+ * a racer at a place from 50 on, with more than fifty cars installed, which
+ * the game left in its texture's own grey (the shared path, no colour).  A
+ * number up to 0x1f3 with a car loaded at that place (sub_439a50) is one,
+ * unless its record is one of the race's traffic: the last [0x6fd528] of the
+ * [0x6fd510] records at 0x6fd52c, players, opponents, cops, then traffic,
+ * whose ids, 50 to 66, are places too.  NFS_PAINT_TRACE logs each answer.
+ * The generated sub_4b7d30 has the same change (tools/apply_car_paint.py), for
+ * when the native one is off. */
+bool paintedPastFifty(win32::WinApplication* app, x86::reg32 car, x86::reg32 number)
+{
+    constexpr x86::reg32 kRecords = 0x6fd52c, kRecordSize = 0x6c;
+    constexpr x86::reg32 kRaceCars = 0x6fd510, kTrafficCount = 0x6fd528;
+    constexpr x86::reg32 kLastTrafficId = 0x1f3, kCarRecord = 0x220, kColour = 0x20;
+    const Memory m{app};
+    const x86::reg32 record = m.word(car + kCarRecord);
+    const x86::reg32 firstTraffic = m.word(kRaceCars) - m.word(kTrafficCount);
+    const bool traffic = record >= kRecords && (record - kRecords) / kRecordSize >= firstTraffic;
+    bool loaded = false;
+    if (!traffic && number <= kLastTrafficId)
+    {
+        // The port's table sub_439a50 keeps (car_slots.h): the car's model was loaded by now (sub_42c950).
+        loaded = carSlotRecord(number) != 0;
+    }
+    static const bool traced = SDL_getenv("NFS_PAINT_TRACE") != nullptr;
+    if (traced)
+        SDL_Log("[PAINT] car %u: number %u, record %u%s, %s; colour %02x %02x %02x %02x", unsigned(car), unsigned(number),
+                unsigned((record - kRecords) / kRecordSize), traffic ? " (traffic)" : "",
+                !traffic && loaded ? "painted" : "shared, no colour", m.byte(record + kColour), m.byte(record + kColour + 1),
+                m.byte(record + kColour + 2), m.byte(record + kColour + 3));
+    return !traffic && loaded;
+}
+
 /* sub_4b7d30: the textures of the car at eax (edx the 3D shape's): the name
  * sub_439300 gives its model (0x6fd540, 108 bytes a model) copied to the
  * stack; another car of the same model's (+0x220's +0x14) textures shared
@@ -13496,6 +13530,8 @@ void carTexturesNative(win32::WinApplication* app, x86::CPU& cpu)
     {
         flags.compare(r.esi, 0x31);
         pursuit = x86::sreg32(r.esi) <= 0x31;
+        if (!pursuit)
+            pursuit = paintedPastFifty(app, car, r.esi);   // port: a car past the fiftieth place painted too
     }
     if (pursuit)
     {

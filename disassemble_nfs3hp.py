@@ -931,3 +931,8 @@ if __name__ == '__main__':
     # collisions off (sub_430c80's top): native_autorace.cpp.
     from tools.apply_autorace import apply as apply_autorace
     apply_autorace(Path(__file__).resolve().parent)
+
+    # A car past the fiftieth place painted in its race colour (sub_4b7d30's
+    # 0..49 test), traffic's records left out.
+    from tools.apply_car_paint import apply as apply_car_paint
+    apply_car_paint(Path(__file__).resolve().parent)

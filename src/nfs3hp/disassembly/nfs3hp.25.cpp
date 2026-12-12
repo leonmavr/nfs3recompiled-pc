@@ -55659,9 +55659,32 @@ L_0x004b7da4:
         cpu.set_szp(result);
     }
     // 004b7db8  7f3f                   -jg 0x4b7df9
+    // Port (tools/apply_car_paint.py): a racer's number from 50 on is painted too where a car is loaded at that place.
     if (!cpu.flags.zf && (cpu.flags.sf == cpu.flags.of))
     {
-        goto L_0x004b7df9;
+        // The race's records: players, opponents, cops, then traffic (sub_473bf0, sub_474640).
+        constexpr x86::reg32 kRecords = 0x6fd52c, kRecordSize = 0x6c;
+        constexpr x86::reg32 kRaceCars = 0x6fd510, kTrafficCount = 0x6fd528;
+        constexpr x86::reg32 kLastTrafficId = 0x1f3, kCarRecord = 0x220;
+        const x86::reg32 record = app->getMemory<x86::reg32>(app->getMemory<x86::reg32>(cpu.ebp - 4) + kCarRecord);
+        const x86::reg32 firstTraffic =
+            app->getMemory<x86::reg32>(kRaceCars) - app->getMemory<x86::reg32>(kTrafficCount);
+        const bool traffic = record >= kRecords && (record - kRecords) / kRecordSize >= firstTraffic;
+        bool loadedCar = false;
+        if (!traffic && cpu.esi <= kLastTrafficId)
+        {
+            const x86::reg32 eax = cpu.eax, edx = cpu.edx;
+            cpu.eax = cpu.esi;
+            cpu.esp -= 4;
+            sub_439a50(app, cpu.sync());
+            cpu.reload();
+            if (cpu.terminate) return;
+            loadedCar = cpu.eax != 0;
+            cpu.eax = eax;
+            cpu.edx = edx;
+        }
+        if (!loadedCar)
+            goto L_0x004b7df9;
     }
     // 004b7dba  8b45fc                 -mov eax, dword ptr [ebp - 4]
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-4) /* -0x4 */);
