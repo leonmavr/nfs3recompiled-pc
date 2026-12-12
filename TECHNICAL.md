@@ -4297,6 +4297,35 @@ load and the setup completes at 85% of the arena, and the race then faults in
 the collision code, because the `.col` in its slot is Rocky Pass's. Until a
 `.col` can be generated (below), only the nine shared tracks are drivable.
 
+### The opponents' speed tables
+
+`speedsf.bin` (the track raced forwards) and `speedsr.bin` (backwards), in each
+track folder, are where the opponents aim to be going. N is the track's road
+vectors, the `.col`'s block 15 (36 bytes each, the centre in 16.16, y up, about
+6 m apart: 959 for Hometown). A file is ceil(N/2) bytes of speed, one for every
+two slices, then N bytes of which only the top four bits are used:
+
+- the speed is metres a second: `sub_40e080` reads byte `[slice / 2]` as a
+  float (64 when the file could not be read, `[0x56f22c]`), so km/h is the
+  byte × 3.6;
+- `sub_40e0c0` reads the second part's byte `[slice] >> 4` (7 without the
+  file); what it steers is not known yet;
+- `sub_409330` puts the speed at `car + 0x7b0`: over 67.0545 m/s (150 mph) it
+  is pulled towards that by the car's factor at `+0x700` when that is under 1,
+  then held to the car's top speed (its data table's `+0x1cc`, times a factor),
+  then multiplied by the difficulty's factors (at most 1). The tracks' long runs
+  of 88, 112 or 128 are flat out.
+
+`tools/ai_speeds.py show TRACK` is an editor for them: the road from above
+coloured by the speed, numbered every 50 slices, and both directions as a graph;
+a stretch is picked by dragging across the graph or clicking the map at its two
+ends, and changed with the window's buttons (a speed typed in, +-5 and +-10
+km/h, x0.9 and x1.1, undo), both files written on Save. From the command line it
+also changes a stretch (`set TRACK FIRST LAST --kmh/--scale/--add`, `--reverse` for the backwards
+file, round past the start when LAST < FIRST), keeping the shipped file as
+`.orig` for `restore`. A byte covers two slices, so a change moves in steps of
+3.6 km/h and whole pairs of slices.
+
 ### Seeing and tuning a car's performance
 
 `carp.txt` is the whole physics of a car: 80 labelled fields, plain text, and

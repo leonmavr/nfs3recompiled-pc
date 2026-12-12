@@ -1476,6 +1476,15 @@ Obviously this effect depends on speed.
     here instead of 13.5.
 
 ### Infrastructure
+- [ ] Timing the opponents against a target: `NFS_PLAYER_COLLISIONS` to turn
+  the player's car's collisions with other cars off; `NFS_AUTORACE`, a race
+  the game sets up and runs with no one driving (the player's car parked,
+  collisions off), ended with each opponent's time and car written out;
+  `tools/tune_difficulty.py`, which runs them headless against a target time
+  kept per track, laps, weather and time of day, and grid-searches the
+  `NFS_AI_*` settings for the winner closest to it (2026-12-02).
+  - Done, to be tested (TECHNICAL.md, "Timing the opponents against a
+    target").
 - [ ] Screenshot sweep: an `NFS_TOUCH_SCRIPT` run that drives every track in
   each weather, by day and night, and saves frames (`NFS_FRAME_DUMP`), so a
   visual regression shows at a glance (the boxes, rectangles and broken
