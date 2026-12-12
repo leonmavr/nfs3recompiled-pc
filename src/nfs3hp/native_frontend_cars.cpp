@@ -2,6 +2,7 @@
 #include "native_nitro.h"
 #include "native_settings.h"
 #include "native_car_classes.h"
+#include "native_car_stats.h"
 #include <winapi/glide2x.h>
 #include <array>
 #include <cctype>
@@ -462,6 +463,7 @@ void applyPaintChoice(Guest& guest);
 x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
 {
     applyPaintChoice(guest);
+    carStatsShown(guest.app(), guest.dword(screen.car));   // port: its stats under the turning car
     guest.call(0x426870);
     fitShowcase(guest, menu, screen);
     if (Item colours = fe::findItem(guest, menu, screen.colours))

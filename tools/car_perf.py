@@ -704,6 +704,63 @@ CLASS_FIELD = 1
 BHP_TO_KW = 0.7457
 
 
+
+# ------------------------------------------------ the class the game races by
+# The game takes a car's class from its text, not from carp.txt: sub_439d90
+# puts the word at 0x0a of the car's fedata.* into the car's record
+# ([record+0x388]: 0 A, 1 B, 2 C), and that is what its class lists, the
+# opponents' draw, the menus' "Class A" and the nitro's scale go by.  carp.txt's
+# field 1 ("Car Classification") is read by nothing that decides a race.
+GAME_CLASS_OFFSET = 0x0a
+
+
+def game_class(folder):
+    """The class the game gives the car (0 A, 1 B, 2 C, 3 or more other), out of
+    its fedata.eng; None where it has none."""
+    path = Path(folder) / "fedata.eng"
+    if not path.exists():
+        return None
+    data = path.read_bytes()
+    if len(data) < GAME_CLASS_OFFSET + 2:
+        return None
+    return struct.unpack_from("<H", data, GAME_CLASS_OFFSET)[0]
+
+
+def set_game_class(folder, number):
+    """The class written into every fedata.* of the car: the loose files and
+    their copies inside car.viv (the same size, so in place).  The files changed."""
+    folder = Path(folder)
+    done = []
+    value = struct.pack("<H", int(number))
+    for path in sorted(folder.glob("fedata.*")):
+        if path.suffix.lower() in (".fsh", ".qfs"):
+            continue
+        data = bytearray(path.read_bytes())
+        if len(data) >= GAME_CLASS_OFFSET + 2:
+            data[GAME_CLASS_OFFSET:GAME_CLASS_OFFSET + 2] = value
+            path.write_bytes(bytes(data))
+            done.append(path.name)
+    archive = folder / "car.viv"
+    if archive.exists():
+        data = bytearray(archive.read_bytes())
+        changed = False
+        for name, offset, size in bigf_entries(bytes(data)):
+            low = name.lower()
+            if low.startswith("fedata.") and not low.endswith((".fsh", ".qfs")) and size >= GAME_CLASS_OFFSET + 2:
+                data[offset + GAME_CLASS_OFFSET:offset + GAME_CLASS_OFFSET + 2] = value
+                changed = True
+                done.append("car.viv:" + name)
+        if changed:
+            archive.write_bytes(bytes(data))
+    return done
+
+
+def class_of(car):
+    """The class the game races the car in: its text's, else carp.txt's field 1."""
+    number = game_class(car.folder)
+    return int(car.carp.number(CLASS_FIELD)) if number is None else number
+
+
 def stated_of(car):
     """The showroom figures, with the imperial ones converted."""
     stated = dict(car.stated())
@@ -1613,12 +1670,12 @@ def main(argv=None):
         if args.command == "class":
             if not args.car:
                 for number, name in CLASSES.items():
-                    members = [c for c in all_cars(root) if int(c.carp.number(CLASS_FIELD)) == number]
+                    members = [c for c in all_cars(root) if class_of(c) == number]
                     print("%-6s %2d  %s" % (name, len(members), " ".join(c.key for c in members)))
                 return 0
             car = find_car(args.car, root)
             if args.value is None:
-                print("%s: class %s" % (car.key, CLASSES.get(int(car.carp.number(CLASS_FIELD)), "?")))
+                print("%s: class %s" % (car.key, CLASSES.get(class_of(car), "?")))
                 return 0
             args.command, args.changes, args.preset = "set", ["class=%s" % args.value], None
             args.keep_v2r = True
@@ -1648,6 +1705,11 @@ def main(argv=None):
                 print("  %-18s recomputed from the gearing" % name)
             written = car.carp.save()
             print("  written to %s" % " and ".join(written))
+            if CLASS_FIELD in touched:
+                # The class the game races by is the text's (game_class): kept the same as field 1.
+                number = int(car.carp.number(CLASS_FIELD))
+                print("  game class -> %s (%s)" % (CLASSES.get(number, number),
+                                                  ", ".join(set_game_class(car.folder, number)) or "no fedata"))
             return 0
 
         if args.command == "derive":

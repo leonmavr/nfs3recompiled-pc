@@ -199,7 +199,9 @@ def simulate(p, entry_kmh, radius, angle_deg, margin=DRIVER_MARGIN):
         kappa, href, offset, past = corner.state(x, y)
         # speed: brake so as to arrive at the corner's speed; on the exit, power out
         if y < 0.0:
-            need = max((v * v - target_speed * target_speed) / (2.0 * p.brake * BRAKE_MARGIN), 0.0)
+            # The deceleration the car really gets: the brakes' or the tyres', the lower (as `a` below).
+            decel = min(p.brake * BRAKE_MARGIN, p.lateral(v))
+            need = max((v * v - target_speed * target_speed) / (2.0 * decel), 0.0)
             want = target_speed if -y <= need + 3.0 else p.vmax
         else:
             want = target_speed if past <= 0.0 else p.vmax

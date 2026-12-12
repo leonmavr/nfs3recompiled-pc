@@ -25,6 +25,7 @@
 #include <string>
 #include "native_car_handling.h"
 #include "native_car_classes.h"
+#include "native_car_stats.h"
 #include <unordered_map>
 #include <vector>
 #ifdef __ANDROID__
@@ -2820,6 +2821,7 @@ void onSwap(win32::WinApplication* app)
     nfs3hp::empGaugeTick(app);   // after the bottle: it stands beside it
     nfs3hp::backupGaugeTick(app);   // after the charger: it stands beside that
     nfs3hp::fpsMeterTick(app);
+    nfs3hp::carStatsTick(app);
 #ifndef __ANDROID__
     scriptTick();
 #endif
@@ -3154,6 +3156,7 @@ static void checkGameData(const char* root)
         SDL_Log("[DATA] %s", folder.c_str());
         nfs3hp::setHandlingFolder(folder);
         nfs3hp::setSubclassFolder(folder);
+        nfs3hp::setCarStatsFolder(folder);
         checkCarArchives(folder);
         return;
     }

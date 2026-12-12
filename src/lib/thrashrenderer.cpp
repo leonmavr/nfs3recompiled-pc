@@ -5273,11 +5273,11 @@ void ThrashRenderer::swap()
     m_renderer->paceFrame();
     const bool keepFrame = m_wetness > 0.0f && m_detailTexture;
     const int frameW = int(m_renderer->m_width), frameH = int(m_renderer->m_height);
-    // The port's overlay, over a race's frame alone (setOverlay); a one-frame layer is spent.
+    // The port's overlay, over a race's frame alone (setOverlay) but for the menu layer; a one-frame layer is spent.
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
     for (std::size_t k = 0; k < overlays.size(); ++k)
     {
-        if (m_raceView)
+        if (m_raceView || k == OverlayMenu)
             overlays[k] = m_overlays[k];
         if (m_overlayOneFrame[k])
             m_overlays[k].reset();
@@ -5323,7 +5323,7 @@ void ThrashRenderer::swap()
             sceneUp(frameW, frameH);
         // Over the HUD, after the reflection was taken of the frame without it.
         gputimer::mark("HUD");
-        if (m_sceneDrawn)
+        if (m_sceneDrawn || overlays[OverlayMenu])
             drawOverlays(overlays, frameW, frameH);
         gputimer::mark("overlays");
         m_gpuFrameBegun = false;

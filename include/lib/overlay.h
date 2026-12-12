@@ -20,7 +20,8 @@ constexpr float kOverlayUnits = 480.0f;
 /* The overlay's layers, drawn in this order: each source sets its own.  The
  * opponents' list is over the minimap and under the slipstream's icon, which
  * shares the picture's bottom left with the nitro bottle beside it, and the
- * song's panel slides over them all. */
+ * song's panel slides over them all.  The menu layer is the one shown outside a
+ * race, over a menu's frame. */
 enum OverlayLayer
 {
     OverlayMinimap = 0,
@@ -29,8 +30,9 @@ enum OverlayLayer
     OverlayNitro = 3,
     OverlayEmp = 4,           // the EMP's charger beside the bottle (src/nfs3hp/native_emp_gauge.cpp)
     OverlayNowPlaying = 5,
-    OverlayBackup = 6,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
-    OverlayFps = 7,           // NFS_FPS_METER: the frame rate, over all the rest (src/nfs3hp/native_fps_meter.cpp)
+    OverlayMenu = 6,          // the car screens' stats (native_car_stats.cpp): drawn over a menu's frame too
+    OverlayBackup = 7,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
+    OverlayFps = 8,           // NFS_FPS_METER: the frame rate, over all the rest (src/nfs3hp/native_fps_meter.cpp)
     OverlayLayerCount
 };
 

@@ -4347,10 +4347,19 @@ final drive, top speed, drive, brakes, grip, tyres). With several cars it
 adds `compare.png` (top speed, 0-100, 0-200 and power to weight, every car
 ranked) and `summary.csv`.
 
-A car's class is carp.txt's field 1 ("Car Classification": 0 A, 1 B, 2 C, 3 the
-bonus car). `class` lists the cars of each class, shows a car's, or changes it
-(`class hgts B`, or `set hgts class=B`, which `clone` takes too); `edit` has a
-Class box (0-2) at the top of the specs. The class decides who may race whom
+A car's class, as the game races it, is the word at 0x0a of its `fedata.*`
+text (0 A, 1 B, 2 C): `sub_439d90` copies it into the car's record
+(`[record+0x388]`), and the class lists, the opponents' draw, the menus' "Class
+A" and the nitro go by that. carp.txt's field 1 ("Car Classification", 3 the
+bonus car) is read by nothing that decides a race; 26 cars had the two
+disagree, so a sub-class worked out from field 1 (`car_classes.py`) could
+name cars the game had in another class -- "Class CC" opponents drew from
+the game's class C, where only the Supra was CC, and raced it and the
+player's own car (2026-12-06). `class` lists and shows the game's class
+(`class_of`) and changes it (`class hgts B`, or `set hgts class=B`, which
+`clone` takes too), writing both: field 1 and the word in every `fedata.*`,
+loose and in `car.viv` (`set_game_class`). `edit`'s Class box (0-2) at the
+top of the specs writes field 1 only. The class decides who may race whom
 and scales the nitro (A full, B 85%, C 70%). More classes than these three
 (AAA, AA, BB in the TODOs) are not possible by this field alone: the game's
 class lists and menus know three.
@@ -4450,6 +4459,46 @@ or else the repository's (the folder above `tools/`), so they run from
 anywhere; and the list holds every car's folder under it -- the racers, and
 the traffic and police cars further down (`traffic/0001`,
 `traffic/pursuit/0005`; `car_perf.car_folders`).
+
+### A car's stats on the car screens
+
+Under the turning car on the car screens (`CAR1.MNU`, `CAR2.MNU`) stand three
+bars, ACCELERATION, TOP SPEED and HANDLING, each three pointed segments,
+`<====><====><====>`, filled from the left by the stat: a share of the best any
+installed car has, so a full bar is that car and an empty one is 0. An
+outlier (past Q3 + 1.5 IQR of the field, such as `mack`'s 720 km/h) does not
+set the best; its bar is just full.
+`tools/car_stats.py --write` measures them from each car's `carp.txt` into
+`gamedata/carstats.txt`:
+
+- **acceleration**: the area under the car's acceleration curve (the game's
+  own table, acceleration against speed) from 0 to its top speed, so both
+  how hard it pulls and how far up the speed range it keeps pulling count;
+- **top speed**: the car's maximum velocity;
+- **handling**: 85% cornering, 15% braking, each on the field's own range
+  (the worst car 0, the best 1), so an empty handling bar is the worst car,
+  not 0 km/h. Cornering is the mean speed inside three corners (30 m and 80 m
+  right angles, a 200 m sweep) -- the arc alone, not the braking before it --
+  in the corner model of `tools/car_handling.py` (grip, downforce, steering),
+  every car given the same engine there so that only the handling fields
+  count; braking is the brakes' deceleration (carp.txt's field 18). The model
+  has no slide, push or weight transfer (the game's handling code is not
+  decompiled), so a car that is hard to turn for those reasons is not marked
+  down for them. Measured from 120 m before each corner, as at first, the
+  braking zone counted for most of it, and the model planned its braking
+  point with the brakes' figure alone while the tyres gave less: a car with
+  strong brakes (`coug` 19 m/s2, `69gx` 16) came into the corner twice too
+  fast and slid through it, which counted as speed. The model now brakes for
+  the lower of the two (`simulate`, `car_handling.py`).
+
+Only the folders right under `gamedata/carmodel` count; run it again after a
+car is added or changed. `tools/import_tmp_cars.sh` does, with
+`car_classes.py --write`, after it installs the cars in `tmp_cars/`. The game reads the file at start
+(`native_car_stats.cpp`, `setCarStatsFolder`); the car screen names its car
+each pass (`carStatsShown`, from `onCarFrame`) and the bars are drawn while it
+does, as the overlay's menu layer (`OverlayMenu`), the one layer the renderer
+shows outside a race. A new car's bars move to its stats over 0.3 s; a car not
+in the file shows none.
 
 ### Marking a car's exhausts
 
@@ -5180,7 +5229,7 @@ it is what keeps them pointing along the road.
 
 ### Sub-classes (AAA, AA, A, BB, B, CC, C)
 
-`tools/car_classes.py` sorts the cars of each carp.txt class (A, B, C) into
+`tools/car_classes.py` sorts the cars of each class the game races them in (A, B, C: `fedata.eng` at 0x0a, `car_perf.class_of`) into
 sub-classes by performance, more letters better: A into A, AA, AAA, B into B,
 BB, C into C, CC; `--write` writes `gamedata/subclasses.txt`, a car and its
 sub-class a line (a car not in it is its class's base letter). Each car's
