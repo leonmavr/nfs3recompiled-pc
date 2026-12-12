@@ -5,6 +5,9 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_droplist.py): defined in native_droplist.cpp.
+x86::reg32 dropListRow(win32::WinApplication* app, x86::CPU& cpu);
+bool dropListKey(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_hud_editor.py): defined in nfs3hp_main.cpp.
 x86::reg32 hudEditorShown(x86::reg32 shown, x86::reg32 element);
 bool hudEditorDraws(win32::WinApplication* app, x86::reg32 object);
@@ -45882,6 +45885,7 @@ L_0x00463612:
     cpu.reload();
     if (cpu.terminate) return;
     // 00463633  89c2                   -mov edx, eax
+    cpu.eax = dropListRow(app, cpu.sync()); /* port: the rows' edges scroll (tools/apply_droplist.py) */
     cpu.edx = cpu.eax;
     // 00463635  8945f0                 -mov dword ptr [ebp - 0x10], eax
     app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-16) /* -0x10 */) = cpu.eax;
@@ -48430,6 +48434,11 @@ void Application::sub_463ff0(WinApplication* __restrict app, x86::CPU& cpu_)
   NFS2_USE(cpu);
   NFS2_USE(app);
     // 00463ff0  51                     -push ecx
+    if (dropListKey(app, cpu.sync())) /* port: a letter jumps to its row (tools/apply_droplist.py) */
+    {
+        cpu.reload();
+        return;
+    }
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ecx;
     cpu.esp -= 4;
     // 00463ff1  56                     -push esi

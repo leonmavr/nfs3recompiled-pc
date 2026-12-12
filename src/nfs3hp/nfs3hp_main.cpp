@@ -217,6 +217,7 @@ void carVerticesDone();  // native_vertices.cpp
 void smoothFrameDone(win32::WinApplication* app);  // native_effects.cpp
 void headlightsFrameDone();  // native_render.cpp
 void skylessFrameDone(win32::WinApplication* app);  // native_render.cpp
+void dropListWheel(float notches);  // native_droplist.cpp
 
 bool raceIsRunning()
 {
@@ -2325,6 +2326,10 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
     SDL_WindowID windowID;
     switch (event->type)
     {
+    case SDL_EVENT_MOUSE_WHEEL:
+        // A droplist open on a menu scrolls with it (native_droplist.cpp).
+        nfs3hp::dropListWheel(event->wheel.y);
+        return true;
     case SDL_EVENT_MOUSE_MOTION:
         if (event->motion.which == SDL_TOUCH_MOUSEID)
             return true;
