@@ -4550,7 +4550,7 @@ the next time the game starts.
 | `NFS_HAZE` | on (`0.8`) | `0`/`off`: the fog worked out at the corners and mixed into its flat colour, as the game has it. A number: how far the fog fades towards the sky behind (Haze, glow, colour grade and anti-aliasing). |
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
-| `NFS_RENDER_SCALE` | `0.7` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. `0.7`, the default since 2026-12-11, is about half the pixels: at the whole size an Intel UHD could not keep a night race at 1080p smooth (Drawing the world smaller). |
+| `NFS_RENDER_SCALE` | `1` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. The whole size by default again since 2026-12-12: the 0.7 default of 2026-12-11 was for an Intel UHD that turned out to be held back by another program's CPU load, not the pixels (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
@@ -4621,7 +4621,7 @@ the next time the game starts.
 | `NFS_SIGN_TRACE` | unset | `1`: log each picture taken for a sign, with its hash; `2`: each white-and-black picture that might be one too. |
 | `NFS_SIGNS_ADD`, `NFS_SIGNS_NOT` | unset | Hashes (hexadecimal, comma-separated, as `NFS_SIGN_TRACE` logs them) of pictures to take for signs, or to leave out. |
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
-| `NFS_BLUR_HALF` | on | `0`/`off`: the motion blur worked out in the composite at the frame's size, as before; on, at half the world's size and read back (Motion blur at half size). |
+| `NFS_BLUR_HALF` | off | On: the motion blur worked out at half the world's size and read back (Motion blur at half size), cheaper and softer; off (the default again since 2026-12-12), in the composite at the frame's size. |
 | `NFS_BLUR_BENCH` | unset | `1`: the motion blur whole whatever the speed, its streaks straight out from the middle -- for `tools/bench_fps.sh`, whose car stands still (Motion blur at half size). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |

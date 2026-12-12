@@ -3013,11 +3013,13 @@ void ThrashRenderer::initPost()
      * whole-picture pass over them -- drawn at this share of the frame's width
      * and height (kLeastRenderScale to 1) and scaled up to it by the pass; the
      * HUD, the mirror, the port's overlay and the menus stay at the frame's own
-     * size.  0.7 by default, about half the pixels: at the whole size an Intel
-     * UHD could not keep a night race at 1080p smooth (2026-12-11). */
+     * size.  The whole size by default again (2026-12-12): 0.7 had been the
+     * default since 2026-12-11, when an Intel UHD could not keep a night race
+     * at 1080p smooth -- but what held it back was another program taking half
+     * the CPU and with it the power the GPU shares, not the pixels. */
     {
         constexpr float kLeastRenderScale = 0.5f;
-        constexpr float kDefaultRenderScale = 0.7f;
+        constexpr float kDefaultRenderScale = 1.0f;
         const char* text = SDL_getenv("NFS_RENDER_SCALE");
         float wanted = kDefaultRenderScale;
         if (text && *text && SDL_strcasecmp(text, "on") != 0)
@@ -3040,7 +3042,7 @@ void ThrashRenderer::initPost()
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
-    m_blurHalfOn = onOff("NFS_BLUR_HALF", 1.0f) > 0.0f;
+    m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
     m_blurBench = SDL_getenv("NFS_BLUR_BENCH") && onOff("NFS_BLUR_BENCH", 1.0f) > 0.0f;
     {
         // NFS_BLUR_FRINGE: the lens fringe in the blur, 0.6 by default, 0 or off for none, up to 1.
