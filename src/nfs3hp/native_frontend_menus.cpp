@@ -79,6 +79,11 @@ constexpr x86::reg32 kHandlerEntrySize = 24;
 // The names of the language's lines of text, for kText values.
 constexpr x86::reg32 kTextNames = 0x561c44;
 constexpr std::uint32_t kTextNameCount = 0x789;
+// Port: the colour wheel's second button (`prevtxt`, keyword row 0x558530) is
+// Cancel, not Preview: the car takes the colour as it moves (native_frontend_cars.cpp,
+// colourWheelMoved).  Its text the language's kTextCancel, whatever the .MNU says.
+constexpr x86::reg32 kWheelSecondButton = 0x558530;
+constexpr x86::reg32 kCancelTextName = 0x54175c;   // "kTextCancel"
 
 // The game's strings the loader hands on.
 constexpr fe::GuestString kSeparators{ 0x5389e8, " " };           // between a codelink's names
@@ -339,8 +344,13 @@ x86::reg32 setField(Guest& guest, std::uint32_t index, std::uint32_t keyword, x8
         // other value, or a name not found, the string itself.
         const x86::reg32 string = guest.call(kStoreString, fe::args({ value }));
         x86::reg32 text = 0;
-        if (guest.call(kStrstr, fe::args({ string, kTextPrefix.address })) == string
-            || guest.call(kStrstr, fe::args({ string, kMenuPrefix.address })) == string)
+        if (row == kWheelSecondButton)
+            for (std::uint32_t id = 0; id < kTextNameCount && text == 0; ++id)
+                if (guest.dword(kTextNames + 4 * id) == kCancelTextName)
+                    text = fe::text(guest, id);
+        if (text == 0
+            && (guest.call(kStrstr, fe::args({ string, kTextPrefix.address })) == string
+                || guest.call(kStrstr, fe::args({ string, kMenuPrefix.address })) == string))
         {
             for (std::uint32_t id = 0; id < kTextNameCount; ++id)
             {

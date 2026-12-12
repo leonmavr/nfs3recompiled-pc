@@ -2866,6 +2866,55 @@ function that still has it behind it, `NFS_FE_NATIVE_OFF=sub_437e00,...` for
 the ones named; the log says which ran which way (`[FE]`). The screens that
 are native whole have none to go back to.
 
+### The custom colour previews as it moves
+
+The car screens' colour list ends in a custom colour, which opens a colour wheel
+(the `[colorwheel]` item, `COLOR_EDIT`, widget 0x13: hue, saturation and
+brightness at `+0x40`, `+0x44`, `+0x48`, 0 to 255). The game gave it Accept and
+Preview, and the car took the colour only on one of them (`sub_43dc90`: the
+colour made RGB and put on the player's car, its model told to repaint). Now
+the car follows the wheel as it moves, by key or mouse: each frame the wheel is
+shown (`sub_43ebc0`), `colourWheelMoved` compares its colour with the one last
+put on the car, and on a change the frame calls `sub_43dc90` itself. The colour
+the wheel opened with (`sub_43dd50`, after `sub_43dbe0` has read the car's into
+it) counts as put on already (`colourWheelOpened`), so opening it repaints
+nothing.
+
+Preview is Cancel in its place: a click on it or Enter on it calls `sub_43ddd0`,
+Esc's, which puts back the colour the wheel opened with (`+0x50` on). Its text
+is the language's `kTextCancel`, whatever `prevtxt` the `.mnu` names
+(`setField`, `native_frontend_menus.cpp`, for keyword row `0x558530`); the
+button is as wide as its text, measured as the wheel is made (`sub_43f030`).
+The hooks are `tools/apply_colour_wheel.py`'s, in `native_frontend_cars.cpp`.
+
+### Droplists scroll at their edge and jump to a letter
+
+The car screens' car list, the opponents' and the other droplists (widget
+0x1d) get two conveniences (`native_droplist.cpp`, `tools/apply_droplist.py`).
+
+**Scrolling at the edge.** An open droplist's frame (`sub_4634d0`) asks which
+row the pointer is on (`sub_49c1c0`: -1 above the rows, past the last below
+them). Off the rows it scrolls a row every 16 of the game's ticks; on one it
+picks it. `dropListRow`, after that call, makes the rows' top and bottom 4
+pixels (`kEdge`) count as off them, so the list scrolls with the pointer still
+on it, while there are rows that way; at the list's end the edge row is picked
+as before.
+
+**The wheel.** The desktop's mouse wheel (`SDL_EVENT_MOUSE_WHEEL`, seen by
+`desktopMouseWatch` in `nfs3hp_main.cpp`, `dropListWheel`) scrolls an open
+droplist 3 rows a notch (`kWheelRows`), in its frame (`dropListRow`); the row
+under the pointer is then picked as ever. A trackpad's parts of a notch add up.
+Notches turned with no list open are let go after 250 ms (`kWheelStale`).
+
+**Jumping to a letter.** `dropListKey`, at the top of the key handler
+(`sub_463ff0`), takes a letter or a digit: the next offered row whose text
+starts with it, case aside, from the row chosen now and round past the end.
+So L goes to the first car whose name starts with L, and L again to the next.
+Open, the row is highlighted, scrolled into sight and pointed at, as the arrows
+do; shut, it is chosen, as left and right choose. The rows' texts are the list's
+(`sub_442c80`), offered or not by `sub_442bf0`, the language's text by
+`sub_4d1850`.
+
 ### Adding an item to a menu screen
 
 How the Effect row came onto the car screens (2026-11-26), as a recipe for the

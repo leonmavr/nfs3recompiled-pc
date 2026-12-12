@@ -927,6 +927,11 @@ if __name__ == '__main__':
     from tools.apply_native_frontend import apply as apply_native_frontend
     apply_native_frontend(Path(__file__).resolve().parent)
 
+    # The custom colour wheel previews as it moves, its second button Cancel:
+    # native_frontend_cars.cpp (colourWheelOpened, colourWheelMoved).
+    from tools.apply_colour_wheel import apply as apply_colour_wheel
+    apply_colour_wheel(Path(__file__).resolve().parent)
+
     # An automatic race (its steps, in the race loop) and the player's
     # collisions off (sub_430c80's top): native_autorace.cpp.
     from tools.apply_autorace import apply as apply_autorace
