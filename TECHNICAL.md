@@ -3041,9 +3041,9 @@ car id at `+0x14`; a car whose record is not at hand is A).
 
 Earned back, the player's slipstream, drift and jump are 90% of what they were,
 and a fourth is added, the near miss (`nearMisses`): a traffic car (`car+0x200`
-& 0x10) passed within 5 m along the player's line and 3 m across it -- a
-lane's width less a metre, centre to centre -- at 60 km/h or more of velocity
-difference (the vector's length, taken where the two were nearest), with
+& 0x10) passed within 5 m along the player's line and 4.5 m across it
+(`NFS_NEAR_MISS_LATERAL`), centre to centre -- a car in the next lane counts --
+at 48 km/h or more of velocity difference (`NFS_NEAR_MISS_SPEED`) (the vector's length, taken where the two were nearest), with
 neither car touching anything (`car+0x170`) while it was in that box, puts 15%
 of a bottle back as it leaves the box, once a pass. `NFS_NITRO_FILL` scales it
 with the rest, and `NFS_NITRO_TRACE` logs each (`near miss`).
@@ -4896,8 +4896,8 @@ the next time the game starts.
 | `NFS_GRIP_ON_OPPONENTS` | on (`1`) | `0`/`off`: grip by terrain for the player's car only, not every car (Grip by terrain). |
 | `NFS_SLIPSTREAM` | on (`1`) | `0`/`off`: no slipstream. A number up to 3: how strong the push behind another car (Slipstreaming). |
 | `NFS_SLINGSHOT` | `1` | The player's push on pulling out of a slipstream (`native_boost.cpp`): its strength, up to 3; `0`/`off` for none. |
-| `NFS_SLINGSHOT_PUSH`, `_SECONDS` | `3.5`, `2.5` | m/s² at its start, and the seconds it wears down to none over. |
-| `NFS_SLINGSHOT_FOLLOW`, `_FULL` | `1.5`, `4` | Seconds in a slipstream to earn one, and for all of it (less: that share). |
+| `NFS_SLINGSHOT_PUSH`, `_SECONDS` | `6`, `2.5` | m/s² at its start, and the seconds it wears down to none over. |
+| `NFS_SLINGSHOT_FOLLOW`, `_FULL` | `0.75`, `2.5` | Seconds in a slipstream to earn one, and for all of it (less: that share). |
 | `NFS_LAUNCH` | `1` | The player's launch at the start: its strength, up to 3; `0`/`off` for none. |
 | `NFS_LAUNCH_PUSH`, `_SECONDS` | `3`, `1.5` | A perfect start's push, m/s², worn down over these seconds. |
 | `NFS_LAUNCH_REVS_LOW`, `_HIGH`, `_THROTTLE` | `0.85`, `0.99`, `0.9` | A perfect start: the revs as a share of the redline, and the throttle, as the cars are let go. Over `_HIGH`: wheelspin. `NFS_ACTION_TRACE=1` logs each launch. |
@@ -4907,6 +4907,8 @@ the next time the game starts.
 | `NFS_NITRO` | on (`4`) | `0`/`off`: no nitro. A number up to 8: how hard it pushes -- 4 by default, twice the push it first had (Nitro). |
 | `NFS_NITRO_PUSH` | `5` | m/s2 the bottle adds at a standstill, less the faster the car goes; up to 15 (Nitro). |
 | `NFS_NITRO_SECONDS` | `3` | How long a full bottle burns, up to 10 (Nitro). |
+| `NFS_NEAR_MISS_SPEED` | `48` | km/h of velocity difference a pass of a traffic car needs to be a near miss, up to 300 (Nitro). |
+| `NFS_NEAR_MISS_LATERAL` | `4.5` | m across the player's line, centre to centre, a traffic car may pass and still be a near miss, up to 10 (Nitro). |
 | `NFS_NITRO_KEY` | `0x00002a04` | The key that lights it: a binding's character, scan code and device. Left shift as shipped; Controls writes it (Nitro). |
 | `NFS_NITRO_UI` | on | `0`/`off`: no bottle on the HUD (Nitro). |
 | `NFS_NITRO_FILL` | `1` | How quickly the race fills the bottle, a multiplier on the slipstream's, a drift's and a jump's, up to 5; `0`/`off` for a bottle nothing fills (Nitro). |

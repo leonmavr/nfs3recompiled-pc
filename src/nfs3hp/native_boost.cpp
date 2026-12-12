@@ -56,10 +56,10 @@ constexpr x86::reg32 kRedline = 0x1c4;
 constexpr x86::reg32 kGuestLow = 0x400000, kGuestHigh = 0x11000000;
 // The port's: the switches' defaults and their most.
 constexpr float kSlingshot = 1.0f, kSlingshotMost = 3.0f;
-constexpr float kSlingshotPush = 3.5f, kSlingshotPushMost = 15.0f;          // m/s2 at its start
+constexpr float kSlingshotPush = 6.0f, kSlingshotPushMost = 15.0f;          // m/s2 at its start
 constexpr float kSlingshotSeconds = 2.5f, kSlingshotSecondsMost = 10.0f;    // to wear down to none
-constexpr float kSlingshotFollow = 1.5f, kSlingshotFollowMost = 10.0f;      // s in a slipstream to earn one
-constexpr float kSlingshotFull = 4.0f, kSlingshotFullMost = 20.0f;          // s in it for all of it
+constexpr float kSlingshotFollow = 0.75f, kSlingshotFollowMost = 10.0f;      // s in a slipstream to earn one
+constexpr float kSlingshotFull = 2.5f, kSlingshotFullMost = 20.0f;          // s in it for all of it
 constexpr float kLaunch = 1.0f, kLaunchMost = 3.0f;
 constexpr float kLaunchPush = 3.0f, kLaunchPushMost = 15.0f;                // m/s2
 constexpr float kLaunchSeconds = 1.5f, kLaunchSecondsMost = 5.0f;
