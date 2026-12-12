@@ -926,3 +926,8 @@ if __name__ == '__main__':
     # them: first the main menu.
     from tools.apply_native_frontend import apply as apply_native_frontend
     apply_native_frontend(Path(__file__).resolve().parent)
+
+    # An automatic race (its steps, in the race loop) and the player's
+    # collisions off (sub_430c80's top): native_autorace.cpp.
+    from tools.apply_autorace import apply as apply_autorace
+    apply_autorace(Path(__file__).resolve().parent)

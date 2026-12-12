@@ -1,4 +1,5 @@
 #include <lib/glthread.h>
+#include <lib/frametrace.h>
 #include <lib/renderer.h>
 #include <SDL3/SDL.h>
 #include <condition_variable>
@@ -57,7 +58,14 @@ void loop()
             job.renderer->setCurrent();
             s_current = job.renderer;
         }
-        job.work();
+        if (frametrace::on())
+        {
+            const Uint64 start = SDL_GetTicksNS();
+            job.work();
+            frametrace::addCount(frametrace::CountGlBusyNs, SDL_GetTicksNS() - start);
+        }
+        else
+            job.work();
         job.work = nullptr;
         lock.lock();
         s_busy = false;
@@ -152,6 +160,14 @@ void release()
     s_releasing = true;
     s_wake.notify_one();
     s_idle.wait(lock, []() { return s_jobs.empty() && !s_busy && !s_releasing; });
+}
+
+void noteSlow(const char* what, unsigned long long ns, unsigned long long a, unsigned long long b)
+{
+    constexpr unsigned long long kSlowNs = 40ull * SDL_NS_PER_MS;
+    if (ns < kSlowNs || !frametrace::on())
+        return;
+    SDL_Log("[GLSLOW] %s %.1f ms (%llu, %llu)", what, double(ns) * 1e-6, a, b);
 }
 
 unsigned long long presentPosted(int frames)

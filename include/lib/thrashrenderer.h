@@ -374,6 +374,14 @@ private:
     float                   m_haze = 0.0f;          // NFS_HAZE
     float                   m_sharpenAmount = 0.0f; // NFS_SHARPEN: the race picture's, on its way to the window
     float                   m_renderScale = 1.0f;   // NFS_RENDER_SCALE: the world's share of the frame's size, each way
+    /* NFS_RENDER_SCALE_AUTO (adaptScale): the share this frame's world is drawn
+     * at, from kLeastRenderScale up to m_renderScale, moved by how the frames
+     * keep their time; the game thread's, handed on with each frame. */
+    bool                    m_scaleAuto = true;
+    float                   m_scale = 1.0f;
+    Uint64                  m_scaleCheckNs = 0, m_scaleUpFromNs = 0;
+    std::atomic<bool>       m_scaleBroken{ false };  // the scaled target could not be made: whole size from then on
+    void adaptScale();
     unsigned int            m_sceneFramebuffer = 0, m_sceneColor = 0, m_sceneDepth = 0;   // the scaled world's target
     int                     m_sceneW = 0, m_sceneH = 0;   // its size
     bool                    m_sceneScaled = false;  // this frame's world is drawn into it (from drawPending to swap)
@@ -432,6 +440,10 @@ private:
     bool                    m_blurBench = false;    // NFS_BLUR_BENCH: the blur whole, standing still (tools/bench_fps.sh)
     unsigned int            m_blurHalf = 0;         // and its target, the world's half size
     int                     m_blurHalfW = 0, m_blurHalfH = 0;
+    bool                    m_postSmallOn = true;   // NFS_POST_SMALL: the composite at the scaled world's size
+    unsigned int            m_postSmall = 0, m_postSmallFramebuffer = 0;
+    int                     m_postSmallW = 0, m_postSmallH = 0;
+    bool                    m_gpuFrameBegun = false;   // NFS_GPU_TIMERS: the frame's first draw marked
     float                   m_lightGlow = 0.0f;     // NFS_LIGHT_GLOW
     float                   m_lightTrails = 0.0f;   // NFS_LIGHT_TRAILS
     // The GL thread's: the frame's lamps alone (the halo's and the trails').

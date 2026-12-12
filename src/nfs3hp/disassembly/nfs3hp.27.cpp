@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_autorace.py): defined in native_autorace.cpp.
+void autoRaceStep(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool projectionSet(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_tyre_marks.py): defined in native_skids.cpp.
@@ -26342,6 +26344,7 @@ L_0x004c52c0:
     sub_4c67a0(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    autoRaceStep(app, cpu.sync()); /* port: an automatic race's step (tools/apply_autorace.py) */
 L_0x004c52f6:
     // 004c52f6  31f6                   -xor esi, esi
     cpu.esi ^= x86::reg32(x86::sreg32(cpu.esi));

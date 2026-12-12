@@ -60,8 +60,15 @@ void moviePlaying(bool playing)
 #endif
 }
 
+// native_autorace.cpp: an automatic race (NFS_AUTORACE), a hidden window (NFS_HEADLESS).
+bool autoRaceRunning();
+bool autoRaceHeadless();
+
 bool movieSkipRequested()
 {
+    // An automatic race (NFS_AUTORACE) shows no films: each ends as it starts.
+    if (autoRaceRunning())
+        return true;
     return s_movieSkip.load(std::memory_order_acquire);
 }
 
@@ -2871,6 +2878,9 @@ Uint32 SDLCALL pressEscape(void*, SDL_TimerID, Uint32)
 bool SDLCALL backgroundWatch(void* userdata, SDL_Event* event)
 {
     win32::WinApplication* app = static_cast<win32::WinApplication*>(userdata);
+    // An automatic race or a hidden window (native_autorace.cpp) has no focus to lose: it runs on.
+    if (nfs3hp::autoRaceRunning() || nfs3hp::autoRaceHeadless())
+        return true;
 #ifndef __ANDROID__
     /* A desktop has no background, only focus: another window in front is the
      * same thing to the game, which goes on running -- a race under it at that

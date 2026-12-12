@@ -78,6 +78,21 @@ public:
      * not held to the frame period, which held the loading back with them. */
     void setUnpaced(bool on) { m_unpaced = on; }
     bool unpaced() const { return m_unpaced; }
+
+    /* The last ten frames or so, on the thread that ends them (paceFrame): the
+     * time from one to the next, and how much of it went waiting for the GL
+     * thread's last present and for the clock; and the period NFS_FPS_CAP asks
+     * for (0 for none).  For a dynamic render scale (ThrashRenderer). */
+    struct PaceStats
+    {
+        double frameMs, presentMs, paceMs, periodMs;
+        double busyMs;   // a frame's time but its wait for the clock: what the machine needs for one
+    };
+    PaceStats paceStats() const
+    {
+        return { m_recentFrameNs * 1e-6, m_recentPresentNs * 1e-6, m_recentPaceNs * 1e-6, double(m_frameNs) * 1e-6,
+                 m_busyNs * 1e-6 };
+    }
 private: // friend class GlideRenderer
     void present();
     /* present()'s GL work: the letterboxed blit of the frame and the swap. */
@@ -129,6 +144,11 @@ private:
     Uint64          m_frameNs;
     Uint64          m_nextFrameNs;
     bool            m_unpaced = false;
+    /* When the last paceFrame was (0 before the first). */
+    Uint64          m_lastPaceNs = 0;
+    double          m_recentFrameNs = 0.0, m_recentPresentNs = 0.0, m_recentPaceNs = 0.0;   // paceStats()
+    double          m_busyNs = 0.0;      // the frames' time but their waits for the clock, mean (paceFrame)
+    Uint64          m_lastPacedNs = 0;   // the last frame's wait for the clock
     /* For the performance hint (paceFrame): when this frame's work began --
      * the end of the last wait for its time -- and how much of it since went
      * waiting on the GPU and the display in present(). */

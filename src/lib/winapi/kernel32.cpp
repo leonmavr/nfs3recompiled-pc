@@ -1,4 +1,5 @@
 #include <winapi/kernel32.h>
+#include <lib/frametrace.h>
 #include <x86.h>
 #include <lib/memmap.h>
 #include <lib/mutex.h>
@@ -1385,7 +1386,10 @@ DWORD SleepEx(WinApplication* app, x86::CPU& cpu,
     NFS2_USE(cpu);
     NFS2_USE(bAlertable);
     app->unlockContext(cpu);
+    const Uint64 sleepStart = frametrace::on() ? SDL_GetTicksNS() : 0;
     win32::Thread::sleep(dwMilliseconds);
+    if (sleepStart)
+        frametrace::addWait(frametrace::WaitSleep, SDL_GetTicksNS() - sleepStart);
     app->lockContext(cpu);
     return 0;
 }
@@ -1565,7 +1569,10 @@ DWORD WaitForMultipleObjectsEx(WinApplication* app, x86::CPU& cpu,
         }
     }
     app->unlockContext(cpu);
+    const Uint64 waitStart = frametrace::on() ? SDL_GetTicksNS() : 0;
     DWORD result = DWORD(win32::Event::wait(cpu, &events.front(), &events.front() + nCount, bWaitAll, x86::sreg32(dwMilliseconds)));
+    if (waitStart)
+        frametrace::addWait(frametrace::WaitEvent, SDL_GetTicksNS() - waitStart);
     app->lockContext(cpu);
     return result;
 }
@@ -1577,7 +1584,10 @@ DWORD WaitForSingleObject(WinApplication* app, x86::CPU& cpu,
     app->unlockContext(cpu);
     GenericResource* r = app->getResource(hHandle);
     Event* event = dynamic_cast<win32::Event*>(r);
+    const Uint64 waitStart = frametrace::on() ? SDL_GetTicksNS() : 0;
     DWORD result = DWORD(win32::Event::wait(cpu, &event, &event + 1, 0, x86::sreg32(dwMilliseconds)));
+    if (waitStart)
+        frametrace::addWait(frametrace::WaitEvent, SDL_GetTicksNS() - waitStart);
     app->lockContext(cpu);
     return result;
 }

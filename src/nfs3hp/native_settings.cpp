@@ -62,6 +62,12 @@ each one does.
 # NFS_AA = smaa
 # NFS_SHARPEN = 0.5
 # NFS_RENDER_SCALE = 1
+# NFS_RENDER_SCALE_AUTO = off
+# NFS_RENDER_SCALE_TARGET = 1.0
+# NFS_RENDER_SCALE_LEAST = 0.5
+# NFS_PACE_EVEN = on
+# NFS_HIGH_DPI = on
+# NFS_POST_SMALL = on
 # NFS_HEIGHT_FOG = 0.7
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
@@ -183,6 +189,7 @@ each one does.
 # NFS_GRIP_ON_OPPONENTS = 1
 # NFS_VOLUME = 1.8
 # NFS_WIND = 2
+# NFS_PLAYER_COLLISIONS = on
 # NFS_THUNDER = 1
 # NFS_NOW_PLAYING = on
 # NFS_NEXT_SONG_KEY = 0x5d001b04
@@ -217,6 +224,9 @@ each one does.
 
 [Traces, for working on the port]
 # NFS_FPS_METER = on
+# NFS_GPU_TIMERS = on
+# NFS_FRAME_TRACE = on
+# NFS_PROFILE = on
 # NFS_AI_TRACE = 1
 # NFS_EXHAUSTS_TRACE = 1
 # NFS_SURFACE_TRACE = 1

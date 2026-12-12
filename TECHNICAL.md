@@ -3547,6 +3547,13 @@ night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
   one of them costs that much less. Measured with everything on, night rain,
   1080p, Intel UHD (2026-12-09): about 80 ms a frame on the GPU, most of it in
   those (the world ~26 ms, particles ~8, the pass ~46).
+- **The whole-picture pass too** (`NFS_POST_SMALL`, on; `0` for the frame's
+  size): its composite is drawn at the world's own size into a target of its
+  own (`m_postSmall`) and blitted up to the frame, filtered. Everything it
+  reads is at the world's size, so working it out once a screen pixel only
+  spread the same values over more pixels -- and it was the frame's dearest
+  part on an Intel UHD, 40 to 50 ms at 1080p (2026-12-11, `NFS_PERF_TRACE=2`).
+  The sharpening at the present (`NFS_SHARPEN`) is still at the frame's size.
 - **What is not**: the HUD (the game's own gauges and words), the rear-view
   mirror, the port's overlay (minimap, standings, nitro, EMP, boxes, the
   song's panel) and every menu. Those stay sharp.
@@ -3573,6 +3580,112 @@ night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
   said once (`[GFX]`).
 - The log says `[GFX] the race's world drawn at 1440x810` (at 0.75, 1080p) when
   the target is made.
+
+### Timing the opponents against a target
+
+`tools/tune_difficulty.py` runs races with no one driving and times the
+opponents against a target time you give once per track, laps, weather and time
+of day (kept in `build/game/autorace/targets.json`):
+
+```bash
+tools/tune_difficulty.py atlantica --target 2:31.5        # remembered from now on
+tools/tune_difficulty.py atlantica --once --class AA       # 3 races as things are, car by car
+tools/tune_difficulty.py atlantica --laps 4 --weather wet --time night --class AA
+tools/tune_difficulty.py atlantica --only PACE,GRIP,GYRO --repeat 2
+tools/tune_difficulty.py atlantica --grid "PACE=1:1.12:0.06 GRIP=2,3"
+```
+
+What it tunes is read from `tools/difficulty_params.ini`, one section per
+switch. A section gives the values to try (`values = on, off`, or
+`range = from : to : step`), the switch's `default`, optionally `when` it
+applies (`wet`, `dry`, `expert`, `beginner`), and `enabled = no` to leave it
+out. `--params` points at another file, and `--only PACE,GRIP` tunes just those
+switches. The first races always use the settings as they are now. This
+baseline also reports the skill level the races run at, so only the right one
+of `EXPERT`/`BEGINNER` is tuned, and `RAIN` only in a wet race.
+
+The search goes one switch at a time by default (`--search sweep`). Starting
+from the defaults, it races each value of one switch with the rest held, keeps
+the best, and moves on to the next switch. It repeats the whole pass (at most
+`--passes`, 2) until nothing changes. That costs a few races per switch however
+many switches there are, and it shows how much each switch moved the winner on
+that track. `--search grid` (the default with `--grid`) races every
+combination instead, and asks before a grid of more than 100. The goal is the
+fastest opponent finishing within `--gap` (1 s) of the target. At the end it
+prints:
+
+- the ten closest settings;
+- each switch's effect;
+- the best settings' cars one by one, with their sub-classes from
+  `subclasses.txt`;
+- the best settings as `nfs3hp.ini` lines.
+
+Without a target (`--survey`, or none given or remembered) nothing is tuned
+towards anything. The survey races the settings as they are now, then each
+switch at each of its values with the rest as they are, and keeps every time.
+`--class` and `--weather` (and `--time`) take a list or `all`, so a single
+command covers every sub-class in both weathers:
+
+```bash
+tools/tune_difficulty.py hometown --survey --class all --weather all \
+    --params tools/difficulty_params_quick.ini
+```
+
+`difficulty_params_quick.ini` has the strongest switches at their two ends,
+which comes to about ten races for each class and weather. Every race is
+appended to `build/game/autorace/results.jsonl` as it ends: the race, the
+settings, and each opponent's driver, car folder, full car name (from its
+`fedata.eng`), sub-class, laps and times. A race already in that file is not
+raced again, so the same command run again carries on where it stopped. The
+games run at a lower priority (`--nice`, 10).
+
+Races run `--jobs` at a time (a quarter of the CPUs, at most 4), `--repeat` each
+(averaged), and in real time unless `--speed` says faster. Each race's log, its
+result and the whole run as CSV and JSON stay under `build/game/autorace/`.
+
+Each race is the game started with `NFS_AUTORACE=1` (`native_autorace.cpp`). The
+films end at once, and the menu loop (`menuLoop`) goes straight into a single
+race of one player: your last settings, overridden by `NFS_AUTORACE_TRACK`,
+`_LAPS` (any number from 1 to 99), `_WEATHER`, `_TIME`, `_CLASS` and `_SKILL`, with
+no traffic and a full grid. Your own car is given nothing at every step: where
+`sub_4c67a0` has handed the cars that step's inputs (the race queue's ring at
+`0x7d3714` copied to `0x7d36f0 + 4 * player`), `autoRaceStep` zeroes the
+player's (`tools/apply_autorace.py`, at 0x4c52f6 in `sub_4c4e40`). So the car
+stays parked on the grid, with its collisions off, and the opponents race on
+their own -- unless `NFS_AUTORACE_THROTTLE` is on: then it is given full
+throttle (the second of the four bytes, 0xff) from the start, straight ahead,
+and "[AUTORACE] go" is logged as the race's clock starts. That is the opening of
+a race as a player drives it, for timing the frames: `tools/race_bench.py` runs
+it (Atlantica at night, 10 s, `NFS_AUTORACE_LIMIT`) once per set of switches and
+writes the medians of `NFS_FRAME_TRACE`, `NFS_GPU_TIMERS` and
+`NFS_CAR_DETAIL_TRACE` over the driving to `build/game/bench/race-bench.json`.
+Once every opponent has done its laps (`[car+0x234]`), or
+`NFS_AUTORACE_LIMIT` seconds of the race have gone by, the result goes to
+`NFS_AUTORACE_RESULT` as JSON: each opponent's driver (the standings table), its
+car (`+0x1e4`), its laps and their times (`+0x240`, 1/64 s each). The game then
+ends at once. Nothing the game writes reaches its own files during such a run:
+any file it opens for writing is a copy in the temporary folder
+(`lib/sdl-backend/file.cpp`), so your settings stay as they were and several
+runs can go at once. `NFS_HEADLESS` hides the window, swaps without vsync and
+ignores focus. `NFS_TIME_SCALE` (up to 16) makes the game's timers fire that
+much sooner, the race's clock among them (`lib/timer.cpp`), and raises
+`NFS_FPS_CAP` by as much, so each frame covers the same ticks as in real time.
+The port's per-frame work on the opponents still sees a sped-up clock, so real
+time is the faithful setting.
+
+A caveat to keep in mind: with your car parked, the opponents race with no one
+near them. The port's rubber band (`NFS_AI_RUBBER`) helps only racers far behind
+the player, which none are. If the game itself holds back cars far ahead of the
+player, they would be slower here than in a real race.
+
+**The player's collisions** (`NFS_PLAYER_COLLISIONS`, on; `0`/`off` for none,
+and always none in an automatic race). `sub_4310c0` puts each car on the
+frame's list. For every car already on the list within the two cars' reach
+(`+0x120`), it calls `sub_430c80(car, other)`, which pushes the two apart (up to
+32 steps of `sub_42fee0`) and then knocks them (`sub_42f280`, both cars'
+velocities and spins). `carsCollide`, hooked at its top, leaves out any pair
+with a player's car in it (`[0x5efa48]`), so you drive through opponents,
+traffic and cops alike.
 
 ### A race loads in a moment
 
@@ -4535,11 +4648,11 @@ the next time the game starts.
 
 | Variable | Default | Description |
 |---|---|---|
-| `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. |
-| `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. Android's EGL refuses it and keeps plain vsync. |
+| `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. Only a frame early for its time waits: a late one, one that already waited for the GPU in the present, or any while the recent mean frame (about 8 frames) is slower than the cap starts the count afresh (`paceFrame`), so the cap never holds back a machine slower than it. |
+| `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. `off`/`0`: no wait in the swap at all -- the default under Wayland, whose EGL has no adaptive interval (a frame a little late waited a whole refresh more: a race at 25 frames a second unpaced played at 17, 2026-12-11) and whose compositor shows the newest frame without tearing; any other value there keeps vsync. Android's EGL refuses it and keeps plain vsync. |
 | `NFS_SMOOTH_MOTION` | off | `1`/`on`: each frame drawn as of the moment it is drawn, the cars and cameras carried past the last tick (The world drawn as of the moment it is drawn). Off by default: the frames looked smoother without it. |
 | `NFS_SMOOTH_TRACE` | unset | `1`: log each frame's ticks, how far past its tick it was drawn, and how far the player's car was carried. |
-| `NFS_FRAMES_IN_FLIGHT` | `1` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
+| `NFS_FRAMES_IN_FLIGHT` | `2` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. Two since 2026-12-12: one cost 1.5-2 fps on the UHD 630 (`tools/race_bench.py`). With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
 | `NFS_WINDOW` | unset | Desktop only: the window's size as `WIDTHxHEIGHT`, e.g. `1600x900`. Unset, 1280x720 fitted to the display. |
 | `NFS_FULLSCREEN` | on | Desktop only: `0` opens a window instead of the whole screen; `1` or unset starts borderless fullscreen, as Alt+Enter's is. |
 | `NFS_GAMMA`, `NFS_BRIGHTNESS`, `NFS_CONTRAST` | `1.0` | Applied to the finished frame in the final blit, so menus and movies are covered as well as a race. |
@@ -4551,6 +4664,12 @@ the next time the game starts.
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
 | `NFS_RENDER_SCALE` | `1` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. The whole size by default again since 2026-12-12: the 0.7 default of 2026-12-11 was for an Intel UHD that turned out to be held back by another program's CPU load, not the pixels (Drawing the world smaller). |
+| `NFS_RENDER_SCALE_AUTO` | off | With `NFS_RENDER_SCALE` under 1, the world's scale moves between 0.5 and it with how the frames keep their time (`adaptScale`): every half second, 5% down while the frames run late for the cap and wait for the GPU, 5% up while they wait for the clock 15% of the period, not up again for 5 s after a step down. A heavy stretch of track is drawn a little softer rather than slower. `0`/`off`: the scale fixed. |
+| `NFS_RENDER_SCALE_TARGET` | `1.0` | With `NFS_RENDER_SCALE_AUTO`, the share of the cap's period the machine's own frame time may take before the scale goes down (0.6 to 1.2). |
+| `NFS_RENDER_SCALE_LEAST` | `0.5` | With `NFS_RENDER_SCALE_AUTO`, the least scale (0.3 to 1). |
+| `NFS_PACE_EVEN` | on | Frames spaced at the machine's own sustained rate (the mean of their time less the wait for the clock), never faster than `NFS_FPS_CAP`: each frame carries about two of the race's ticks instead of runs of one and then seven or eight. `0`: held to the cap only, unpaced while slower than it -- more frames a second, in bursts. |
+| `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
+| `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
@@ -4601,6 +4720,10 @@ the next time the game starts.
 | `NFS_GRID_TRAFFIC` | on | `0`/`off`: a full grid has no traffic, as the game has it. On, Traffic can be chosen with a full grid, and it is a third of the usual: two cars for one player (The grid). |
 | `NFS_PURSUIT_GRID` | on | `0`/`off`: Hot Pursuit always one opponent, as the game has it. On, its Number can be chosen; a full grid is six opponents, as many as the cops' radio has banks for (The grid). |
 | `NFS_AI_TRACE` | off | `1` logs which car each opponent is at the start of a race, then each opponent once a second (and where the cops and the traffic are), every step it takes to get unstuck, every split it steers round and every time it flashes the player (`[AI]`). |
+| `NFS_PLAYER_COLLISIONS` | on | `0`/`off`: the player's car does not collide with other cars -- opponents, traffic, cops (Timing the opponents against a target). |
+| `NFS_AUTORACE` | off | `1`: straight into a race with no one driving, the result written and the game ended once the opponents are done; `NFS_AUTORACE_TRACK`, `_LAPS`, `_WEATHER`, `_TIME`, `_CLASS`, `_SKILL`, `_LIMIT`, `_RESULT` (Timing the opponents against a target). `tools/tune_difficulty.py` sets them. |
+| `NFS_HEADLESS` | off | `1`: no window shown, no vsync, focus ignored (for `NFS_AUTORACE`). |
+| `NFS_TIME_SCALE` | `1` | The game's timers, the race's clock among them, this many times faster, up to 16; the frame cap raised as much. |
 | `NFS_NET_PORT` | `9803` | TCP port of network races, as the Modern Patch has it; the launcher's Network screen offers the original's `1030`. |
 | `NFS_NET_TRACE` | off | `1` (extra `net_trace`) writes a network race into the log: EA's comm library events and packet sends (`[COMM]`), up to 400 datagrams per socket instead of 16 (`[NET]`), and each new indirect call target once per thread after the IPX transport opens (`[CALL]`). For finding where two machines stop on the way into a race. |
 | `NFS_FE_NATIVE` | on | `0` leaves every hooked decompiled menu function, the screens' and the engine's, to the generated code (see Decompiled menus); the main menu, what it calls of the menu loop and the dialogs, and the controls' screens are native whole and stay native. |
@@ -4638,6 +4761,9 @@ the next time the game starts.
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
 | `NFS_PERF_TRACE` | unset | `1`: once a second, what the port's particles cost the game thread (and the mirror's), how many there are and how many are added a frame, and where the GL thread's time goes in a race frame -- the world, the particles, the rest of the whole-picture pass -- each ended by a `glFinish`, so slower while it is on (`[PERF]`); and at once, any frame over 35 ms on the game thread, with the textures the game uploaded in it, their size and the time they took (`[PERF] slow frame`). `2`: each costly effect left out in turn, two seconds each -- haze, bicubic textures, grain, the wet road, headlights on objects, object shadows, motion blur, FXAA, glow, the lamps' halo, light trails, lens rain, auto-exposure -- and a line for each of the times without it, to find what each costs on this GPU; the picture changes as it goes. |
 | `NFS_FPS_METER` | unset | `1`/`on`: a frame rate meter in the picture's top right corner over a race, over the rest of the overlay -- the frames a second of the last half second (red under 20), and a line of the last 30 s from 0 to 30 (more held at the top), in bins of a quarter second; the game thread's rate, a frame each swap (`native_fps_meter.cpp`). |
+| `NFS_GPU_TIMERS` | unset | `1`/`on`: where the GPU's time goes in a frame, without stalling it -- a timestamp query at each mark the GL thread passes (waiting: from the last swap to the frame's first draw; the world; particles; the lamp layer's levels; exposure; glow; the shadows' rays; SMAA; the blur's half-size draw; the composite; the HUD; the overlay; the present; the swap), read back frames later, and once a second each part's average (`[GPU]`, `gputimer.cpp`). Desktop GL only. |
+| `NFS_FRAME_TRACE` | unset | `1`/`on`: once a second, where the game thread's time went a frame (`[FRAME]`, `frametrace.cpp`): its own CPU (the thread's clock), and its waits -- for the GL thread's last frame (`present`), for the clock's pace (`pace`, `NFS_FPS_CAP`), for another of the game's threads to hand the context over (`context`), in the game's own Sleep (`sleep`) and its WaitForSingleObject / WaitForMultipleObjects (`events`); the rest unaccounted for (the system's own: other threads, page faults, a slower clock). |
+| `NFS_PROFILE` | unset | `1`/`on` (Linux): the game thread's CPU sampled every 1 ms of it (a timer on the thread's own clock, SIGPROF, `backtrace`), the stacks written every 5 s to `NFS_PROFILE_OUT` (`game/bench/profile.raw` beside the executable); `tools/profile_report.py` lists where the time went, self and inclusive, by the executable's symbols (`profiler.cpp`). |
 | `NFS_WEATHER_PARTICLES` | on | `0`/`off`: the game's own flakes and drops, drawn as squares cut out of nothing, instead of the port's (The weather's flakes and drops, the port's own). |
 | `NFS_SPRITE_TRACE` | unset | `1`: one line for each kind of draw in the frame -- the texture the game gave it, its format and levels, whether and by what colour it is cut out, what it is blended by, its depth and clip. For finding a sprite that is cut out by nothing. |
 | `NFS_CHROMA_TRACE` | unset | `1`: print each colour the game cuts its pictures out by, once each (`[CHROMA] keyed out: 0x0000f800 (0,248,0)`), for telling one picture's key from another's. |

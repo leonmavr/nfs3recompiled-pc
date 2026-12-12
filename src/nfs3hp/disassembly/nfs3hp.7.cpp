@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_autorace.py): defined in native_autorace.cpp.
+bool carsCollide(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool wallFriction(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
@@ -16397,6 +16399,11 @@ void Application::sub_430c80(WinApplication* __restrict app, x86::CPU& cpu_)
   NFS2_USE(cpu);
   NFS2_USE(app);
     // 00430c80  53                     -push ebx
+    if (carsCollide(app, cpu.sync())) /* port: the player's collisions off (tools/apply_autorace.py) */
+    {
+        cpu.reload();
+        return;
+    }
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ebx;
     cpu.esp -= 4;
     // 00430c81  51                     -push ecx

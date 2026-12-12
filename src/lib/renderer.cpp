@@ -5,6 +5,9 @@
 #include <SDL3/SDL.h>
 #include <lib/glcompat.h>
 #include <lib/glfuncs.h>
+#include <lib/gputimer.h>
+#include <lib/frametrace.h>
+#include <lib/profiler.h>
 #include <lib/glthread.h>
 #include <lib/thrashrenderer.h>
 #include <array>
@@ -583,7 +586,9 @@ void Renderer::present()
     Gamepad::update();
     const x86::reg32 width = m_width, height = m_height;
     glthread::post(this, [this, width, height]() { presentFrame(width, height); });
-    m_presentNs += glthread::presentPosted(1);
+    const unsigned long long waited = glthread::presentPosted(1);
+    m_presentNs += waited;
+    frametrace::addWait(frametrace::WaitPresent, waited);
 }
 
 void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
@@ -665,8 +670,12 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
     glFlush();
     maybeGrabFrame(w, h);
     maybeGrabInterestingFrame(w, h);
+    gputimer::mark("present");
     const Uint64 swapStart = SDL_GetTicksNS();
     const bool swapped = SDL_GL_SwapWindow(m_window->m_window);
+    const Uint64 swapNs = SDL_GetTicksNS() - swapStart;
+    Uint64 fenceNs = 0;
+    gputimer::frameEnd();
     /* NFS_PERF_TRACE: a swap that held the GL thread over 40 ms, and the
      * GL thread's whole present, at once. */
     {
@@ -685,21 +694,41 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
      * after each swap, on the fence of the frame before, the wait is spread
      * over every frame instead: a steady rate. */
     {
+        /* Two by default: the GPU a frame behind and one more queued, so the
+         * game thread's next frame overlaps the GPU's work on this one.  One
+         * cost 1.5-2 fps against two on the UHD 630 at Atlantica by night
+         * (2026-12-12, tools/race_bench.py); the fence still bounds the queue,
+         * so the old catching-up all at once does not come back. */
+        constexpr int kDefaultInFlight = 2;
         static const int inFlight = [] {
             const char* value = SDL_getenv("NFS_FRAMES_IN_FLIGHT");
             if (!value || !*value)
-                return 1;
+                return kDefaultInFlight;
             const int parsed = SDL_atoi(value);
-            return parsed >= 0 && parsed <= 4 ? parsed : 1;
+            return parsed >= 0 && parsed <= 4 ? parsed : kDefaultInFlight;
         }();
         static GLsync s_fences[4] = {};
         static int s_next = 0;
+        /* A fence belongs to the context it was made in: the race's renderer
+         * has a context of its own, and waiting there on the menu's fences was
+         * GL_INVALID_VALUE at every race's start.  A new context drops them
+         * (not deleted: their context's own). */
+        static SDL_GLContext s_fenceContext = nullptr;
+        if (SDL_GL_GetCurrentContext() != s_fenceContext)
+        {
+            s_fenceContext = SDL_GL_GetCurrentContext();
+            for (GLsync& fence : s_fences)
+                fence = nullptr;
+            s_next = 0;
+        }
         if (inFlight > 0)
         {
             GLsync& slot = s_fences[s_next];
             if (slot)
             {
+                const Uint64 fenceStart = SDL_GetTicksNS();
                 glClientWaitSync(slot, GL_SYNC_FLUSH_COMMANDS_BIT, 200ull * SDL_NS_PER_MS);
+                fenceNs = SDL_GetTicksNS() - fenceStart;
                 glDeleteSync(slot);
             }
             slot = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -722,6 +751,8 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
      * On the game's thread only; on the GL thread present() counts the wait. */
     if (!glthread::on())
         m_presentNs += SDL_GetTicksNS() - presentStart;
+    // NFS_FRAME_TRACE: a present over 40 ms, with its swap's and its fence's ms.
+    glthread::noteSlow("present", SDL_GetTicksNS() - presentStart, swapNs / SDL_NS_PER_MS, fenceNs / SDL_NS_PER_MS);
     glthread::presentDone();
 }
 
@@ -917,7 +948,41 @@ void Renderer::ensureFramePacing()
         const char* value = SDL_getenv("NFS_VSYNC");
         return !(value && SDL_strcasecmp(value, "strict") == 0);
     }();
+    /* No wait in the swap at all (NFS_VSYNC=off; and by default under Wayland,
+     * where the compositor shows the newest finished frame at its own refresh
+     * and nothing tears).  Wayland's EGL has no adaptive interval: a swap at
+     * 1 waited for the compositor's next frame, and a frame a little over 33
+     * ms waited a whole refresh more -- a race at 25 frames a second unpaced
+     * played at 17 (2026-12-11, NFS_FPS_METER).  The clock still paces
+     * (NFS_FPS_CAP) and the fence still keeps the GPU at most a frame behind. */
+    static const bool noWait = [] {
+        const char* value = SDL_getenv("NFS_VSYNC");
+        if (value && (SDL_strcasecmp(value, "off") == 0 || SDL_strcmp(value, "0") == 0))
+            return true;
+        if (value && *value)
+            return false;   // asked for: on, adaptive or strict
+        const char* driver = SDL_GetCurrentVideoDriver();
+        return driver && SDL_strcmp(driver, "wayland") == 0;
+    }();
+    /* NFS_HEADLESS: a hidden window is never shown, and a swap waiting for
+     * its refresh may wait for good; the clock alone paces it. */
+    static const bool headless = [] {
+        const char* value = SDL_getenv("NFS_HEADLESS");
+        return value && *value && SDL_strcmp(value, "0") != 0 && SDL_strcasecmp(value, "off") != 0;
+    }();
     glthread::post(this, []() {
+        if (headless)
+        {
+            SDL_GL_SetSwapInterval(0);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "frame pacing: headless, no vsync");
+            return;
+        }
+        if (noWait && SDL_GL_SetSwapInterval(0))
+        {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "frame pacing: no wait in the swap (%s)",
+                        SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "?");
+            return;
+        }
         const bool late = adaptive && SDL_GL_SetSwapInterval(-1);
         if (!late)
             SDL_GL_SetSwapInterval(1);
@@ -925,7 +990,17 @@ void Renderer::ensureFramePacing()
     });
     m_swapInterval = 1;
     const char* capEnv = SDL_getenv("NFS_FPS_CAP");
-    const int cap = capEnv ? SDL_atoi(capEnv) : 30;
+    int cap = capEnv ? SDL_atoi(capEnv) : 30;
+    /* With the race's clock sped up (NFS_TIME_SCALE, lib/timer.cpp) the frames
+     * are sped up as much, so each frame has the race's ticks it would have
+     * had in real time: the port's work done once a frame for the ticks since
+     * the last does as it would. */
+    if (const char* scaleEnv = SDL_getenv("NFS_TIME_SCALE"))
+    {
+        const float scale = float(SDL_atof(scaleEnv));
+        if (cap > 0 && scale > 1.0f && scale <= 16.0f)
+            cap = int(float(cap) * scale + 0.5f);
+    }
     /* 0: no cap, the display's own refresh the only pace. */
     m_frameNs = cap > 0 ? SDL_NS_PER_SECOND / Uint64(cap) : 0;
     if (cap > 0)
@@ -1019,20 +1094,88 @@ void Renderer::paceFrame()
                                  spent > m_presentNs ? spent - m_presentNs : 0);
     }
 #endif
+    /* Frames spaced at the rate the machine can keep, never faster than the
+     * cap.  Its own time for a frame -- the time from one to the next less the
+     * wait for the clock -- is kept as a mean over about kBusyFrames, and each
+     * frame waits out what is left of the longer of that and the cap's period.
+     *
+     * Unpaced when slower than the cap (the rules before, 2026-12-11/12), the
+     * game thread ran ahead while the GPU's queue had room -- frames of 16 ms
+     * carrying one of the race's ticks each -- then waited 60 to 130 ms in the
+     * swap once it was full, and the next frame carried 7 or 8 ticks: the cars
+     * and the road jumping a few metres at once several times a second, at a
+     * mean of 29 frames a second (NFS_TICK_TRACE, 2026-12-12).  Spaced at the
+     * mean, a frame waits a little each time instead, the queue stays short and
+     * each frame carries its two ticks or so.  A late frame starts the count
+     * afresh: nothing is rushed to catch up. */
+    constexpr double kBusyFrames = 15.0;
+    constexpr double kRecentFrames = 10.0;   // paceStats()'s means
+    const Uint64 interval = m_lastPaceNs && now > m_lastPaceNs ? now - m_lastPaceNs : 0;
+    if (interval && !m_unpaced)
+    {
+        const double busy = double(interval > m_lastPacedNs ? interval - m_lastPacedNs : 0);
+        m_busyNs = m_busyNs > 0.0 ? m_busyNs + (busy - m_busyNs) / kBusyFrames : busy;
+        m_recentFrameNs += (double(interval) - m_recentFrameNs) / kRecentFrames;
+        m_recentPresentNs += (double(m_presentNs) - m_recentPresentNs) / kRecentFrames;
+    }
+    else if (m_unpaced)
+        m_busyNs = 0.0;
+    m_lastPaceNs = now;
     m_presentNs = 0;
+    Uint64 pacedNs = 0;
+    /* NFS_PACE_EVEN (on): spaced at the machine's own rate as above; 0 for
+     * the frames only held to the cap, and not at all while the machine is
+     * slower than it -- more frames a second, in bursts (2026-12-12: 29 a
+     * second with 44% of them carrying one tick, against 23 with 53% carrying
+     * two). */
+    static const bool even = [] {
+        const char* value = SDL_getenv("NFS_PACE_EVEN");
+        return !(value && (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0));
+    }();
+    const Uint64 period = m_frameNs ? (even ? SDL_max(m_frameNs, Uint64(m_busyNs)) : m_frameNs) : 0;
+    const bool slower = !even && m_busyNs > double(m_frameNs);
     if (m_unpaced)
         m_nextFrameNs = 0;   // loading: no waiting, and the frames after it counted afresh
-    else if (m_frameNs)
+    else if (period)
     {
-        /* The first frame, or one that came a whole period late or more: count
-         * from now, rather than rush the frames after it to catch up. */
-        if (!m_nextFrameNs || now >= m_nextFrameNs + m_frameNs)
+        const bool waits = m_nextFrameNs && now < m_nextFrameNs && !slower;
+        if (!waits)
             m_nextFrameNs = now;
-        else if (now < m_nextFrameNs)
-            SDL_DelayNS(m_nextFrameNs - now);
-        m_nextFrameNs += m_frameNs;
+        else
+        {
+            pacedNs = m_nextFrameNs - now;
+            SDL_DelayNS(pacedNs);
+            frametrace::addWait(frametrace::WaitPace, pacedNs);
+        }
+        m_nextFrameNs += period;
+        /* NFS_FRAME_TRACE: once a second, what the pacer made of the frames. */
+        static const bool traced = [] {
+            const char* value = SDL_getenv("NFS_FRAME_TRACE");
+            return value && *value && SDL_strcmp(value, "0") != 0;
+        }();
+        if (traced)
+        {
+            static Uint64 s_since = 0;
+            static unsigned s_frames = 0, s_waited = 0;
+            ++s_frames;
+            s_waited += waits ? 1u : 0u;
+            if (!s_since)
+                s_since = now;
+            if (now - s_since >= SDL_NS_PER_SECOND)
+            {
+                SDL_Log("[PACE] %u frames: %u waited; spaced at %.1f ms (the machine's own %.1f, the cap's %.1f)",
+                        s_frames, s_waited, double(period) * 1e-6, m_busyNs * 1e-6, double(m_frameNs) * 1e-6);
+                s_since = now;
+                s_frames = s_waited = 0;
+            }
+        }
     }
+    m_lastPacedNs = pacedNs;
+    if (!m_unpaced)
+        m_recentPaceNs += (double(pacedNs) - m_recentPaceNs) / kRecentFrames;
     m_frameStartNs = SDL_GetTicksNS();
+    frametrace::frame();
+    profiler::frame();
 }
 
 void Renderer::swap()

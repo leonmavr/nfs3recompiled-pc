@@ -64,6 +64,7 @@ class Guest
 {
 public:
     Guest(win32::WinApplication* app, x86::CPU& cpu) : m_app(app), m_cpu(cpu) {}
+    win32::WinApplication* app() const { return m_app; }
 
     std::uint8_t byte(x86::reg32 address) const { return m_app->getMemory<x86::reg8>(address); }
     std::uint16_t word(x86::reg32 address) const { return m_app->getMemory<x86::reg16>(address); }
