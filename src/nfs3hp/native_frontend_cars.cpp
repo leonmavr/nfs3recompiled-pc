@@ -2,7 +2,9 @@
 #include "native_nitro.h"
 #include "native_settings.h"
 #include "native_car_classes.h"
+#include "native_car_stats.h"
 #include <winapi/glide2x.h>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -461,6 +463,7 @@ void applyPaintChoice(Guest& guest);
 x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
 {
     applyPaintChoice(guest);
+    carStatsShown(guest.app(), guest.dword(screen.car));   // port: its stats under the turning car
     guest.call(0x426870);
     fitShowcase(guest, menu, screen);
     if (Item colours = fe::findItem(guest, menu, screen.colours))
@@ -1691,6 +1694,61 @@ x86::reg32 paintEffectText(x86::reg32 id)
     if (id < fe::kPaintTextFirst || id >= fe::kPaintTextFirst + kPaintCount)
         return 0;
     return s_paintNames[id - fe::kPaintTextFirst];
+}
+
+/* ---------------------------------------------------------------------------
+ * Port: the custom colour wheel (the `[colorwheel]` item, COLOR_EDIT, opened
+ * from the colour list's last entry) previews as it moves.
+ *
+ * The game's wheel had Accept and Preview: the car took a colour only on one
+ * of them (sub_43dc90, the wheel's hue, saturation and brightness made RGB and
+ * put on the player's car, its model told to repaint).  Now each frame the
+ * wheel is shown (sub_43ebc0) whose colour is not the one last put on the car
+ * calls sub_43dc90 itself (colourWheelMoved), so the car follows the wheel, the
+ * keys and the mouse alike.  The colour it opened with (sub_43dd50, after
+ * sub_43dbe0 has read the car's into it) counts as shown (colourWheelOpened):
+ * opening it repaints nothing.  The second button is Cancel (sub_43ddd0, Esc's:
+ * the colour it opened with put back), its text the language's kTextCancel
+ * (native_frontend_menus.cpp, setField).  tools/apply_colour_wheel.py.
+ * ------------------------------------------------------------------------- */
+namespace wheel
+{
+// The item's: hue, saturation, brightness and a fourth, 0 to 255 each.
+constexpr x86::reg32 kColour = 0x40;
+constexpr std::size_t kChannels = 4;
+}  // namespace wheel
+
+namespace
+{
+x86::reg32 s_wheel = 0;                                   // the item last shown
+std::array<x86::reg32, wheel::kChannels> s_wheelShown{};  // its colour on the car
+
+std::array<x86::reg32, wheel::kChannels> wheelColour(win32::WinApplication* app, x86::reg32 item)
+{
+    std::array<x86::reg32, wheel::kChannels> colour{};
+    for (std::size_t k = 0; k < wheel::kChannels; ++k)
+        colour[k] = app->getMemory<x86::reg32>(item + wheel::kColour + x86::reg32(4 * k));
+    return colour;
+}
+}  // namespace
+
+/* After sub_43dd50 has filled the wheel (ecx) with the car's colour. */
+void colourWheelOpened(win32::WinApplication* app, x86::CPU& cpu)
+{
+    s_wheel = cpu.ecx;
+    s_wheelShown = wheelColour(app, s_wheel);
+}
+
+/* In the wheel's frame (ecx): whether its colour has moved since it was last
+ * put on the car, taken as put on it now. */
+bool colourWheelMoved(win32::WinApplication* app, x86::CPU& cpu)
+{
+    const std::array<x86::reg32, wheel::kChannels> colour = wheelColour(app, cpu.ecx);
+    if (cpu.ecx == s_wheel && colour == s_wheelShown)
+        return false;
+    s_wheel = cpu.ecx;
+    s_wheelShown = colour;
+    return true;
 }
 
 }

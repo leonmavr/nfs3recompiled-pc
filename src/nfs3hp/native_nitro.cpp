@@ -48,9 +48,10 @@
  * class is the game's, [record + 0x388] of the car's record, 0 to 2).
  *
  * Earned back, the player's three ways above are kReplenish (90%) of what they
- * were, and a fourth is added, the near miss: passing a traffic car at kMissSpeed
- * (60 km/h) or more of velocity difference, close enough to be within
- * kMissLateral of its line and kMissAhead of it, without touching it or anything
+ * were, and a fourth is added, the near miss: passing a traffic car at
+ * NFS_NEAR_MISS_SPEED (kMissSpeed, 48 km/h) or more of velocity difference, close
+ * enough to be within NFS_NEAR_MISS_LATERAL (kMissLateral, 4.5 m) of its line and
+ * kMissAhead of it, without touching it or anything
  * else, puts kMissGain (15%) of a bottle back, once for each pass.
  *
  * NFS_NITRO_TEST keeps it full, so a headless run can watch the push, and
@@ -95,8 +96,10 @@ constexpr float kClassB = 0.85f;                 // the push of a class B car, o
 constexpr float kClassC = 0.70f;                 // and of a class C car
 constexpr float kReplenish = 0.90f;              // the player's slipstream, drift and jump earn this much of what they did
 constexpr float kMissGain = 0.15f;               // a near miss puts this much of a bottle back
-constexpr float kMissSpeed = 60.0f / 3.6f;       // m/s of velocity difference, the vector's length, for a near miss
-constexpr float kMissLateral = 3.0f;             // m, centre to centre across the car's own line: a lane's width less a metre
+constexpr float kMissSpeed = 48.0f;              // km/h of velocity difference, the vector's length, NFS_NEAR_MISS_SPEED
+constexpr float kMissSpeedMost = 300.0f;
+constexpr float kMissLateral = 4.5f;             // m, centre to centre across the car's own line, NFS_NEAR_MISS_LATERAL
+constexpr float kMissLateralMost = 10.0f;
 constexpr float kMissAhead = 5.0f;               // m, centre to centre along it: the pass itself
 constexpr x86::reg32 kCars = 0x5e1120;           // the race's cars, 0x9ac apiece
 constexpr x86::reg32 kCarSize = 0x9ac;
@@ -309,11 +312,13 @@ namespace
 /* What the player's passes of the traffic earned this tick: kMissGain for each
  * car it went past close and fast without touching it or anything.  A pass is
  * the traffic car's coming within kMissAhead along the player's line and
- * kMissLateral across it, and ends as it leaves that box; the velocity
+ * missLateral across it, and ends as it leaves that box; the velocity
  * difference counts where it was nearest. */
 float nearMisses(win32::WinApplication* app, x86::reg32 player)
 {
     using namespace nitro;
+    static const float missSpeed = settingOf("NFS_NEAR_MISS_SPEED", kMissSpeed, kMissSpeedMost) / 3.6f;   // m/s
+    static const float missLateral = settingOf("NFS_NEAR_MISS_LATERAL", kMissLateral, kMissLateralMost);
     float gain = 0.0f;
     const float centre[3] = { valueAt(app, player + kCarCentre), valueAt(app, player + kCarCentre + 4),
                               valueAt(app, player + kCarCentre + 8) };
@@ -338,7 +343,7 @@ float nearMisses(win32::WinApplication* app, x86::reg32 player)
         // Along and across the player's line, level with the road: x and z.
         const float along = d[0] * forward[0] + d[2] * forward[2];
         const float across = d[0] * right[0] + d[2] * right[2];
-        const bool inside = SDL_fabsf(along) < kMissAhead && SDL_fabsf(across) < kMissLateral
+        const bool inside = SDL_fabsf(along) < kMissAhead && SDL_fabsf(across) < missLateral
                             && SDL_fabsf(d[1]) < 3.0f;
         if (inside)
         {
@@ -359,7 +364,7 @@ float nearMisses(win32::WinApplication* app, x86::reg32 player)
         }
         else if (pass.inside)
         {
-            if (!pass.touched && pass.speedThen >= kMissSpeed)
+            if (!pass.touched && pass.speedThen >= missSpeed)
             {
                 gain += kMissGain;
                 ++s_state.nearMisses;

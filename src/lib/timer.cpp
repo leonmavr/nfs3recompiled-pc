@@ -57,11 +57,28 @@ x86::reg32 timeGetTickCount()
     return result;
 }
 
+/* NFS_TIME_SCALE (1; up to 16), for an automatic race run headless
+ * (native_autorace.cpp): the game's timers come that much sooner -- the race's clock
+ * among them (sub_42dcb0's, re-armed every 8 ms), so the race runs that much
+ * faster than real time.  Nothing else is timed by them. */
+static x86::reg32 scaledDelay(x86::reg32 delay)
+{
+    static const float scale = [] {
+        const char* text = SDL_getenv("NFS_TIME_SCALE");
+        const float parsed = text && *text ? float(SDL_atof(text)) : 1.0f;
+        return parsed >= 1.0f && parsed <= 16.0f ? parsed : 1.0f;
+    }();
+    if (scale == 1.0f)
+        return delay;
+    const x86::reg32 scaled = x86::reg32(float(delay) / scale + 0.5f);
+    return scaled > 0 ? scaled : 1;
+}
+
 Timer::Timer(x86::reg32 delay, WinApplication* app, x86::reg32 proc, x86::reg32 param)
     :   m_app(app)
     ,   m_callback(proc)
     ,   m_parameter(param)
-    ,   m_id(SDL_AddTimer(delay, &timerCallback, this))
+    ,   m_id(SDL_AddTimer(scaledDelay(delay), &timerCallback, this))
 {
     //SDL_Log("Started timer %d (%d ms)", m_id, delay);
 }

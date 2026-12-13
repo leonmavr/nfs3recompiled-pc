@@ -1,4 +1,5 @@
 #include "native_frontend.h"
+#include "native_track_imports.h"
 #include <iterator>
 
 /* The screens a race's track is chosen on, decompiled:
@@ -127,7 +128,9 @@ std::int32_t half(std::int32_t value)
 x86::reg32 placeTrackPlaces(Guest& guest)
 {
     const std::int32_t track = std::int32_t(guest.dword(kTrack));
-    if (track >= kTracksWithPlaces || (guest.dword(kNetworkConnected) != 0 && track == 0))
+    // Port: an imported track (native_track_imports.cpp) is raced as its base,
+    // whose map's places are not its own: none.
+    if (track >= kTracksWithPlaces || (guest.dword(kNetworkConnected) != 0 && track == 0) || tracks::importedChosen())
     {
         for (const x86::reg32 at : { 0x677d74u, 0x677d72u, 0x677d70u, 0x677d76u })
             guest.setWord(at, 0);
@@ -199,6 +202,9 @@ x86::reg32 onInfoFrame(Guest& guest)
     if (guest.dword(kSpeakDescription) != 0)
     {
         guest.setDword(kSpeakDescription, 0);
+        // Port: the base's description is not an imported track's; none is spoken.
+        if (tracks::importedChosen())
+            return 0;
         guest.call(kSpeak, fe::args({ guest.dword(kLanguage), guest.dword(kTrack) }));
         guest.call(kStreamVolume, fe::args({ 0, kDescriptionVolume, guest.dword(kLanguage) }));
     }

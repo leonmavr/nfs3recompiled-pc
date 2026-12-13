@@ -93,6 +93,8 @@ public:
      * is opened in its place, an empty string leaves the file as it is. */
     using ReadSubstitute = std::string (*)(const std::string& path);
     static void setReadSubstitute(ReadSubstitute substitute);
+    /* Likewise for every file opened to be written or made. */
+    static void setWriteSubstitute(ReadSubstitute substitute);
     static x86::reg32 remove(const char* filename);
     /* Win32 CreateDirectory: creates the leaf only, and reports failure when
      * the directory is already there, exactly as the original does. */

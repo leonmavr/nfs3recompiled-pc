@@ -1,4 +1,6 @@
 #include "native_frontend.h"
+#include "native_track_imports.h"
+#include <SDL3/SDL.h>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -79,6 +81,11 @@ constexpr x86::reg32 kHandlerEntrySize = 24;
 // The names of the language's lines of text, for kText values.
 constexpr x86::reg32 kTextNames = 0x561c44;
 constexpr std::uint32_t kTextNameCount = 0x789;
+// Port: the colour wheel's second button (`prevtxt`, keyword row 0x558530) is
+// Cancel, not Preview: the car takes the colour as it moves (native_frontend_cars.cpp,
+// colourWheelMoved).  Its text the language's kTextCancel, whatever the .MNU says.
+constexpr x86::reg32 kWheelSecondButton = 0x558530;
+constexpr x86::reg32 kCancelTextName = 0x54175c;   // "kTextCancel"
 
 // The game's strings the loader hands on.
 constexpr fe::GuestString kSeparators{ 0x5389e8, " " };           // between a codelink's names
@@ -339,8 +346,13 @@ x86::reg32 setField(Guest& guest, std::uint32_t index, std::uint32_t keyword, x8
         // other value, or a name not found, the string itself.
         const x86::reg32 string = guest.call(kStoreString, fe::args({ value }));
         x86::reg32 text = 0;
-        if (guest.call(kStrstr, fe::args({ string, kTextPrefix.address })) == string
-            || guest.call(kStrstr, fe::args({ string, kMenuPrefix.address })) == string)
+        if (row == kWheelSecondButton)
+            for (std::uint32_t id = 0; id < kTextNameCount && text == 0; ++id)
+                if (guest.dword(kTextNames + 4 * id) == kCancelTextName)
+                    text = fe::text(guest, id);
+        if (text == 0
+            && (guest.call(kStrstr, fe::args({ string, kTextPrefix.address })) == string
+                || guest.call(kStrstr, fe::args({ string, kMenuPrefix.address })) == string))
         {
             for (std::uint32_t id = 0; id < kTextNameCount; ++id)
             {
@@ -475,6 +487,33 @@ constexpr PaintRowEntry kNitroRow[] = {
     { "[image]", "" },         { "x", "12" },            { "y", "383" },
     { "priority", "9" },       { "image", "sbut" },      { "fadelevel", "95" },
 };
+/* Port: the race's HUD menu (pshud, the one-player one) gets Opponent List
+ * Size, a slider laid out as Map Scale's, on the free row under Position...
+ * (y 320; Done is at 440).  0 at its left is kListSizeLeast, 1 at its right
+ * kListSizeMost; the list's size (native_standings.cpp, standingsSize) is set
+ * from it as it moves and kept in nfs3hp.ini as the screen is left. */
+constexpr PaintRowEntry kListSizeRow[] = {
+    { "[slider]", "" },        { "x", "320" },           { "y", "320" },
+    { "priority", "0" },       { "codelink", fe::kListSizeCodelink },
+    { "help", "The opponent list's size in a race." },
+    { "percenttype", "2" },    { "slidertype", "0" },    { "ypos", "0" },
+    { "useypos", "0" },        { "usealpha", "0" },      { "alpha", "0" },
+    { "p0_w", "12" },          { "p0_h", "15" },         { "p1_w", "140" },
+    { "p1_h", "15" },          { "p2_w", "10" },         { "p2_h", "15" },
+    { "p3_w", "10" },          { "p3_h", "15" },         { "p4_w", "0" },
+    { "p4_h", "0" },           { "snap", "0.010000" },   { "r0_step", "0.050000" },
+    { "r0_val", "0.333333" },  { "r1_step", "0.000000" }, { "r1_val", "0.000000" },
+    { "r2_step", "0.000000" }, { "r2_val", "0.000000" }, { "text", "Opponent List Size" },
+    { "textpos", "4" },        { "textX", "64" },        { "textY", "320" },
+    { "minlabeltext", "Small" }, { "maxlabeltext", "Large" }, { "rangepos", "0" },
+};
+constexpr float kListSizeLeast = 0.5f, kListSizeMost = 2.0f;   // native_standings.cpp's kSizeLeast, kSizeMost
+
+bool isHudScreen(Guest& guest, x86::reg32 name)
+{
+    return guest.holds(name, "pshud");
+}
+
 constexpr int kTuningRowsUp = 35;                       // pixels, one row of the table
 /* The stripes' own y in the file is 23 above the row's (150 for the row at
  * 173), which leaves each one a label's height above the text it is meant to
@@ -521,6 +560,8 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
 
     // Port: the list the car screens' Effect row shows, once.
     const bool paintList = fe::installPaintList(guest);
+    // Port: the tracks past the nine on the list "tracks", once.
+    tracks::installTrackList(guest);
 
     if (reset != 0)
     {
@@ -641,8 +682,35 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             nitroAdded = true;
         };
 
+        // Port: the HUD menu's Opponent List Size, after Position... (kListSizeRow).
+        const bool hudScreen = isHudScreen(guest, guest.dword(menu + fe::menu::kName));
+        bool afterPosition = false, listSizeAdded = false;
+        auto addListSizeRow = [&]() {
+            const std::string key = guestText(guest, keyBuffer), value = guestText(guest, valueBuffer);
+            for (const PaintRowEntry& line : kListSizeRow)
+            {
+                putText(guest, keyBuffer, line.key);
+                putText(guest, valueBuffer, line.value);
+                entry();
+            }
+            putText(guest, keyBuffer, key);
+            putText(guest, valueBuffer, value);
+            listSizeAdded = true;
+        };
+
         while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
         {
+            if (hudScreen && !listSizeAdded)
+            {
+                if (guest.byte(keyBuffer) == '[')
+                {
+                    if (afterPosition)
+                        addListSizeRow();
+                    afterPosition = false;
+                }
+                else if (guest.holds(keyBuffer, "codelink"))
+                    afterPosition = guest.holds(valueBuffer, "POSITION");
+            }
             if (carScreen && paintFirst == 0 && guest.byte(keyBuffer) == '[')
             {
                 if (afterColour)
@@ -672,6 +740,12 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
                     putText(guest, valueBuffer, std::to_string(value - kTuningRowsUp + (image ? kStripeDown : 0)));
             }
             entry();
+        }
+        if (hudScreen && afterPosition && !listSizeAdded)
+        {
+            guest.setByte(keyBuffer, 0);
+            guest.setByte(valueBuffer, 0);
+            addListSizeRow();
         }
         if (tuningScreen && afterTires && !nitroAdded)
         {
@@ -889,5 +963,68 @@ bool menuCallOnLoad(win32::WinApplication* app, x86::CPU& cpu)
     const x86::reg32 menu = cpu.eax;
     return fe::run(app, cpu, site, [&](Guest& guest) { return callOnLoad(guest, menu); });
 }
+
+
+// native_standings.cpp: the opponent list's size, and a new one (kept when asked).
+float standingsSize();
+void setStandingsSize(float size, bool keep);
+
+namespace fe
+{
+namespace
+{
+constexpr x86::reg32 kSliderSetValue = 0x46c950;   // eax the item; the value and the end on the stack
+constexpr x86::reg32 kSliderValue = 0x46c9b0;      // eax the item, edx the end; the value on the x87
+constexpr x86::reg32 kLastMenuItem = 0x660bac;     // the item made last
+constexpr std::uint32_t kMenuItemCapacity = 2000;
+x86::reg32 s_listSizeMenu = 0;                     // the screen the slider was last seen on
+float s_listSizeOpened = 0.0f;                     // the size as that screen opened
+
+x86::reg32 listSizeSlider(Guest& guest, x86::reg32 menu)
+{
+    if (menu == 0)
+        return 0;
+    const std::uint32_t last = guest.dword(kLastMenuItem);
+    for (std::uint32_t index = guest.word(menu + menu::kFirstItem); index <= last && index < kMenuItemCapacity; ++index)
+    {
+        const x86::reg32 item = item::kTable + index * item::kSize;
+        if (guest.dword(item + item::kType) == 0)
+            break;
+        const x86::reg32 name = guest.dword(item + item::kCodelink);
+        if (name != 0 && guest.holds(name, kListSizeCodelink))
+            return item;
+    }
+    return 0;
+}
+}  // namespace
+
+/* Every frame of the menus (menuLoop): the HUD menu's Opponent List Size set
+ * from the list's size as the screen opens, the list's size from it while it
+ * is up, and kept in nfs3hp.ini once the screen is left with it changed. */
+void opponentListSizeFrame(Guest& guest, x86::reg32 menu)
+{
+    const x86::reg32 slider = listSizeSlider(guest, menu);
+    if (slider == 0 || menu != s_listSizeMenu)
+    {
+        if (s_listSizeMenu != 0 && SDL_fabsf(standingsSize() - s_listSizeOpened) > 0.001f)
+            setStandingsSize(standingsSize(), true);
+        s_listSizeMenu = 0;
+        if (slider == 0)
+            return;
+        s_listSizeMenu = menu;
+        s_listSizeOpened = standingsSize();
+        const float value = (s_listSizeOpened - kListSizeLeast) / (kListSizeMost - kListSizeLeast);
+        x86::reg32 bits;
+        std::memcpy(&bits, &value, 4);
+        guest.call(kSliderSetValue, args({ slider }, { bits, 0 }));
+        return;
+    }
+    guest.call(kSliderValue, args({ slider, 0 }));
+    const float value = SDL_clamp(float(guest.fpu().pop()), 0.0f, 1.0f);
+    const float size = kListSizeLeast + value * (kListSizeMost - kListSizeLeast);
+    if (SDL_fabsf(size - standingsSize()) > 0.001f)
+        setStandingsSize(size, false);
+}
+}  // namespace fe
 
 }

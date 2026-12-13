@@ -5,8 +5,9 @@
     python3 tools/car_classes.py --min 5         # at least 5 cars to a sub-class
     python3 tools/car_classes.py show hgts       # one car: its score, its sub-class
 
-The game has three classes, A, B and C (carp.txt's field 1, `car_perf.py class`)
-and its menus and race rules know only those.  The port adds sub-classes on top
+The game has three classes, A, B and C -- the word at 0x0a of the car's
+fedata.eng, which is what the game races by (`car_perf.class_of`; carp.txt's
+field 1 is not) -- and its menus and race rules know only those.  The port adds sub-classes on top
 of them, more letters meaning better performance:
 
     class A: A, AA, AAA        class B: B, BB        class C: C, CC
@@ -131,7 +132,7 @@ def classify(cars, smallest=MIN_CARS):
     score, share = scores(cars)
     result = {}
     for letter, names in SUBCLASSES.items():
-        members = [car for car in cars if car_perf.CLASSES.get(int(car.carp.number(1))) == letter]
+        members = [car for car in cars if car_perf.CLASSES.get(car_perf.class_of(car)) == letter]
         members.sort(key=lambda car: score[car.key])
         if not members:
             continue
@@ -168,7 +169,7 @@ def main(argv=None):
     parser.add_argument("--root", default=None, help="the carmodel folder")
     args = parser.parse_args(argv)
     root = Path(args.root) if args.root else car_perf.CARMODEL
-    cars = [c for c in car_perf.all_cars(root) if int(c.carp.number(1)) in (0, 1, 2)]
+    cars = [c for c in car_perf.all_cars(root) if car_perf.class_of(c) in (0, 1, 2)]
     if not cars:
         raise SystemExit("no cars under %s" % root)
     result, score, share = classify(cars, args.min)
@@ -176,7 +177,7 @@ def main(argv=None):
         if not args.car:
             raise SystemExit("show which car?")
         car = car_perf.find_car(args.car, root)
-        print("%s  class %s  sub-class %s  score %+.2f" % (car.key, car_perf.CLASSES.get(int(car.carp.number(1))),
+        print("%s  class %s  sub-class %s  score %+.2f" % (car.key, car_perf.CLASSES.get(car_perf.class_of(car)),
                                                          result.get(car.key, "-"), score.get(car.key, 0.0)))
         return 0
     print("score: the first principal component of the acceleration curves, %.0f%% of their spread" % (share * 100))

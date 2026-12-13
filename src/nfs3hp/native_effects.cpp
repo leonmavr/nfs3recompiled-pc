@@ -151,6 +151,99 @@ bool wallTest(win32::WinApplication* app, x86::CPU& cpu)
     return false;
 }
 
+/* The road's slices meeting -- a wall that seems to stand across the road.
+ *
+ * sub_4304b0 tests each corner of the car against the quad of the road it is
+ * in (the car's at +0xc: its four corners P0..P3 at +0x30, +0x3c, +0x48,
+ * +0x54, 16.16).  sub_41fd60 says which of the quad's four edges the corner
+ * is past -- 4 and 8 the two along the road, 1 and 2 the two across it, where
+ * the next slice begins -- and an edge counts as a wall when there is no quad
+ * past it (sub_41f870 0) or the quad past it is not one a car may be on
+ * (sub_430350 1).  The wall's normal is the edge's (sub_430210).  Where the
+ * walls step in from one slice to the next, a car sliding along the wall of
+ * slice A puts its front corner past A's front edge into a quad of slice B
+ * that is outside B's wall: the edge across the road counts as the wall, and
+ * its normal points straight back along the road.  sub_42ee10 then pushed the
+ * car back by the corner's depth and the wall's friction took the speed into
+ * that "wall" -- nearly all of it: a stop in the middle of a slide, as if a
+ * wall stood in front.  (When none of the edges passed counts, the game uses
+ * the line from the corner to the car's middle as the normal: from a front
+ * corner, also mostly backwards.)
+ *
+ * wallContact, at sub_42ee10's top, for the car sub_4304b0 is testing: a
+ * normal within kAcrossCos of the road's own direction (the node's right
+ * vector, [0x5dd948] + 36 * [car+0x1c], signed bytes at +0x18 over 128), from
+ * a corner kSideBand or more off the road's middle, with the car going along
+ * the road (within kAlongSin of it, over kAlongSpeed), is the next slice's wall
+ * met from the side: the normal is made the road's sideways one, pointing back
+ * to its middle, and the contact point is put so that the car is set aside by
+ * kStepPush a tick -- out of the step over a few ticks rather than at once.
+ * The wall's friction (wallFriction) then sees a wall along the car's way: the
+ * speed is kept but for the scrape.  A wall that truly stands across the road
+ * (the nose between a fork's two ways, met head on) is hit as before: the car
+ * is not going along the road there, or its corner is near the middle. */
+namespace
+{
+constexpr x86::reg32 kNodes = 0x5dd948;       // the road's nodes, 36 bytes each
+constexpr x86::reg32 kNodeSize = 36;
+constexpr x86::reg32 kCarNode = 0x1c;         // the node the car is at
+constexpr x86::reg32 kNodeRight = 0x18;       // three signed bytes, over 128: the road's sideways
+constexpr float kNodeFixed = 1.0f / 65536.0f; // the node's place, 16.16
+constexpr float kAcrossCos = 0.34f;           // |normal . sideways| under this: a normal along the road (within 20 degrees)
+constexpr float kSideBand = 2.0f;             // m off the road's middle, the corner, at least
+constexpr float kAlongSin = 0.64f;            // |velocity . sideways| / speed under this: going along the road (40 degrees)
+constexpr float kAlongSpeed = 5.0f;           // m/s, at least
+constexpr float kStepPush = 0.04f;            // m the car is set aside a tick of contact (2.6 m/s at 64 a second)
+}  // namespace
+
+/* sub_42ee10 (eax: the car, edx: the corner, ebx: the normal, ecx: the point
+ * on the wall; all three float vectors in sub_4304b0's frame): the normal and
+ * the point remade for a slice's step (above); the game's code runs on. */
+bool wallContact(win32::WinApplication* app, x86::CPU& cpu)
+{
+    const x86::reg32 car = cpu.eax;
+    if (!car || car != s_wallCar)
+        return false;
+    auto f = [&](x86::reg32 a) { return float(app->getMemory<float>(a)); };
+    auto put = [&](x86::reg32 a, float value) { app->getMemory<float>(a) = value; };
+    const x86::reg32 corner = cpu.edx, normal = cpu.ebx, point = cpu.ecx;
+    const x86::reg32 node = app->getMemory<x86::reg32>(kNodes) + kNodeSize * app->getMemory<x86::reg32>(car + kCarNode);
+    float rx = float(std::int8_t(app->getMemory<x86::reg8>(node + kNodeRight))) / 128.0f;
+    float rz = float(std::int8_t(app->getMemory<x86::reg8>(node + kNodeRight + 2))) / 128.0f;
+    const float rLength = SDL_sqrtf(rx * rx + rz * rz);
+    float nx = f(normal), nz = f(normal + 8);
+    const float nLength = SDL_sqrtf(nx * nx + nz * nz);
+    if (rLength < 0.5f || nLength < 1e-4f)
+        return false;
+    rx /= rLength;
+    rz /= rLength;
+    nx /= nLength;
+    nz /= nLength;
+    if (SDL_fabsf(nx * rx + nz * rz) >= kAcrossCos)
+        return false;   // a wall along the road: the game's (and wallFriction's)
+    const float vx = f(car + kCarVelocity), vz = f(car + kCarVelocity + 8);
+    const float speed = SDL_sqrtf(vx * vx + vz * vz);
+    if (speed < kAlongSpeed || SDL_fabsf(vx * rx + vz * rz) >= kAlongSin * speed)
+        return false;   // not going along the road: a wall across it, met head on
+    const float refX = float(std::int32_t(x86::reg32(app->getMemory<x86::reg32>(node)))) * kNodeFixed;
+    const float refZ = float(std::int32_t(x86::reg32(app->getMemory<x86::reg32>(node + 8)))) * kNodeFixed;
+    const float side = (f(corner) - refX) * rx + (f(corner + 8) - refZ) * rz;
+    if (SDL_fabsf(side) < kSideBand)
+        return false;   // near the road's middle: a wall across it
+    const float sign = side > 0.0f ? -1.0f : 1.0f;   // back towards the middle
+    if (SDL_getenv("NFS_WALL_TRACE"))
+        SDL_Log("[WALL] car %08x: a slice's step at %.1f m off the middle, normal (%.2f, %.2f) made (%.2f, %.2f)",
+                unsigned(car), double(side), double(nx), double(nz), double(sign * rx), double(sign * rz));
+    put(normal, sign * rx);
+    put(normal + 4, 0.0f);
+    put(normal + 8, sign * rz);
+    // The point on the wall: kStepPush beyond the corner, so that is how far it is set aside.
+    put(point, f(corner) + sign * rx * kStepPush);
+    put(point + 4, f(corner + 4));
+    put(point + 8, f(corner + 8) + sign * rz * kStepPush);
+    return false;
+}
+
 /* sub_42e9c0 (eax: the car, edx: the normal, one float on the stack): for a
  * wall, the port's (above); anything else is the game's. */
 bool wallFriction(win32::WinApplication* app, x86::CPU& cpu)

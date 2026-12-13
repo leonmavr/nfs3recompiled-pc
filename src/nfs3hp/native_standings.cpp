@@ -1,6 +1,7 @@
 #include <nfs3hp.h>
 #include "car_slots.h"
 #include "native_hud_font.h"
+#include "native_settings.h"
 #include <lib/file.h>
 #include <lib/overlay.h>
 #include <winapi/glide2x.h>
@@ -37,7 +38,7 @@
  * to read, is shown as it is.
  *
  * Where.  Over the table's own element -- 13 of the 23 a player -- from the
- * layout's box: the box's left edge, as tall as its rows (kRowUnits each), and
+ * layout's box: the box's left edge, as tall as its rows (rowUnits() each), and
  * its top or its bottom, whichever the table keeps to (its flags' bit 0x10),
  * so the HUD options move it as they move the game's list and the HUD editor
  * grabs the rectangle the panel is drawn in.  The rectangle is the port's from
@@ -102,13 +103,18 @@ constexpr float kTicksPerSecond = 64.0f;
 // The look.
 constexpr float kPanelAlpha = 0.62f;     // the minimap's own (native_minimap.cpp's kPanelAlpha)
 constexpr float kGrid = 12.0f;           // HUD units between its grid's lines, 0 for none
-constexpr float kListScale = 1.175f;     // the whole list (panel, rows, padding) times this
-constexpr float kLetterScale = 1.2f;     // and its letters times this on top of the size they had
-constexpr float kPad = 5.0f * kListScale;   // HUD units inside it
-constexpr float kRowUnits = 13.0f * kListScale;   // a row's height, HUD units at most
-constexpr float kCapMost = 8.0f * kLetterScale;   // a capital's height, HUD units
+constexpr float kListScale = 1.081f;     // the whole list (panel, rows, padding) times this (1.175, x1.15, x0.8)
+constexpr float kLetterScale = 1.224f;   // and its letters times this on top of the size they had (1.2, x1.2, x0.85)
+constexpr float kBasePad = 5.0f * kListScale;        // HUD units inside it, at size 1
+constexpr float kBaseRowUnits = 13.0f * kListScale;  // a row's height, HUD units at most, at size 1
+constexpr float kBaseCapMost = 8.0f * kLetterScale;  // a capital's height, HUD units, at size 1
 constexpr float kRowFill = 0.55f * kLetterScale / kListScale;   // of its height a capital takes
-constexpr float kLeastWidth = 84.0f * kListScale;   // HUD units, the panel's at least
+constexpr float kBaseLeastWidth = 84.0f * kListScale;   // HUD units, the panel's at least, at size 1
+constexpr float kTableMargin = 10.0f;    // HUD units the panel is wider than the game's table, before scaling
+/* The player's size for the whole list, on top of the above: the HUD menu's
+ * Opponent List Size slider (native_frontend_menus.cpp), kept in nfs3hp.ini
+ * as NFS_OPPONENT_LIST_SIZE. */
+constexpr float kSizeLeast = 0.5f, kSizeMost = 2.0f, kSizeDefault = 1.0f;
 constexpr float kColumnSeconds = 3.2f;   // how long each of the two columns is shown
 constexpr int kMakeLetters = 4;          // letters of a car's make
 constexpr int kCarNameMost = 13;         // characters of a car's make and model
@@ -116,6 +122,42 @@ constexpr float kTintLeast = 0.55f;   // a dark name's brightest channel lifted 
 constexpr float kWhite[3] = { 1.0f, 1.0f, 1.0f };
 constexpr float kDashes[3] = { 0.62f, 0.62f, 0.72f };
 const Uint64 kPausedNs = 150 * SDL_NS_PER_MS;   // the clock standing this long: a pause
+}  // namespace standings
+
+namespace
+{
+float s_listSize = -1.0f;   // read from the settings on first use
+}
+
+float opponentListSize()
+{
+    if (s_listSize < 0.0f)
+    {
+        const std::string text = settingsGet("NFS_OPPONENT_LIST_SIZE");
+        const float value = text.empty() ? standings::kSizeDefault : float(SDL_atof(text.c_str()));
+        s_listSize = value > 0.0f ? SDL_clamp(value, standings::kSizeLeast, standings::kSizeMost) : standings::kSizeDefault;
+    }
+    return s_listSize;
+}
+
+void setOpponentListSize(float size, bool keep)
+{
+    s_listSize = SDL_clamp(size, standings::kSizeLeast, standings::kSizeMost);
+    if (keep)
+    {
+        char text[16];
+        SDL_snprintf(text, sizeof text, "%.2f", double(s_listSize));
+        settingsSet("NFS_OPPONENT_LIST_SIZE", text);
+        settingsSave();
+    }
+}
+
+namespace standings
+{
+float pad() { return kBasePad * opponentListSize(); }
+float rowUnits() { return kBaseRowUnits * opponentListSize(); }
+float capMost() { return kBaseCapMost * opponentListSize(); }
+float leastWidth() { return kBaseLeastWidth * opponentListSize(); }
 }  // namespace standings
 
 struct Art
@@ -336,8 +378,9 @@ x86::reg32 rowsWanted(win32::WinApplication* app)
     return SDL_min(app->getMemory<x86::reg32>(kRows), x86::reg32(kMostRows));
 }
 
-/* The panel, in HUD units: the element's box, as wide as the game's own table
- * and as tall as its rows, kept to the box's top or bottom. */
+/* The panel, in HUD units: from the element's box, as wide as the game's own
+ * table and as tall as its rows, kept to the box's top or bottom -- larger than
+ * the box where it has to be, never off the HUD. */
 bool panelOf(win32::WinApplication* app, float& x0, float& y0, float& x1, float& y1)
 {
     using namespace standings;
@@ -359,25 +402,28 @@ bool panelOf(win32::WinApplication* app, float& x0, float& y0, float& x1, float&
     const float by0 = top * float(hudH) * unit;
     const float bx1 = right * float(hudW) * unit;
     const float by1 = bottom * float(hudH) * unit;
-    const float room = (by1 - by0 - 2.0f * kPad) / float(rows);
-    const float rowH = SDL_clamp(room, 3.0f, kRowUnits);
-    const float height = float(rows) * rowH + 2.0f * kPad;
+    /* The panel grows past the element's box when its size wants more room
+     * than the box has (kListScale): its rows at their full height and its
+     * width the table's, kept to the box's left edge and to its top or bottom
+     * as the table is, and moved back onto the HUD where it would leave it. */
+    const float hudRight = float(hudW) * unit, hudBottom = float(hudH) * unit;
+    const float rowH = SDL_clamp((hudBottom - 2.0f * pad()) / float(rows), 3.0f, rowUnits());
+    const float height = SDL_min(float(rows) * rowH + 2.0f * pad(), hudBottom);
     const float tableW = float(x86::sreg32(app->getMemory<x86::reg32>(kTableWidth))) * unit;
-    float width = tableW > 0 ? (tableW + 2.0f * kPad / kListScale) * kListScale : bx1 - bx0;
-    width = SDL_min(width, bx1 - bx0);
-    width = SDL_max(width, SDL_min(kLeastWidth, bx1 - bx0));
+    float width = tableW > 0 ? (tableW + kTableMargin) * kListScale * opponentListSize() : bx1 - bx0;
+    width = SDL_min(SDL_max(width, leastWidth()), hudRight);
     const x86::reg8 flags = app->getMemory<x86::reg8>(kRacerFlags + player * 92);
-    x0 = bx0;
-    x1 = bx0 + width;
+    x0 = SDL_clamp(bx0, 0.0f, hudRight - width);
+    x1 = x0 + width;
     if (flags & kFlagBottom)
     {
-        y1 = by1;
-        y0 = by1 - height;
+        y1 = SDL_clamp(by1, height, hudBottom);
+        y0 = y1 - height;
     }
     else
     {
-        y0 = by0;
-        y1 = by0 + height;
+        y0 = SDL_clamp(by0, 0.0f, hudBottom - height);
+        y1 = y0 + height;
     }
     return x1 > x0 && y1 > y0;
 }
@@ -408,20 +454,20 @@ void draw(win32::WinApplication* app, float x0, float y0, float x1, float y1)
     auto overlay = std::make_shared<Overlay>();
     overlay->art = a->pictures;
     panelFurniture(overlay->quads, x0, y0, x1, y1, kPanelAlpha, kGrid);
-    const float rowH = (y1 - y0 - 2.0f * kPad) / float(rows);
-    const float cap = SDL_min(kCapMost, rowH * kRowFill);
+    const float rowH = (y1 - y0 - 2.0f * pad()) / float(rows);
+    const float cap = SDL_min(capMost(), rowH * kRowFill);
     const float scale = cap / a->font.capTexels;
-    const float left = x0 + kPad;
-    const float right = x1 - kPad;
+    const float left = x0 + pad();
+    const float right = x1 - pad();
     const float turns = hudTextAdvance(a->font, "88") * scale;   // room for two places
-    const float whoX = left + turns + kPad * 0.5f;
+    const float whoX = left + turns + pad() * 0.5f;
     const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
     const int column = int(float(clock) / kTicksPerSecond / kColumnSeconds) % 2;
     char place[8];
     for (x86::reg32 r = 0; r < rows; ++r)
     {
         const x86::reg32 rec = kTable + r * kRowStride;
-        const float lineTop = y0 + kPad + rowH * float(r) + (rowH - cap) * 0.5f - a->font.capTop * scale;
+        const float lineTop = y0 + pad() + rowH * float(r) + (rowH - cap) * 0.5f - a->font.capTop * scale;
         float name[3], gapColour[3];
         colour(app->getMemory<x86::reg32>(rec + kRowNameColour), name);
         colour(app->getMemory<x86::reg32>(rec + kRowGapColour), gapColour);
@@ -439,7 +485,7 @@ void draw(win32::WinApplication* app, float x0, float y0, float x1, float y1)
         if (column == 1 && !folder.empty())
             shown = carName(folder);
         // as much of it as the room between the place and the time holds
-        while (!shown.empty() && hudTextAdvance(a->font, shown.c_str()) * scale > gapX - kPad - whoX)
+        while (!shown.empty() && hudTextAdvance(a->font, shown.c_str()) * scale > gapX - pad() - whoX)
             shown.pop_back();
         addHudText(overlay->quads, *a->pictures, a->font, whoX, lineTop, scale, shown.c_str(), name, 1.0f);
     }
@@ -480,6 +526,18 @@ bool standingsRows(win32::WinApplication* app, x86::CPU& cpu)
         return false;
     cpu.esp += 4 + 0x10;   // the return address and its four arguments
     return true;
+}
+
+/* The HUD menu's Opponent List Size slider (native_frontend_menus.cpp): the
+ * list's size, 0.5 to 2, and a new one, kept in nfs3hp.ini when `keep`. */
+float standingsSize()
+{
+    return opponentListSize();
+}
+
+void setStandingsSize(float size, bool keep)
+{
+    setOpponentListSize(size, keep);
 }
 
 }  // namespace nfs3hp

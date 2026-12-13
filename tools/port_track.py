@@ -66,7 +66,9 @@ not this game's.
 **Undoing it.** The first time a port writes into `gamedata/tracks`, the tool
 takes `gamedata/tracks-default.tar.gz` -- the tracks as they were -- and
 `--reset` puts them back from it: every file of every slot byte for byte, and
-it takes away any track that is not one of the game's (a slot 9 port made).
+it takes away any track that is not one of the game's (a slot 9 port made) --
+but not an add-on track tools/import_track.py imported (a folder with a
+track.ini), which `import_track.py --remove` takes away.
 `--reset 6`, `--reset trk006` or `--reset Aquatica` puts back just that slot;
 `--dry-run` says what it would do, and `--status` says how each slot stands
 against the snapshot. `--snapshot` takes one by hand (`--force` to replace it),
@@ -1054,6 +1056,9 @@ def reset(root, slots, dry_run=False):
         # resetting one slot leaves the others alone.
         if not slot.is_dir() or slot.name in snapshot or (named and slot.name not in wanted):
             continue
+        if (slot / "track.ini").is_file():
+            continue   # an imported add-on track (tools/import_track.py), not a port's
+
         done.append(f"remove {slot.name}/ (not one of the game's tracks)")
         if not dry_run:
             shutil.rmtree(slot)
@@ -1106,7 +1111,9 @@ def status(root):
             lines.append((slot, ", ".join(parts)))
     for slot in sorted(live.iterdir()) if live.is_dir() else []:
         if slot.is_dir() and snapshot and slot.name not in snapshot:
-            lines.append((slot.name, "not one of the game's tracks"))
+            imported = (slot / "track.ini").is_file()
+            lines.append((slot.name, "an imported add-on track (tools/import_track.py)" if imported
+                          else "not one of the game's tracks"))
     return lines
 
 
@@ -1124,6 +1131,8 @@ def port(name, game_dir, out, slot, borrow, allow_overwrite=False, dry_run=False
     source = tracks[key]
     slot = int(slot)
     written = []
+    if (out / "track.ini").is_file():
+        raise TrackError(f"{out} is an imported add-on track (tools/import_track.py --list): another --slot")
     if out.exists() and any(out.iterdir()) and not (allow_overwrite or dry_run):
         raise TrackError(f"{out} already has files: --force to replace that track")
 

@@ -64,6 +64,7 @@ class Guest
 {
 public:
     Guest(win32::WinApplication* app, x86::CPU& cpu) : m_app(app), m_cpu(cpu) {}
+    win32::WinApplication* app() const { return m_app; }
 
     std::uint8_t byte(x86::reg32 address) const { return m_app->getMemory<x86::reg8>(address); }
     std::uint16_t word(x86::reg32 address) const { return m_app->getMemory<x86::reg16>(address); }
@@ -238,6 +239,12 @@ bool installPaintList(Guest& guest);
  * Power (nitroPreset, native_nitro.cpp), found by this codelink
  * (native_frontend_menus.cpp adds it, native_frontend_cars.cpp acts on it). */
 constexpr const char* kNitroCodelink = "CE_NITRO_PRESET";
+
+/* Port: the Opponent List Size slider the race's HUD menu (pshud) is given,
+ * under Position..., found by this codelink (native_frontend_menus.cpp adds it
+ * and acts on it every frame of the menus: opponentListSizeFrame). */
+constexpr const char* kListSizeCodelink = "OPPONENT_LIST_SIZE";
+void opponentListSizeFrame(Guest& guest, x86::reg32 menu);
 
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);

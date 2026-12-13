@@ -223,7 +223,26 @@ Window::Window(const char *title, int /*x*/, int /*y*/, int w, int h)
 #ifndef __ANDROID__
     desktopWindowSize(w, h);
 #endif
-    m_window = SDL_CreateWindow(title, w, h, requestGlContext());
+    SDL_WindowFlags flags = requestGlContext();
+    /* NFS_HEADLESS: no window on the screen -- an automatic race run
+     * by tools/tune_difficulty.py (native_autorace.cpp) draws all the same. */
+    if (const char* headless = SDL_getenv("NFS_HEADLESS"))
+        if (*headless && SDL_strcmp(headless, "0") != 0 && SDL_strcasecmp(headless, "off") != 0)
+            flags |= SDL_WINDOW_HIDDEN;
+#ifndef __ANDROID__
+    /* NFS_HIGH_DPI (on): the window's buffer in the screen's own pixels.
+     * Without it, under a desktop scaled by 125% a 1920x1080 screen gave a
+     * 1536x864 buffer: the game's 1920x1080 frame shrunk into it, and the
+     * compositor scaling it up again on the same GPU every frame, its work
+     * queued behind the game's -- the swap then waited 60 to 130 ms for a
+     * buffer back several times a second (2026-12-12).  In the screen's pixels
+     * a fullscreen buffer can go to the screen as it is.  The renderer, Dynamic
+     * Fullscreen and the mouse all count in pixels already. */
+    const char* highDpi = SDL_getenv("NFS_HIGH_DPI");
+    if (!highDpi || (SDL_strcmp(highDpi, "0") != 0 && SDL_strcasecmp(highDpi, "off") != 0))
+        flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#endif
+    m_window = SDL_CreateWindow(title, w, h, flags);
     if (!m_window)
     {
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Failed to create window: %s", SDL_GetError());

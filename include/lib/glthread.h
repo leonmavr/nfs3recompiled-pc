@@ -23,6 +23,10 @@ class Renderer;
 namespace glthread
 {
 
+/* NFS_FRAME_TRACE: a job of the GL thread's that took over kSlowNs, said at
+ * once with its name and two numbers of its own (glthread.cpp). */
+void noteSlow(const char* what, unsigned long long ns, unsigned long long a = 0, unsigned long long b = 0);
+
 /* Whether the GL work goes to the thread; read once. */
 bool on();
 

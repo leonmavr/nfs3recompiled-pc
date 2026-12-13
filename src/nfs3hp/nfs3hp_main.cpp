@@ -12,6 +12,7 @@
 #include "car_arrays.h"
 #include "native_exhausts.h"
 #include "native_settings.h"
+#include "native_track_imports.h"
 #include "dynamic_fullscreen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <string>
 #include "native_car_handling.h"
 #include "native_car_classes.h"
+#include "native_car_stats.h"
 #include <unordered_map>
 #include <vector>
 #ifdef __ANDROID__
@@ -60,8 +62,15 @@ void moviePlaying(bool playing)
 #endif
 }
 
+// native_autorace.cpp: an automatic race (NFS_AUTORACE), a hidden window (NFS_HEADLESS).
+bool autoRaceRunning();
+bool autoRaceHeadless();
+
 bool movieSkipRequested()
 {
+    // An automatic race (NFS_AUTORACE) shows no films: each ends as it starts.
+    if (autoRaceRunning())
+        return true;
     return s_movieSkip.load(std::memory_order_acquire);
 }
 
@@ -210,6 +219,7 @@ void carVerticesDone();  // native_vertices.cpp
 void smoothFrameDone(win32::WinApplication* app);  // native_effects.cpp
 void headlightsFrameDone();  // native_render.cpp
 void skylessFrameDone(win32::WinApplication* app);  // native_render.cpp
+void dropListWheel(float notches);  // native_droplist.cpp
 
 bool raceIsRunning()
 {
@@ -2318,6 +2328,10 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
     SDL_WindowID windowID;
     switch (event->type)
     {
+    case SDL_EVENT_MOUSE_WHEEL:
+        // A droplist open on a menu scrolls with it (native_droplist.cpp).
+        nfs3hp::dropListWheel(event->wheel.y);
+        return true;
     case SDL_EVENT_MOUSE_MOTION:
         if (event->motion.which == SDL_TOUCH_MOUSEID)
             return true;
@@ -2659,15 +2673,17 @@ float wetnessSetting()
  * through trackRains() below. */
 bool rainsOn(x86::reg32 track)
 {
-    static x86::reg32 known = 0xffffffff;
+    static std::string known;
     static bool rains = false;
-    if (track == known)
+    // The folder the race reads: an imported track's own in a race on one.
+    const std::string folder = nfs3hp::tracks::raceFolder(track);
+    if (folder == known)
         return rains;
-    known = track;
+    known = folder;
     rains = true;
-    char name[64];
-    SDL_snprintf(name, sizeof name, "gamedata/tracks/trk%03u/3tr%02uw.hrz", unsigned(track), unsigned(track));
-    const std::string path = win32::File::dataDirectory() + name;
+    char name[32];
+    SDL_snprintf(name, sizeof name, "/3tr%02xw.hrz", unsigned(track));
+    const std::string path = win32::File::dataDirectory() + folder + name;
     size_t size = 0;
     if (char* text = static_cast<char*>(SDL_LoadFile(path.c_str(), &size)))
     {
@@ -2677,7 +2693,7 @@ bool rainsOn(x86::reg32 track)
         if (at != std::string::npos)
             rains = SDL_atoi(all.c_str() + at + 10 + all.substr(at + 10).find_first_not_of(" \t\r\n")) != 2;
     }
-    SDL_Log("[WEATHER] track %u: %s", unsigned(track), rains ? "rain, the road wet" : "snow");
+    SDL_Log("[WEATHER] track %u (%s): %s", unsigned(track), folder.c_str(), rains ? "rain, the road wet" : "snow");
     return rains;
 }
 
@@ -2808,6 +2824,7 @@ void onSwap(win32::WinApplication* app)
     nfs3hp::empGaugeTick(app);   // after the bottle: it stands beside it
     nfs3hp::backupGaugeTick(app);   // after the charger: it stands beside that
     nfs3hp::fpsMeterTick(app);
+    nfs3hp::carStatsTick(app);
 #ifndef __ANDROID__
     scriptTick();
 #endif
@@ -2871,6 +2888,9 @@ Uint32 SDLCALL pressEscape(void*, SDL_TimerID, Uint32)
 bool SDLCALL backgroundWatch(void* userdata, SDL_Event* event)
 {
     win32::WinApplication* app = static_cast<win32::WinApplication*>(userdata);
+    // An automatic race or a hidden window (native_autorace.cpp) has no focus to lose: it runs on.
+    if (nfs3hp::autoRaceRunning() || nfs3hp::autoRaceHeadless())
+        return true;
 #ifndef __ANDROID__
     /* A desktop has no background, only focus: another window in front is the
      * same thing to the game, which goes on running -- a race under it at that
@@ -3139,6 +3159,7 @@ static void checkGameData(const char* root)
         SDL_Log("[DATA] %s", folder.c_str());
         nfs3hp::setHandlingFolder(folder);
         nfs3hp::setSubclassFolder(folder);
+        nfs3hp::setCarStatsFolder(folder);
         checkCarArchives(folder);
         return;
     }
@@ -3647,6 +3668,9 @@ int main(int argc, char* argv[])
      * the marking tool wrote can be checked without driving a lap. */
     if (SDL_getenv("NFS_EXHAUSTS_TRACE"))
         nfs3hp::loadCarExhausts();
+    /* Tracks past the game's nine: their folders read, and the file layer told
+     * where a race on one finds its files (native_track_imports.cpp). */
+    nfs3hp::tracks::installImportedTracks();
     nfs3hp::installMenuData();
     /* The game pumps its message queue from a guest thread, which is not
      * the thread SDL considers "main" on Android.  SDL only warns about

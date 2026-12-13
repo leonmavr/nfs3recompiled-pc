@@ -4,6 +4,10 @@
 namespace nfs3hp
 {
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
+bool wallContact(win32::WinApplication* app, x86::CPU& cpu);
+// Port (tools/apply_autorace.py): defined in native_autorace.cpp.
+bool carsCollide(win32::WinApplication* app, x86::CPU& cpu);
+// Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool wallFriction(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool wallTest(win32::WinApplication* app, x86::CPU& cpu);
@@ -496,11 +500,19 @@ L_0x0042c9d9:
         cpu.set_szp(result);
     }
     // 0042c9e3  7f1e                   -jg 0x42ca03
-    // Port (tools/apply_car_model_path.py): a number from 50 on is still a car where one is loaded at that place.
+    // Port (tools/apply_car_model_path.py): a racer's number from 50 on is still a car where one is loaded at that place; traffic's is always a traffic body.
     if (!cpu.flags.zf && (cpu.flags.sf == cpu.flags.of))
     {
+        // The race's records: players, opponents, cops, then traffic (sub_473bf0, sub_474640).
+        constexpr x86::reg32 kRecords = 0x6fd52c, kRecordSize = 0x6c;
+        constexpr x86::reg32 kRaceCars = 0x6fd510, kTrafficCount = 0x6fd528;
+        constexpr x86::reg32 kLastTrafficId = 0x1f3;
+        const x86::reg32 slot = (cpu.edx - kRecords) / kRecordSize;
+        const x86::reg32 firstTraffic =
+            app->getMemory<x86::reg32>(kRaceCars) - app->getMemory<x86::reg32>(kTrafficCount);
+        const bool traffic = cpu.edx >= kRecords && slot >= firstTraffic;
         bool loadedCar = false;
-        if (cpu.ebx <= 0x1f3)
+        if (!traffic && cpu.ebx <= kLastTrafficId)
         {
             cpu.eax = cpu.ebx;
             cpu.esp -= 4;
@@ -8867,6 +8879,11 @@ void Application::sub_42ee10(WinApplication* __restrict app, x86::CPU& cpu_)
   x86::Local cpu(cpu_);
   NFS2_USE(cpu);
   NFS2_USE(app);
+    if (wallContact(app, cpu.sync())) /* port: native (tools/apply_native_effects.py) */
+    {
+        cpu.reload();
+        return;
+    }
     // 0042ee10  56                     -push esi
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.esi;
     cpu.esp -= 4;
@@ -16397,6 +16414,11 @@ void Application::sub_430c80(WinApplication* __restrict app, x86::CPU& cpu_)
   NFS2_USE(cpu);
   NFS2_USE(app);
     // 00430c80  53                     -push ebx
+    if (carsCollide(app, cpu.sync())) /* port: the player's collisions off (tools/apply_autorace.py) */
+    {
+        cpu.reload();
+        return;
+    }
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ebx;
     cpu.esp -= 4;
     // 00430c81  51                     -push ecx

@@ -1,6 +1,7 @@
 #include "native_guest.h"
 #include "car_slots.h"
 #include "native_car_classes.h"
+#include "native_track_imports.h"
 
 #include <iterator>
 #include <utility>
@@ -292,6 +293,12 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
     if (const reg32 paint = paintEffectText(reg32(id)))
     {
         cpu.eax = paint;
+        return done();
+    }
+    // Port: the imported tracks' names, the list "tracks" (native_track_imports.cpp).
+    if (const reg32 track = ::nfs3hp::tracks::trackNameText(reg32(id)))
+    {
+        cpu.eax = track;
         return done();
     }
     cpu.eax = kNoText;

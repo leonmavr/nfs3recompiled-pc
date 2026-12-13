@@ -1,4 +1,5 @@
 #include <lib/file.h>
+#include "native_track_imports.h"
 #include <SDL3/SDL.h>
 #include <cctype>
 #include <cstddef>
@@ -231,6 +232,9 @@ std::string portMenu(const std::string& path, const char* name, std::string (*fi
 std::string menuData(const std::string& path)
 {
     static MadeMenu split, setup;
+    // Port: a race on an imported track reads its own folder (native_track_imports.cpp).
+    if (std::string track = tracks::importedTrackFile(path); !track.empty())
+        return track;
     if (endsWith(path, "/fedata/menus/mainsplt.mnu"))
         return portMenu(path, "MAINSPLT.MNU", fixSplitMenu, split);
     if (endsWith(path, "/fedata/menus/setup.mnu"))

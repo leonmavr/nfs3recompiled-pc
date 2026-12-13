@@ -6,6 +6,9 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_colour_wheel.py): defined in native_frontend_cars.cpp.
+void colourWheelOpened(win32::WinApplication* app, x86::CPU& cpu);
+bool colourWheelMoved(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_ai.py): defined in native_ai.cpp.
 bool opponentCarListed(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_frontend.py): defined in native_frontend_controls.cpp.
@@ -16587,6 +16590,7 @@ void Application::sub_43dd50(WinApplication* __restrict app, x86::CPU& cpu_)
     sub_43dbe0(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    colourWheelOpened(app, cpu.sync()); /* port: the colour it opened with (tools/apply_colour_wheel.py) */
     // 0043dd71  89c8                   -mov eax, ecx
     cpu.eax = cpu.ecx;
     // 0043dd73  e8f8c60000             -call 0x44a470
@@ -20572,7 +20576,7 @@ L_0x0043eb76:
     cpu.eax = cpu.ecx;
     // 0043eb84  e807f1ffff             -call 0x43dc90
     cpu.esp -= 4;
-    sub_43dc90(app, cpu.sync());
+    sub_43ddd0(app, cpu.sync()); /* port: Cancel, not Preview (tools/apply_colour_wheel.py) */
     cpu.reload();
     if (cpu.terminate) return;
     // 0043eb89  eb13                   -jmp 0x43eb9e
@@ -20675,6 +20679,14 @@ void Application::sub_43ebc0(WinApplication* __restrict app, x86::CPU& cpu_)
         goto L_0x0043ec37;
     }
     // 0043ebd7  89c8                   -mov eax, ecx
+    if (colourWheelMoved(app, cpu.sync())) /* port: the colour on the car as it moves (tools/apply_colour_wheel.py) */
+    {
+        cpu.eax = cpu.ecx;
+        cpu.esp -= 4;
+        sub_43dc90(app, cpu.sync());
+        cpu.reload();
+        if (cpu.terminate) return;
+    }
     cpu.eax = cpu.ecx;
     // 0043ebd9  e8f2feffff             -call 0x43ead0
     cpu.esp -= 4;
@@ -21810,7 +21822,7 @@ L_0x0043ef60:
     cpu.ecx = 2 /*0x2*/;
     // 0043ef73  e818edffff             -call 0x43dc90
     cpu.esp -= 4;
-    sub_43dc90(app, cpu.sync());
+    sub_43ddd0(app, cpu.sync()); /* port: Cancel, not Preview (tools/apply_colour_wheel.py) */
     cpu.reload();
     if (cpu.terminate) return;
 L_0x0043ef78:

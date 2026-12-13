@@ -4,6 +4,8 @@
 #include <lib/glcompat.h>
 #include <lib/glfuncs.h>
 #include <lib/glthread.h>
+#include <lib/frametrace.h>
+#include <lib/gputimer.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -535,6 +537,7 @@ struct ThrashDraw
     float                               sun[12];
     float                               camera[13];   // setCameraMotion's
     float                               level[4];     // setLevel's
+    float                               renderScale;  // the world's share of the frame's size (adaptScale)
     float                               lightning[7]; // setLightning's
     float                               emp[2];       // setEmpFlash's
     bool                                race;
@@ -615,7 +618,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask, m_blurHalf })
+        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask, m_blurHalf, m_postSmall })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -626,6 +629,8 @@ ThrashRenderer::~ThrashRenderer()
                 glDeleteProgram(smaaProgram);
         if (m_postFramebuffer)
             glDeleteFramebuffers(1, &m_postFramebuffer);
+        if (m_postSmallFramebuffer)
+            glDeleteFramebuffers(1, &m_postSmallFramebuffer);
         if (m_depthFramebuffer)
             glDeleteFramebuffers(1, &m_depthFramebuffer);
         if (m_postArray)
@@ -1360,6 +1365,7 @@ void ThrashRenderer::renderPending()
     std::copy(m_lightning, m_lightning + 7, draw->lightning);
     std::copy(m_emp, m_emp + 2, draw->emp);
     draw->race = m_raceView;
+    draw->renderScale = m_scaleBroken.load(std::memory_order_relaxed) ? 1.0f : (m_scaleAuto ? m_scale : m_renderScale);
     draw->speed = m_speed;
     draw->night = m_night;
     draw->nitro = m_nitro;
@@ -1367,10 +1373,14 @@ void ThrashRenderer::renderPending()
     draw->chromaKeyColor = m_chromaKeyColor;
     draw->width = m_renderer->m_width;
     draw->height = m_renderer->m_height;
+    frametrace::addCount(frametrace::CountBatches, draw->batches.size());
+    frametrace::addCount(frametrace::CountVertices, draw->vertexCount);
     m_vertices = takeVertices();
     glthread::post(m_renderer, [this, draw]() {
+        const Uint64 start = SDL_GetTicksNS();
         drawPending(*draw);
         giveVertices(draw->vertices);
+        glthread::noteSlow("drawPending", SDL_GetTicksNS() - start, draw->batches.size(), draw->vertexCount);
     });
     m_vertexCount = 0;
     m_fogTables.front() = m_fogTables[m_fogTableIndex];
@@ -1939,9 +1949,15 @@ NFS_SUN_SHADOW_GLSL
  * show as copies.
  * Left sharp, and never taken into a smear: the cars (0 in the picture's
  * alpha); the lamps (where the light layer is lit, while it is drawn: u_halo
- * or u_trailOn; only the pixel itself is tested, a lamp next to a streak may
- * bleed a little into it) and the sky -- so the sun, and its glare, added
+ * or u_trailOn; each sample tested too, or a tail light at night bled grainy
+ * red streaks into the road beside it) and the sky -- so the sun, and its glare, added
  * after, stay sharp. */
+"const float LAMP_LIT = 0.04;"   /* the light layer's brightest channel over this: a lamp's pixel */
+"bool lampAt(vec2 uv)"
+"{"
+"    vec3 l = textureLod(u_light, uv, 0.0).rgb;"
+"    return max(l.r, max(l.g, l.b)) > LAMP_LIT;"
+"}"
 "vec3 motionBlur(vec2 uv, vec3 c)"
 "{"
 "    bool debug = u_blurDebug > 0.0;"
@@ -1964,10 +1980,7 @@ NFS_SUN_SHADOW_GLSL
 "    float d = texture(u_depth, uv).r;"
 "    if (d >= 0.9999) return debug ? vec3(0.0, 0.3, 1.0) : c;"                  /* blue: the sky */
 "    bool lamps = u_halo > 0.0 || u_trailOn > 0.0;"
-"    if (lamps) {"
-"        vec3 l = textureLod(u_light, uv, 0.0).rgb;"
-"        if (max(l.r, max(l.g, l.b)) > 0.04) return debug ? vec3(1.0, 1.0, 0.0) : c;"   /* yellow: a lamp */
-"    }"
+"    if (lamps && lampAt(uv)) return debug ? vec3(1.0, 1.0, 0.0) : c;"   /* yellow: a lamp */
 "    float z = 1.0 / max(1.0 - d, 1e-5);"
 "    float near = clamp(20.0 / max(z, 1.0), 0.3, 1.6);"
 "    if (u_blurDepth > 0.5) near = clamp(24.0 / max(z, 1.0), 0.1, 2.0) * (1.0 - smoothstep(120.0, 400.0, z));"   /* the near more, the far none */
@@ -2011,6 +2024,7 @@ NFS_SUN_SHADOW_GLSL
 "        vec2 at = uv - (warp + trail * t) / u_size;"
 "        vec4 s = texture(u_source, at);"
 "        if (s.a < 0.5) continue;"
+"        if (lamps && lampAt(at)) continue;"   /* a lamp is never smeared into the road beside it */
 "        float w = 1.0 - 0.6 * t;"
 "        float lean = fringe * (0.5 - t) * 2.0;"
 "        vec3 wc = w * vec3(1.0 + lean, 1.0, 1.0 - lean);"
@@ -3013,11 +3027,13 @@ void ThrashRenderer::initPost()
      * whole-picture pass over them -- drawn at this share of the frame's width
      * and height (kLeastRenderScale to 1) and scaled up to it by the pass; the
      * HUD, the mirror, the port's overlay and the menus stay at the frame's own
-     * size.  0.7 by default, about half the pixels: at the whole size an Intel
-     * UHD could not keep a night race at 1080p smooth (2026-12-11). */
+     * size.  The whole size by default again (2026-12-12): 0.7 had been the
+     * default since 2026-12-11, when an Intel UHD could not keep a night race
+     * at 1080p smooth -- but what held it back was another program taking half
+     * the CPU and with it the power the GPU shares, not the pixels. */
     {
         constexpr float kLeastRenderScale = 0.5f;
-        constexpr float kDefaultRenderScale = 0.7f;
+        constexpr float kDefaultRenderScale = 1.0f;
         const char* text = SDL_getenv("NFS_RENDER_SCALE");
         float wanted = kDefaultRenderScale;
         if (text && *text && SDL_strcasecmp(text, "on") != 0)
@@ -3025,9 +3041,12 @@ void ThrashRenderer::initPost()
         if (!(wanted >= kLeastRenderScale && wanted <= 1.0f))
             wanted = kDefaultRenderScale;
         m_renderScale = wanted < 1.0f ? wanted : 1.0f;
+        m_scale = m_renderScale;
+        m_scaleAuto = m_renderScale < 1.0f && onOff("NFS_RENDER_SCALE_AUTO", 0.0f) > 0.0f;
         if (m_renderScale < 1.0f)
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the race's world drawn at %.0f%% of the frame each way, "
-                        "the HUD at its full size", double(m_renderScale * 100.0f));
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the race's world drawn at %.0f%% of the frame each way%s, "
+                        "the HUD at its full size", double(m_renderScale * 100.0f),
+                        m_scaleAuto ? " at most, less while the frames run late (NFS_RENDER_SCALE_AUTO)" : "");
     }
     m_heightFog = SDL_min(onOff("NFS_HEIGHT_FOG", 0.7f), 1.0f);
     {
@@ -3040,7 +3059,8 @@ void ThrashRenderer::initPost()
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
-    m_blurHalfOn = onOff("NFS_BLUR_HALF", 1.0f) > 0.0f;
+    m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
+    m_postSmallOn = onOff("NFS_POST_SMALL", 1.0f) > 0.0f;
     m_blurBench = SDL_getenv("NFS_BLUR_BENCH") && onOff("NFS_BLUR_BENCH", 1.0f) > 0.0f;
     {
         // NFS_BLUR_FRINGE: the lens fringe in the blur, 0.6 by default, 0 or off for none, up to 1.
@@ -3851,6 +3871,7 @@ bool ThrashRenderer::sceneFor(int width, int height)
         glDeleteRenderbuffers(1, &m_sceneDepth);
         m_sceneFramebuffer = m_sceneColor = m_sceneDepth = 0;
         m_renderScale = 1.0f;
+        m_scaleBroken.store(true, std::memory_order_relaxed);
         return false;
     }
     m_sceneW = width;
@@ -3875,6 +3896,7 @@ void ThrashRenderer::sceneUp(int width, int height)
 void ThrashRenderer::postProcess(const ThrashDraw& draw)
 {
     m_postDone = true;
+    gputimer::mark("world");
     const bool timed = perfTraced() && s_gpu.frameStart != 0;
     if (timed)
         s_gpu.world += gpuLap();
@@ -4029,6 +4051,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_postCopy);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
     }
+    gputimer::mark("particles");
     glBindVertexArray(m_postArray);
     /* The lamps (NFS_LIGHT_GLOW, NFS_LIGHT_TRAILS): the layer they were drawn
      * to again this frame (drawPending) given its smaller levels, for the
@@ -4043,7 +4066,9 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glGenerateMipmap(GL_TEXTURE_2D);
         glActiveTexture(GL_TEXTURE0);
     }
+    gputimer::mark("lamp layer");
     const bool exposed = m_exposure > 0.0f && !without(kPerfExposure) && meterExposure();
+    gputimer::mark("exposure");
     if (m_bloom > 0.0f && !without(kPerfBloom))
     {
         glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
@@ -4059,6 +4084,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glGenerateMipmap(GL_TEXTURE_2D);
         glActiveTexture(GL_TEXTURE0);
     }
+    gputimer::mark("glow");
     /* The object shadows' rays at half size (g_shadowMaskShader), from the
      * picture as the composite reads it (unit 0, after the particles) and the
      * world's depth. */
@@ -4084,13 +4110,50 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glActiveTexture(GL_TEXTURE0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+    gputimer::mark("shadow rays");
     const bool smaaOn = m_smaa && !without(kPerfAa);
     if (smaaOn)
         runSmaa(width, height);
-    // The composite, at the frame's size: the world (scaled or not) drawn over the whole of it.
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
-    glViewport(0, 0, frameW, frameH);
+    gputimer::mark("SMAA");
+    /* The composite: at the frame's size, the world (scaled or not) drawn over
+     * the whole of it -- or, with the world scaled (NFS_RENDER_SCALE) and
+     * NFS_POST_SMALL on, at the world's own size into m_postSmall and blitted up
+     * to the frame after.  Everything it reads is at the world's size, so
+     * working it out once a screen pixel only spread the same values over more
+     * pixels; on an Intel UHD it was the frame's dearest part, 40 to 50 ms at
+     * 1080p (2026-12-11, NFS_PERF_TRACE=2).  The sharpening at the present
+     * (NFS_SHARPEN) is still at the frame's size, after the blit. */
+    const bool postSmall = m_postSmallOn && m_sceneScaled && (width != frameW || height != frameH);
+    if (postSmall && (!m_postSmall || m_postSmallW != width || m_postSmallH != height))
+    {
+        if (m_postSmall)
+            glDeleteTextures(1, &m_postSmall);
+        if (!m_postSmallFramebuffer)
+            glGenFramebuffers(1, &m_postSmallFramebuffer);
+        glGenTextures(1, &m_postSmall);
+        glBindTexture(GL_TEXTURE_2D, m_postSmall);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_postSmallFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_postSmall, 0);
+        m_postSmallW = width;
+        m_postSmallH = height;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_postCopy);
+    }
+    auto compositeTarget = [&]() {
+        if (postSmall)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, m_postSmallFramebuffer);
+            glViewport(0, 0, width, height);
+            return;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glViewport(0, 0, frameW, frameH);
+    };
+    compositeTarget();
     glUseProgram(m_compositeProgram);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaa"), smaaOn ? 1 : 0);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaaResult"), smaa::kResultUnit);
@@ -4254,15 +4317,25 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurPass"), 1);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurPass"), 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
-        glViewport(0, 0, frameW, frameH);
+        compositeTarget();
         glUniform1i(glGetUniformLocation(m_compositeProgram, "u_blurred"), kBlurHalfUnit);
         glActiveTexture(GL_TEXTURE0 + kBlurHalfUnit);
         glBindTexture(GL_TEXTURE_2D, m_blurHalf);
         glActiveTexture(GL_TEXTURE0);
     }
+    gputimer::mark("blur");
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (postSmall)
+    {
+        // Up to the frame, filtered.
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, m_postSmallFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_framebuffer);
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glBlitFramebuffer(0, 0, width, height, 0, 0, frameW, frameH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glViewport(0, 0, frameW, frameH);
+    }
+    gputimer::mark("composite");
     if (lights)
     {
         // The layer emptied for the next frame's lamps.
@@ -4339,6 +4412,11 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
 
 void ThrashRenderer::drawPending(const ThrashDraw& draw)
 {
+    if (!m_gpuFrameBegun)
+    {
+        gputimer::mark("waiting");   // from the last swap: the GPU idle, and the uploads
+        m_gpuFrameBegun = true;
+    }
     if (perfTraced() && !m_sceneDrawn && s_gpu.frameStart == 0)
     {
         glFinish();
@@ -4359,9 +4437,9 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
      * pixels of where they draw -- gl_FragCoord against u_screen, the
      * headlights' and the height fog's projection, the clip rectangles -- is
      * put in the target's (sx, sy).  Only with a pass to scale it up. */
-    if (!m_hudBegun && !m_postDone && post && m_renderScale < 1.0f)
-        m_sceneScaled = sceneFor(SDL_max(1, int(std::lround(float(draw.width) * m_renderScale))),
-                                 SDL_max(1, int(std::lround(float(draw.height) * m_renderScale))));
+    if (!m_hudBegun && !m_postDone && post && draw.renderScale < 1.0f)
+        m_sceneScaled = sceneFor(SDL_max(1, int(std::lround(float(draw.width) * draw.renderScale))),
+                                 SDL_max(1, int(std::lround(float(draw.height) * draw.renderScale))));
     bool scaled = m_sceneScaled && !m_postDone;
     int targetW = scaled ? m_sceneW : int(draw.width), targetH = scaled ? m_sceneH : int(draw.height);
     float sx = float(targetW) / float(SDL_max(int(draw.width), 1)), sy = float(targetH) / float(SDL_max(int(draw.height), 1));
@@ -5073,6 +5151,80 @@ void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay
     glActiveTexture(GLenum(activeTexture));
 }
 
+/* NFS_RENDER_SCALE_AUTO (off; with NFS_RENDER_SCALE under 1): the world's scale moved with how the frames
+ * keep their time, so a heavy stretch of track is drawn a little softer rather
+ * than slower.  On an Intel UHD held at its power limit (a steady ~775 MHz,
+ * 2026-12-12) the frames of one race swung from 19 to 31 a second with what
+ * was in view -- the batches from 270 to over 1000 a frame -- the GPU's clock
+ * never moving; the world's pixels being most of its work, the scale is what
+ * evens it out.  Every kScaleCheckNs, on the game thread, from the recent
+ * frames (Renderer::paceStats): the machine's own time for a frame -- the
+ * frames' time but their waits for the clock -- over the cap's period,
+ * kScaleStep down; a fair share under it and hardly waiting for the GPU (room
+ * to spare), kScaleStep up, no more often than
+ * kScaleUpEveryNs and not for kScaleHoldNs after a step down.  Up as readily
+ * as down, it climbed while the GPU was all but full and fell back, a sawtooth
+ * every 8 s with a second at 19 (2026-12-12).  From kLeastRenderScale
+ * to NFS_RENDER_SCALE. */
+void ThrashRenderer::adaptScale()
+{
+    /* NFS_RENDER_SCALE_LEAST (0.5, down to 0.3): the least it goes to; and
+     * NFS_RENDER_SCALE_TARGET (1.0, from 0.6): the share of the cap's period
+     * the machine's own time for a frame may take before it goes down -- under
+     * 1, room kept for a heavier frame than the mean, which held for 100 ms
+     * and more is a jump no smoothing hides (2026-12-12). */
+    static const float kLeast = [] {
+        const char* text = SDL_getenv("NFS_RENDER_SCALE_LEAST");
+        const float value = text && *text ? float(SDL_atof(text)) : 0.5f;
+        return value >= 0.3f && value <= 1.0f ? value : 0.5f;
+    }();
+    static const double kTarget = [] {
+        const char* text = SDL_getenv("NFS_RENDER_SCALE_TARGET");
+        const double value = text && *text ? SDL_atof(text) : 1.0;
+        return value >= 0.6 && value <= 1.2 ? value : 1.0;
+    }();
+    constexpr float kScaleStep = 0.05f;
+    constexpr Uint64 kScaleCheckNs = SDL_NS_PER_SECOND / 2;
+    constexpr Uint64 kScaleHoldNs = 5 * SDL_NS_PER_SECOND;
+    constexpr Uint64 kScaleUpEveryNs = 3 * SDL_NS_PER_SECOND;   // up slowly, down at once
+    constexpr double kLateShare = 1.04;           // of the period: late
+    constexpr double kGpuWaitMs = 3.0;            // waiting for the GPU at least this: the GPU's the limit
+    constexpr double kSpareShare = 0.15;          // of the period waiting for the clock: room to spare
+    constexpr double kNoCapPeriodMs = 1000.0 / 30.0;
+    if (!m_scaleAuto || !m_raceView || m_renderer->unpaced() || m_scaleBroken.load(std::memory_order_relaxed))
+        return;
+    const Uint64 now = SDL_GetTicksNS();
+    if (now < m_scaleCheckNs)
+        return;
+    m_scaleCheckNs = now + kScaleCheckNs;
+    const Renderer::PaceStats stats = m_renderer->paceStats();
+    if (stats.frameMs <= 0.0 || stats.busyMs <= 0.0)
+        return;
+    const double period = stats.periodMs > 0.0 ? stats.periodMs : kNoCapPeriodMs;
+    float scale = m_scale;
+    if (stats.busyMs > period * kTarget * kLateShare)
+    {
+        scale = SDL_max(kLeast, m_scale - kScaleStep);
+        // The hold only from a step taken: at the least already, a late
+        // second held it there for good (2026-12-12).
+        if (scale < m_scale)
+            m_scaleUpFromNs = now + kScaleHoldNs;
+    }
+    else if (stats.busyMs < period * kTarget * (1.0 - kSpareShare) && stats.presentMs < kGpuWaitMs
+             && now >= m_scaleUpFromNs)
+    {
+        scale = SDL_min(m_renderScale, m_scale + kScaleStep);
+        m_scaleUpFromNs = now + kScaleUpEveryNs;
+    }
+    if (std::fabs(scale - m_scale) < 1e-4f)
+        return;
+    m_scale = scale;
+    // Next look once the frames drawn at it are what the stats say.
+    m_scaleCheckNs = now + 2 * kScaleCheckNs;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the world at %.0f%% (frames %.1f ms, the machine's own %.1f, "
+                "waiting for the GPU %.1f)", double(scale * 100.0f), stats.frameMs, stats.busyMs, stats.presentMs);
+}
+
 void ThrashRenderer::swap()
 {
     /* NFS_PERF_TRACE: a frame slower than kSlowFrameMs on the game thread, said
@@ -5117,6 +5269,7 @@ void ThrashRenderer::swap()
     }
     else
         m_lastShownNs = 0;
+    adaptScale();
     renderPending();
     GlideCounters& counters = GlideRenderer::counters();
     ++counters.frames;
@@ -5124,11 +5277,11 @@ void ThrashRenderer::swap()
     m_renderer->paceFrame();
     const bool keepFrame = m_wetness > 0.0f && m_detailTexture;
     const int frameW = int(m_renderer->m_width), frameH = int(m_renderer->m_height);
-    // The port's overlay, over a race's frame alone (setOverlay); a one-frame layer is spent.
+    // The port's overlay, over a race's frame alone (setOverlay) but for the menu layer; a one-frame layer is spent.
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
     for (std::size_t k = 0; k < overlays.size(); ++k)
     {
-        if (m_raceView)
+        if (m_raceView || k == OverlayMenu)
             overlays[k] = m_overlays[k];
         if (m_overlayOneFrame[k])
             m_overlays[k].reset();
@@ -5173,8 +5326,11 @@ void ThrashRenderer::swap()
         if (m_sceneScaled && !m_postDone)
             sceneUp(frameW, frameH);
         // Over the HUD, after the reflection was taken of the frame without it.
-        if (m_sceneDrawn)
+        gputimer::mark("HUD");
+        if (m_sceneDrawn || overlays[OverlayMenu])
             drawOverlays(overlays, frameW, frameH);
+        gputimer::mark("overlays");
+        m_gpuFrameBegun = false;
         /* NFS_FRAME_DUMP: NFS_FRAME_DUMP_COUNT race frames in a row (90, three
          * seconds) from the NFS_FRAME_DUMP_AT'th (600: past the countdown, the
          * car on its way), each with a line of how it was drawn.  A race's

@@ -1,4 +1,5 @@
 #include <lib/winapp.h>
+#include <lib/frametrace.h>
 #include <lib/mutex.h>
 #include <lib/event.h>
 #include <lib/library.h>
@@ -345,7 +346,10 @@ void WinApplication::acquireContext(Mutex* executionContext, x86::reg32 depth)
         {
             m_contextWantedSince.store(SDL_GetTicksNS(), std::memory_order_relaxed);
         }
+        const Uint64 waitStart = frametrace::on() ? SDL_GetTicksNS() : 0;
         executionContext->lock();
+        if (waitStart)
+            frametrace::addWait(frametrace::WaitContext, SDL_GetTicksNS() - waitStart);
         m_contextWaiters.fetch_sub(1, std::memory_order_relaxed);
         m_contextHandoffs.fetch_add(1, std::memory_order_release);
     }

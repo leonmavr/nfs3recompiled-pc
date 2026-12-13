@@ -926,3 +926,23 @@ if __name__ == '__main__':
     # them: first the main menu.
     from tools.apply_native_frontend import apply as apply_native_frontend
     apply_native_frontend(Path(__file__).resolve().parent)
+
+    # The custom colour wheel previews as it moves, its second button Cancel:
+    # native_frontend_cars.cpp (colourWheelOpened, colourWheelMoved).
+    from tools.apply_colour_wheel import apply as apply_colour_wheel
+    apply_colour_wheel(Path(__file__).resolve().parent)
+
+    # Droplists scroll with the pointer on their top or bottom edge and jump
+    # to a typed letter: native_droplist.cpp (dropListRow, dropListKey).
+    from tools.apply_droplist import apply as apply_droplist
+    apply_droplist(Path(__file__).resolve().parent)
+
+    # An automatic race (its steps, in the race loop) and the player's
+    # collisions off (sub_430c80's top): native_autorace.cpp.
+    from tools.apply_autorace import apply as apply_autorace
+    apply_autorace(Path(__file__).resolve().parent)
+
+    # A car past the fiftieth place painted in its race colour (sub_4b7d30's
+    # 0..49 test), traffic's records left out.
+    from tools.apply_car_paint import apply as apply_car_paint
+    apply_car_paint(Path(__file__).resolve().parent)

@@ -498,8 +498,34 @@ spin) -- as if a hand set the car a little aside:
   along one piece met the next as a hit at that angle and lost much of its
   speed at once -- an abrupt stop in the middle of a slide (2026-12-10).
 
-`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push.
-Hooks at the top of the two functions (`wallTest`, `wallFriction` in
+- A slice's step met from the side is not a wall across the road
+  (`wallContact`, at `sub_42ee10`'s top, 2026-12-13). `sub_4304b0` tests each
+  corner against the car's road quad (its corners at `+0x30`, `+0x3c`,
+  `+0x48`, `+0x54`, 16.16): `sub_41fd60` says which edges the corner is past --
+  4 and 8 along the road, 1 and 2 across it, where the next slice starts --
+  and an edge is a wall when no quad lies past it (`sub_41f870` 0) or the one
+  past it is not drivable (`sub_430350` 1); its normal is the edge's
+  (`sub_430210`). Where the walls step in between slices, a car sliding along
+  slice A's wall puts its front corner past A's front edge into a quad of B
+  outside B's wall: the edge across the road was the wall, its normal straight
+  back along the road, and the car was pushed back by the corner's depth and
+  lost the speed into that "wall" -- a stop mid-slide, as if a wall stood in
+  front. (With no edge counting, the game uses corner-to-middle as the normal:
+  from a front corner, also backwards.) Now a normal within 20 degrees of the
+  road's direction (`kAcrossCos`, against the node's right vector,
+  `[0x5dd948] + 36 * [car+0x1c]`, bytes `+0x18` over 128), from a corner 2 m
+  or more off the road's middle (`kSideBand`), with the car going along the
+  road (within 40 degrees, over 5 m/s) is made the road's sideways normal,
+  back to its middle, and the point on the wall is put 4 cm beyond the corner
+  (`kStepPush`): the car is eased out of the step over a few ticks and the
+  wall's friction sees a wall along its way -- the speed kept but for the
+  scrape. A wall truly across the road (a fork's nose met head on) is as
+  before: the car is not going along the road, or its corner is near the
+  middle. `NFS_WALL_TRACE` logs each one ("a slice's step").
+
+`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push, and turns the
+step handling off with it.
+Hooks at the top of the three functions (`wallTest`, `wallFriction`, `wallContact` in
 `native_effects.cpp`, `tools/apply_native_effects.py`), for that car's wall
 only -- ground contacts, track objects and network races are the game's.
 `NFS_WALL_TRACE=1` logs each hit: the car's speed, its angle into the wall,
@@ -1218,6 +1244,13 @@ runs out -- times `pull`, and its aim is times `top`: the Pursuit Corvette
 1.15, the rest of the force 1.10 and 1.08. Which car by the folder the race
 gave it (`[car+0x1e4]`). On Redrock's Hot Pursuit the patrolling cops' top
 speeds went from 34.6-37.3 m/s to 37.4-41.5 m/s.
+
+**A cop's ram is not undone.** The opponents' gyroscope (`gyroTick`,
+`NFS_AI_GYRO`) lets go of a racer a cop has hit: while it touches another car
+(`[car+0x170]` nonzero, neither a wall's 0x4xxxx nor a track object's 0x6xxxx
+-- the game says what kind of thing, not which car) with a cop's centre within
+7 m of its own, and for 1 s after (`copContact`, `native_ai.cpp`), so the push
+moves it as it should.
 
 ### Backup for the player's cop
 
@@ -2169,8 +2202,20 @@ player's own row.
   element's rectangle, so the table lagged a frame behind a drag. The port's
   panel and rows are both worked out from the box each frame, so the list is
   drawn exactly where the editor's frame stands at every moment of a drag.
-- **Size.** The panel, its rows and its padding are `kListScale` (1.175) times
-  what they were, and the letters `kLetterScale` (1.2) times the size they had.
+- **Size.** The panel, its rows and its padding are `kListScale` (1.081:
+  1.175, then x1.15, then x0.8, 2026-12-13) times what they were, and the
+  letters `kLetterScale` (1.224: 1.2, x1.2, x0.85) times the size they had.
+  On top of both, the player's size: **Opponent List Size**, a slider the
+  race's HUD menu (`pshud`, pause -> Heads Up Display) is given under
+  Position... (`kListSizeRow`, read by `loadMenus` as if the `.MNU` had it, laid
+  out as Map Scale's), Small 0.5 to Large 2, 1 by default. The list follows it
+  while it moves (`fe::opponentListSizeFrame`, every frame of the menus, from
+  `menuLoop`), and a changed size is kept in `nfs3hp.ini` as
+  `NFS_OPPONENT_LIST_SIZE` once the screen is left. The panel
+  is as big as that wants even where the element's box is smaller: from the
+  box's left edge and its top or bottom, its rows at full height, and moved
+  back onto the HUD where it would leave it (`panelOf`); the element's
+  rectangle is then the panel's, so the editor frames and drags the whole of it.
 - **Drawn** as a layer of the overlay set for one frame at a time
   (`glide2x::overlayFrame`, `OverlayStandings`), in the HUD's own font
   (`native_hud_font.cpp`) -- the place and the gap right-aligned, the name as
@@ -2859,6 +2904,55 @@ function that still has it behind it, `NFS_FE_NATIVE_OFF=sub_437e00,...` for
 the ones named; the log says which ran which way (`[FE]`). The screens that
 are native whole have none to go back to.
 
+### The custom colour previews as it moves
+
+The car screens' colour list ends in a custom colour, which opens a colour wheel
+(the `[colorwheel]` item, `COLOR_EDIT`, widget 0x13: hue, saturation and
+brightness at `+0x40`, `+0x44`, `+0x48`, 0 to 255). The game gave it Accept and
+Preview, and the car took the colour only on one of them (`sub_43dc90`: the
+colour made RGB and put on the player's car, its model told to repaint). Now
+the car follows the wheel as it moves, by key or mouse: each frame the wheel is
+shown (`sub_43ebc0`), `colourWheelMoved` compares its colour with the one last
+put on the car, and on a change the frame calls `sub_43dc90` itself. The colour
+the wheel opened with (`sub_43dd50`, after `sub_43dbe0` has read the car's into
+it) counts as put on already (`colourWheelOpened`), so opening it repaints
+nothing.
+
+Preview is Cancel in its place: a click on it or Enter on it calls `sub_43ddd0`,
+Esc's, which puts back the colour the wheel opened with (`+0x50` on). Its text
+is the language's `kTextCancel`, whatever `prevtxt` the `.mnu` names
+(`setField`, `native_frontend_menus.cpp`, for keyword row `0x558530`); the
+button is as wide as its text, measured as the wheel is made (`sub_43f030`).
+The hooks are `tools/apply_colour_wheel.py`'s, in `native_frontend_cars.cpp`.
+
+### Droplists scroll at their edge and jump to a letter
+
+The car screens' car list, the opponents' and the other droplists (widget
+0x1d) get two conveniences (`native_droplist.cpp`, `tools/apply_droplist.py`).
+
+**Scrolling at the edge.** An open droplist's frame (`sub_4634d0`) asks which
+row the pointer is on (`sub_49c1c0`: -1 above the rows, past the last below
+them). Off the rows it scrolls a row every 16 of the game's ticks; on one it
+picks it. `dropListRow`, after that call, makes the rows' top and bottom 4
+pixels (`kEdge`) count as off them, so the list scrolls with the pointer still
+on it, while there are rows that way; at the list's end the edge row is picked
+as before.
+
+**The wheel.** The desktop's mouse wheel (`SDL_EVENT_MOUSE_WHEEL`, seen by
+`desktopMouseWatch` in `nfs3hp_main.cpp`, `dropListWheel`) scrolls an open
+droplist 3 rows a notch (`kWheelRows`), in its frame (`dropListRow`); the row
+under the pointer is then picked as ever. A trackpad's parts of a notch add up.
+Notches turned with no list open are let go after 250 ms (`kWheelStale`).
+
+**Jumping to a letter.** `dropListKey`, at the top of the key handler
+(`sub_463ff0`), takes a letter or a digit: the next offered row whose text
+starts with it, case aside, from the row chosen now and round past the end.
+So L goes to the first car whose name starts with L, and L again to the next.
+Open, the row is highlighted, scrolled into sight and pointed at, as the arrows
+do; shut, it is chosen, as left and right choose. The rows' texts are the list's
+(`sub_442c80`), offered or not by `sub_442bf0`, the language's text by
+`sub_4d1850`.
+
 ### Adding an item to a menu screen
 
 How the Effect row came onto the car screens (2026-11-26), as a recipe for the
@@ -2985,9 +3079,9 @@ car id at `+0x14`; a car whose record is not at hand is A).
 
 Earned back, the player's slipstream, drift and jump are 90% of what they were,
 and a fourth is added, the near miss (`nearMisses`): a traffic car (`car+0x200`
-& 0x10) passed within 5 m along the player's line and 3 m across it -- a
-lane's width less a metre, centre to centre -- at 60 km/h or more of velocity
-difference (the vector's length, taken where the two were nearest), with
+& 0x10) passed within 5 m along the player's line and 4.5 m across it
+(`NFS_NEAR_MISS_LATERAL`), centre to centre -- a car in the next lane counts --
+at 48 km/h or more of velocity difference (`NFS_NEAR_MISS_SPEED`) (the vector's length, taken where the two were nearest), with
 neither car touching anything (`car+0x170`) while it was in that box, puts 15%
 of a bottle back as it leaves the box, once a pass. `NFS_NITRO_FILL` scales it
 with the rest, and `NFS_NITRO_TRACE` logs each (`near miss`).
@@ -3540,6 +3634,13 @@ night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
   one of them costs that much less. Measured with everything on, night rain,
   1080p, Intel UHD (2026-12-09): about 80 ms a frame on the GPU, most of it in
   those (the world ~26 ms, particles ~8, the pass ~46).
+- **The whole-picture pass too** (`NFS_POST_SMALL`, on; `0` for the frame's
+  size): its composite is drawn at the world's own size into a target of its
+  own (`m_postSmall`) and blitted up to the frame, filtered. Everything it
+  reads is at the world's size, so working it out once a screen pixel only
+  spread the same values over more pixels -- and it was the frame's dearest
+  part on an Intel UHD, 40 to 50 ms at 1080p (2026-12-11, `NFS_PERF_TRACE=2`).
+  The sharpening at the present (`NFS_SHARPEN`) is still at the frame's size.
 - **What is not**: the HUD (the game's own gauges and words), the rear-view
   mirror, the port's overlay (minimap, standings, nitro, EMP, boxes, the
   song's panel) and every menu. Those stay sharp.
@@ -3566,6 +3667,112 @@ night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
   said once (`[GFX]`).
 - The log says `[GFX] the race's world drawn at 1440x810` (at 0.75, 1080p) when
   the target is made.
+
+### Timing the opponents against a target
+
+`tools/tune_difficulty.py` runs races with no one driving and times the
+opponents against a target time you give once per track, laps, weather and time
+of day (kept in `build/game/autorace/targets.json`):
+
+```bash
+tools/tune_difficulty.py atlantica --target 2:31.5        # remembered from now on
+tools/tune_difficulty.py atlantica --once --class AA       # 3 races as things are, car by car
+tools/tune_difficulty.py atlantica --laps 4 --weather wet --time night --class AA
+tools/tune_difficulty.py atlantica --only PACE,GRIP,GYRO --repeat 2
+tools/tune_difficulty.py atlantica --grid "PACE=1:1.12:0.06 GRIP=2,3"
+```
+
+What it tunes is read from `tools/difficulty_params.ini`, one section per
+switch. A section gives the values to try (`values = on, off`, or
+`range = from : to : step`), the switch's `default`, optionally `when` it
+applies (`wet`, `dry`, `expert`, `beginner`), and `enabled = no` to leave it
+out. `--params` points at another file, and `--only PACE,GRIP` tunes just those
+switches. The first races always use the settings as they are now. This
+baseline also reports the skill level the races run at, so only the right one
+of `EXPERT`/`BEGINNER` is tuned, and `RAIN` only in a wet race.
+
+The search goes one switch at a time by default (`--search sweep`). Starting
+from the defaults, it races each value of one switch with the rest held, keeps
+the best, and moves on to the next switch. It repeats the whole pass (at most
+`--passes`, 2) until nothing changes. That costs a few races per switch however
+many switches there are, and it shows how much each switch moved the winner on
+that track. `--search grid` (the default with `--grid`) races every
+combination instead, and asks before a grid of more than 100. The goal is the
+fastest opponent finishing within `--gap` (1 s) of the target. At the end it
+prints:
+
+- the ten closest settings;
+- each switch's effect;
+- the best settings' cars one by one, with their sub-classes from
+  `subclasses.txt`;
+- the best settings as `nfs3hp.ini` lines.
+
+Without a target (`--survey`, or none given or remembered) nothing is tuned
+towards anything. The survey races the settings as they are now, then each
+switch at each of its values with the rest as they are, and keeps every time.
+`--class` and `--weather` (and `--time`) take a list or `all`, so a single
+command covers every sub-class in both weathers:
+
+```bash
+tools/tune_difficulty.py hometown --survey --class all --weather all \
+    --params tools/difficulty_params_quick.ini
+```
+
+`difficulty_params_quick.ini` has the strongest switches at their two ends,
+which comes to about ten races for each class and weather. Every race is
+appended to `build/game/autorace/results.jsonl` as it ends: the race, the
+settings, and each opponent's driver, car folder, full car name (from its
+`fedata.eng`), sub-class, laps and times. A race already in that file is not
+raced again, so the same command run again carries on where it stopped. The
+games run at a lower priority (`--nice`, 10).
+
+Races run `--jobs` at a time (a quarter of the CPUs, at most 4), `--repeat` each
+(averaged), and in real time unless `--speed` says faster. Each race's log, its
+result and the whole run as CSV and JSON stay under `build/game/autorace/`.
+
+Each race is the game started with `NFS_AUTORACE=1` (`native_autorace.cpp`). The
+films end at once, and the menu loop (`menuLoop`) goes straight into a single
+race of one player: your last settings, overridden by `NFS_AUTORACE_TRACK`,
+`_LAPS` (any number from 1 to 99), `_WEATHER`, `_TIME`, `_CLASS` and `_SKILL`, with
+no traffic and a full grid. Your own car is given nothing at every step: where
+`sub_4c67a0` has handed the cars that step's inputs (the race queue's ring at
+`0x7d3714` copied to `0x7d36f0 + 4 * player`), `autoRaceStep` zeroes the
+player's (`tools/apply_autorace.py`, at 0x4c52f6 in `sub_4c4e40`). So the car
+stays parked on the grid, with its collisions off, and the opponents race on
+their own -- unless `NFS_AUTORACE_THROTTLE` is on: then it is given full
+throttle (the second of the four bytes, 0xff) from the start, straight ahead,
+and "[AUTORACE] go" is logged as the race's clock starts. That is the opening of
+a race as a player drives it, for timing the frames: `tools/race_bench.py` runs
+it (Atlantica at night, 10 s, `NFS_AUTORACE_LIMIT`) once per set of switches and
+writes the medians of `NFS_FRAME_TRACE`, `NFS_GPU_TIMERS` and
+`NFS_CAR_DETAIL_TRACE` over the driving to `build/game/bench/race-bench.json`.
+Once every opponent has done its laps (`[car+0x234]`), or
+`NFS_AUTORACE_LIMIT` seconds of the race have gone by, the result goes to
+`NFS_AUTORACE_RESULT` as JSON: each opponent's driver (the standings table), its
+car (`+0x1e4`), its laps and their times (`+0x240`, 1/64 s each). The game then
+ends at once. Nothing the game writes reaches its own files during such a run:
+any file it opens for writing is a copy in the temporary folder
+(`lib/sdl-backend/file.cpp`), so your settings stay as they were and several
+runs can go at once. `NFS_HEADLESS` hides the window, swaps without vsync and
+ignores focus. `NFS_TIME_SCALE` (up to 16) makes the game's timers fire that
+much sooner, the race's clock among them (`lib/timer.cpp`), and raises
+`NFS_FPS_CAP` by as much, so each frame covers the same ticks as in real time.
+The port's per-frame work on the opponents still sees a sped-up clock, so real
+time is the faithful setting.
+
+A caveat to keep in mind: with your car parked, the opponents race with no one
+near them. The port's rubber band (`NFS_AI_RUBBER`) helps only racers far behind
+the player, which none are. If the game itself holds back cars far ahead of the
+player, they would be slower here than in a real race.
+
+**The player's collisions** (`NFS_PLAYER_COLLISIONS`, on; `0`/`off` for none,
+and always none in an automatic race). `sub_4310c0` puts each car on the
+frame's list. For every car already on the list within the two cars' reach
+(`+0x120`), it calls `sub_430c80(car, other)`, which pushes the two apart (up to
+32 steps of `sub_42fee0`) and then knocks them (`sub_42f280`, both cars'
+velocities and spins). `carsCollide`, hooked at its top, leaves out any pair
+with a player's car in it (`[0x5efa48]`), so you drive through opponents,
+traffic and cops alike.
 
 ### A race loads in a moment
 
@@ -3933,6 +4140,19 @@ The tables are sized **512**, twice the id range, because the game asks
 the traffic code — a traffic body's id, which runs to `0x1f3`. Sized for the
 first only — 260 entries — a 256-car race crashed mid-race; 512 holds both.
 
+A race car's texture had the same limit: `sub_4b7d30` paints a car's
+`car00.tga` in its race colour only for a number up to 49, and gave any other
+the shared, uncoloured one -- so every car past the fiftieth (the Eleanor,
+`gt5e`, at place 60, and many opponents) raced in its texture's own grey,
+whatever colour was chosen, while its dot on the minimap had the colour. A
+number up to 0x1f3 with a car loaded at that place is painted now, a traffic
+record excepted: in the port's native `sub_4b7d30`, the one that runs
+(`carTexturesNative`, `paintedPastFifty`, `native_render.cpp`), and in the
+generated one for when the native is off (`tools/apply_car_paint.py`) -- the
+first fix went into the generated one alone and changed nothing.
+`NFS_PAINT_TRACE=1` logs each car past 0x31: its number, record, the path
+and its colour.
+
 **What is left**: the traffic bodies. Their ids are 50 to 66, their names are
 in the game's own table at `0x55cfb0` ("0008", "0009", … the folders under
 `carmodel/traffic`), and they are not loaded cars, so the game names them by
@@ -3948,7 +4168,10 @@ from `0x55cfb0` (`nfs3hp.7.cpp`, marked PORT). A player car past the fiftieth
 place went down the traffic folder's path too (a traffic body came up in its
 place); `sub_42c950`, which builds a race car's model path, now takes the car's
 own folder for a number of 50 or more that has a car loaded at that place
-(`tools/apply_car_model_path.py`). Its name in the race summary was blank for the same
+(`tools/apply_car_model_path.py`) -- for a racer or a cop only: a traffic
+record (the last `[0x6fd528]` of the race's records) keeps the traffic path,
+since its ids, 50 to 66, are places that hold a car too, and traffic came up
+as player cars (a Zonda) before. Its name in the race summary was blank for the same
 reason: `sub_439250` answers a number from 50 to 0x1f3 with a traffic body's
 blank text; it takes the record's name where a car is loaded there
 (`tools/apply_car_name.py`). The whole fix means letting `sub_439a50` answer by id — the record's own
@@ -4112,6 +4335,103 @@ load and the setup completes at 85% of the arena, and the race then faults in
 the collision code, because the `.col` in its slot is Rocky Pass's. Until a
 `.col` can be generated (below), only the nine shared tracks are drivable.
 
+### Tracks past the nine: imported add-on tracks
+
+An NFS3 add-on track is made to replace one of the game's nine: its files carry
+that slot's number (`tr00.frd` for Hometown, `tr07.frd` for The Summit) and its
+readme says to put them over `gamedata/tracks/trk00N`. `tools/import_track.py`
+puts each one in a folder of its own instead, and the game's nine are not
+touched:
+
+    python3 tools/import_track.py                 # every .zip in import/tracks
+    python3 tools/import_track.py X.zip --name "Mystic Peaks" [--base 7]
+    python3 tools/import_track.py --list
+    python3 tools/import_track.py --remove trk011
+
+The folders are `trk009` on (at most 32), each with a `track.ini` (`name`,
+`base` -- the slot the add-on was made for, from its `trNN.frd` -- `source`, and
+`road`, the FRD's SHA-1, so an archive already imported is skipped). The files
+are flattened out of the archive's folders, in lower case, readmes left out;
+nothing is borrowed from the base, so a file the add-on lacks is missing for the
+game as it was with the readme's install (no `speedsf.bin`: the opponents aim
+for 64 m/s; no `trNN.ccm`: `sub_41e180` goes on without it). The road is read
+the way the loader reads it and checked against the track arena
+(`port_track.py`'s `loader_reads` and `arena`) before anything is written. The
+first three: Proving Grounds (`trk009`, base Country Woods), Autumn Valley
+Speedway (`trk010`, Hometown), Mystic Peaks (`trk011`, The Summit; its loading
+slide `t7_00.qfs` comes with it).
+
+**Raced as its base** (`native_track_imports.cpp`). `[0x6fd4ac]` indexes
+nine-entry tables all over the game -- art, places, the cops' regions, music,
+records -- so it is never set past 8. An imported track is raced with
+`[0x6fd4ac]` its base, and every file the game opens from the base's folder
+(`gamedata\tracks\TRK00N\...`) is opened from the imported folder instead
+(`win32::File::setReadSubstitute`, through `menu_data.cpp`'s), as is the
+loading slide `fedata\art\slides\T<base>_NN.qfs` when the folder has one.
+That holds from the menus' leaving for a race (`menuLoop`'s race actions,
+`tracks::intoRace`) until the menus start again (`tracks::backInMenus`), and
+only for a single race, Hot Pursuit included, on this machine: not a
+tournament or knockout, which choose their own tracks, nor a network race. The
+port's own reads of a track's files go the same way (`rainsOn` through
+`tracks::raceFolder`). Its records are its own: `fedata\stats\records.dat`
+is read and written (`File::setWriteSubstitute`, new) as the folder's
+`records.dat`, made as the game makes a missing one (0x4197c bytes, version
+0x10) before the race -- the game's loader reads what it is handed without
+asking whether the open worked.
+
+**The list.** The menus' list "tracks" (entry 0x5563fc of the table at
+0x5563e8: Location's droplist, the main screen's Location cascade, Track Info)
+gets a block of the game's heap for its lines, its shown flags and its choice
+(`tracks::installTrackList`, from `loadMenus` beside the paint list): the nine
+copied from 0x55636e/0x556382 every frame (a won track turns on there,
+`sub_442b60`), then the imported ones, text numbers 0x920 on (`specialText`
+answers them with their names; 0x940 is the far cars'), shown as their base
+is. "rectrk", the records screen's list, keeps the game's arrays. The choice
+and `[0x6fd4ac]` are kept in step each frame of the menus and before each
+screen (`tracks::syncTrackChoice`): a choice made on a list goes into
+`[0x6fd4ac]` (an imported track's base), and a track the game sets itself
+(a series, the saved settings) shows on the list. The imported track chosen is
+remembered as `NFS_IMPORTED_TRACK` (its folder) in `nfs3hp.ini`, and chosen
+again when `[0x6fd4ac]` is its base. Track Info shows the base's picture but no
+map places and no spoken description for an imported track. What else is the
+base's: the track's name in the race and its results, the difficulty label, the
+3D map on Location, the leaves/dust and colour grade, the weather's kind
+(from the imported `3trNNw.hrz`). A saved replay of a race on one plays on
+whatever the list holds when it is loaded.
+
+`NFS_AUTORACE_TRACK` takes an imported track's name or folder (`"Mystic
+Peaks"`, `trk011`, `11`). `port_track.py --reset` leaves folders with a
+`track.ini` alone and `port_track.py` will not write into one.
+
+### The opponents' speed tables
+
+`speedsf.bin` (the track raced forwards) and `speedsr.bin` (backwards), in each
+track folder, are where the opponents aim to be going. N is the track's road
+vectors, the `.col`'s block 15 (36 bytes each, the centre in 16.16, y up, about
+6 m apart: 959 for Hometown). A file is ceil(N/2) bytes of speed, one for every
+two slices, then N bytes of which only the top four bits are used:
+
+- the speed is metres a second: `sub_40e080` reads byte `[slice / 2]` as a
+  float (64 when the file could not be read, `[0x56f22c]`), so km/h is the
+  byte × 3.6;
+- `sub_40e0c0` reads the second part's byte `[slice] >> 4` (7 without the
+  file); what it steers is not known yet;
+- `sub_409330` puts the speed at `car + 0x7b0`: over 67.0545 m/s (150 mph) it
+  is pulled towards that by the car's factor at `+0x700` when that is under 1,
+  then held to the car's top speed (its data table's `+0x1cc`, times a factor),
+  then multiplied by the difficulty's factors (at most 1). The tracks' long runs
+  of 88, 112 or 128 are flat out.
+
+`tools/ai_speeds.py show TRACK` is an editor for them: the road from above
+coloured by the speed, numbered every 50 slices, and both directions as a graph;
+a stretch is picked by dragging across the graph or clicking the map at its two
+ends, and changed with the window's buttons (a speed typed in, +-5 and +-10
+km/h, x0.9 and x1.1, undo), both files written on Save. From the command line it
+also changes a stretch (`set TRACK FIRST LAST --kmh/--scale/--add`, `--reverse` for the backwards
+file, round past the start when LAST < FIRST), keeping the shipped file as
+`.orig` for `restore`. A byte covers two slices, so a change moves in steps of
+3.6 km/h and whole pairs of slices.
+
 ### Seeing and tuning a car's performance
 
 `carp.txt` is the whole physics of a car: 80 labelled fields, plain text, and
@@ -4162,10 +4482,19 @@ final drive, top speed, drive, brakes, grip, tyres). With several cars it
 adds `compare.png` (top speed, 0-100, 0-200 and power to weight, every car
 ranked) and `summary.csv`.
 
-A car's class is carp.txt's field 1 ("Car Classification": 0 A, 1 B, 2 C, 3 the
-bonus car). `class` lists the cars of each class, shows a car's, or changes it
-(`class hgts B`, or `set hgts class=B`, which `clone` takes too); `edit` has a
-Class box (0-2) at the top of the specs. The class decides who may race whom
+A car's class, as the game races it, is the word at 0x0a of its `fedata.*`
+text (0 A, 1 B, 2 C): `sub_439d90` copies it into the car's record
+(`[record+0x388]`), and the class lists, the opponents' draw, the menus' "Class
+A" and the nitro go by that. carp.txt's field 1 ("Car Classification", 3 the
+bonus car) is read by nothing that decides a race; 26 cars had the two
+disagree, so a sub-class worked out from field 1 (`car_classes.py`) could
+name cars the game had in another class -- "Class CC" opponents drew from
+the game's class C, where only the Supra was CC, and raced it and the
+player's own car (2026-12-06). `class` lists and shows the game's class
+(`class_of`) and changes it (`class hgts B`, or `set hgts class=B`, which
+`clone` takes too), writing both: field 1 and the word in every `fedata.*`,
+loose and in `car.viv` (`set_game_class`). `edit`'s Class box (0-2) at the
+top of the specs writes field 1 only. The class decides who may race whom
 and scales the nitro (A full, B 85%, C 70%). More classes than these three
 (AAA, AA, BB in the TODOs) are not possible by this field alone: the game's
 class lists and menus know three.
@@ -4265,6 +4594,46 @@ or else the repository's (the folder above `tools/`), so they run from
 anywhere; and the list holds every car's folder under it -- the racers, and
 the traffic and police cars further down (`traffic/0001`,
 `traffic/pursuit/0005`; `car_perf.car_folders`).
+
+### A car's stats on the car screens
+
+Under the turning car on the car screens (`CAR1.MNU`, `CAR2.MNU`) stand three
+bars, ACCELERATION, TOP SPEED and HANDLING, each three pointed segments,
+`<====><====><====>`, filled from the left by the stat: a share of the best any
+installed car has, so a full bar is that car and an empty one is 0. An
+outlier (past Q3 + 1.5 IQR of the field, such as `mack`'s 720 km/h) does not
+set the best; its bar is just full.
+`tools/car_stats.py --write` measures them from each car's `carp.txt` into
+`gamedata/carstats.txt`:
+
+- **acceleration**: the area under the car's acceleration curve (the game's
+  own table, acceleration against speed) from 0 to its top speed, so both
+  how hard it pulls and how far up the speed range it keeps pulling count;
+- **top speed**: the car's maximum velocity;
+- **handling**: 85% cornering, 15% braking, each on the field's own range
+  (the worst car 0, the best 1), so an empty handling bar is the worst car,
+  not 0 km/h. Cornering is the mean speed inside three corners (30 m and 80 m
+  right angles, a 200 m sweep) -- the arc alone, not the braking before it --
+  in the corner model of `tools/car_handling.py` (grip, downforce, steering),
+  every car given the same engine there so that only the handling fields
+  count; braking is the brakes' deceleration (carp.txt's field 18). The model
+  has no slide, push or weight transfer (the game's handling code is not
+  decompiled), so a car that is hard to turn for those reasons is not marked
+  down for them. Measured from 120 m before each corner, as at first, the
+  braking zone counted for most of it, and the model planned its braking
+  point with the brakes' figure alone while the tyres gave less: a car with
+  strong brakes (`coug` 19 m/s2, `69gx` 16) came into the corner twice too
+  fast and slid through it, which counted as speed. The model now brakes for
+  the lower of the two (`simulate`, `car_handling.py`).
+
+Only the folders right under `gamedata/carmodel` count; run it again after a
+car is added or changed. `tools/import_tmp_cars.sh` does, with
+`car_classes.py --write`, after it installs the cars in `tmp_cars/`. The game reads the file at start
+(`native_car_stats.cpp`, `setCarStatsFolder`); the car screen names its car
+each pass (`carStatsShown`, from `onCarFrame`) and the bars are drawn while it
+does, as the overlay's menu layer (`OverlayMenu`), the one layer the renderer
+shows outside a race. A new car's bars move to its stats over 0.3 s; a car not
+in the file shows none.
 
 ### Marking a car's exhausts
 
@@ -4528,11 +4897,11 @@ the next time the game starts.
 
 | Variable | Default | Description |
 |---|---|---|
-| `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. |
-| `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. Android's EGL refuses it and keeps plain vsync. |
+| `NFS_FPS_CAP` | `30` | Frame rate the renderer paces presents to. The game's logic is tuned for 30 Hz. Only a frame early for its time waits: a late one, one that already waited for the GPU in the present, or any while the recent mean frame (about 8 frames) is slower than the cap starts the count afresh (`paceFrame`), so the cap never holds back a machine slower than it. |
+| `NFS_VSYNC` | adaptive | Where the driver has it, a frame that misses the screen's refresh goes out at once, torn, instead of waiting a whole refresh more (at 30 frames a second on a 60 Hz screen a 34 ms frame was shown at 50); on time, a frame waits for the refresh as before. `strict`: plain vsync. `off`/`0`: no wait in the swap at all -- the default under Wayland, whose EGL has no adaptive interval (a frame a little late waited a whole refresh more: a race at 25 frames a second unpaced played at 17, 2026-12-11) and whose compositor shows the newest frame without tearing; any other value there keeps vsync. Android's EGL refuses it and keeps plain vsync. |
 | `NFS_SMOOTH_MOTION` | off | `1`/`on`: each frame drawn as of the moment it is drawn, the cars and cameras carried past the last tick (The world drawn as of the moment it is drawn). Off by default: the frames looked smoother without it. |
 | `NFS_SMOOTH_TRACE` | unset | `1`: log each frame's ticks, how far past its tick it was drawn, and how far the player's car was carried. |
-| `NFS_FRAMES_IN_FLIGHT` | `1` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
+| `NFS_FRAMES_IN_FLIGHT` | `2` | Frames the GPU may have queued past the one being drawn, up to 4; `0`: the driver's own. Two since 2026-12-12: one cost 1.5-2 fps on the UHD 630 (`tools/race_bench.py`). With a GPU slower than the pace the driver queued frames, then caught up all at once -- every eighth frame or so held for ~80 ms and the next carried 7-9 ticks, the road jumping back and forth (2026-12-10). A fence after each swap, waited for at the next, spreads that wait over every frame. |
 | `NFS_WINDOW` | unset | Desktop only: the window's size as `WIDTHxHEIGHT`, e.g. `1600x900`. Unset, 1280x720 fitted to the display. |
 | `NFS_FULLSCREEN` | on | Desktop only: `0` opens a window instead of the whole screen; `1` or unset starts borderless fullscreen, as Alt+Enter's is. |
 | `NFS_GAMMA`, `NFS_BRIGHTNESS`, `NFS_CONTRAST` | `1.0` | Applied to the finished frame in the final blit, so menus and movies are covered as well as a race. |
@@ -4543,12 +4912,19 @@ the next time the game starts.
 | `NFS_HAZE` | on (`0.8`) | `0`/`off`: the fog worked out at the corners and mixed into its flat colour, as the game has it. A number: how far the fog fades towards the sky behind (Haze, glow, colour grade and anti-aliasing). |
 | `NFS_BLOOM` | on (`0.6`) | `0`/`off`: no glow around lights brighter than the sky. A number: how strong. |
 | `NFS_GRADE` | on | `0`/`off`: no colour grade per track and light. |
-| `NFS_RENDER_SCALE` | `0.7` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. `0.7`, the default since 2026-12-11, is about half the pixels: at the whole size an Intel UHD could not keep a night race at 1080p smooth (Drawing the world smaller). |
+| `NFS_RENDER_SCALE` | `1` | `0.5` to `1` (`1`, `0` or `off`: the whole size): the race's world (track, cars, particles, the whole-picture pass) drawn at that share of the frame's width and height and scaled up; the HUD, mirror, overlay and menus stay at full size. The whole size by default again since 2026-12-12: the 0.7 default of 2026-12-11 was for an Intel UHD that turned out to be held back by another program's CPU load, not the pixels (Drawing the world smaller). |
+| `NFS_RENDER_SCALE_AUTO` | off | With `NFS_RENDER_SCALE` under 1, the world's scale moves between 0.5 and it with how the frames keep their time (`adaptScale`): every half second, 5% down while the frames run late for the cap and wait for the GPU, 5% up while they wait for the clock 15% of the period, not up again for 5 s after a step down. A heavy stretch of track is drawn a little softer rather than slower. `0`/`off`: the scale fixed. |
+| `NFS_RENDER_SCALE_TARGET` | `1.0` | With `NFS_RENDER_SCALE_AUTO`, the share of the cap's period the machine's own frame time may take before the scale goes down (0.6 to 1.2). |
+| `NFS_RENDER_SCALE_LEAST` | `0.5` | With `NFS_RENDER_SCALE_AUTO`, the least scale (0.3 to 1). |
+| `NFS_PACE_EVEN` | on | Frames spaced at the machine's own sustained rate (the mean of their time less the wait for the clock), never faster than `NFS_FPS_CAP`: each frame carries about two of the race's ticks instead of runs of one and then seven or eight. `0`: held to the cap only, unpaced while slower than it -- more frames a second, in bursts. |
+| `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
+| `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
 | `NFS_EXPOSURE` | on (`0.7`) | `0`/`off`: no auto-exposure. A number up to 1: how much of the difference from the track's usual brightness is made up (Haze, glow, colour grade and anti-aliasing). `NFS_EXPOSURE_TRACE=1` prints it once a second. |
 | `NFS_PAINT` | `gloss` | The cars' paint, every car's: `gloss` (the game's lacquer, shaped by `NFS_CAR_SHINE`), `chrome`, `matte`, `iridescent`, `candy` or `pearl` (The cars' paint). |
+| `NFS_IMPORTED_TRACK` | (none) | The imported track last chosen on the Location list, by its folder (`trk011`); written by the menus (Tracks past the nine: imported add-on tracks). |
 | `NFS_CAR_SHINE` | `1` | How much the cars' reflection is shaped by how the body faces the view -- sharper highlights, stronger towards the edges -- 0 to 1; `0` the game's own (The cars' paint). |
 | `NFS_TEXTURE_SHARP` | on | `0`: textures seen larger than they are drawn bilinear, as the GPU does, instead of Catmull-Rom. |
 | `NFS_HEADLIGHT_REACH`, `NFS_HEADLIGHT_WIDTH` | `2`, `1.4` | How far the headlights' patch on the road reaches and how wide it is, against the original's (0.25 to 4; `1` and `1` are the original). |
@@ -4578,12 +4954,15 @@ the next time the game starts.
 | `NFS_AI_PACE` | `1.06` | How much harder the opponents pull (their aim for speed times half the difference), 0.5 to 2; `1` the game's difficulty. |
 | `NFS_AI_EXPERT` | `1.12` | The Beginner pace (`NFS_AI_BEGINNER`) for Expert opponents: their engines' pull and the speed they aim for, 1 to 1.5; `1`/`off` as the game has it. |
 | `NFS_AI_CARS` | `1` | Opponents keep off one another (a soft priority below objects and walls); `0`/`off` none (High-speed driving). |
+| `NFS_AI_GYRO` | `1` | A PD controller on each opponent's yaw rate keeps it pointing along the track: slides and spins are caught, only a huge hit turns it far; `0`/`off` none, up to `2` (High-speed driving). |
+| `NFS_AI_RUBBER` | `1` | A racer far behind the player (350 m and more) is helped to catch up -- aim speed, pull and grip, up to 1.1 km -- without passing racers on the way or the player; never slows the ones ahead; `0`/`off` none, up to `2` (High-speed driving). |
 | `NFS_AI_RAIN` | `0.5` | How much of the rain the opponents feel, `0.1` to `1` (1 the game's whole): the share not felt is given back as pull (the wet's tenth off it), the pace through corners and grip; nothing in the dry (High-speed driving). |
 | `NFS_AI_GRIP` | `2.5` | More sideways grip for every opponent racer, up to `3` times: the slide the tyres did not hold is taken away at once, the bend braking counts on it too (High-speed driving). |
 | `NFS_AI_FAST` | `1` | Opponents drive the bends at the game's own aim, no braking of their own (as before `bendCap`: quick, now and then into a wall, put back at once after a hard hit); `0`/`off` the careful driving, braking for the bend ahead. `NFS_AI_BEND` set decides the braking by itself. |
 | `NFS_AI_BEND` | `1` | Opponents brake for the bend ahead: the aim speed is cut to what the bends within ~4.5 s of drive allow (`bendCap`); up to `2` brakes earlier, `0`/`off` none (High-speed driving). |
 | `NFS_AI_MARGIN` | `1` | The pace and corner boosts fade to nothing for aims from 45 to 70 m/s; `0` leaves them whole (High-speed driving). |
 | `NFS_AI_DODGE` | `1` | Opponents steer round solid objects in the road (boulders, walls, pillars; not trees/lamps, which they knock down) and ease off if still on one close up; `0`/`off` none (High-speed driving). |
+| `NFS_AI_FORK` | `1` | Opponents get past an object in the middle of a split in the road: they keep looking past a split node their line clears, and with no lane free by the full dodge margins squeeze through the widest gap left; `0`/`off` the dodging as it was (Solid objects in the road). |
 | `NFS_AI_LINE` | `1` | Opponents cut bends: the lane `[+0x7b4]` is moved to the inside of the bend ahead, up to 85% of the way to the edge for a bend of 0.3 rad or more; up to `1.5`, `0`/`off` the game's lane (High-speed driving). |
 | `NFS_OPPONENT_CARS` | on | `0`/`off`: the opponents drawn from the retail cars only, as the game has it. On: any car of their class an opponent may drive, added ones too, the first of them a copy of the player's (The grid). |
 | `NFS_BLOCK_DETAIL` | on | `0`/`off`: the track's own detail levels for the blocks it holds at less detail whatever their distance. On: those left to the distance like the rest, all of it at View Distance Full (Blocks held at less detail). |
@@ -4591,6 +4970,10 @@ the next time the game starts.
 | `NFS_GRID_TRAFFIC` | on | `0`/`off`: a full grid has no traffic, as the game has it. On, Traffic can be chosen with a full grid, and it is a third of the usual: two cars for one player (The grid). |
 | `NFS_PURSUIT_GRID` | on | `0`/`off`: Hot Pursuit always one opponent, as the game has it. On, its Number can be chosen; a full grid is six opponents, as many as the cops' radio has banks for (The grid). |
 | `NFS_AI_TRACE` | off | `1` logs which car each opponent is at the start of a race, then each opponent once a second (and where the cops and the traffic are), every step it takes to get unstuck, every split it steers round and every time it flashes the player (`[AI]`). |
+| `NFS_PLAYER_COLLISIONS` | on | `0`/`off`: the player's car does not collide with other cars -- opponents, traffic, cops (Timing the opponents against a target). |
+| `NFS_AUTORACE` | off | `1`: straight into a race with no one driving, the result written and the game ended once the opponents are done; `NFS_AUTORACE_TRACK`, `_LAPS`, `_WEATHER`, `_TIME`, `_CLASS`, `_SKILL`, `_LIMIT`, `_RESULT` (Timing the opponents against a target). `tools/tune_difficulty.py` sets them. |
+| `NFS_HEADLESS` | off | `1`: no window shown, no vsync, focus ignored (for `NFS_AUTORACE`). |
+| `NFS_TIME_SCALE` | `1` | The game's timers, the race's clock among them, this many times faster, up to 16; the frame cap raised as much. |
 | `NFS_NET_PORT` | `9803` | TCP port of network races, as the Modern Patch has it; the launcher's Network screen offers the original's `1030`. |
 | `NFS_NET_TRACE` | off | `1` (extra `net_trace`) writes a network race into the log: EA's comm library events and packet sends (`[COMM]`), up to 400 datagrams per socket instead of 16 (`[NET]`), and each new indirect call target once per thread after the IPX transport opens (`[CALL]`). For finding where two machines stop on the way into a race. |
 | `NFS_FE_NATIVE` | on | `0` leaves every hooked decompiled menu function, the screens' and the engine's, to the generated code (see Decompiled menus); the main menu, what it calls of the menu loop and the dialogs, and the controls' screens are native whole and stay native. |
@@ -4611,7 +4994,7 @@ the next time the game starts.
 | `NFS_SIGN_TRACE` | unset | `1`: log each picture taken for a sign, with its hash; `2`: each white-and-black picture that might be one too. |
 | `NFS_SIGNS_ADD`, `NFS_SIGNS_NOT` | unset | Hashes (hexadecimal, comma-separated, as `NFS_SIGN_TRACE` logs them) of pictures to take for signs, or to leave out. |
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
-| `NFS_BLUR_HALF` | on | `0`/`off`: the motion blur worked out in the composite at the frame's size, as before; on, at half the world's size and read back (Motion blur at half size). |
+| `NFS_BLUR_HALF` | off | On: the motion blur worked out at half the world's size and read back (Motion blur at half size), cheaper and softer; off (the default again since 2026-12-12), in the composite at the frame's size. |
 | `NFS_BLUR_BENCH` | unset | `1`: the motion blur whole whatever the speed, its streaks straight out from the middle -- for `tools/bench_fps.sh`, whose car stands still (Motion blur at half size). |
 | `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
@@ -4628,6 +5011,9 @@ the next time the game starts.
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
 | `NFS_PERF_TRACE` | unset | `1`: once a second, what the port's particles cost the game thread (and the mirror's), how many there are and how many are added a frame, and where the GL thread's time goes in a race frame -- the world, the particles, the rest of the whole-picture pass -- each ended by a `glFinish`, so slower while it is on (`[PERF]`); and at once, any frame over 35 ms on the game thread, with the textures the game uploaded in it, their size and the time they took (`[PERF] slow frame`). `2`: each costly effect left out in turn, two seconds each -- haze, bicubic textures, grain, the wet road, headlights on objects, object shadows, motion blur, FXAA, glow, the lamps' halo, light trails, lens rain, auto-exposure -- and a line for each of the times without it, to find what each costs on this GPU; the picture changes as it goes. |
 | `NFS_FPS_METER` | unset | `1`/`on`: a frame rate meter in the picture's top right corner over a race, over the rest of the overlay -- the frames a second of the last half second (red under 20), and a line of the last 30 s from 0 to 30 (more held at the top), in bins of a quarter second; the game thread's rate, a frame each swap (`native_fps_meter.cpp`). |
+| `NFS_GPU_TIMERS` | unset | `1`/`on`: where the GPU's time goes in a frame, without stalling it -- a timestamp query at each mark the GL thread passes (waiting: from the last swap to the frame's first draw; the world; particles; the lamp layer's levels; exposure; glow; the shadows' rays; SMAA; the blur's half-size draw; the composite; the HUD; the overlay; the present; the swap), read back frames later, and once a second each part's average (`[GPU]`, `gputimer.cpp`). Desktop GL only. |
+| `NFS_FRAME_TRACE` | unset | `1`/`on`: once a second, where the game thread's time went a frame (`[FRAME]`, `frametrace.cpp`): its own CPU (the thread's clock), and its waits -- for the GL thread's last frame (`present`), for the clock's pace (`pace`, `NFS_FPS_CAP`), for another of the game's threads to hand the context over (`context`), in the game's own Sleep (`sleep`) and its WaitForSingleObject / WaitForMultipleObjects (`events`); the rest unaccounted for (the system's own: other threads, page faults, a slower clock). |
+| `NFS_PROFILE` | unset | `1`/`on` (Linux): the game thread's CPU sampled every 1 ms of it (a timer on the thread's own clock, SIGPROF, `backtrace`), the stacks written every 5 s to `NFS_PROFILE_OUT` (`game/bench/profile.raw` beside the executable); `tools/profile_report.py` lists where the time went, self and inclusive, by the executable's symbols (`profiler.cpp`). |
 | `NFS_WEATHER_PARTICLES` | on | `0`/`off`: the game's own flakes and drops, drawn as squares cut out of nothing, instead of the port's (The weather's flakes and drops, the port's own). |
 | `NFS_SPRITE_TRACE` | unset | `1`: one line for each kind of draw in the frame -- the texture the game gave it, its format and levels, whether and by what colour it is cut out, what it is blended by, its depth and clip. For finding a sprite that is cut out by nothing. |
 | `NFS_CHROMA_TRACE` | unset | `1`: print each colour the game cuts its pictures out by, once each (`[CHROMA] keyed out: 0x0000f800 (0,248,0)`), for telling one picture's key from another's. |
@@ -4646,8 +5032,8 @@ the next time the game starts.
 | `NFS_GRIP_ON_OPPONENTS` | on (`1`) | `0`/`off`: grip by terrain for the player's car only, not every car (Grip by terrain). |
 | `NFS_SLIPSTREAM` | on (`1`) | `0`/`off`: no slipstream. A number up to 3: how strong the push behind another car (Slipstreaming). |
 | `NFS_SLINGSHOT` | `1` | The player's push on pulling out of a slipstream (`native_boost.cpp`): its strength, up to 3; `0`/`off` for none. |
-| `NFS_SLINGSHOT_PUSH`, `_SECONDS` | `3.5`, `2.5` | m/s² at its start, and the seconds it wears down to none over. |
-| `NFS_SLINGSHOT_FOLLOW`, `_FULL` | `1.5`, `4` | Seconds in a slipstream to earn one, and for all of it (less: that share). |
+| `NFS_SLINGSHOT_PUSH`, `_SECONDS` | `6`, `2.5` | m/s² at its start, and the seconds it wears down to none over. |
+| `NFS_SLINGSHOT_FOLLOW`, `_FULL` | `0.75`, `2.5` | Seconds in a slipstream to earn one, and for all of it (less: that share). |
 | `NFS_LAUNCH` | `1` | The player's launch at the start: its strength, up to 3; `0`/`off` for none. |
 | `NFS_LAUNCH_PUSH`, `_SECONDS` | `3`, `1.5` | A perfect start's push, m/s², worn down over these seconds. |
 | `NFS_LAUNCH_REVS_LOW`, `_HIGH`, `_THROTTLE` | `0.85`, `0.99`, `0.9` | A perfect start: the revs as a share of the redline, and the throttle, as the cars are let go. Over `_HIGH`: wheelspin. `NFS_ACTION_TRACE=1` logs each launch. |
@@ -4657,6 +5043,8 @@ the next time the game starts.
 | `NFS_NITRO` | on (`4`) | `0`/`off`: no nitro. A number up to 8: how hard it pushes -- 4 by default, twice the push it first had (Nitro). |
 | `NFS_NITRO_PUSH` | `5` | m/s2 the bottle adds at a standstill, less the faster the car goes; up to 15 (Nitro). |
 | `NFS_NITRO_SECONDS` | `3` | How long a full bottle burns, up to 10 (Nitro). |
+| `NFS_NEAR_MISS_SPEED` | `48` | km/h of velocity difference a pass of a traffic car needs to be a near miss, up to 300 (Nitro). |
+| `NFS_NEAR_MISS_LATERAL` | `4.5` | m across the player's line, centre to centre, a traffic car may pass and still be a near miss, up to 10 (Nitro). |
 | `NFS_NITRO_KEY` | `0x00002a04` | The key that lights it: a binding's character, scan code and device. Left shift as shipped; Controls writes it (Nitro). |
 | `NFS_NITRO_UI` | on | `0`/`off`: no bottle on the HUD (Nitro). |
 | `NFS_NITRO_FILL` | `1` | How quickly the race fills the bottle, a multiplier on the slipstream's, a drift's and a jump's, up to 5; `0`/`off` for a bottle nothing fills (Nitro). |
@@ -4669,6 +5057,7 @@ the next time the game starts.
 | `NFS_NITRO_AI` | on | `0`/`off`: the opponents have no nitro of their own (Nitro). |
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
 | `NFS_OPPONENT_LIST` | on | `0`/`off`: the game's own standings table instead of the port's list. |
+| `NFS_OPPONENT_LIST_SIZE` | `1` | The opponent list's size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
 | `NFS_KNOCK_TREES` | on (`1`) | `0`/`off`: trees and lamp posts stand as the game has them, solid (Trees and lamp posts knocked down). |
 | `NFS_TREE_MASS` | `1` | Times 150 kg: how much a tree slows the car that knocks it down; `0` for none. |
 | `NFS_LAMP_MASS` | `1` | Times 70 kg: the same for a lamp post. |
@@ -4756,7 +5145,6 @@ bring from your own disc.
 
 **Cascade rows' colour** (`tools/apply_cascade_colour.py`): `sub_44fc70` draws an open cascade's rows greyed (0x4a96, near black over the popup) when `sub_449df0` calls the screen greyed; the multiplayer class list (None, A, B, C) came up that way though usable. An enabled cascade (item state bit 1 clear) now never gets the greyed rows.
 
-
 ### High-speed driving (opponents)
 
 Why opponents hit walls at speed (read from `native_ai.cpp` and the generated
@@ -4841,7 +5229,7 @@ solid objects of the car's block and the next two, from `hardObjects`
 knocked down, so the opponents drive through them as before. Each object is put
 across the road (the nearest track node to it gives its lane, by the same
 `[+0x7b8]` sign as `racingLine`) as a stretch of lanes to keep out of -- its
-reach plus `kDodgeRoom` (1.5) car half-widths either side. When the lane
+reach plus `kDodgeRoom` (2) car half-widths either side. When the lane
 the car steers for (the game's, the racing line's, or the fork's) falls in one, it
 takes the nearest lane outside it that is on the road, not across a gap of the
 node's slice mask and not in another object, and keeps that choice till it is
@@ -4850,6 +5238,22 @@ snapped, so the car is not unsettled; only if it is still on an object when it i
 under 2 s from it does it hold 90/75/55% of its aim (`dodgeSlow`, through the same
 cut as `bendCap`), and 60% when there is no way round. `NFS_AI_TRACE=1` logs
 `object ahead ... lane a -> b`.
+
+**Objects in the middle of a split (`NFS_AI_FORK`, 1; `0`/`off` as before).** Two
+fixes for opponents driving into a boulder or pillar where the road forks.
+`forkAhead` used to stop at the first split node the car's line was clear of;
+it now goes on to the later ones, where the gap widens into the line. And
+`dodge` only tried lanes `kDodgeRoom` car half-widths (and 0.8 m) off an object
+and `kDodgeEdge` from the road's edge -- more room than the way round a boulder
+in a fork often has, and with no lane free it only eased off to 60% and drove into
+it. Now it takes the lane through the widest gap between the objects' own
+extents, the road's edges and the gaps in its slice mask (`squeeze`): the car's
+width and `kSqueezeClear` (0.3 m) to spare, the middle of the gap if it has less
+than `kSqueezeCenter` (1 m) of play, the nearest to its lane otherwise; where
+nothing fits it goes through the widest gap at 60% (`kSqueezeTight`). While
+squeezing only the object itself counts as being on it, so it does not ease off
+for its margins. `NFS_AI_TRACE=1` logs `no way round the object ahead` where
+the old driving found none.
 
 **Hit head-on, put back at once.** `suddenStop`: going 30 km/h or more
 (`kSuddenFrom`), then within 0.6 s the forward speed under a third of it (a
@@ -4912,9 +5316,59 @@ lens (a sky test) went on, the ones falling stopped (2026-11-28). The rain that 
 is now at least 30% of the fallback rate, and the showers' lulls (`weatherDensity`)
 never go under 0.2 of the mean; under a roof none starts, as before.
 
+**Rubber banding (`NFS_AI_RUBBER`, 1; `0`/`off` none, up to 2).** Only for a racer
+left far behind the player, and only to catch up: nobody is slowed for being
+ahead. The gap is the track's, in metres (`gapToPlayer`: the node difference the
+shorter way round, times the track's length over its nodes; against the trailing
+player in split screen). From 350 m behind, rising to the whole of it at 1100 m,
+the racer's aim speed gets up to 18% more, its engine's pull 25% and its grip 50%
+(`kRubberAim`, `kRubberPull`, `kRubberGrip`), eased in and out at 0.6 of the whole a
+second, so the extra grip keeps it on the road and its line as it goes quicker.
+The order of the racers is kept: the help fades as it comes up behind another racer
+(none within 18 m, all of it beyond 60 m) and is gone as the gap closes under 350 m,
+so a racer catches up but is never carried past the player. `NFS_AI_TRACE=1` logs
+`catching up`.
+
+**The tow (2026-11-28).** Hometown, a class A car against AA: the opponents stayed 12 to
+30 s behind -- the aim and the pull were not enough, a car's own top speed and drag
+hold it, and the help rose over 350-1100 m, a third of it at 600. Now the help is in
+seconds behind the player at his speed (from 4 s, all of it at 9 s, eased in twice as
+fast) and a racer that far back is *towed*: pushed along its own forward axis like a
+bottle of nitro (`kTowAccel` 60 m/s^2 at the whole help) up to the speed that closes
+the gap in 20 s -- the player's speed plus the gap over `kCatchSeconds`, between 4
+and 30 m/s more -- never over what the bends allow (`bendCap`, forced), never past a
+racer in front (its speed + 3 m/s), and its aim is lifted to it so the game's own
+driver does not brake it. `NFS_AI_TRACE=1` logs `catching up ... towed to` with the
+player's speed.
+
+**Driven through, not just helped.** From half way up the help (a racer 725 m behind,
+`o.flawless`, which the cars ahead do not reduce) the racer is driven through the
+track: every bend is braked for as it allows -- `bendCap` forced on whatever
+`NFS_AI_FAST` says, never under half the aim, with the rubber band's extra grip in
+it -- so it does not run into walls; the gyro steers it by pure pursuit, the track's
+heading turned (to 0.35 rad) towards the lane it is to keep, with its dead zone
+nearly closed and its pull twice as hard, so it is on rails along the racing line
+and round objects and cars (`dodge`); and it lights its nitro to catch up
+(`o.rubber` over 0.25). The aim's boost is now up to 22%.
+
+**A gyroscope for the opponents' turning (`NFS_AI_GYRO`, 1; `0`/`off` none, up to 2).**
+`gyroTick`: a PD controller on the car's heading against the way the track runs at
+its node pulls the yaw rate (angular velocity about the world's up, `[+0xe8]`)
+towards the track's own turn (speed times the curvature over 12 m: feed-forward)
+plus 3/s of the error, takes out the spin beyond 0.7 rad/s on top of that, at 9/s of
+the difference and at most half a frame. It leaves alone what steering does: an
+error under 0.12 rad (lane changes, dodging, cutting a bend) is not corrected, only
+the excess. It lets go of a car turned a long way (full strength to 1.2 rad, none
+at 2 rad), so a really big hit still turns the car and `realign`/the put-back deal
+with it as before. Which way `[+0xe8]` turns the heading is learned from the cars
+(sum of heading change times yaw rate) -- the controller does nothing till it is
+sure, since the wrong sign would spin them (`NFS_AI_TRACE` says what it found).
+Together with the extra grip (`NFS_AI_GRIP`, which takes the sideways slide out)
+it is what keeps them pointing along the road.
+
 ### Sub-classes (AAA, AA, A, BB, B, CC, C)
 
-`tools/car_classes.py` sorts the cars of each carp.txt class (A, B, C) into
+`tools/car_classes.py` sorts the cars of each class the game races them in (A, B, C: `fedata.eng` at 0x0a, `car_perf.class_of`) into
 sub-classes by performance, more letters better: A into A, AA, AAA, B into B,
 BB, C into C, CC; `--write` writes `gamedata/subclasses.txt`, a car and its
 sub-class a line (a car not in it is its class's base letter). Each car's
@@ -4962,3 +5416,43 @@ an " (A)" the name already ends with is dropped). Test log hints: `[CARS] sub-cl
 N cars in gamedata/subclasses.txt`, `[CARS] the opponent list: ...`, and with
 `NFS_AI_TRACE=1` one `[GRID] opponent's car: Class AA, <folder> ...` line for
 each opponent drawn.
+
+### Learned hazards (2026-11-28)
+
+Some walls and posts exist only in the collision mesh -- not in the node data or the objects' lists -- so `dodge()` cannot see them (the wall at Aquatica node ~601 where cars kept getting stuck). `native_ai.cpp` `learnHazard()`: when any opponent touches a wall/object ahead at 5 m/s or more, the touch point is remembered (16 at most, merged within 3 m, radius 2.5 m growing to 4.5 m with repeat hits, cleared on another track) and `dodge()` treats it like an object for every opponent. Trace: `[AI] hazard N learned at x, z`. Rubber banding also now carries far-behind cars forward directly ("hand", `kHandMost`), since velocity pushes were eaten by the physics.
+
+
+### Opponent AI tuning reference
+
+Every switch that shapes how the opponents drive, in one place, for fine
+tuning. A switch is set in `nfs3hp.ini` (the `[The opponents, the cops and the
+traffic]` group) or in the environment, which wins; `0`/`off` turns each one
+off, an unset or unreadable value is the default. The constants named are
+`constexpr`s in `src/nfs3hp/native_ai.cpp` (change and rebuild); the numbers
+are what the code has now. `NFS_AI_TUNE=0` switches the whole lot off, the
+opponents driving as the game has them.
+
+| Switch | Default | Range | What it moves | Constants |
+|---|---|---|---|---|
+| `NFS_AI_TUNE` | on | on/off | Master: getting unstuck, split look-ahead, flashing, characters, extra pace | |
+| `NFS_AI_PACE` | 1.06 | 0.5-2 | Engine pull and aim speed, times half the difference to 1 | |
+| `NFS_AI_BEGINNER` | 1.23 | 1-1.5 | The pace for Beginner opponents | |
+| `NFS_AI_EXPERT` | 1.12 | 1-1.5 | The pace for Expert opponents | |
+| `NFS_AI_MARGIN` | 1 | 0-1 | How far the pace and corner boosts fade out at high aims | `kMarginFrom` 45, `kMarginTo` 70 m/s |
+| `NFS_AI_GRIP` | 2.5 | 0-3 | Sideways grip for every opponent racer (the slide taken out at once) | |
+| `NFS_AI_RAIN` | 0.5 | 0.1-1 | How much of the rain they feel (the rest given back as pull) | `kRainGrip` 0.4 |
+| `NFS_AI_FAST` | 1 | on/off | On: bends at the game's own aim (quick, now and then a wall); off: braked for as they allow | |
+| `NFS_AI_BEND` | 1 | 0-2 | Braking for the bend ahead; more is earlier | `kBendGripGain` 2.2, `kBendSlowest` 0.7, `kBendBrakeUse` 0.75, `kBendReaction` 0.25 s, `kBendAngle` 0.2 rad, `kBendWindow` 24 m, `kBendLookMin`/`Max` 50/450 m |
+| `NFS_AI_LINE` | 1 | 0-1.5 | The racing line: the lane moved to the inside of the bend ahead | `kLineShare` 0.6, `kLineFull` 0.3 rad, `kLineEdge` 2.2, `kLineSeconds` 3 |
+| `NFS_AI_REALIGN` | 1 | 0-2 | How hard a knocked car turns back along the track, for 1.5 s | `kRealignSeconds` 1.5, `kRealignRate` 3, `kRealignMost` 1.5 rad/s |
+| `NFS_AI_DODGE` | 1 | on/off | Steering round solid objects, learned hazards included, and easing off if still on one | `kDodgeLook` 3 s (`kDodgeMin`/`Max` 40/170 m), `kDodgeRoom` 2 half-widths, `kDodgeEdge` 1.7, `kDodgeSlowest`/`Fastest` 3/12 m/s lane speed, `kDodgeLeastSpeed` 1.5 m/s, `kHazardFrom` 5 m/s, `kHazardMerge` 3 m, `kHazardRadius` 2.5 (most `kHazardMost` 4.5 m) |
+| `NFS_AI_CARS` | 1 | on/off | Keeping off one another: cars ahead are lanes to keep out of, below objects and walls | `kCarsLook` 45 m |
+| `NFS_AI_FORK` | 1 | on/off | Getting past an object in the middle of a split: looks past clear split nodes, squeezes through the widest gap when `dodge` has no lane | `kSqueezeClear` 0.3 m, `kSqueezeCenter` 1 m, `kSqueezeSpan` 30 m, `kSqueezeTight` 0.6 |
+| `NFS_AI_RUBBER` | 1 | 0-2 | Rubber band for racers far behind the player: aim, pull, grip, the tow, driven through bends | `kRubberFrom`/`Full` 350/1100 m, `kRubberFromS`/`FullS` 4/9 s, `kRubberAim` 0.22, `kRubberPull` 0.25, `kRubberGrip` 0.5, `kRubberEase` 0.6, `kCatchSeconds` 20, `kCatchLeast`/`Most` 4/30 m/s, `kTowAccel` 60 m/s^2, `kCatchBehind` 3 m/s, `kDrivenFrom` 0.05, `kRubberSlowest` 0.5, `kSharpShare` 0.5, `kRubberCar` 60 m, `kRubberTouch` 18 m |
+| `NFS_AI_GYRO` | 1 | 0-2 | Yaw-rate controller that keeps the car along the track: slides and spins caught | `kGyroKp` 3, `kGyroRate` 9, `kGyroDead` 0.12 rad, `kGyroYawDead` 0.7 rad/s, `kGyroMaxYaw` 1.6, `kGyroFull`/`Gone` 1.2/2 rad, `kGyroLook` 12 m, `kGyroSlowest` 6 m/s |
+| `NFS_AI_TRACE` | off | 1 | Logs `[AI]` lines: forks, objects, no way round, catching up, gyro | |
+
+The learned hazards (above) have no switch of their own: they are part of
+`NFS_AI_DODGE`. Where one thing slows a car and it is not clear which, turn
+them off one at a time, `NFS_AI_RUBBER=0`, `NFS_AI_BEND=0 NFS_AI_LINE=0`,
+`NFS_AI_GYRO=0`, `NFS_AI_FORK=0`, with `NFS_AI_TRACE=1` on.

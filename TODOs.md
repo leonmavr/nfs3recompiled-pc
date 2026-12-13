@@ -576,6 +576,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done: the motion blur at half the world's size
     (`NFS_BLUR_HALF`, TECHNICAL.md "Motion blur at half size"); `NFS_FPS_METER`
     to watch the rate; `NFS_BLUR_BENCH` so `tools/bench_fps.sh` sees the blur.
+  - Done, to be tested: the whole-picture pass at the scaled world's size
+    (`NFS_POST_SMALL`); `tools/bench_fps.sh` logs the CPU a frame;
+    `NFS_GPU_TIMERS` times each stage on the GPU.
 - [x] The road in front shifting back and forth at speed came with the motion
   blur (2026-12-10).
   - Done: the blur's motion is the same span every frame, the
@@ -725,6 +728,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     player and opponents alike, and cannot go over it while the EMP lasts.
     The HUD says CHARGING again after a shot (it stayed on TARGET HIT).
   - [ ] Next: a sound for the shot and the hit.
+- [ ] Roadblock trap for cops: cops can spawn cement roadblocks (you will need
+  to design the model for them) that are 200kg heavy, 1m tall, 3m wide, and break upon conctact if
+  hit hard enough but: slow down/completely stop car hitting them or derail it,
+  according to momentum physics. You will need a key for it and an icon for it
+  (they replenish every 15 sec like emp does but no need to aim someone to use
+  them). They take 1 sec to settle their spawning (flashing on position, then
+  spawning) and spawn behind player in direction perpendicular to player's car,
+  e.g. if driving straight along the road, they'll be spawned across road
+  instead of along road.
 - [ ] Better police AI; based on chased player's style, how far he is, whether
   he is in their vision or not, adjust number of vehicles, strategy (e.g. rush
   to catch up, ram from side, trap from sides like a block, brake/drift in front
@@ -920,6 +932,20 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   at night. It gets red near top speed.
 - [ ] More modern car selection menu: magnifier glass for find with text field
   to filter cars by typing.
+- [ ] Master difficulty: one `NFS_DIFFICULTY` switch, 0 to 1, that scales the
+  opponents' skill parameters together (2026-11-29).
+  - The parameters it drives: `NFS_AI_GRIP` (default 2.5), `NFS_AI_RAIN`,
+    `NFS_AI_RUBBER`, `NFS_AI_GYRO`, `NFS_AI_DODGE`, `NFS_AI_CARS`,
+    `NFS_AI_FAST`, `NFS_AI_BEND`, `NFS_AI_PACE`, `NFS_AI_BEGINNER` and
+    `NFS_AI_EXPERT`.
+  - Each track gets its own low and high bound for each of them; 0 puts every
+    parameter at its track's low bound, 1 at its high bound, in between a
+    straight blend (on/off switches like `FAST` flip at a set point).
+  - A track with no bounds of its own gets a default range.
+  - A parameter set by hand (its own `NFS_` variable) still wins over the
+    scaled value.
+  - The bounds per track are to come from Leo's own testing; until then only
+    the mechanism and the default range are needed.
 
 ### Driving/Gameplay
 - [x] Tire grip by surface: less on snow, sand and grass than on asphalt. Each
@@ -1371,9 +1397,21 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   those names to race with.
 - [ ] More classes as sub-classes. To do this; create more classes which can better group
   together cars with similar performance; apart from existing classes create
-  AAA, AA, BB. Then, be able to compete either with each class (e.g. AA) or
+  AAA, AA, BB, CC. Then, be able to compete either with each class (e.g. AA) or
   group of AAA classes: 'A class - all' which includes AAA, AA, A, or 'B class -
-  all', or 'C class - all' (placeholder if we add new C sub-classes)).
+  all', or 'C class - all' (includes C, CC). The sub-classes with more letters
+  corrspond to better peformance. For
+  opponent car > class A, AA, AAA, etc, eat sub-class art (banner thing) will
+  get the existing art of its super class, e.g. AA will get of A, BB of B, etc.
+  For start, we will need a tool which goes through each car's peformance and
+  assigns a class on each car based on statistical grouping; constraint: each
+  sub-class must have at least 4 cars.  For grouping, you will mainly take the
+  entire (including top speed) acceleration curve into account. Then in opponent
+  car selection, you will need to additionally hook up in list selections: Class
+  AAA, Class AA, Class BB, Class CC.
+  - Done (2026-11-28, to be tested): `tools/car_classes.py` -- groups each class's cars by their whole
+    acceleration curve (min 4 per sub-class) and writes `gamedata/subclasses.txt` (TECHNICAL.md, "Sub-classes").
+  - Done (untested in game): the opponent list is None, "Class A - all" etc. and Class AAA, AA, A, BB, B, CC, C (no single cars), drawing opponents by sub-class, the class art, and the sub-class after a car's name in the lists (TECHNICAL.md, "Sub-classes").
 
 ### Music/Sound
 - [x] Sound quality is great and sound works well but volume is still too
@@ -1450,6 +1488,15 @@ Obviously this effect depends on speed.
     here instead of 13.5.
 
 ### Infrastructure
+- [ ] Timing the opponents against a target: `NFS_PLAYER_COLLISIONS` to turn
+  the player's car's collisions with other cars off; `NFS_AUTORACE`, a race
+  the game sets up and runs with no one driving (the player's car parked,
+  collisions off), ended with each opponent's time and car written out;
+  `tools/tune_difficulty.py`, which runs them headless against a target time
+  kept per track, laps, weather and time of day, and grid-searches the
+  `NFS_AI_*` settings for the winner closest to it (2026-12-02).
+  - Done, to be tested (TECHNICAL.md, "Timing the opponents against a
+    target").
 - [ ] Screenshot sweep: an `NFS_TOUCH_SCRIPT` run that drives every track in
   each weather, by day and night, and saves frames (`NFS_FRAME_DUMP`), so a
   visual regression shows at a glance (the boxes, rectangles and broken
