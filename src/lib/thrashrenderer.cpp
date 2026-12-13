@@ -1949,9 +1949,15 @@ NFS_SUN_SHADOW_GLSL
  * show as copies.
  * Left sharp, and never taken into a smear: the cars (0 in the picture's
  * alpha); the lamps (where the light layer is lit, while it is drawn: u_halo
- * or u_trailOn; only the pixel itself is tested, a lamp next to a streak may
- * bleed a little into it) and the sky -- so the sun, and its glare, added
+ * or u_trailOn; each sample tested too, or a tail light at night bled grainy
+ * red streaks into the road beside it) and the sky -- so the sun, and its glare, added
  * after, stay sharp. */
+"const float LAMP_LIT = 0.04;"   /* the light layer's brightest channel over this: a lamp's pixel */
+"bool lampAt(vec2 uv)"
+"{"
+"    vec3 l = textureLod(u_light, uv, 0.0).rgb;"
+"    return max(l.r, max(l.g, l.b)) > LAMP_LIT;"
+"}"
 "vec3 motionBlur(vec2 uv, vec3 c)"
 "{"
 "    bool debug = u_blurDebug > 0.0;"
@@ -1974,10 +1980,7 @@ NFS_SUN_SHADOW_GLSL
 "    float d = texture(u_depth, uv).r;"
 "    if (d >= 0.9999) return debug ? vec3(0.0, 0.3, 1.0) : c;"                  /* blue: the sky */
 "    bool lamps = u_halo > 0.0 || u_trailOn > 0.0;"
-"    if (lamps) {"
-"        vec3 l = textureLod(u_light, uv, 0.0).rgb;"
-"        if (max(l.r, max(l.g, l.b)) > 0.04) return debug ? vec3(1.0, 1.0, 0.0) : c;"   /* yellow: a lamp */
-"    }"
+"    if (lamps && lampAt(uv)) return debug ? vec3(1.0, 1.0, 0.0) : c;"   /* yellow: a lamp */
 "    float z = 1.0 / max(1.0 - d, 1e-5);"
 "    float near = clamp(20.0 / max(z, 1.0), 0.3, 1.6);"
 "    if (u_blurDepth > 0.5) near = clamp(24.0 / max(z, 1.0), 0.1, 2.0) * (1.0 - smoothstep(120.0, 400.0, z));"   /* the near more, the far none */
@@ -2021,6 +2024,7 @@ NFS_SUN_SHADOW_GLSL
 "        vec2 at = uv - (warp + trail * t) / u_size;"
 "        vec4 s = texture(u_source, at);"
 "        if (s.a < 0.5) continue;"
+"        if (lamps && lampAt(at)) continue;"   /* a lamp is never smeared into the road beside it */
 "        float w = 1.0 - 0.6 * t;"
 "        float lean = fringe * (0.5 - t) * 2.0;"
 "        vec3 wc = w * vec3(1.0 + lean, 1.0, 1.0 - lean);"
