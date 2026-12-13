@@ -1,4 +1,5 @@
 #include <nfs3hp.h>
+#include "native_track_imports.h"
 #include <lib/profiler.h>
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -25,7 +26,10 @@
  * (config.dat), a single race ([0x6fd3b8] 0) of one player ([0x6fd3b0] 0), a
  * full grid ([0x6fd4d0] 2), no traffic ([0x6fd4e8] 1), and what the run asks
  * for over them:
- *   NFS_AUTORACE_TRACK    a number from 0, or a track's name ([0x6fd4ac])
+ *   NFS_AUTORACE_TRACK    a number from 0, or a track's name ([0x6fd4ac]); an
+ *                         imported track's name or folder ("Mystic Peaks",
+ *                         trk011, or 11), raced as its base
+ *                         (native_track_imports.cpp)
  *   NFS_AUTORACE_LAPS     ([0x6fd4b4])
  *   NFS_AUTORACE_WEATHER  wet or dry ([0x6fd4cc]; the track says rain or snow)
  *   NFS_AUTORACE_TIME     day or night ([0x6fd4c8])
@@ -130,6 +134,9 @@ bool validCar(x86::reg32 car)
 
 std::string trackName(x86::reg32 track)
 {
+    const std::string imported = tracks::chosenLabel();
+    if (!imported.empty())
+        return imported;
     if (track < x86::reg32(kTrackCount))
         return kTrackNames[track];
     char name[16];
@@ -363,9 +370,25 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
     put(auto_::kPlayersKind, 0);
     put(auto_::kOpponentNumber, auto_::kFullGrid);
     put(auto_::kTraffic, auto_::kNoTraffic);
-    const int track = byName(setting("NFS_AUTORACE_TRACK"), kTrackNames, kTrackCount);
-    if (track >= 0)
-        put(auto_::kTrack, x86::reg32(track));
+    if (const char* wanted = setting("NFS_AUTORACE_TRACK"))
+    {
+        // An imported track by its name or folder, or by its folder's number.
+        int track = tracks::chooseImportedByName(app, wanted);
+        if (track < 0)
+        {
+            track = byName(wanted, kTrackNames, kTrackCount);
+            if (track >= kTrackCount)
+            {
+                char folder[16];
+                SDL_snprintf(folder, sizeof folder, "trk%03d", track);
+                track = tracks::chooseImportedByName(app, folder);
+                if (track < 0)
+                    SDL_Log("[AUTORACE] no track %s", wanted);
+            }
+            else if (track >= 0)
+                tracks::chooseGameTrack(app, x86::reg32(track));
+        }
+    }
     if (const char* laps = setting("NFS_AUTORACE_LAPS"))
         put(auto_::kLaps, x86::reg32(SDL_clamp(SDL_atoi(laps), int(auto_::kLapsLeast), int(auto_::kLapsMostSet))));
     if (const char* weather = setting("NFS_AUTORACE_WEATHER"))

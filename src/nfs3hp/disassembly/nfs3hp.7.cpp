@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_native_effects.py): defined in native_effects.cpp.
+bool wallContact(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_autorace.py): defined in native_autorace.cpp.
 bool carsCollide(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
@@ -8877,6 +8879,11 @@ void Application::sub_42ee10(WinApplication* __restrict app, x86::CPU& cpu_)
   x86::Local cpu(cpu_);
   NFS2_USE(cpu);
   NFS2_USE(app);
+    if (wallContact(app, cpu.sync())) /* port: native (tools/apply_native_effects.py) */
+    {
+        cpu.reload();
+        return;
+    }
     // 0042ee10  56                     -push esi
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.esi;
     cpu.esp -= 4;

@@ -24,6 +24,9 @@ SITES = [
     # hit: walls a car slides along (NFS_WALL_SLIDE).
     ("nfs3hp", "sub_4304b0", "wallTest"),
     ("nfs3hp", "sub_42e9c0", "wallFriction"),
+    # The wall a corner is pushed out of: a slice's step met from the side made
+    # the road's side wall, not one across it.
+    ("nfs3hp", "sub_42ee10", "wallContact"),
 ]
 
 

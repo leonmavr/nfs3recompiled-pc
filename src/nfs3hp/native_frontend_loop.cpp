@@ -1,4 +1,5 @@
 #include "native_frontend.h"
+#include "native_track_imports.h"
 #include <iterator>
 
 /* The menu loop and what it moves through: the screen shown, its items drawn
@@ -1391,6 +1392,8 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
     guest.setDword(action, 0);
     guest.setDword(offset, 0);
 
+    // Port: back from a race on an imported track, the files are the game's again.
+    tracks::backInMenus();
     guest.setDword(kAfterRace, guest.call(kStrcmp, fe::args({ name, kPostGame.address })) == 0 ? 1 : 0);
     guest.setDword(kInRace, 0);
     guest.setDword(kFlagEb10, 0);
@@ -1411,6 +1414,9 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
 
     while (running)
     {
+        // Port: the tracks' list and [0x6fd4ac] in step before a screen shows
+        // either (native_track_imports.cpp).
+        tracks::syncTrackChoice(guest);
         guest.setDword(action, guest.call(kEnterScreen, fe::args({ guest.dword(kCurrentMenu) })));
         if (firstScreen)
         {
@@ -1434,7 +1440,10 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             const x86::reg32 menu = guest.dword(kCurrentMenu);
             if (guest.dword(menu + fe::menu::kOnFrame) != 0)
                 guest.setDword(action, guest.call(guest.dword(menu + fe::menu::kOnFrame), fe::args({ menu, menu })));
+            // Port: the HUD menu's Opponent List Size (native_frontend_menus.cpp).
+            fe::opponentListSizeFrame(guest, guest.dword(kCurrentMenu));
             guest.call(kFitRaceSettings);
+            tracks::syncTrackChoice(guest);
             if (guest.dword(action) == 0)
             {
                 guest.call(kBeginFrame);
@@ -1568,6 +1577,8 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
         }
         case kRace:
         case kRace7:
+            // Port: a race on an imported track reads its folder.
+            tracks::intoRace(guest);
             playSound(guest, kSoundStart, kVolumeFull);
             guest.call(kBeginFrame);
             guest.call(kDrawItems, fe::args({ guest.dword(kCurrentMenu) }));
@@ -1619,6 +1630,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
         }
     }
 
+    fe::opponentListSizeFrame(guest, 0);   // a size changed on the way out kept
     guest.call(kCheckMenuFiles);
     if (guest.dword(kFrontendArt) != 0)
     {

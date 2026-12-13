@@ -34,6 +34,7 @@ static std::string s_currentDirectory = "c:\\nfs2se\\";
 static std::string s_dataDirectory = "./";
 static std::string s_cdDirectory = "./";
 static File::ReadSubstitute s_readSubstitute = nullptr;
+static File::ReadSubstitute s_writeSubstitute = nullptr;
 
 static std::string moveToRoot(const std::string& path)
 {
@@ -451,6 +452,14 @@ File::File(const char* path, x86::reg32 mode, x86::reg32 flags, x86::reg32 creat
         if (!substitute.empty())
             m_filename = std::move(substitute);
     }
+    /* And one opened to be written or made (File::setWriteSubstitute): a race
+     * on an imported track keeps its records in its own folder. */
+    if (s_writeSubstitute && (openFlags & (O_WRONLY | O_RDWR)) != 0)
+    {
+        std::string substitute = s_writeSubstitute(m_filename);
+        if (!substitute.empty())
+            m_filename = std::move(substitute);
+    }
     /* NFS_AUTORACE, an automatic race (native_autorace.cpp): the game's files
      * are not written, its settings above all, which the run changed for its
      * race -- a file opened to be written is a copy of it in the temporary
@@ -639,6 +648,11 @@ void File::setDataDirectory(const char* path)
 void File::setReadSubstitute(ReadSubstitute substitute)
 {
     s_readSubstitute = substitute;
+}
+
+void File::setWriteSubstitute(ReadSubstitute substitute)
+{
+    s_writeSubstitute = substitute;
 }
 
 void File::setCdDirectory(const char* path)

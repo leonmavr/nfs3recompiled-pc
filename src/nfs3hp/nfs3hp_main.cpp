@@ -12,6 +12,7 @@
 #include "car_arrays.h"
 #include "native_exhausts.h"
 #include "native_settings.h"
+#include "native_track_imports.h"
 #include "dynamic_fullscreen.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -2672,15 +2673,17 @@ float wetnessSetting()
  * through trackRains() below. */
 bool rainsOn(x86::reg32 track)
 {
-    static x86::reg32 known = 0xffffffff;
+    static std::string known;
     static bool rains = false;
-    if (track == known)
+    // The folder the race reads: an imported track's own in a race on one.
+    const std::string folder = nfs3hp::tracks::raceFolder(track);
+    if (folder == known)
         return rains;
-    known = track;
+    known = folder;
     rains = true;
-    char name[64];
-    SDL_snprintf(name, sizeof name, "gamedata/tracks/trk%03u/3tr%02uw.hrz", unsigned(track), unsigned(track));
-    const std::string path = win32::File::dataDirectory() + name;
+    char name[32];
+    SDL_snprintf(name, sizeof name, "/3tr%02xw.hrz", unsigned(track));
+    const std::string path = win32::File::dataDirectory() + folder + name;
     size_t size = 0;
     if (char* text = static_cast<char*>(SDL_LoadFile(path.c_str(), &size)))
     {
@@ -2690,7 +2693,7 @@ bool rainsOn(x86::reg32 track)
         if (at != std::string::npos)
             rains = SDL_atoi(all.c_str() + at + 10 + all.substr(at + 10).find_first_not_of(" \t\r\n")) != 2;
     }
-    SDL_Log("[WEATHER] track %u: %s", unsigned(track), rains ? "rain, the road wet" : "snow");
+    SDL_Log("[WEATHER] track %u (%s): %s", unsigned(track), folder.c_str(), rains ? "rain, the road wet" : "snow");
     return rains;
 }
 
@@ -3665,6 +3668,9 @@ int main(int argc, char* argv[])
      * the marking tool wrote can be checked without driving a lap. */
     if (SDL_getenv("NFS_EXHAUSTS_TRACE"))
         nfs3hp::loadCarExhausts();
+    /* Tracks past the game's nine: their folders read, and the file layer told
+     * where a race on one finds its files (native_track_imports.cpp). */
+    nfs3hp::tracks::installImportedTracks();
     nfs3hp::installMenuData();
     /* The game pumps its message queue from a guest thread, which is not
      * the thread SDL considers "main" on Android.  SDL only warns about

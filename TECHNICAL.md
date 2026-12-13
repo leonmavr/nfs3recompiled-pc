@@ -498,8 +498,34 @@ spin) -- as if a hand set the car a little aside:
   along one piece met the next as a hit at that angle and lost much of its
   speed at once -- an abrupt stop in the middle of a slide (2026-12-10).
 
-`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push.
-Hooks at the top of the two functions (`wallTest`, `wallFriction` in
+- A slice's step met from the side is not a wall across the road
+  (`wallContact`, at `sub_42ee10`'s top, 2026-12-13). `sub_4304b0` tests each
+  corner against the car's road quad (its corners at `+0x30`, `+0x3c`,
+  `+0x48`, `+0x54`, 16.16): `sub_41fd60` says which edges the corner is past --
+  4 and 8 along the road, 1 and 2 across it, where the next slice starts --
+  and an edge is a wall when no quad lies past it (`sub_41f870` 0) or the one
+  past it is not drivable (`sub_430350` 1); its normal is the edge's
+  (`sub_430210`). Where the walls step in between slices, a car sliding along
+  slice A's wall puts its front corner past A's front edge into a quad of B
+  outside B's wall: the edge across the road was the wall, its normal straight
+  back along the road, and the car was pushed back by the corner's depth and
+  lost the speed into that "wall" -- a stop mid-slide, as if a wall stood in
+  front. (With no edge counting, the game uses corner-to-middle as the normal:
+  from a front corner, also backwards.) Now a normal within 20 degrees of the
+  road's direction (`kAcrossCos`, against the node's right vector,
+  `[0x5dd948] + 36 * [car+0x1c]`, bytes `+0x18` over 128), from a corner 2 m
+  or more off the road's middle (`kSideBand`), with the car going along the
+  road (within 40 degrees, over 5 m/s) is made the road's sideways normal,
+  back to its middle, and the point on the wall is put 4 cm beyond the corner
+  (`kStepPush`): the car is eased out of the step over a few ticks and the
+  wall's friction sees a wall along its way -- the speed kept but for the
+  scrape. A wall truly across the road (a fork's nose met head on) is as
+  before: the car is not going along the road, or its corner is near the
+  middle. `NFS_WALL_TRACE` logs each one ("a slice's step").
+
+`NFS_WALL_SLIDE` (0.8; `0`/`off` the game's) scales the push, and turns the
+step handling off with it.
+Hooks at the top of the three functions (`wallTest`, `wallFriction`, `wallContact` in
 `native_effects.cpp`, `tools/apply_native_effects.py`), for that car's wall
 only -- ground contacts, track objects and network races are the game's.
 `NFS_WALL_TRACE=1` logs each hit: the car's speed, its angle into the wall,
@@ -2176,8 +2202,20 @@ player's own row.
   element's rectangle, so the table lagged a frame behind a drag. The port's
   panel and rows are both worked out from the box each frame, so the list is
   drawn exactly where the editor's frame stands at every moment of a drag.
-- **Size.** The panel, its rows and its padding are `kListScale` (1.175) times
-  what they were, and the letters `kLetterScale` (1.2) times the size they had.
+- **Size.** The panel, its rows and its padding are `kListScale` (1.081:
+  1.175, then x1.15, then x0.8, 2026-12-13) times what they were, and the
+  letters `kLetterScale` (1.224: 1.2, x1.2, x0.85) times the size they had.
+  On top of both, the player's size: **Opponent List Size**, a slider the
+  race's HUD menu (`pshud`, pause -> Heads Up Display) is given under
+  Position... (`kListSizeRow`, read by `loadMenus` as if the `.MNU` had it, laid
+  out as Map Scale's), Small 0.5 to Large 2, 1 by default. The list follows it
+  while it moves (`fe::opponentListSizeFrame`, every frame of the menus, from
+  `menuLoop`), and a changed size is kept in `nfs3hp.ini` as
+  `NFS_OPPONENT_LIST_SIZE` once the screen is left. The panel
+  is as big as that wants even where the element's box is smaller: from the
+  box's left edge and its top or bottom, its rows at full height, and moved
+  back onto the HUD where it would leave it (`panelOf`); the element's
+  rectangle is then the panel's, so the editor frames and drags the whole of it.
 - **Drawn** as a layer of the overlay set for one frame at a time
   (`glide2x::overlayFrame`, `OverlayStandings`), in the HUD's own font
   (`native_hud_font.cpp`) -- the place and the gap right-aligned, the name as
@@ -4297,6 +4335,74 @@ load and the setup completes at 85% of the arena, and the race then faults in
 the collision code, because the `.col` in its slot is Rocky Pass's. Until a
 `.col` can be generated (below), only the nine shared tracks are drivable.
 
+### Tracks past the nine: imported add-on tracks
+
+An NFS3 add-on track is made to replace one of the game's nine: its files carry
+that slot's number (`tr00.frd` for Hometown, `tr07.frd` for The Summit) and its
+readme says to put them over `gamedata/tracks/trk00N`. `tools/import_track.py`
+puts each one in a folder of its own instead, and the game's nine are not
+touched:
+
+    python3 tools/import_track.py                 # every .zip in import/tracks
+    python3 tools/import_track.py X.zip --name "Mystic Peaks" [--base 7]
+    python3 tools/import_track.py --list
+    python3 tools/import_track.py --remove trk011
+
+The folders are `trk009` on (at most 32), each with a `track.ini` (`name`,
+`base` -- the slot the add-on was made for, from its `trNN.frd` -- `source`, and
+`road`, the FRD's SHA-1, so an archive already imported is skipped). The files
+are flattened out of the archive's folders, in lower case, readmes left out;
+nothing is borrowed from the base, so a file the add-on lacks is missing for the
+game as it was with the readme's install (no `speedsf.bin`: the opponents aim
+for 64 m/s; no `trNN.ccm`: `sub_41e180` goes on without it). The road is read
+the way the loader reads it and checked against the track arena
+(`port_track.py`'s `loader_reads` and `arena`) before anything is written. The
+first three: Proving Grounds (`trk009`, base Country Woods), Autumn Valley
+Speedway (`trk010`, Hometown), Mystic Peaks (`trk011`, The Summit; its loading
+slide `t7_00.qfs` comes with it).
+
+**Raced as its base** (`native_track_imports.cpp`). `[0x6fd4ac]` indexes
+nine-entry tables all over the game -- art, places, the cops' regions, music,
+records -- so it is never set past 8. An imported track is raced with
+`[0x6fd4ac]` its base, and every file the game opens from the base's folder
+(`gamedata\tracks\TRK00N\...`) is opened from the imported folder instead
+(`win32::File::setReadSubstitute`, through `menu_data.cpp`'s), as is the
+loading slide `fedata\art\slides\T<base>_NN.qfs` when the folder has one.
+That holds from the menus' leaving for a race (`menuLoop`'s race actions,
+`tracks::intoRace`) until the menus start again (`tracks::backInMenus`), and
+only for a single race, Hot Pursuit included, on this machine: not a
+tournament or knockout, which choose their own tracks, nor a network race. The
+port's own reads of a track's files go the same way (`rainsOn` through
+`tracks::raceFolder`). Its records are its own: `fedata\stats\records.dat`
+is read and written (`File::setWriteSubstitute`, new) as the folder's
+`records.dat`, made as the game makes a missing one (0x4197c bytes, version
+0x10) before the race -- the game's loader reads what it is handed without
+asking whether the open worked.
+
+**The list.** The menus' list "tracks" (entry 0x5563fc of the table at
+0x5563e8: Location's droplist, the main screen's Location cascade, Track Info)
+gets a block of the game's heap for its lines, its shown flags and its choice
+(`tracks::installTrackList`, from `loadMenus` beside the paint list): the nine
+copied from 0x55636e/0x556382 every frame (a won track turns on there,
+`sub_442b60`), then the imported ones, text numbers 0x920 on (`specialText`
+answers them with their names; 0x940 is the far cars'), shown as their base
+is. "rectrk", the records screen's list, keeps the game's arrays. The choice
+and `[0x6fd4ac]` are kept in step each frame of the menus and before each
+screen (`tracks::syncTrackChoice`): a choice made on a list goes into
+`[0x6fd4ac]` (an imported track's base), and a track the game sets itself
+(a series, the saved settings) shows on the list. The imported track chosen is
+remembered as `NFS_IMPORTED_TRACK` (its folder) in `nfs3hp.ini`, and chosen
+again when `[0x6fd4ac]` is its base. Track Info shows the base's picture but no
+map places and no spoken description for an imported track. What else is the
+base's: the track's name in the race and its results, the difficulty label, the
+3D map on Location, the leaves/dust and colour grade, the weather's kind
+(from the imported `3trNNw.hrz`). A saved replay of a race on one plays on
+whatever the list holds when it is loaded.
+
+`NFS_AUTORACE_TRACK` takes an imported track's name or folder (`"Mystic
+Peaks"`, `trk011`, `11`). `port_track.py --reset` leaves folders with a
+`track.ini` alone and `port_track.py` will not write into one.
+
 ### The opponents' speed tables
 
 `speedsf.bin` (the track raced forwards) and `speedsr.bin` (backwards), in each
@@ -4818,6 +4924,7 @@ the next time the game starts.
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
 | `NFS_EXPOSURE` | on (`0.7`) | `0`/`off`: no auto-exposure. A number up to 1: how much of the difference from the track's usual brightness is made up (Haze, glow, colour grade and anti-aliasing). `NFS_EXPOSURE_TRACE=1` prints it once a second. |
 | `NFS_PAINT` | `gloss` | The cars' paint, every car's: `gloss` (the game's lacquer, shaped by `NFS_CAR_SHINE`), `chrome`, `matte`, `iridescent`, `candy` or `pearl` (The cars' paint). |
+| `NFS_IMPORTED_TRACK` | (none) | The imported track last chosen on the Location list, by its folder (`trk011`); written by the menus (Tracks past the nine: imported add-on tracks). |
 | `NFS_CAR_SHINE` | `1` | How much the cars' reflection is shaped by how the body faces the view -- sharper highlights, stronger towards the edges -- 0 to 1; `0` the game's own (The cars' paint). |
 | `NFS_TEXTURE_SHARP` | on | `0`: textures seen larger than they are drawn bilinear, as the GPU does, instead of Catmull-Rom. |
 | `NFS_HEADLIGHT_REACH`, `NFS_HEADLIGHT_WIDTH` | `2`, `1.4` | How far the headlights' patch on the road reaches and how wide it is, against the original's (0.25 to 4; `1` and `1` are the original). |
@@ -4950,6 +5057,7 @@ the next time the game starts.
 | `NFS_NITRO_AI` | on | `0`/`off`: the opponents have no nitro of their own (Nitro). |
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
 | `NFS_OPPONENT_LIST` | on | `0`/`off`: the game's own standings table instead of the port's list. |
+| `NFS_OPPONENT_LIST_SIZE` | `1` | The opponent list's size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
 | `NFS_KNOCK_TREES` | on (`1`) | `0`/`off`: trees and lamp posts stand as the game has them, solid (Trees and lamp posts knocked down). |
 | `NFS_TREE_MASS` | `1` | Times 150 kg: how much a tree slows the car that knocks it down; `0` for none. |
 | `NFS_LAMP_MASS` | `1` | Times 70 kg: the same for a lamp post. |

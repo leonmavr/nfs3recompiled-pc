@@ -240,6 +240,12 @@ bool installPaintList(Guest& guest);
  * (native_frontend_menus.cpp adds it, native_frontend_cars.cpp acts on it). */
 constexpr const char* kNitroCodelink = "CE_NITRO_PRESET";
 
+/* Port: the Opponent List Size slider the race's HUD menu (pshud) is given,
+ * under Position..., found by this codelink (native_frontend_menus.cpp adds it
+ * and acts on it every frame of the menus: opponentListSizeFrame). */
+constexpr const char* kListSizeCodelink = "OPPONENT_LIST_SIZE";
+void opponentListSizeFrame(Guest& guest, x86::reg32 menu);
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */
