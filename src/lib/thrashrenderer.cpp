@@ -1755,7 +1755,7 @@ static const char g_compositeShader[] =
 "uniform sampler2D u_adapt;"
 "uniform vec4 u_exposure;"   // strength, dead zone, most up, most down (stops)
 "uniform sampler2D u_skyOpen;"   // r: the sky overhead, g: the snow still on the glass, b, a: how wet the lens is
-"uniform vec4 u_lens;"           // amount (0 for none), seconds, speed share (0 to 1), unused
+"uniform vec4 u_lens;"           // amount (0 for none), seconds, speed share (0 to 1), slide (NFS_LENS_RAIN_SLIDE)
 "uniform sampler2D u_snowSprites;"
 "uniform vec4 u_snow;"           // amount (0 to 1, eased), seconds, the speed's (1 to 2.5 times, eased), unused
 "uniform float u_stops;"
@@ -1771,8 +1771,13 @@ static const char g_compositeShader[] =
  * A drop is a little lens: it shows the picture round it, upside down and
  * gathered from 2.6 to 3.8 times its size (the more the bigger the drop), as a
  * drop on a lens does, blended into the picture over its outer part so that
- * nothing outlines it; it catches a little light.  Still, a drop creeps down;
- * at speed it slides out towards the edge of the view and is gone sooner, the
+ * nothing outlines it; it catches a little light.  Every drop runs slowly down
+ * the view as it lives (u_lens.w, NFS_LENS_RAIN_SLIDE: LENS_SLIDE cells a
+ * second at 1, each drop 0.7 to 1.3 of that by its hash, half of it at speed)
+ * and fades out once it has run LENS_SLIDE_MOST of its cell, which a faster
+ * slide reaches sooner; at speed it slides out towards the edge of the view (living as long: there
+ * are as many drops at speed as standing still -- its life was halved at speed
+ * before, 2026-12-14, and half the drops were gone at speed), the
  * small ones lagging behind it, a trail of what broke off.  A cluster and its
  * travel keep within half a cell of its middle, so a pixel looks at the four
  * cells nearest it in each grid and finds every drop that can reach it; a
@@ -1793,6 +1798,8 @@ static const char g_compositeShader[] =
 "    float gather = mix(1.6, 2.8, clamp(r / big, 0.0, 1.0));"
 "    pull = -d * (1.0 + gather);"
 "}"
+"const float LENS_SLIDE = 0.09;"        /* cells a second down the view, at NFS_LENS_RAIN_SLIDE 1 */
+"const float LENS_SLIDE_MOST = 0.25;"   /* of its cell it may run, so the four cells looked at still find it */
 "void lensCell(vec2 px, vec2 id, float cell, float seed, float wet, float cluster, inout vec2 pull, inout float best)"
 "{"
 "    float h = lensHash(id + seed);"
@@ -1801,17 +1808,21 @@ static const char g_compositeShader[] =
 "    float period = mix(3.0, 6.0, lensHash(id + seed + 1.3));"
 "    float tt = (u_lens.y + h * 37.0) / period;"
 "    float cycle = floor(tt), t = fract(tt);"
-"    float life = mix(0.9, 0.45, u_lens.z);"
+"    float life = 0.9;"   /* of its cycle a drop is there, at any speed: as many drops fast as slow */
 "    if (t > life) return;"
 "    float age = t / life;"
 "    float big = cell * (cluster > 0.5 ? 0.08 : 0.24);"
 "    float r = big * mix(0.55, 1.0, lensHash(id + cycle * 1.7 + seed));"
 "    vec2 c = (id + vec2(lensHash(id + cycle * 0.37 + seed), lensHash(id + cycle * 0.71 + seed + 2.1))) * cell;"
 "    float side = c.x < u_size.x * 0.5 ? -1.0 : 1.0;"
-"    vec2 travel = vec2(side * u_lens.z, (1.0 - u_lens.z) * 0.4) * cell * 0.22 * age * age;"
+"    float run = u_lens.w * LENS_SLIDE * cell * t * period * mix(0.7, 1.3, lensHash(id + cycle * 2.3 + seed))"
+"              * (1.0 - 0.5 * u_lens.z);"   /* down the view since it landed, less at speed */
+"    float runMost = LENS_SLIDE_MOST * cell;"
+"    vec2 travel = vec2(side * u_lens.z, 0.0) * cell * 0.22 * age * age + vec2(0.0, min(run, runMost));"   /* this picture's y grows downwards */
 "    float reach = (cluster > 0.5 ? 3.1 * r : r) + length(travel) + 1.0;"
 "    if (distance(px, c) > reach) return;"
-"    float fade = here * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.7, 1.0, age));"
+"    float fade = here * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.7, 1.0, age))"
+"               * (1.0 - smoothstep(0.75 * runMost, runMost, run));"
 "    lensDrop(px, c + travel, r, mix(0.8, 1.0, lensHash(id + cycle * 3.7 + seed)), big, fade, pull, best);"
 "    if (cluster < 0.5) return;"
 "    for (int k = 0; k < 5; ++k) {"
@@ -2772,6 +2783,7 @@ constexpr float kRestartAfter = 0.5f;                 // s without a race pictur
 namespace lens
 {
 constexpr float kAmount = 1.0f;         // NFS_LENS_RAIN: how many drops, against the shader's own
+constexpr float kSlide = 1.0f;          // NFS_LENS_RAIN_SLIDE: how fast they run down, against the shader's LENS_SLIDE
 constexpr float kWetSeconds = 1.5f;     // to wet, under an open sky in the rain
 constexpr float kDrySeconds = 5.0f;     // to dry, under a roof or out of the rain
 constexpr float kSkyToWet = 0.06f;      // the share of sky overhead it takes
@@ -3102,6 +3114,7 @@ void ThrashRenderer::initPost()
     }
     m_exposure = SDL_min(onOff("NFS_EXPOSURE", exposure::kStrength), 1.0f);
     m_lensRain = onOff("NFS_LENS_RAIN", lens::kAmount);
+    m_lensSlide = onOff("NFS_LENS_RAIN_SLIDE", lens::kSlide);
 #if !defined(__ANDROID__)
     m_snowAtlas = loadSnowflakeAtlas();
     m_leafAtlas = loadLeafAtlas();
@@ -4233,7 +4246,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     {
         const double seconds = double(SDL_GetTicksNS() % (1000ull * SDL_NS_PER_SECOND)) * 1e-9;
         glUniform4f(glGetUniformLocation(m_compositeProgram, "u_lens"), m_lensRain, float(seconds),
-                    smoothStep(8.0f, 30.0f, draw.speed), 0.0f);
+                    smoothStep(8.0f, 30.0f, draw.speed), m_lensSlide);
         glUniform2f(m_compositeSize, float(width), float(height));
     }
     else
