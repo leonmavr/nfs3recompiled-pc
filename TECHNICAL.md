@@ -729,9 +729,13 @@ its cluster or not by its hash; it lives 3 to 6 s and comes again elsewhere in
 its cell. Each drop is a little narrower than it is tall, 0.8 to 1 of it
 by its hash. A drop is a little lens: it shows the picture round it upside down,
 gathered from 2.6 to 3.8 times its size (the more the bigger the drop), blended
-into the picture over its outer quarter so nothing outlines it. Standing still
-a drop creeps down; at speed (from 8 m/s, all of it at 30) it slides out
-towards the edge of the view and is gone sooner, the small ones lagging behind
+into the picture over its outer quarter so nothing outlines it. A drop runs slowly down the view as it lives -- 0.09 of its cell a second
+(`LENS_SLIDE`) times `NFS_LENS_RAIN_SLIDE` (1; up to 2, `0`/`off` none), each
+drop 0.7 to 1.3 of that by its hash, half of it at speed -- and fades out once
+it has run a quarter of its cell (`LENS_SLIDE_MOST`; a faster slide gets there
+sooner), as it still does at the end of its life; at speed (from 8 m/s, all of it at 30) it slides out
+towards the edge of the view -- living as long, so there are as many drops at
+speed as standing still (its life was halved at speed before, 2026-12-14) -- the small ones lagging behind
 it. A cluster and its travel keep within half a cell of its middle, so a pixel
 looks at the four nearest cells of each grid, passing over at once a cell
 whose cluster is out of reach. How many there are is how wet the lens is,
@@ -5007,6 +5011,7 @@ the next time the game starts.
 | `NFS_FLAME_LIGHT` | on (`1`) | `0`/`off`: no pool of light on the road under each exhaust flame. A number up to 3: how strong (Exhaust flames when gearing up). |
 | `NFS_WEATHER_MIN` | `0.3` | The least rain or snow that falls, of the port's fallback rate (700 drops / 120 flakes a second), however few the game throws: it had eased away to nothing after a while on one track while the lens drops went on. `0` the old behaviour (Weather). |
 | `NFS_WEATHER_MAX` | `2.5` | How heavy the rain or snow comes at its heaviest, against the mean, which is as much as the game throws; it comes and goes over the race (The weather's flakes and drops, the port's own). 1 to 10; `1` steady. `NFS_WEATHER_TRACE=1` prints the game's rate and the weather's once a second. |
+| `NFS_LENS_RAIN_SLIDE` | `1` | How fast the raindrops on the view run down it; up to `2`, `0`/`off` they stay where they land (Rain on the lens). |
 | `NFS_LENS_RAIN` | `1` | How many raindrops on the view in the rain, magnifying what is behind them, streaking off at speed, none under a roof; up to `2`, `0`/`off` none (The weather's flakes and drops, the port's own). |
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
 | `NFS_PERF_TRACE` | unset | `1`: once a second, what the port's particles cost the game thread (and the mirror's), how many there are and how many are added a frame, and where the GL thread's time goes in a race frame -- the world, the particles, the rest of the whole-picture pass -- each ended by a `glFinish`, so slower while it is on (`[PERF]`); and at once, any frame over 35 ms on the game thread, with the textures the game uploaded in it, their size and the time they took (`[PERF] slow frame`). `2`: each costly effect left out in turn, two seconds each -- haze, bicubic textures, grain, the wet road, headlights on objects, object shadows, motion blur, FXAA, glow, the lamps' halo, light trails, lens rain, auto-exposure -- and a line for each of the times without it, to find what each costs on this GPU; the picture changes as it goes. |

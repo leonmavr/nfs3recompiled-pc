@@ -400,6 +400,7 @@ private:
     int                     m_smaaW = 0, m_smaaH = 0;
     float                   m_exposure = 0.0f;      // NFS_EXPOSURE; the GL thread's from here on
     float                   m_lensRain = 0.0f;      // NFS_LENS_RAIN
+    float                   m_lensSlide = 0.0f;     // NFS_LENS_RAIN_SLIDE
     bool                    m_exposureTrace = false;  // NFS_EXPOSURE_TRACE
     unsigned int            m_meter = 0, m_adapt[2] = {}, m_meterProgram = 0, m_adaptProgram = 0;
     int                     m_adaptIndex = 0;       // m_adapt's, this frame's
