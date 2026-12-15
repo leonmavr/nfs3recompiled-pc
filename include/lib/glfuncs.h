@@ -17,6 +17,7 @@ namespace win32
 #if NFS_GL_NEEDS_LOADER
 
 extern PFNGLBLENDFUNCSEPARATEPROC       glBlendFuncSeparate;
+extern PFNGLBLENDCOLORPROC              glBlendColor;
 extern PFNGLATTACHSHADERPROC            glAttachShader;
 extern PFNGLCOMPILESHADERPROC           glCompileShader;
 extern PFNGLCREATEPROGRAMPROC           glCreateProgram;

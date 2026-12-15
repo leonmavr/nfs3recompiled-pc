@@ -8,6 +8,7 @@ namespace win32
 #if NFS_GL_NEEDS_LOADER
 
 PFNGLBLENDFUNCSEPARATEPROC       glBlendFuncSeparate;
+PFNGLBLENDCOLORPROC              glBlendColor;
 PFNGLATTACHSHADERPROC            glAttachShader;
 PFNGLCOMPILESHADERPROC           glCompileShader;
 PFNGLCREATEPROGRAMPROC           glCreateProgram;
@@ -91,6 +92,7 @@ void loadGlFunctions()
         return;
 
     load(glBlendFuncSeparate,       "glBlendFuncSeparate");
+    load(glBlendColor,              "glBlendColor");
     load(glAttachShader,            "glAttachShader");
     load(glCompileShader,           "glCompileShader");
     load(glCreateProgram,           "glCreateProgram");

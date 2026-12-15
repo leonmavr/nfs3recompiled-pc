@@ -1779,13 +1779,15 @@ static const char g_compositeShader[] =
  * are as many drops at speed as standing still -- its life was halved at speed
  * before, 2026-12-14, and half the drops were gone at speed), the
  * small ones lagging behind it, a trail of what broke off.  A cluster and its
- * travel keep within half a cell of its middle, so a pixel looks at the four
- * cells nearest it in each grid and finds every drop that can reach it; a
- * cell whose cluster is out of reach is passed over at once.  How many there
+ * travel keep within a cell of where it landed (LENS_SLIDE_MOST), so a pixel
+ * looks at its own cell and the eight round it in each grid and finds every
+ * drop that can reach it; a cell whose cluster is out of reach is passed over
+ * at once.  How many there
  * are is how wet the lens is (g_skyOpenShader), times u_lens.x, each fading in
  * or out by its own hash. */
 "float unpack2(vec2 c) { return c.x + c.y / 255.0; }"
 "float lensHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }"
+"float g_lensShade = 1.06;"   /* the light of what shows through the drop or trail that won the pixel */
 "void lensDrop(vec2 px, vec2 c, float r, float aspect, float big, float fade, inout vec2 pull, inout float best)"
 "{"
 "    vec2 d = px - c;"
@@ -1797,9 +1799,58 @@ static const char g_compositeShader[] =
 "    best = show;"
 "    float gather = mix(1.6, 2.8, clamp(r / big, 0.0, 1.0));"
 "    pull = -d * (1.0 + gather);"
+"    g_lensShade = 1.06;"
 "}"
 "const float LENS_SLIDE = 0.09;"        /* cells a second down the view, at NFS_LENS_RAIN_SLIDE 1 */
-"const float LENS_SLIDE_MOST = 0.25;"   /* of its cell it may run, so the four cells looked at still find it */
+"const float LENS_SLIDE_MOST = 0.7;"    /* of its cell a drop may travel, so the nine cells looked at still find it */
+"const int LENS_HISTORY = 128;"         /* u_lensDrift's entries, LENS_HISTORY_RATE a second */
+"const float LENS_HISTORY_RATE = 16.0;"
+"const int LENS_TRAIL = 4;"             /* the trail's straight pieces, from where the drop landed to where it is */
+"uniform float u_lensDrift[LENS_HISTORY];"   /* how far the drops have been pushed sideways by the turns, in cells, i/16 s ago against now */
+"float lensDriftAgo(float s)"
+"{"
+"    float f = clamp(s * LENS_HISTORY_RATE, 0.0, float(LENS_HISTORY - 1));"
+"    int i = int(floor(f));"
+"    int j = min(i + 1, LENS_HISTORY - 1);"
+"    return mix(u_lensDrift[i], u_lensDrift[j], f - float(i));"
+"}"
+/* Where a drop is, against where it landed, once a share f of its time so far
+ * had gone by (1 now): slid out sideways at speed (by its age squared), run
+ * down at its own rate, and pushed across by the turns since it landed --
+ * what u_lensDrift recorded between then and that moment, the drop's own
+ * share of it (sway). */
+"vec2 lensTravel(float f, float side, float age, float alive, float rate, float sway, float cell)"
+"{"
+"    float a = age * f;"
+"    float drift = (lensDriftAgo(alive * (1.0 - f)) - lensDriftAgo(alive)) * sway;"
+"    return vec2(side * u_lens.z * 0.22 * a * a + drift, rate * alive * f) * cell;"   /* this picture's y grows downwards */
+"}"
+/* A drop's trail: one line of water from where it landed to the drop at its
+ * tip, along the way it came (LENS_TRAIL straight pieces), widest at the drop
+ * and thinning back to a thread, fainter the older; a lens across its width
+ * as the drop is a round one -- the picture beside it gathered in, the other
+ * way round. */
+"void lensTrail(vec2 px, vec2 p[LENS_TRAIL + 1], float tip, float big, float fade, inout vec2 pull, inout float best)"
+"{"
+"    for (int i = 0; i < LENS_TRAIL; ++i) {"
+"        vec2 a = p[i], ab = p[i + 1] - a;"
+"        float l2 = dot(ab, ab);"
+"        float h = l2 > 0.0 ? clamp(dot(px - a, ab) / l2, 0.0, 1.0) : 0.0;"
+"        vec2 d = px - (a + ab * h);"
+"        float s = (float(i) + h) / float(LENS_TRAIL);"   /* 0 where it landed, 1 at the drop */
+"        float w = tip * mix(0.22, 0.6, s);"
+"        float body = 1.0 - dot(d, d) / (w * w);"
+"        if (body <= 0.0) continue;"
+"        float show = smoothstep(0.0, 0.15, body) * fade * mix(0.55, 1.0, s);"
+"        if (show <= best) continue;"
+"        best = show;"
+/* A line of water is a long lens: it pulls the picture in across its width
+ * harder than a drop (its width is small), dark at its edges where the light
+ * bends away and bright along its middle -- what makes a trail read on glass. */
+"        pull = -d * 5.0;"
+"        g_lensShade = mix(0.7, 1.18, smoothstep(0.0, 0.7, body));"
+"    }"
+"}"
 "void lensCell(vec2 px, vec2 id, float cell, float seed, float wet, float cluster, inout vec2 pull, inout float best)"
 "{"
 "    float h = lensHash(id + seed);"
@@ -1811,19 +1862,32 @@ static const char g_compositeShader[] =
 "    float life = 0.9;"   /* of its cycle a drop is there, at any speed: as many drops fast as slow */
 "    if (t > life) return;"
 "    float age = t / life;"
+"    float alive = t * period;"   /* seconds since it landed */
 "    float big = cell * (cluster > 0.5 ? 0.08 : 0.24);"
 "    float r = big * mix(0.55, 1.0, lensHash(id + cycle * 1.7 + seed));"
 "    vec2 c = (id + vec2(lensHash(id + cycle * 0.37 + seed), lensHash(id + cycle * 0.71 + seed + 2.1))) * cell;"
 "    float side = c.x < u_size.x * 0.5 ? -1.0 : 1.0;"
-"    float run = u_lens.w * LENS_SLIDE * cell * t * period * mix(0.7, 1.3, lensHash(id + cycle * 2.3 + seed))"
-"              * (1.0 - 0.5 * u_lens.z);"   /* down the view since it landed, less at speed */
-"    float runMost = LENS_SLIDE_MOST * cell;"
-"    vec2 travel = vec2(side * u_lens.z, 0.0) * cell * 0.22 * age * age + vec2(0.0, min(run, runMost));"   /* this picture's y grows downwards */
+"    float rate = u_lens.w * LENS_SLIDE * mix(0.7, 1.3, lensHash(id + cycle * 2.3 + seed)) * (1.0 - 0.5 * u_lens.z);"
+"    float sway = mix(0.7, 1.3, lensHash(id + cycle * 5.9 + seed));"
+"    float most = LENS_SLIDE_MOST * cell;"
+"    vec2 travel = lensTravel(1.0, side, age, alive, rate, sway, cell);"
+"    float gone = length(travel);"
+"    if (gone > most) travel *= most / gone;"
 "    float reach = (cluster > 0.5 ? 3.1 * r : r) + length(travel) + 1.0;"
 "    if (distance(px, c) > reach) return;"
 "    float fade = here * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.7, 1.0, age))"
-"               * (1.0 - smoothstep(0.75 * runMost, runMost, run));"
+"               * (1.0 - smoothstep(0.75 * most, most, gone));"   /* and gone once it has travelled its most */
 "    lensDrop(px, c + travel, r, mix(0.8, 1.0, lensHash(id + cycle * 3.7 + seed)), big, fade, pull, best);"
+/* Its trail, once it has moved by half its size. */
+"    if (gone > 0.5 * r) {"
+"        vec2 p[LENS_TRAIL + 1];"
+"        for (int k = 0; k <= LENS_TRAIL; ++k) {"
+"            vec2 at = lensTravel(float(k) / float(LENS_TRAIL), side, age, alive, rate, sway, cell);"
+"            float l = length(at);"
+"            p[k] = c + (l > most ? at * (most / l) : at);"
+"        }"
+"        lensTrail(px, p, r, big, fade * smoothstep(0.5 * r, r, gone), pull, best);"
+"    }"
 "    if (cluster < 0.5) return;"
 "    for (int k = 0; k < 5; ++k) {"
 "        float n = float(k) + cycle * 7.0;"
@@ -1844,9 +1908,9 @@ static const char g_compositeShader[] =
 "    vec2 px = uv * u_size;"
 "    vec2 pull = vec2(0.0);"
 "    float coarse = u_size.y / 2.7, fine = u_size.y / 10.0;"
-"    vec2 a = floor(px / coarse - 0.5), b = floor(px / fine - 0.5);"
-"    for (int j = 0; j < 2; ++j)"
-"        for (int i = 0; i < 2; ++i) {"
+"    vec2 a = floor(px / coarse) - 1.0, b = floor(px / fine) - 1.0;"   /* the pixel's own cell and the eight round it */
+"    for (int j = 0; j < 3; ++j)"
+"        for (int i = 0; i < 3; ++i) {"
 "            lensCell(px, a + vec2(float(i), float(j)), coarse, 0.0, wet, 1.0, pull, best);"
 "            lensCell(px, b + vec2(float(i), float(j)), fine, 17.3, wet, 0.0, pull, best);"
 "        }"
@@ -1959,10 +2023,13 @@ NFS_SUN_SHADOW_GLSL
  * Eight samples, their start jittered pixel by pixel so a long streak does not
  * show as copies.
  * Left sharp, and never taken into a smear: the cars (0 in the picture's
- * alpha); the lamps (where the light layer is lit, while it is drawn: u_halo
+ * alpha) and what the wheels throw off the ground -- grains, grass blades,
+ * chips of ice (0.6 in it, drawParticles' kSharpAlpha: anything under
+ * BLUR_SHARP; smeared at speed they were all but gone, 2026-12-14); the lamps (where the light layer is lit, while it is drawn: u_halo
  * or u_trailOn; each sample tested too, or a tail light at night bled grainy
  * red streaks into the road beside it) and the sky -- so the sun, and its glare, added
  * after, stay sharp. */
+"const float BLUR_SHARP = 0.9;"   /* the picture's alpha under this: a car (0) or a thrown particle (0.6), never smeared */
 "const float LAMP_LIT = 0.04;"   /* the light layer's brightest channel over this: a lamp's pixel */
 "bool lampAt(vec2 uv)"
 "{"
@@ -1987,7 +2054,7 @@ NFS_SUN_SHADOW_GLSL
 "        if (u_blurRadius > 0.999) over = 0.0;"
 "    }"
 "    if (over <= 0.0) return debug ? c * 0.5 : c;"                            /* dark: left sharp */
-"    if (texture(u_source, uv).a < 0.5) return debug ? vec3(1.0, 0.0, 0.0) : c;"   /* red: taken for a car */
+"    if (texture(u_source, uv).a < BLUR_SHARP) return debug ? vec3(1.0, 0.0, 0.0) : c;"   /* red: a car, or a thrown particle */
 "    float d = texture(u_depth, uv).r;"
 "    if (d >= 0.9999) return debug ? vec3(0.0, 0.3, 1.0) : c;"                  /* blue: the sky */
 "    bool lamps = u_halo > 0.0 || u_trailOn > 0.0;"
@@ -2034,7 +2101,7 @@ NFS_SUN_SHADOW_GLSL
 "        float t = (float(i) + jitter) / 8.0;"
 "        vec2 at = uv - (warp + trail * t) / u_size;"
 "        vec4 s = texture(u_source, at);"
-"        if (s.a < 0.5) continue;"
+"        if (s.a < BLUR_SHARP) continue;"
 "        if (lamps && lampAt(at)) continue;"   /* a lamp is never smeared into the road beside it */
 "        float w = 1.0 - 0.6 * t;"
 "        float lean = fringe * (0.5 - t) * 2.0;"
@@ -2213,15 +2280,18 @@ NFS_SUN_SHADOW_GLSL
 "    float drop = 0.0;"
 "    vec2 seen = u_lens.x > 0.0 ? lensDrops(v_uv, drop) : v_uv;"
 "    vec3 c = u_smaa ? texture(u_smaaResult, v_uv).rgb : u_aa ? fxaa(v_uv) : texture(u_source, v_uv).rgb;"
-"    if (drop > 0.0)"
-"        c = mix(c, texture(u_source, seen).rgb * 1.06, drop);"
 "    if (u_blurHalf > 0.5) {"
-"        if (texture(u_source, v_uv).a >= 0.5) {"   /* a car's pixel stays sharp */
+"        if (texture(u_source, v_uv).a >= BLUR_SHARP) {"   /* a car's pixel, or a thrown particle's, stays sharp */
 "            vec4 b = texture(u_blurred, v_uv);"
 "            c = c * (1.0 - b.a) + b.rgb;"
 "        }"
 "    } else if (u_blur > 0.0 || u_blurDebug > 0.0)"
 "        c = motionBlur(v_uv, c);"
+/* The drops on the lens over the blurred picture, not in it: they are on the
+ * glass, which does not move, and smeared with the world they were gone at
+ * speed (2026-12-15). */
+"    if (drop > 0.0)"
+"        c = mix(c, texture(u_source, seen).rgb * g_lensShade, drop);"
 "    if (u_shadow > 0.0)"
 "        c *= 1.0 - u_shadow * (u_shadowHalf ? sunShadowHalf(v_uv) : sunShadow(v_uv));"
 /* The sun's sheen on the cars' paint (carSheen, at half size in u_shadowMask's
@@ -2784,6 +2854,18 @@ namespace lens
 {
 constexpr float kAmount = 1.0f;         // NFS_LENS_RAIN: how many drops, against the shader's own
 constexpr float kSlide = 1.0f;          // NFS_LENS_RAIN_SLIDE: how fast they run down, against the shader's LENS_SLIDE
+/* The turns push the drops across the view, as the water on a windscreen is
+ * thrown out of a bend: the picture's own sideways flow -- how far the middle
+ * of the view moves across it in a second (the camera's motion, R's third
+ * row's x times the projection's scale, over a frame's time), in heights of
+ * the view -- times kTurnCells cells of a drop's grid per second, times the
+ * speed's share (none standing still, all of it from 30 m/s), times
+ * NFS_LENS_RAIN_TURN.  So turning right the drops go left, and the other way. */
+constexpr float kTurn = 1.0f;           // NFS_LENS_RAIN_TURN
+constexpr float kTurnCells = 0.12f;     // cells a second for a flow of a view's height a second
+constexpr int kHistory = 128;           // the shader's LENS_HISTORY: the push recorded, kHistoryRate a second
+constexpr float kHistoryRate = 16.0f;   // the shader's LENS_HISTORY_RATE
+constexpr float kFrameEase = 0.1f;      // the frame's time, eased, the camera's motion is over
 constexpr float kWetSeconds = 1.5f;     // to wet, under an open sky in the rain
 constexpr float kDrySeconds = 5.0f;     // to dry, under a roof or out of the rain
 constexpr float kSkyToWet = 0.06f;      // the share of sky overhead it takes
@@ -3115,6 +3197,7 @@ void ThrashRenderer::initPost()
     m_exposure = SDL_min(onOff("NFS_EXPOSURE", exposure::kStrength), 1.0f);
     m_lensRain = onOff("NFS_LENS_RAIN", lens::kAmount);
     m_lensSlide = onOff("NFS_LENS_RAIN_SLIDE", lens::kSlide);
+    m_lensTurn = onOff("NFS_LENS_RAIN_TURN", lens::kTurn);
 #if !defined(__ANDROID__)
     m_snowAtlas = loadSnowflakeAtlas();
     m_leafAtlas = loadLeafAtlas();
@@ -3503,7 +3586,15 @@ void ThrashRenderer::allocateLightLayer(int width, int height)
 /* The port's particles over the world (g_particleShader): a quad each, two
  * triangles, the grains and puffs blended over the picture back to front and
  * the sparks added on last, none writing the picture's alpha (what is a car
- * and what is not, for the passes after). */
+ * and what is not, for the passes after) but what the wheels throw off the
+ * ground, which marks it kSharpAlpha for the motion blur to leave alone. */
+namespace particles
+{
+// The picture's alpha where a grain, a blade or a chip of ice is: under the
+// composite's BLUR_SHARP (0.9), so it is never smeared, and over 0.5, so the
+// passes that look for a car (the shadows, the sun on the paint) do not take it for one.
+constexpr float kSharpAlpha = 0.6f;
+}  // namespace particles
 /* The particles' noise (g_particleShader's u_noise): 256 by 256 values, the
  * same each run, wrapping, filtered. */
 static unsigned int makeNoise()
@@ -3538,11 +3629,16 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         float x, y, u, v, r, g, b, a, fx, fy, depth, seed, type, turn;
     };
     const std::vector<EffectParticle>& list = *draw.particles;
-    /* Three runs, in this order: the soft ones (spray's mist, smoke) blended in
-     * the half-size layer; the rest of the blended ones; the added ones. */
-    std::vector<Corner> soft, corners, added;
+    /* Four runs, in this order: the soft ones (spray's mist, smoke) blended in
+     * the half-size layer; the rest of the blended ones; what the wheels throw
+     * off the ground (grains, grass blades, chips of ice), blended too and
+     * marking the picture's alpha kSharpAlpha, so the motion blur leaves them
+     * sharp (BLUR_SHARP in the composite) -- smeared at speed they were all but
+     * gone; the added ones. */
+    std::vector<Corner> soft, corners, sharp, added;
     soft.reserve(list.size() * 6);
     corners.reserve(list.size() * 6);
+    sharp.reserve(list.size() * 6);
     added.reserve(list.size() * 6);
     for (const EffectParticle& p : list)
     {
@@ -3584,7 +3680,9 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         }
         const bool cloud = !additive && m_softHalf
                            && (p.type == EffectParticle::Puff || p.type == EffectParticle::Smoke);
-        std::vector<Corner>& into = additive ? added : cloud ? soft : corners;
+        const bool thrown = !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
+                                          || p.type == EffectParticle::Frost);
+        std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
         const float cy = stretch ? 0.5f * (p.y + p.ty) : p.y;
         const float fromX = stretch ? -1.0f : p.tx;
@@ -3595,8 +3693,10 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         corner(-1, -1); corner(1, -1); corner(1, 1);
         corner(-1, -1); corner(1, 1); corner(-1, 1);
     }
-    const std::size_t softCount = soft.size(), blendedCount = corners.size(), addedCount = added.size();
+    const std::size_t softCount = soft.size(), blendedCount = corners.size(), sharpCount = sharp.size();
+    const std::size_t addedCount = added.size();
     soft.insert(soft.end(), corners.begin(), corners.end());
+    soft.insert(soft.end(), sharp.begin(), sharp.end());
     soft.insert(soft.end(), added.begin(), added.end());
     const std::vector<Corner>& all = soft;
     glBindVertexArray(m_particleArray);
@@ -3696,10 +3796,20 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(softCount));   // no layer to draw them in: as before
     if (blendedCount)
         glDrawArrays(GL_TRIANGLES, GLsizei(softCount), GLsizei(blendedCount));
+    if (sharpCount)
+    {
+        // Their alpha towards kSharpAlpha by how much of them shows: the blur's mark.
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glBlendColor(0.0f, 0.0f, 0.0f, particles::kSharpAlpha);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_CONSTANT_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount), GLsizei(sharpCount));
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     if (addedCount)
     {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount), GLsizei(addedCount));
+        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount + sharpCount), GLsizei(addedCount));
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_BLEND);
@@ -4245,8 +4355,36 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     if (lensRain)
     {
         const double seconds = double(SDL_GetTicksNS() % (1000ull * SDL_NS_PER_SECOND)) * 1e-9;
-        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_lens"), m_lensRain, float(seconds),
-                    smoothStep(8.0f, 30.0f, draw.speed), m_lensSlide);
+        const float speedShare = smoothStep(8.0f, 30.0f, draw.speed);
+        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_lens"), m_lensRain, float(seconds), speedShare,
+                    m_lensSlide);
+        // The turns' push on the drops (lens::kTurn), recorded for the drops to read what they took since they landed.
+        const Uint64 now = SDL_GetTicksNS();
+        const float dt = m_lensLastNs ? SDL_min(float(double(now - m_lensLastNs) * 1e-9), 0.25f) : 0.0f;
+        m_lensLastNs = now;
+        if (dt > 0.0f)
+            m_lensFrameSeconds += (dt - m_lensFrameSeconds) * lens::kFrameEase;
+        const bool camera = draw.camera[12] > 0.5f && sun[4] != 0.0f && height > 0;
+        const float flow = camera ? -draw.camera[6] * sun[4] / float(height) / SDL_max(m_lensFrameSeconds, 1.0f / 240.0f)
+                                  : 0.0f;
+        m_lensDrift += lens::kTurnCells * m_lensTurn * SDL_clamp(flow, -4.0f, 4.0f) * speedShare * dt;
+        const Uint64 step = Uint64(double(SDL_NS_PER_SECOND) / lens::kHistoryRate);
+        if (!m_lensHistoryNs || now - m_lensHistoryNs > step * lens::kHistory)
+        {
+            for (float& x : m_lensHistory)
+                x = m_lensDrift;
+            m_lensHistoryNs = now;
+        }
+        while (now - m_lensHistoryNs >= step)
+        {
+            m_lensHistoryHead = (m_lensHistoryHead + 1) % lens::kHistory;
+            m_lensHistory[m_lensHistoryHead] = m_lensDrift;
+            m_lensHistoryNs += step;
+        }
+        float ago[lens::kHistory];
+        for (int i = 0; i < lens::kHistory; ++i)
+            ago[i] = m_lensHistory[(m_lensHistoryHead - i + lens::kHistory) % lens::kHistory] - m_lensDrift;
+        glUniform1fv(glGetUniformLocation(m_compositeProgram, "u_lensDrift"), lens::kHistory, ago);
         glUniform2f(m_compositeSize, float(width), float(height));
     }
     else
