@@ -1618,6 +1618,17 @@ countdown).
 ### The lamps' glow, and their trails
 
 **A soft glow.** The game draws a lamp's glow -- head and tail lights, the
+What the wheels throw off the ground -- grains of dirt and sand, grass blades,
+chips of ice (`EffectParticle::Grain`, `Blade`, `Frost`) -- is left sharp too
+(2026-12-14): a few centimetres across and flying back past the camera, smeared
+at speed they were all but gone. They are drawn in a run of their own after the
+other blended particles (`drawParticles`), writing the picture's alpha towards
+0.6 (`particles::kSharpAlpha`, through `glBlendColor` and `GL_CONSTANT_ALPHA`)
+where the rest leave it alone; the blur leaves anything under 0.9 (`BLUR_SHARP`)
+as it is and takes no sample from it, as it does a car's 0, while the passes that
+look for a car (the shadows, the sun on the paint, the trails) still test 0.5 and
+take a grain for the ground. Dust puffs and smoke are still smeared.
+
 street's lamps -- as a sprite added onto the picture: `glw0` (64) and `glw3`
 (32) from `gamedata/render/pc/sfx.fsh`, grey with its alpha the same as its
 grey, tinted red for the tail lights by the vertex colour. Both are a star of

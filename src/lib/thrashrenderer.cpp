@@ -1959,7 +1959,9 @@ NFS_SUN_SHADOW_GLSL
  * Eight samples, their start jittered pixel by pixel so a long streak does not
  * show as copies.
  * Left sharp, and never taken into a smear: the cars (0 in the picture's
- * alpha); the lamps (where the light layer is lit, while it is drawn: u_halo
+ * alpha) and what the wheels throw off the ground -- grains, grass blades,
+ * chips of ice (0.6 in it, drawParticles' kSharpAlpha: anything under
+ * BLUR_SHARP; smeared at speed they were all but gone, 2026-12-14); the lamps (where the light layer is lit, while it is drawn: u_halo
  * or u_trailOn; each sample tested too, or a tail light at night bled grainy
  * red streaks into the road beside it) and the sky -- so the sun, and its glare, added
  * after, stay sharp. */
@@ -1987,7 +1989,7 @@ NFS_SUN_SHADOW_GLSL
 "        if (u_blurRadius > 0.999) over = 0.0;"
 "    }"
 "    if (over <= 0.0) return debug ? c * 0.5 : c;"                            /* dark: left sharp */
-"    if (texture(u_source, uv).a < 0.5) return debug ? vec3(1.0, 0.0, 0.0) : c;"   /* red: taken for a car */
+"    if (texture(u_source, uv).a < BLUR_SHARP) return debug ? vec3(1.0, 0.0, 0.0) : c;"   /* red: a car, or a thrown particle */
 "    float d = texture(u_depth, uv).r;"
 "    if (d >= 0.9999) return debug ? vec3(0.0, 0.3, 1.0) : c;"                  /* blue: the sky */
 "    bool lamps = u_halo > 0.0 || u_trailOn > 0.0;"
@@ -2027,6 +2029,7 @@ NFS_SUN_SHADOW_GLSL
  * colour along the streak -- red more at its head, blue more at its tail -- so
  * each channel's streak sits a little behind the other's, more the further
  * out and the faster; no sample more. */
+"const float BLUR_SHARP = 0.9;"   /* the picture's alpha under this: a car (0) or a thrown particle (0.6), never smeared */
 "    float fringe = u_fringe * aggr * min(u_blur, 4.0) * 0.25;"
 "    vec3 sum = vec3(0.0);"
 "    vec3 n = vec3(0.0);"
@@ -2034,7 +2037,7 @@ NFS_SUN_SHADOW_GLSL
 "        float t = (float(i) + jitter) / 8.0;"
 "        vec2 at = uv - (warp + trail * t) / u_size;"
 "        vec4 s = texture(u_source, at);"
-"        if (s.a < 0.5) continue;"
+"        if (s.a < BLUR_SHARP) continue;"
 "        if (lamps && lampAt(at)) continue;"   /* a lamp is never smeared into the road beside it */
 "        float w = 1.0 - 0.6 * t;"
 "        float lean = fringe * (0.5 - t) * 2.0;"
@@ -2216,7 +2219,7 @@ NFS_SUN_SHADOW_GLSL
 "    if (drop > 0.0)"
 "        c = mix(c, texture(u_source, seen).rgb * 1.06, drop);"
 "    if (u_blurHalf > 0.5) {"
-"        if (texture(u_source, v_uv).a >= 0.5) {"   /* a car's pixel stays sharp */
+"        if (texture(u_source, v_uv).a >= BLUR_SHARP) {"   /* a car's pixel, or a thrown particle's, stays sharp */
 "            vec4 b = texture(u_blurred, v_uv);"
 "            c = c * (1.0 - b.a) + b.rgb;"
 "        }"
@@ -3503,7 +3506,15 @@ void ThrashRenderer::allocateLightLayer(int width, int height)
 /* The port's particles over the world (g_particleShader): a quad each, two
  * triangles, the grains and puffs blended over the picture back to front and
  * the sparks added on last, none writing the picture's alpha (what is a car
- * and what is not, for the passes after). */
+ * and what is not, for the passes after) but what the wheels throw off the
+ * ground, which marks it kSharpAlpha for the motion blur to leave alone. */
+namespace particles
+{
+// The picture's alpha where a grain, a blade or a chip of ice is: under the
+// composite's BLUR_SHARP (0.9), so it is never smeared, and over 0.5, so the
+// passes that look for a car (the shadows, the sun on the paint) do not take it for one.
+constexpr float kSharpAlpha = 0.6f;
+}  // namespace particles
 /* The particles' noise (g_particleShader's u_noise): 256 by 256 values, the
  * same each run, wrapping, filtered. */
 static unsigned int makeNoise()
@@ -3538,9 +3549,13 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         float x, y, u, v, r, g, b, a, fx, fy, depth, seed, type, turn;
     };
     const std::vector<EffectParticle>& list = *draw.particles;
-    /* Three runs, in this order: the soft ones (spray's mist, smoke) blended in
-     * the half-size layer; the rest of the blended ones; the added ones. */
-    std::vector<Corner> soft, corners, added;
+    /* Four runs, in this order: the soft ones (spray's mist, smoke) blended in
+     * the half-size layer; the rest of the blended ones; what the wheels throw
+     * off the ground (grains, grass blades, chips of ice), blended too and
+     * marking the picture's alpha kSharpAlpha, so the motion blur leaves them
+     * sharp (BLUR_SHARP in the composite) -- smeared at speed they were all but
+     * gone; the added ones. */
+    std::vector<Corner> soft, corners, sharp, added;
     soft.reserve(list.size() * 6);
     corners.reserve(list.size() * 6);
     added.reserve(list.size() * 6);
@@ -3584,7 +3599,9 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         }
         const bool cloud = !additive && m_softHalf
                            && (p.type == EffectParticle::Puff || p.type == EffectParticle::Smoke);
-        std::vector<Corner>& into = additive ? added : cloud ? soft : corners;
+        const bool thrown = !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
+                                          || p.type == EffectParticle::Frost);
+        std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
         const float cy = stretch ? 0.5f * (p.y + p.ty) : p.y;
         const float fromX = stretch ? -1.0f : p.tx;
@@ -3595,7 +3612,8 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         corner(-1, -1); corner(1, -1); corner(1, 1);
         corner(-1, -1); corner(1, 1); corner(-1, 1);
     }
-    const std::size_t softCount = soft.size(), blendedCount = corners.size(), addedCount = added.size();
+    const std::size_t softCount = soft.size(), blendedCount = corners.size(), sharpCount = sharp.size();
+    const std::size_t addedCount = added.size();
     soft.insert(soft.end(), corners.begin(), corners.end());
     soft.insert(soft.end(), added.begin(), added.end());
     const std::vector<Corner>& all = soft;
@@ -3623,6 +3641,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     glBindTexture(GL_TEXTURE_2D, m_particleNoise);
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_leaves"), leaves::kUnit);
     glActiveTexture(GL_TEXTURE0 + leaves::kUnit);
+    sharp.reserve(list.size() * 6);
     glBindTexture(GL_TEXTURE_2D, m_leafAtlas);
     glActiveTexture(GL_TEXTURE7);
     if (m_skyOpen[0])
@@ -3677,6 +3696,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         glViewport(0, 0, width, height);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    soft.insert(soft.end(), sharp.begin(), sharp.end());
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(m_softLayerProgram);
         glUniform1i(glGetUniformLocation(m_softLayerProgram, "u_layer"), 9);
@@ -3699,7 +3719,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     if (addedCount)
     {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount), GLsizei(addedCount));
+        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount + sharpCount), GLsizei(addedCount));
     }
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_BLEND);
@@ -3776,6 +3796,16 @@ bool ThrashRenderer::meterExposure()
         make(m_meter, exposure::kMeterSize, exposure::kMeterLevels);
         make(m_adapt[0], 1, 1);
         make(m_adapt[1], 1, 1);
+    if (sharpCount)
+    {
+        // Their alpha towards kSharpAlpha by how much of them shows: the blur's mark.
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glBlendColor(0.0f, 0.0f, 0.0f, particles::kSharpAlpha);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_CONSTANT_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDrawArrays(GL_TRIANGLES, GLsizei(softCount + blendedCount), GLsizei(sharpCount));
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
     }
     /* The step since the last race picture; after a while without one -- the
      * menus, a new race, a pause -- the eye and the usual both start from what
