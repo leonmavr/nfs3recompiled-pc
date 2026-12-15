@@ -112,6 +112,7 @@ each one does.
 # NFS_WEATHER_MAX = 2.5
 # NFS_WEATHER_MIN = 0.3
 # NFS_LENS_RAIN = 1
+# NFS_TEXTURE_PACK = gamedata/texturepack
 # NFS_LENS_RAIN_SLIDE = 1
 # NFS_LENS_RAIN_TURN = 1
 # NFS_TYRE_SMOKE = 1

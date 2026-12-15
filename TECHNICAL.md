@@ -2264,6 +2264,61 @@ player's own row.
 - Split screen and a cop's speeders list keep the game's own. `NFS_OPPONENT_LIST=off`
   keeps them too.
 
+### Texture packs: the road's asphalt
+
+`ThrashRenderer::uploadTexture` puts a picture of a pack in place of one the
+game uploads (`texturepack` in `thrashrenderer.cpp`, 2026-12-15). Each of the
+game's pictures is known by its size and an FNV-1a hash of its full-size texels
+as the game hands them over (`texelHash`), as a file name: `64_1a2b3c4d.png`.
+`NFS_TEXTURE_PACK` is the pack's folder -- `gamedata/texturepack/` by default,
+where the tool writes, `off` for none -- read once (`SDL_GlobDirectory`); a picture there by
+that name, a square PNG of a power of two up to 4096, is uploaded as it is, RGBA
+with every level made by the GPU, in its own GL texture: the shader's texture
+coordinates run over the whole picture whatever its size (the game's over 256),
+so a 64 x 64 road can be 1024 x 1024 and nothing else changes. Each picture is
+read once and kept. The port's recognisers (signs, shadows, lamps, tyre marks)
+still look at the game's own. `NFS_TEXTURE_PACK_DUMP=DIR` writes every picture
+the game uploads there under its name, once, as RGBA PNG. Not through
+`NFS_THRASH_GL=0`, whose atlas keeps each picture at the game's size.
+
+A track's pictures (`trNN0.qfs`, `trNN1.qfs`, 16-bit 1555) are uploaded as the
+`.fsh` holds them -- all 168 of Atlantica's dumped matched their files' hashes --
+so `tools/texture_pack.py` makes a pack from the game's files alone. Its
+`asphalt` (`list` to see what it would take) does the road:
+
+- **Which pictures.** The FRD's polygons name a texture block (the 47-byte
+  records after the objects, which `port_track.py` reads as `lights`: the
+  picture's size, its corners' coordinates, a lane flag at +44 and the
+  `.qfs` picture at +45). The road's are each block's high-detail set (chunk 4)
+  lying flat (normal within 32 degrees of upright), lanes left out (the lane
+  markings are polygons of their own, chunk 6, so they stay as they are); of
+  those, the pictures covering 1000 square units or more that are mostly
+  asphalt-coloured (35% of texels grey -- saturation under 0.16, brightness 0.10
+  to 0.62), even along the road (rows' means within 0.01) and without fine
+  contrast (no planks, cobbles or grates). 37 over the nine tracks; Lost
+  Canyons has none (its road is dirt).
+- **The asphalt.** A photograph: Poly Haven's `asphalt_pit_lane` (CC0, 2K,
+  tileable; shipped in `assets/textures/`). Each road polygon spans its
+  whole picture, so the picture's size on the road is the polygons' median
+  edges -- 5 x 6 m on Atlantica's road -- and the photograph is laid on it at a
+  whole number of 2.5 m tiles each way (`--metres`), stretched a little to come
+  out whole, built at the photograph's own size and resized wrapping round, so
+  the picture tiles without a seam. Its colour is made the game's road's place
+  by place (the photograph times the game's picture blurred, over the
+  photograph's mean): the road keeps its shade and its edges' gradients, the
+  photograph its stones, patches and contrast.
+- **What stays the game's.** Only the asphalt-coloured parts are the photograph
+  (the colour test texel by texel, softened); painted lines and arrows (white,
+  yellow), grass and dirt at the edges, leaves are the game's picture made bigger
+  (Lanczos, wrapping round) and smooth.
+- 1024 x 1024 (`--side`), about 72 MB for the 37, in `gamedata/texturepack/`.
+  The pack is made from the player's own game data, so it is not in the repository
+  (gamedata is not either): `just texturepack` makes it, once. On by default
+  wherever it is there; `NFS_TEXTURE_PACK=off` turns it off.
+
+A first try took only the photograph's grain, squeezed into each picture at a
+quarter of its scale, over the game's flat colour, and came out as noise.
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
@@ -4981,6 +5036,8 @@ the next time the game starts.
 | `NFS_RENDER_OFF` | unset | Addresses of functions in `src/nfs3hp/native_render.cpp` to leave to their generated code, e.g. `4bf790,47a880`. |
 | `NFS_NATIVE_LOAD` | on | `0` leaves the loading of the game's data to the generated code: RefPack, the FSH textures' alpha scans, FCE models and FRD tracks (`src/nfs3hp/native_loading.cpp`). `NFS_NATIVE_CHECK=load` checks only these, every call. |
 | `NFS_MAD` | on | `0` plays the movies with the generated MAD player, decoder and display instead of `src/nfs3hp/native_movie.cpp`; `NFS_MAD_PLAYER=0` and `NFS_MAD_GL=0` leave just the player or the full-colour output generated. `NFS_MAD_CHECK=1` (debug) runs the generated player and checks the native decoder against the generated one ([MAD]). |
+| `NFS_TEXTURE_PACK` | `gamedata/texturepack/` | The folder of pictures put in place of the game's, `<side>_<hash>.png` (tools/texture_pack.py); `off`/`0` none (Texture packs). |
+| `NFS_TEXTURE_PACK_DUMP` | off | A folder: every picture the game uploads written there under its pack name, once. |
 | `NFS_THRASH_GL` | on | `0` draws through the old renderer, the Voodoo2 emulated over a texture atlas with its filtering done in the shader, instead of `ThrashRenderer`, which gives each of the game's textures an OpenGL texture of its own and lets the GPU filter, wrap and clamp it. |
 | *(release)* | | A release build writes nothing to the log and takes none of these flags: the native code is built with `NFS_RELEASE` (log priority critical, SDL's direct Android logging compiled out through `android/app/jni/sdl_quiet.h`), the Java side logs through `AppLog`/`SDLLog` only when `BuildConfig.DEBUG`. Use the debug build (`-Pandroid10`) for diagnostics. |
 | `NFS_FPU_EXTENDED` | on | Races at the x87's extended precision, as the Modern Patch runs them; `0` races in single precision, as the original (see The x87's precision). Every player of a network race needs the same. A debug build takes it from a launch: `adb shell am start -n dev.nfs3hp.port/.SplashActivity --ez fpu_single_races true`. |
