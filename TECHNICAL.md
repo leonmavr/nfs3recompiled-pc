@@ -733,16 +733,37 @@ into the picture over its outer quarter so nothing outlines it. A drop runs slow
 (`LENS_SLIDE`) times `NFS_LENS_RAIN_SLIDE` (1; up to 2, `0`/`off` none), each
 drop 0.7 to 1.3 of that by its hash, half of it at speed -- and fades out once
 it has run a quarter of its cell (`LENS_SLIDE_MOST`; a faster slide gets there
-sooner), as it still does at the end of its life; at speed (from 8 m/s, all of it at 30) it slides out
+sooner), as it still does at the end of its life. A drop that has moved by half
+its size leaves a trail: one line of water from where it landed to the drop at
+its tip, along the way it came (four straight pieces, `LENS_TRAIL`), widest at
+the drop and thinning back to a thread, fainter the older -- a long lens across
+its width, pulling the picture in harder than a drop does (its width being
+small), dark at its edges and bright along its middle, so it reads on the glass
+(`lensTrail`, `g_lensShade`, 2026-12-15; at a drop's own pull and light it all
+but vanished into the picture). The turns push the drops across the
+view, as a bend throws the water on a windscreen out of it -- turning right
+they go left, turning left right, all the while still running down: the
+picture's own sideways flow (the camera's motion over the frame, R's third row's
+x times the projection's scale, over the frame's eased time, in view heights a
+second), times 0.12 cells a second for a flow of one (`lens::kTurnCells`), the
+speed's share (none standing still, all of it from 30 m/s) and
+`NFS_LENS_RAIN_TURN` (1; up to 2, `0`/`off` none), is added up frame by frame
+and kept 16 times a second for the last 8 s (`u_lensDrift`, `LENS_HISTORY`), so
+each drop -- and each bead of its trail -- takes only the push since it landed,
+0.7 to 1.3 of it by its hash. Its whole travel stops at 0.7 of its cell, where it
+has faded out (`LENS_SLIDE_MOST`; a quarter at first, which the sideways slide at
+speed reached in the second half of a drop's life, so the drops went at speed);
+at speed (from 8 m/s, all of it at 30) it slides out
 towards the edge of the view -- living as long, so there are as many drops at
 speed as standing still (its life was halved at speed before, 2026-12-14) -- the small ones lagging behind
-it. A cluster and its travel keep within half a cell of its middle, so a pixel
-looks at the four nearest cells of each grid, passing over at once a cell
-whose cluster is out of reach. How many there are is how wet the lens is,
+it. A cluster and its travel keep within a cell of where it landed, so a pixel
+looks at its own cell and the eight round it in each grid, passing over at once
+a cell whose cluster is out of reach. How many there are is how wet the lens is,
 which the sky texel keeps in its other two bytes: wetting over 1.5 s in the
 rain under 6% of sky or more, drying over 5 s under a roof or out of the rain;
 each drop fades in or out by its own hash. Rain only (the road wet), drawn
-under the HUD. `NFS_LENS_RAIN` (1; up to 2 for more, `0`/`off` none); `lens::`
+under the HUD, and over the motion blur rather than in it: the drops are on
+the glass, and smeared with the world they were gone at speed (2026-12-15). `NFS_LENS_RAIN` (1; up to 2 for more, `0`/`off` none); `lens::`
 in `thrashrenderer.cpp`, the drops' sizes and lives in the shader's
 `lensCell`.
 
@@ -1597,6 +1618,17 @@ along itself, what stands close beside it hard, the distance hardly at all,
 and a turn smears the picture sideways; the outward stretch stays radial. Cars
 -- moving with the camera -- are left sharp as before.
 
+What the wheels throw off the ground -- grains of dirt and sand, grass blades,
+chips of ice (`EffectParticle::Grain`, `Blade`, `Frost`) -- is left sharp too
+(2026-12-14): a few centimetres across and flying back past the camera, smeared
+at speed they were all but gone. They are drawn in a run of their own after the
+other blended particles (`drawParticles`), writing the picture's alpha towards
+0.6 (`particles::kSharpAlpha`, through `glBlendColor` and `GL_CONSTANT_ALPHA`)
+where the rest leave it alone; the blur leaves anything under 0.9 (`BLUR_SHARP`)
+as it is and takes no sample from it, as it does a car's 0, while the passes that
+look for a car (the shadows, the sun on the paint, the trails) still test 0.5 and
+take a grain for the ground. Dust puffs and smoke are still smeared.
+
 The motion is the same span of time every frame (2026-12-10): as many ticks as
 the frames hold on average, eased over about a second (1 to 4 ticks), not the
 ticks this frame holds. A frame holds whole ticks -- at 30 to 45 ms one holds 2
@@ -1618,17 +1650,6 @@ countdown).
 ### The lamps' glow, and their trails
 
 **A soft glow.** The game draws a lamp's glow -- head and tail lights, the
-What the wheels throw off the ground -- grains of dirt and sand, grass blades,
-chips of ice (`EffectParticle::Grain`, `Blade`, `Frost`) -- is left sharp too
-(2026-12-14): a few centimetres across and flying back past the camera, smeared
-at speed they were all but gone. They are drawn in a run of their own after the
-other blended particles (`drawParticles`), writing the picture's alpha towards
-0.6 (`particles::kSharpAlpha`, through `glBlendColor` and `GL_CONSTANT_ALPHA`)
-where the rest leave it alone; the blur leaves anything under 0.9 (`BLUR_SHARP`)
-as it is and takes no sample from it, as it does a car's 0, while the passes that
-look for a car (the shadows, the sun on the paint, the trails) still test 0.5 and
-take a grain for the ground. Dust puffs and smoke are still smeared.
-
 street's lamps -- as a sprite added onto the picture: `glw0` (64) and `glw3`
 (32) from `gamedata/render/pc/sfx.fsh`, grey with its alpha the same as its
 grey, tinted red for the tail lights by the vertex colour. Both are a star of
@@ -5022,6 +5043,7 @@ the next time the game starts.
 | `NFS_FLAME_LIGHT` | on (`1`) | `0`/`off`: no pool of light on the road under each exhaust flame. A number up to 3: how strong (Exhaust flames when gearing up). |
 | `NFS_WEATHER_MIN` | `0.3` | The least rain or snow that falls, of the port's fallback rate (700 drops / 120 flakes a second), however few the game throws: it had eased away to nothing after a while on one track while the lens drops went on. `0` the old behaviour (Weather). |
 | `NFS_WEATHER_MAX` | `2.5` | How heavy the rain or snow comes at its heaviest, against the mean, which is as much as the game throws; it comes and goes over the race (The weather's flakes and drops, the port's own). 1 to 10; `1` steady. `NFS_WEATHER_TRACE=1` prints the game's rate and the weather's once a second. |
+| `NFS_LENS_RAIN_TURN` | `1` | How far the turns push the raindrops on the view across it (turning right they go left), more the faster; up to `2`, `0`/`off` none (Rain on the lens). |
 | `NFS_LENS_RAIN_SLIDE` | `1` | How fast the raindrops on the view run down it; up to `2`, `0`/`off` they stay where they land (Rain on the lens). |
 | `NFS_LENS_RAIN` | `1` | How many raindrops on the view in the rain, magnifying what is behind them, streaking off at speed, none under a roof; up to `2`, `0`/`off` none (The weather's flakes and drops, the port's own). |
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |

@@ -401,6 +401,15 @@ private:
     float                   m_exposure = 0.0f;      // NFS_EXPOSURE; the GL thread's from here on
     float                   m_lensRain = 0.0f;      // NFS_LENS_RAIN
     float                   m_lensSlide = 0.0f;     // NFS_LENS_RAIN_SLIDE
+    float                   m_lensTurn = 0.0f;      // NFS_LENS_RAIN_TURN
+    // The turns' push on the lens's drops, in cells (lens::kTurn), and what it was the last
+    // 8 seconds, 16 a second, the newest at m_lensHistoryHead.
+    float                   m_lensDrift = 0.0f;
+    float                   m_lensHistory[128] = {};
+    int                     m_lensHistoryHead = 0;
+    unsigned long long      m_lensHistoryNs = 0;
+    unsigned long long      m_lensLastNs = 0;
+    float                   m_lensFrameSeconds = 1.0f / 30.0f;
     bool                    m_exposureTrace = false;  // NFS_EXPOSURE_TRACE
     unsigned int            m_meter = 0, m_adapt[2] = {}, m_meterProgram = 0, m_adaptProgram = 0;
     int                     m_adaptIndex = 0;       // m_adapt's, this frame's
