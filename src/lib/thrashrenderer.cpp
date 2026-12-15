@@ -6,6 +6,7 @@
 #include <lib/glthread.h>
 #include <lib/frametrace.h>
 #include <lib/gputimer.h>
+#include <lib/file.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -13,6 +14,8 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -6099,6 +6102,167 @@ static bool recogniseSign(const std::vector<x86::reg8>& texels, x86::reg32 size,
     return sign;
 }
 
+/* Texture packs (NFS_TEXTURE_PACK, NFS_TEXTURE_PACK_DUMP): a picture of the
+ * game's put in place of one it uploads.
+ *
+ * Each of the game's pictures is known by its size and a hash of its full-size
+ * level as the game hands it over (FNV-1a over its texels, texelHash), written
+ * <side>_<hash>.png -- "64_1a2b3c4d.png".  NFS_TEXTURE_PACK_DUMP=DIR writes
+ * every picture the game uploads there under that name, once (a PNG, RGBA);
+ * NFS_TEXTURE_PACK=DIR (by default gamedata/texturepack/, where
+ * tools/texture_pack.py writes, `off`
+ * for none) holds the pictures to use in their place: a square PNG of any
+ * power of two up to kMostSide, which is uploaded as it is -- RGBA, every
+ * level made by the GPU -- in place of the game's, so a 64 x 64 road can be a
+ * 1024 x 1024 one.  The game's texture coordinates run over the whole picture
+ * whatever its size (the shader's uv is the game's over 256), so nothing else
+ * changes.  The game's own picture is still what the port's recognisers look
+ * at (signs, shadows, lamps).  tools/texture_pack.py makes a pack. */
+namespace texturepack
+{
+constexpr int kMostSide = 4096;
+
+struct Picture
+{
+    int side = 0;
+    std::vector<unsigned char> rgba;
+};
+
+struct Pack
+{
+    bool read = false;
+    std::string folder, dump;
+    std::unordered_set<std::string> names;                       // the pack's files, in lower case
+    std::unordered_map<std::string, std::shared_ptr<Picture>> loaded;
+    std::unordered_set<std::string> dumped;
+};
+
+Pack& pack()
+{
+    static Pack p;
+    if (p.read)
+        return p;
+    p.read = true;
+    const char* folder = SDL_getenv("NFS_TEXTURE_PACK");
+    if (!folder || !*folder)
+        p.folder = win32::File::dataDirectory() + "gamedata/texturepack/";   // where tools/texture_pack.py writes
+    else if (SDL_strcmp(folder, "0") != 0 && SDL_strcasecmp(folder, "off") != 0)
+        p.folder = std::string(folder) + (folder[SDL_strlen(folder) - 1] == '/' ? "" : "/");
+    if (const char* dump = SDL_getenv("NFS_TEXTURE_PACK_DUMP"))
+        if (*dump)
+        {
+            p.dump = std::string(dump) + (dump[SDL_strlen(dump) - 1] == '/' ? "" : "/");
+            SDL_CreateDirectory(p.dump.c_str());
+        }
+    if (!p.folder.empty())
+    {
+        int count = 0;
+        char** files = SDL_GlobDirectory(p.folder.c_str(), "*.png", SDL_GLOB_CASEINSENSITIVE, &count);
+        for (int i = 0; files && i < count; ++i)
+        {
+            std::string name = files[i];
+            for (char& c : name)
+                c = char(SDL_tolower((unsigned char)c));
+            p.names.insert(name);
+        }
+        SDL_free(files);
+        if (count > 0)
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %d pictures in %s", count, p.folder.c_str());
+    }
+    return p;
+}
+
+std::string nameOf(x86::reg32 side, std::uint32_t hash)
+{
+    char name[32];
+    SDL_snprintf(name, sizeof name, "%u_%08x.png", unsigned(side), unsigned(hash));
+    return name;
+}
+
+/* The full-size level as RGBA, from the game's own format. */
+std::vector<unsigned char> rgbaOf(const x86::reg8* data, x86::reg32 side, TextureFormat format)
+{
+    std::vector<unsigned char> out(std::size_t(side) * side * 4);
+    for (std::size_t i = 0; i < std::size_t(side) * side; ++i)
+    {
+        unsigned char* o = &out[i * 4];
+        if (format == TF_ARGB_8888)
+        {
+            o[0] = data[i * 4 + 2]; o[1] = data[i * 4 + 1]; o[2] = data[i * 4]; o[3] = data[i * 4 + 3];
+            continue;
+        }
+        const unsigned v = unsigned(data[i * 2]) | unsigned(data[i * 2 + 1]) << 8;
+        if (format == TF_RGB_565)
+        {
+            o[0] = (unsigned char)((v >> 11 & 31) * 255 / 31); o[1] = (unsigned char)((v >> 5 & 63) * 255 / 63);
+            o[2] = (unsigned char)((v & 31) * 255 / 31); o[3] = 255;
+        }
+        else if (format == TF_ARGB_1555)
+        {
+            o[0] = (unsigned char)((v >> 10 & 31) * 255 / 31); o[1] = (unsigned char)((v >> 5 & 31) * 255 / 31);
+            o[2] = (unsigned char)((v & 31) * 255 / 31); o[3] = (v & 0x8000) ? 255 : 0;
+        }
+        else
+        {
+            o[0] = (unsigned char)((v >> 8 & 15) * 17); o[1] = (unsigned char)((v >> 4 & 15) * 17);
+            o[2] = (unsigned char)((v & 15) * 17); o[3] = (unsigned char)((v >> 12 & 15) * 17);
+        }
+    }
+    return out;
+}
+
+void dump(Pack& p, const x86::reg8* data, x86::reg32 side, TextureFormat format, const std::string& name)
+{
+    if (p.dump.empty() || !p.dumped.insert(name).second)
+        return;
+    std::vector<unsigned char> rgba = rgbaOf(data, side, format);
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(int(side), int(side), SDL_PIXELFORMAT_ABGR8888, rgba.data(), int(side) * 4);
+    if (!surface)
+        return;
+    const std::string path = p.dump + name;
+    if (!SDL_SavePNG(surface, path.c_str()))
+        SDL_Log("[TEXPACK] cannot write %s: %s", path.c_str(), SDL_GetError());
+    SDL_DestroySurface(surface);
+}
+
+/* The pack's picture for this name, loaded once; null for none (or one that
+ * is not a square power of two up to kMostSide). */
+std::shared_ptr<Picture> find(Pack& p, const std::string& name)
+{
+    if (p.folder.empty() || !p.names.count(name))
+        return nullptr;
+    auto at = p.loaded.find(name);
+    if (at != p.loaded.end())
+        return at->second;
+    std::shared_ptr<Picture> picture;
+    const std::string path = p.folder + name;
+    if (SDL_Surface* loaded = SDL_LoadPNG(path.c_str()))
+    {
+        SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ABGR8888);
+        SDL_DestroySurface(loaded);
+        const int side = rgba ? rgba->w : 0;
+        if (rgba && rgba->w == rgba->h && side >= 1 && side <= kMostSide && (side & (side - 1)) == 0)
+        {
+            picture = std::make_shared<Picture>();
+            picture->side = side;
+            picture->rgba.resize(std::size_t(side) * side * 4);
+            for (int y = 0; y < side; ++y)
+                std::memcpy(&picture->rgba[std::size_t(y) * side * 4],
+                            static_cast<const unsigned char*>(rgba->pixels) + std::size_t(y) * rgba->pitch,
+                            std::size_t(side) * 4);
+        }
+        else
+            SDL_Log("[TEXPACK] %s is not a square power of two up to %d: left out", path.c_str(), kMostSide);
+        if (rgba)
+            SDL_DestroySurface(rgba);
+    }
+    else
+        SDL_Log("[TEXPACK] cannot read %s: %s", path.c_str(), SDL_GetError());
+    p.loaded[name] = picture;
+    return picture;
+}
+}  // namespace texturepack
+
 void ThrashRenderer::setTextureData(x86::reg32 tmu, x86::reg32 address, const void* data, x86::reg32 largeMipmap,
                                     x86::reg32 smallMipmap, TextureFormat format)
 {
@@ -6120,6 +6284,17 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
 {
     const x86::reg32 size = 256 >> largeMipmap;
     const x86::reg32 smallest = 256 >> smallMipmap;
+    // A texture pack's picture in its place (texturepack, above), known by the game's own.
+    texturepack::Pack& pack = texturepack::pack();
+    std::shared_ptr<texturepack::Picture> packed;
+    if (!pack.folder.empty() || !pack.dump.empty())
+    {
+        const std::string name = texturepack::nameOf(
+            size, texelHash(static_cast<const x86::reg8*>(data),
+                            std::size_t(size) * size * (format == TF_ARGB_8888 ? 4 : 2)));
+        texturepack::dump(pack, static_cast<const x86::reg8*>(data), size, format, name);
+        packed = texturepack::find(pack, name);
+    }
     /* The lamps' glow comes in 16 bits too (4444, the race's own copy of
      * gamedata/render/pc's pictures): widened to 32 here, so that its softened
      * falloff (softenGlow) has the steps it needs. */
@@ -6230,6 +6405,30 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     if (texture.index == m_texture)
         m_textureSign = texture.sign;
     const x86::reg32 index = texture.index;
+    if (packed)
+    {
+        // The pack's picture: RGBA at its own size, every level the GPU's; always a new GL texture.
+        texture.size = 0;   // so the game's own, uploaded again later, makes a new one too
+        glthread::post(m_renderer, [this, index, packed]() {
+            if (index >= m_glTextures.size())
+                m_glTextures.resize(index + 1, 0);
+            GLuint& name = m_glTextures[index];
+            if (name)
+                glDeleteTextures(1, &name);
+            glGenTextures(1, &name);
+            glBindTexture(GL_TEXTURE_2D, name);
+            GLsizei levels = 1;
+            for (int at = packed->side; at > 1; at >>= 1)
+                ++levels;
+            glTexStorage2D(GL_TEXTURE_2D, levels, GL_RGBA8, packed->side, packed->side);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, packed->side, packed->side, GL_RGBA, GL_UNSIGNED_BYTE,
+                            packed->rgba.data());
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glGenerateMipmap(GL_TEXTURE_2D);
+        });
+        return;
+    }
     glthread::post(m_renderer, [this, index, size, levels, format, fresh, copied = std::move(copied)]() mutable {
         if (fresh && index < m_glTextures.size() && m_glTextures[index])
         {

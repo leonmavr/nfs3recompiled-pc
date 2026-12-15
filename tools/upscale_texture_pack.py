@@ -6,7 +6,7 @@ DUMP_DIR is what the game wrote with NFS_TEXTURE_PACK_DUMP=DUMP_DIR (a PNG a
 picture, named <side>_<hash>.png).  Each is made FACTOR (2 by default; 1, 2, 4
 or 8) times bigger -- Lanczos, then a light sharpening that keeps the alpha as it
 is -- and written to PACK_DIR under the name it had, which is what the game looks
-for with NFS_TEXTURE_PACK=PACK_DIR.  A real upscaler or an artist's picture
+for with NFS_TEXTURE_PACK=PACK_DIR (by default gamedata/texturepack/).  A real upscaler or an artist's picture
 goes in the same place under the same name: only the name matters, not the size
 (a square power of two up to 4096).
 """
