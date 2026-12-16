@@ -2488,6 +2488,43 @@ more things (2026-12-16):
   No lawn on a wall (its greenish speckle took it) and no asphalt.
 - 183 pictures (393 MB at 1024).
 
+### Texture packs: Atlantica's buildings, windows, flowers, stone walls
+
+More of Atlantica (`ROCK_TRACKS`: Atlantica only; a picture Aquatica shares,
+the same file, changes there too) (2026-12-16):
+
+- **Ridged and columned walls.** A plaster wall with a step across of 0.15 or
+  more (#27, the beige wall with horizontal ridges; #54, #87 with columns)
+  keeps its ridges: its light and shade blurred along the ridges only (5
+  texels), not across them, made bigger sharp (edges 0.15 of a texel), and a
+  soft shadow baked into its grooves (where it is darker than round it, up
+  to 20% darker). A first try blurred them both ways (1.5 texels): the ridges
+  went; at 0.5 texel both ways they stayed soft.
+- **Hanging plants over a wall** (#75, #76, 128 px). The wall's share counted
+  over what is not leaves (they are 63% leaves). The wall as plaster; the
+  leaves, where 10% or more of a picture is leaves, the game's made bigger
+  smoothly with `forest_leaves_03`'s fine shade (2.5 m a tile, its shade up
+  to side/64 wide, times 1.6). No leaves on a wall whose greenish speckle only
+  looks like grass (#27 got green dots).
+- **Windows** (`windows`: #9, #10, #11, #25, the metal gate #57, the glass
+  #142). Standing, a step across of 0.3 or more, not taken as a wall. The
+  game's picture, its speckle smoothed away -- each texel the mean of its 3 x 3
+  weighted by colour nearness (12 of 255; at 22 the thin dark bars of #24's
+  and #11's windows went too) -- made bigger sharp. No photograph.
+- **Flowers** (#69 purple, #70 orange). Half or more of the texels red over
+  green by 25% and saturated, fine contrast 0.06 or more (the warm wooden
+  decks #129, #130 are smooth). Poly Haven has no CC0 flower bed: the game's
+  flowers made bigger, their blocks blurred 0.3 texel, with
+  `forest_leaves_03`'s fine shade (times 1.2).
+- **Brown stone walls** (`stonewall`, #131). Purple-brown, rough. Poly Haven's
+  `stone_wall` (irregular stones, dark mortar) at 9 m a tile -- at 4 m its
+  stones were far smaller than the game's -- its light and shade times 1.6 on
+  the game's colour blurred by 3 texels.
+- `photo_tile` now makes a tile smaller than 1024 when there are more than 6
+  across (the lot at most 6144 a side): the leaves at 1 m a tile ran the
+  process out of memory. No picture made before changes.
+- 25 pictures on Atlantica; 195 in all (407 MB at 1024).
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,

@@ -8,3 +8,5 @@ Poly Haven (polyhaven.com), CC0 -- public domain, no attribution required:
 - rock_boulder_dry_diff_2k.jpg -- https://polyhaven.com/a/rock_boulder_dry (Rocky Pass's grey and mossy rock)
 - sparse_grass_diff_2k.jpg -- https://polyhaven.com/a/sparse_grass (Atlantica's and Aquatica's lawns)
 - white_plaster_02_diff_2k.jpg -- https://polyhaven.com/a/white_plaster_02 (Atlantica's buildings' walls)
+- stone_wall_diff_2k.jpg -- https://polyhaven.com/a/stone_wall (Atlantica's brown stone walls)
+- forest_leaves_03_diff_2k.jpg -- https://polyhaven.com/a/forest_leaves_03 (the fine shade of Atlantica's hanging plants and flowers)
