@@ -1108,13 +1108,27 @@ void Renderer::paceFrame()
      * mean, a frame waits a little each time instead, the queue stays short and
      * each frame carries its two ticks or so.  A late frame starts the count
      * afresh: nothing is rushed to catch up. */
+    /* One long frame -- the game's start, a menu loading its screen, a
+     * hitch -- is counted as at most kBusyMostShare of the larger of the mean
+     * and the cap's period.  Taken whole, and taken as the mean itself when it
+     * was the first, the start's frames of 600 ms and more had every frame
+     * after them spaced at 240, then 160, 130 ... ms: the menus at 4 to 7
+     * frames a second for several seconds, the mean coming down by a
+     * fifteenth a frame (race-bench-cpu.log, 2026-12-12), and the world's
+     * scale stepped down for it (adaptScale).  A machine truly slower than
+     * the cap still gets there: the mean may double every kBusyFrames. */
     constexpr double kBusyFrames = 15.0;
+    constexpr double kBusyMostShare = 2.0;
     constexpr double kRecentFrames = 10.0;   // paceStats()'s means
     const Uint64 interval = m_lastPaceNs && now > m_lastPaceNs ? now - m_lastPaceNs : 0;
     if (interval && !m_unpaced)
     {
-        const double busy = double(interval > m_lastPacedNs ? interval - m_lastPacedNs : 0);
-        m_busyNs = m_busyNs > 0.0 ? m_busyNs + (busy - m_busyNs) / kBusyFrames : busy;
+        const double measured = double(interval > m_lastPacedNs ? interval - m_lastPacedNs : 0);
+        const double usual = SDL_max(m_busyNs, double(m_frameNs));
+        const double busy = usual > 0.0 ? SDL_min(measured, usual * kBusyMostShare) : measured;
+        // The first (after a load too) starts the mean at no more than the cap's period.
+        m_busyNs = m_busyNs > 0.0 ? m_busyNs + (busy - m_busyNs) / kBusyFrames
+                 : m_frameNs ? SDL_min(measured, double(m_frameNs)) : measured;
         m_recentFrameNs += (double(interval) - m_recentFrameNs) / kRecentFrames;
         m_recentPresentNs += (double(m_presentNs) - m_recentPresentNs) / kRecentFrames;
     }
