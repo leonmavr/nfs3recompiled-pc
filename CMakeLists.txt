@@ -313,6 +313,13 @@ if(NFS_BUILD_RADIO_TESTS AND NOT ANDROID)
     target_compile_options(radio_checks PRIVATE ${NFS_STRICT_FLAGS})
 endif()
 
+option(NFS_BUILD_OBJECT_TESTS "Build the track objects' wall checks" OFF)
+if(NFS_BUILD_OBJECT_TESTS AND NOT ANDROID)
+    add_executable(object_shape_checks tools/object_shape_checks.cpp)
+    target_include_directories(object_shape_checks PRIVATE "${NFS_ROOT_DIR}/src/nfs3hp")
+    target_compile_options(object_shape_checks PRIVATE ${NFS_STRICT_FLAGS})
+endif()
+
 option(NFS_BUILD_MEMORY_TESTS "Build guest memory allocator checks" OFF)
 if(NFS_BUILD_MEMORY_TESTS AND NOT ANDROID)
     add_executable(memmap_checks tools/memmap_checks.cpp)

@@ -135,6 +135,18 @@ float s_ownSpinBefore[3] = {};
 
 }  // namespace
 
+/* A hit that is not sub_4304b0's -- a track object's, a scenery wall's
+ * (native_objects.cpp), both through sub_42efe0 to sub_42ee10 and sub_42e9c0
+ * -- is not a wall's: nothing of the wall's test is kept for it.  The car was
+ * kept after sub_4304b0 when it touched no wall, and the next tick's object
+ * hits went through wallContact and wallFriction as a slice's step: a car
+ * meeting an object head on, off the road's middle, was set aside 4 cm with
+ * its speed kept along the "wall" -- through it (2026-12-16). */
+void wallForget()
+{
+    s_wallCar = 0;
+}
+
 /* sub_4304b0 (eax: the car), its top: noted, and the game's test runs. */
 bool wallTest(win32::WinApplication* app, x86::CPU& cpu)
 {

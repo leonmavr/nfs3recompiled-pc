@@ -3715,6 +3715,96 @@ and timings are named constants at the top of the file. `NFS_KNOCK_TRACE=1`
 logs every touch; `NFS_KNOCK_TEST=1` (or `lamp`, `sign`) puts the player's
 car 12 m short of one, 4 s in, at 30 m/s.
 
+### Objects hit by their own walls
+
+The game's touch of a track object (`sub_430da0`, from `sub_4311d0` each tick
+for each car) takes each object of the car's block as a circle round the point
+it stands on -- the REFXOBJ record's `+0xc` word, halved for kind 1, is its
+radius: an eighth of how far the model reaches, on every track (0.5 m for one
+of Atlantica's pillars 6 m across, 3.9 m for a wall 58 m long elsewhere) --
+and asks `sub_430ce0` whether the car's box (`+0x114` half its width along
+`+0xc0`, `+0x11c` half its length along `+0xd8`) reaches the circle. Then
+`sub_41d350` says what to do (above), and for a bounce the normal is the car's
+centre less the circle's middle, the point the circle's edge along it, and
+`sub_42efe0` pushes the car's deepest corner back to the plane through that
+point and takes the speed into it. Only the car's own block is looked at. So a
+car drove through all but a small round patch of a boulder in the lane, a
+pillar where the road splits, or a wall standing out from the side -- a T into
+one most of all -- and through anything of the next block.
+
+Now (`objectTouch`, `native_objects.cpp`, at `0x430eaf` by
+`tools/apply_object_shapes.py`; `NFS_OBJECT_SHAPES`, on) a kind-1 object that
+is neither a tree nor a lamp post (above) is hit by its own model: each of its
+polygons that stands up -- the normal within 0.75 of level (steeper than about
+41 degrees), 0.3 m tall at least, read once (`readWalls`) -- is cut to the
+car's height (1 m under its centre to 1.2 m over it) and seen from above, and
+the car's box is tried against each piece by the separating axes
+(`native_object_shapes.h`, checked by `tools/object_shape_checks.cpp`,
+`-DNFS_BUILD_OBJECT_TESTS=ON`). The piece it is deepest in is handed to the
+game as a circle: its middle behind the car on the shortest way out of the
+piece, its edge on the piece's face (a radius of 1 m, or more for a car deep
+in), so the rest of `sub_430da0` -- the jolt, `sub_41d350`, `sub_42efe0`'s push
+back and the hit's speed -- runs as for any object. A floor, a slope, a
+ribbon of ground and a beam overhead are not walls, and an object without a
+wall keeps the game's circle. And after `sub_430da0`, `objectNeighbours`
+lends the car the blocks either side of its own, one at a time, and calls it
+again for their walls alone. `NFS_OBJECT_TRACE=1` logs every hit.
+
+An object's hit goes through the same `sub_42ee10` and `sub_42e9c0` as a
+wall's, and the wall's port (`wallContact`, `wallFriction`, below) knew its
+car only by `wallTest` at `sub_4304b0`'s top -- kept after it when the car
+touched no wall, so the next tick's object hits were taken for a slice's
+step: met head on (a T) off the road's middle, the object's normal was made
+the road's sideways and the speed kept along it, and the car went through.
+Now every object's and scenery wall's hit (`objectHitBefore`, `sceneryTouch`)
+forgets it first (`wallForget`, `native_effects.cpp`).
+
+And `sub_4311d0` called `sub_430da0` for a car only on a slice of road
+flagged for objects -- bit 0x40 of `[car+0x188]`, `sub_4207e0`'s word for the
+slice the car is on -- with `objectNeighbours` (below) after it: the scenery
+in the road has no such flag, nor has a slice beside an object met across the
+road, and the car went through. Now both run every tick (`objectsEveryTick`,
+at `0x431223`), the reset's time without collisions (`[car+0x174]`) still kept.
+
+### The scenery's walls in the road
+
+Most of what stands in the road is not a track object at all: Atlantica's
+planters and kerbs down the middle of a split road, its pillars and the
+boards across a lane are polygons of the blocks' scenery -- the last four of
+a block's eleven polygon levels (counts at `block+0x1c..+0x28`, lists at
+`+0x48..+0x54`, 14 bytes each, the first four words vertex numbers into the
+block's vertices at `[+0x70]`), the FRD's "polyobj" chunks -- and the game has
+no collision for them: the road's walls (`sub_4304b0`, the nodes' wall
+distances) stand at the road's edges, past a median or an island, and the
+objects' test (above) reads only the REFXOBJ list. A car drove through them.
+
+Now (`sceneryTouch`, `native_objects.cpp`, from `objectNeighbours` after
+`sub_430da0`; `NFS_SCENERY_WALLS`, on) a block's scenery polygon that stands up
+(as an object's wall: within 0.75 of level, 0.3 m tall), whose middle is inside
+the road's walls by 0.5 m at the nearest node (`[0x5dd948]`, 0x24 bytes each:
+the middle, the right at `+0x18`, the walls' distances at `+0x1c` and `+0x20`) --
+none caught while scraping a wall -- and that reaches from 0.5 m under the road
+to 2 m over it is a wall, worked out once a race (`sceneryOf`). Each tick the
+car's box is tried against those of its own block and the two either side,
+cut to the car's height, by the same separating axes; the one it is deepest
+in is hit as `sub_430da0` hits an object it bounces off: the jolt (`0x471440`),
+`sub_42efe0` with the wall's face and its normal (the push back, the speed into
+it gone), `[car+0x170]` 0x6000a with the place and half the hit kept for the
+sparks and the sound, and `sub_406120` for a car with `[+0x200]` bit 2. Every
+track has some: 611 such polygons on Atlantica, 100 to 620 on the others.
+The track's own mesh at its two most detailed levels (4, and 5 where a track
+has it -- fences and railings) is taken the same way, 0.6 m tall at least so a
+kerb or a step is still driven over: a building's wall or a fence that stands
+out ahead of the road's own wall -- the road's walls are the nodes' distances,
+straight from slice to slice, and often a metre or more behind what is seen --
+was driven into, most of all met square on (211 such polygons on Atlantica,
+140 to 440 on the others). Their
+feet -- 0.5 m under the road to 1.5 m over it, put together where they are
+within 1 m of one another, at most 24 m long so a divider follows the road --
+go to the opponents with the objects (`hardObjects`), so they steer round
+them as they do a boulder. `NFS_OBJECT_TRACE=1` logs each block's count and
+every hit.
+
 ### Tyre marks
 
 The game lays a tyre mark as quads (`sub_4c6cb0`, from `sub_4db750` splitting

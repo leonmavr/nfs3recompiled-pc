@@ -3,6 +3,10 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_object_shapes.py): defined in native_objects.cpp.
+int objectTouch(win32::WinApplication* app, x86::reg32 ebp);
+bool objectsEveryTick();
+void objectNeighbours(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool wallContact(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_autorace.py): defined in native_autorace.cpp.
@@ -17053,6 +17057,16 @@ L_0x00430eac:
     x86::Float fpu26 = cpu.fpu.st(0);
     app->getMemory<float>(cpu.ebp + x86::reg32(-44) /* -0x2c */) = float(fpu26);
     // 00430eaf  8b45f0                 -mov eax, dword ptr [ebp - 0x10]
+    {  /* port: objects hit by their own walls (tools/apply_object_shapes.py) */
+        const int touch = objectTouch(app, cpu.ebp);
+        if (touch >= 0)
+        {
+            cpu.fpu.count -= 1;   // as at this block's end
+            if (touch == 0)
+                goto L_0x004310a9;
+            goto L_port_object_hit;
+        }
+    }
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-16) /* -0x10 */);
     // 00430eb2  d945e4                 +fld dword ptr [ebp - 0x1c]
     x86::Float fpu27 = x86::Float(app->getMemory<float>(cpu.ebp + x86::reg32(-28) /* -0x1c */));
@@ -17115,6 +17129,7 @@ L_0x00430eac:
     {
         goto L_0x004310a9;
     }
+L_port_object_hit:
     // 00430efc  8b55ec                 -mov edx, dword ptr [ebp - 0x14]
     cpu.edx = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-20) /* -0x14 */);
     // 00430eff  8b45f0                 -mov eax, dword ptr [ebp - 0x10]
@@ -17864,7 +17879,7 @@ L_0x0043121c:
     cpu.clear_co();
     cpu.set_szp(static_cast<x86::reg8>(app->getMemory<x86::reg8>(cpu.edx + x86::reg32(392) /* 0x188 */) & 64 /*0x40*/));
     // 00431223  740b                   -je 0x431230
-    if (cpu.flags.zf)
+    if (cpu.flags.zf && !objectsEveryTick()) /* port: tools/apply_object_shapes.py */
     {
         goto L_0x00431230;
     }
@@ -17883,6 +17898,12 @@ L_0x0043121c:
     sub_430da0(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    {  /* port: the next blocks' objects (tools/apply_object_shapes.py) */
+        const x86::reg32 car = cpu.edx;
+        objectNeighbours(app, cpu.sync(), car);
+        cpu.reload();
+        if (cpu.terminate) return;
+    }
 L_0x00431230:
     // 00431230  f6828801000080         +test byte ptr [edx + 0x188], 0x80
     cpu.clear_co();

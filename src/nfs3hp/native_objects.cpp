@@ -1,5 +1,9 @@
 #include <nfs3hp.h>
+#include "native_guest.h"
+#include "native_object_shapes.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <unordered_map>
@@ -36,9 +40,42 @@
  *   - after NFS_KNOCK_RESPAWN seconds (10) it stands again, once no car is within kClearance.
  * NFS_KNOCK_TREES (on; 0 or off: they stand as the game has them),
  * NFS_TREE_MASS and NFS_LAMP_MASS (1: times 150 and 70 kg; 0 for no slowing),
- * NFS_KNOCK_TRACE logs every touch. */
+ * NFS_KNOCK_TRACE logs every touch.
+ *
+ * Objects hit by their own walls (NFS_OBJECT_SHAPES).  The game's touch test
+ * (sub_430da0) takes each object of the car's block as a circle round the
+ * point it stands on, the record's +0xc word (halved for kind 1) its radius
+ * -- an eighth of how far the model reaches, on every track: on Atlantica
+ * 0.5 m for a pillar 6 m across, elsewhere 3.9 m for a wall 58 m long -- and asks
+ * sub_430ce0 whether the car's box (its half width +0x114 across +0xc0, its
+ * half length +0x11c along +0xd8) reaches that circle; and it looks only at
+ * the car's own block.  A car drove through most of a boulder in the lane,
+ * of a pillar or a wall standing out from the side -- all but a small round
+ * patch of it -- and through anything of the next block.  Now
+ * (objectTouch, at 0x430eaf, tools/apply_object_shapes.py) a kind-1 object
+ * that is neither a tree nor a lamp post is hit by its own model: each of its
+ * polygons that stands up (a normal within kWall.steepest of level, kWall.least
+ * tall), cut to the car's height (kWall.below to kWall.above of its centre)
+ * and seen from above, against the car's box (native_object_shapes.h: the
+ * separating axes).  The piece it is deepest in gives the game's circle to
+ * bounce off: a point behind the car on the way out of the wall, with the
+ * radius that puts its edge on the wall's face, so sub_42efe0 pushes the
+ * car's deepest corner back to the face and takes the speed into it as from
+ * any object.  A floor, a slope, a ribbon of ground and a beam overhead are
+ * not walls.  objectNeighbours (after sub_430da0 in sub_4311d0) asks the same
+ * of the blocks either side of the car's, its block lent to theirs for the
+ * call, those walls alone.  NFS_OBJECT_SHAPES (on; 0/off the game's test),
+ * NFS_OBJECT_TRACE logs every hit.
+ *
+ * The scenery's walls in the road (NFS_SCENERY_WALLS, on): the polygons of
+ * a block's scenery levels that stand up inside the road's walls -- a planter,
+ * a pillar, a board across a lane, which the game never tested at all -- hit
+ * the same way (sceneryOf, sceneryTouch), and steered round by the opponents
+ * (hardObjects).  TECHNICAL.md, "The scenery's walls in the road". */
 namespace nfs3hp
 {
+
+void wallForget();   // native_effects.cpp: a hit not the walls'
 
 namespace
 {
@@ -66,6 +103,27 @@ constexpr x86::reg8 kKindSolid = 1, kKindSign = 2;
 constexpr x86::reg8 kStanding = 0xff, kLying = 0xfe;
 constexpr x86::reg32 kXobjSize = 0x34, kXobjType = 0, kXobjCross = 4, kXobjPoint = 0xc, kXobjVerts = 0x20, kXobjVertList = 0x24;
 constexpr x86::reg32 kXobjStatic = 4;
+constexpr x86::reg32 kXobjPolygons = 0x2c, kXobjPolygonList = 0x30, kPolygonSize = 14;   // 4 vertex numbers (words) first
+constexpr x86::reg32 kCarHeight = 0x9c, kCarRight = 0xc0;
+constexpr x86::reg32 kCarHalfWidth = 0x114, kCarHalfLength = 0x11c, kCarReach = 0x120;
+// sub_430da0's frame: the car, the object's number, its radius, its point, sub_430ce0's answer.
+constexpr x86::reg32 kTouchCar = x86::reg32(-0x10), kTouchIndex = x86::reg32(-0x14), kTouchRadius = x86::reg32(-0x1c);
+constexpr x86::reg32 kTouchPoint = x86::reg32(-0x3c), kTouchOffset = x86::reg32(-0x54);
+constexpr x86::reg32 kObjectTouch = 0x430da0;
+constexpr x86::reg32 kCarHitBy = 0x170, kCarHitAt = 0x178, kCarHit = 0x168, kCarFlags = 0x200;
+constexpr x86::reg32 kTouchedObject = 0x6000a;      // [car+0x170] after a track object's hit
+constexpr float kHitKept = 0.5f;                     // [0x53745c]: of [car+0x168] after one
+constexpr x86::reg8 kFlagAfterHit = 2;               // [car+0x200]: sub_406120 after a hit
+constexpr x86::reg32 kBump = 0x471440, kPushBack = 0x42efe0, kAfterHit = 0x406120;
+// A block's vertices, and its polygons at eleven levels: 4 and 5 its most detailed
+// (the track's buildings, walls and fences; 5 only on some tracks, all of it fences),
+// 6 the road, 7 to 10 the scenery's objects.
+constexpr x86::reg32 kBlockVertexCount = 0x58, kBlockVertices = 0x70;
+constexpr x86::reg32 kBlockLevelCounts = 0, kBlockLevelLists = 0x2c;
+// The track's nodes ([0x5dd948], 0x24 bytes each): the middle (16.16) at +0, its
+// right (signed bytes) at +0x18, the walls' distances left and right (16.16) at +0x1c, +0x20.
+constexpr x86::reg32 kNodes = 0x5dd948, kNodeCount = 0x5dd940, kNodeSize = 0x24;
+constexpr x86::reg32 kNodeRight = 0x18, kNodeLeftWall = 0x1c, kNodeRightWall = 0x20;
 
 // The port's.
 struct Heavy
@@ -89,6 +147,40 @@ struct Shape
 constexpr Shape kShape{};
 constexpr x86::reg32 kOutline = 96;   // vertices kept of a model, for the opponents' steering
 
+// What of a model is a wall a car hits (objectTouch).
+struct Wall
+{
+    float steepest = 0.75f;    // |normal's y| at most: steeper than about 41 degrees
+    float least = 0.3f;        // m tall at least
+    float below = 1.0f;        // m under the car's centre ...
+    float above = 1.2f;        // ... and over it: the height a car hits at
+    x86::reg32 most = 512;     // polygons read of a model
+    float firstRadius = 1.0f;  // m: the least radius of the circle given the game
+};
+constexpr Wall kWall{};
+
+// The scenery's walls (sceneryTouch): which of its polygons, and how they are put for the opponents.
+struct SceneryRule
+{
+    float inside = 0.5f;          // m inside the road's walls at least: none snagged while scraping one
+    float meshLeast = 0.6f;       // m tall at least, of the track's own mesh: a kerb or a step is driven over
+    float under = 0.5f;           // m under the road ...
+    float over = 2.0f;            // ... to over it: the polygon reaches the height a car is at
+    float footLow = -0.5f, footHigh = 1.5f;   // m about the road: its foot, for the opponents
+    float gap = 1.0f;             // m: feet nearer than this are one thing to steer round
+    float longest = 12.0f;        // m: and no longer than this, so a long divider follows the road
+    x86::reg32 mostPerBlock = 4096;
+};
+constexpr SceneryRule kScenery{};
+// The levels whose polygons can stand in the road, and how tall one is to be a wall.
+struct SceneryLevel
+{
+    x86::reg32 level;
+    float least;
+};
+constexpr SceneryLevel kSceneryLevels[] = { { 4, kScenery.meshLeast }, { 5, kScenery.meshLeast }, { 7, kWall.least },
+                                            { 8, kWall.least }, { 9, kWall.least }, { 10, kWall.least } };
+
 enum class Kind { Other, Tree, Lamp };
 
 struct Fallen
@@ -108,11 +200,14 @@ struct Model
     float radius = 0.0f;     // how far its model reaches across the ground from there
     bool found = false;      // its model was found
     std::vector<float> outline;   // its vertices across the ground from its point, x z pairs (at most kOutline)
+    std::vector<std::array<float, 3>> points;   // its vertices, from its point
+    std::vector<std::vector<x86::reg32>> walls; // its polygons that stand up, numbers into points
 };
 std::unordered_map<x86::reg32, Model> s_kinds;   // by REFXOBJ record
 std::vector<Fallen> s_fallen;
 x86::reg32 s_ref = 0, s_car = 0;                // the question being asked
 Kind s_asked = Kind::Other;
+bool s_neighbours = false;                      // objectNeighbours' call of sub_430da0 is on
 
 float settingOf(const char* name, float otherwise)
 {
@@ -134,6 +229,62 @@ bool tracing()
 {
     static const bool trace = SDL_getenv("NFS_KNOCK_TRACE") != nullptr;
     return trace;
+}
+
+bool shapesOn()
+{
+    static const bool enabled = settingOf("NFS_OBJECT_SHAPES", 1.0f) > 0.0f;
+    return enabled;
+}
+
+bool shapesTraced()
+{
+    static const bool trace = SDL_getenv("NFS_OBJECT_TRACE") != nullptr;
+    return trace;
+}
+
+// The polygons of a model that stand up: walls a car hits.
+void readWalls(win32::WinApplication* app, x86::reg32 object, Model& model)
+{
+    const x86::reg32 verts = app->getMemory<x86::reg32>(object + kXobjVerts);
+    const x86::reg32 at = app->getMemory<x86::reg32>(object + kXobjVertList);
+    const x86::reg32 polygons = app->getMemory<x86::reg32>(object + kXobjPolygons);
+    const x86::reg32 list = app->getMemory<x86::reg32>(object + kXobjPolygonList);
+    if (!at || !list)
+        return;
+    for (x86::reg32 v = 0; v < verts; ++v)
+        model.points.push_back({ app->getMemory<float>(at + v * 12), app->getMemory<float>(at + v * 12 + 4),
+                                 app->getMemory<float>(at + v * 12 + 8) });
+    for (x86::reg32 p = 0; p < polygons && p < kWall.most; ++p)
+    {
+        std::vector<x86::reg32> corners;
+        for (x86::reg32 k = 0; k < 4; ++k)
+        {
+            const x86::sreg32 n = x86::sreg32(int16_t(app->getMemory<uint16_t>(list + p * kPolygonSize + 2 * k)));
+            if (n < 0 || x86::reg32(n) >= verts)
+                continue;
+            if (std::find(corners.begin(), corners.end(), x86::reg32(n)) == corners.end())
+                corners.push_back(x86::reg32(n));
+        }
+        if (corners.size() < 3)
+            continue;
+        // Newell's normal; and how tall it stands.
+        float normal[3] = {}, low = 1e9f, high = -1e9f;
+        for (std::size_t k = 0; k < corners.size(); ++k)
+        {
+            const auto& a = model.points[corners[k]];
+            const auto& b = model.points[corners[(k + 1) % corners.size()]];
+            normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+            normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+            normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            low = SDL_min(low, a[1]);
+            high = SDL_max(high, a[1]);
+        }
+        const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        if (length <= 0.0f || std::fabs(normal[1]) > kWall.steepest * length || high - low < kWall.least)
+            continue;
+        model.walls.push_back(corners);
+    }
 }
 
 const Heavy& heavyOf(Kind kind) { return kind == Kind::Lamp ? kLamp : kTree; }
@@ -177,6 +328,7 @@ Kind kindOf(win32::WinApplication* app, x86::reg32 block, x86::reg32 index, x86:
                 model.at[k] = app->getMemory<float>(object + kXobjPoint + 4 * k);
             model.radius = radius;
             model.found = verts > 0 && at;
+            readWalls(app, object, model);
             {
                 const x86::reg32 stride = (verts + kOutline - 1) / kOutline > 1 ? (verts + kOutline - 1) / kOutline : 1;
                 for (x86::reg32 v = 0; at && v < verts; v += stride)
@@ -200,6 +352,293 @@ Kind kindOf(win32::WinApplication* app, x86::reg32 block, x86::reg32 index, x86:
     model.kind = kind;
     s_kinds[ref] = model;
     return kind;
+}
+
+bool sceneryOn()
+{
+    static const bool enabled = settingOf("NFS_SCENERY_WALLS", 1.0f) > 0.0f;
+    return enabled;
+}
+
+// A polygon of a block's scenery that stands up inside the road's walls.
+struct ScenePiece
+{
+    std::vector<std::array<float, 3>> corners;   // world metres
+    float x = 0.0f, z = 0.0f, radius = 0.0f;     // across the ground: its middle and reach
+    float low = 0.0f, high = 0.0f;
+};
+// What the opponents steer round: pieces near one another, their feet together.
+struct SceneThing
+{
+    float x = 0.0f, z = 0.0f, radius = 0.0f;
+    std::vector<float> outline;                  // x z pairs from (x, z)
+};
+struct SceneBlock
+{
+    bool built = false;
+    std::vector<ScenePiece> pieces;
+    std::vector<SceneThing> things;
+};
+std::vector<SceneBlock> s_scenery;   // by block number, for this race
+
+// The node nearest (x, z), by the track's nodes; -1 for none.
+x86::sreg32 nearestNode(win32::WinApplication* app, float x, float z)
+{
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    const x86::reg32 count = app->getMemory<x86::reg32>(kNodeCount);
+    if (base < 0x400000 || base >= 0x11000000 || count < 2 || count > 50000)
+        return -1;
+    x86::sreg32 best = -1;
+    float nearest = 1e30f;
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const float nx = float(x86::sreg32(app->getMemory<x86::reg32>(base + k * kNodeSize))) / 65536.0f;
+        const float nz = float(x86::sreg32(app->getMemory<x86::reg32>(base + k * kNodeSize + 8))) / 65536.0f;
+        const float d = (nx - x) * (nx - x) + (nz - z) * (nz - z);
+        if (d < nearest)
+        {
+            nearest = d;
+            best = x86::sreg32(k);
+        }
+    }
+    return best;
+}
+
+/* The block's scenery walls: its polygons at the scenery's four levels and at
+ * its two most detailed levels of the track's own mesh (kSceneryLevels) that
+ * stand up (as a model's walls, kWall; the mesh's kScenery.meshLeast tall),
+ * inside the road's walls by kScenery.inside at the nearest node and reaching
+ * the height a car is at there -- a planter, a pillar, a board in the road, a
+ * building's wall or a fence standing out ahead of the road's own wall -- once
+ * a race. */
+SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
+{
+    // Another track's (a race's first ticks run before objectsFrame sees the clock start again).
+    static x86::reg32 s_track = 0;
+    const x86::reg32 track = app->getMemory<x86::reg32>(kBlocks + kBlockVertices) ^ app->getMemory<x86::reg32>(kBlockCount);
+    if (track != s_track)
+    {
+        s_scenery.clear();
+        s_track = track;
+    }
+    if (s_scenery.size() <= number)
+        s_scenery.resize(number + 1);
+    SceneBlock& scene = s_scenery[number];
+    if (scene.built)
+        return scene;
+    scene.built = true;
+    auto word = [app](x86::reg32 a) { return app->getMemory<x86::reg32>(a); };
+    auto fixed = [&](x86::reg32 a) { return float(x86::sreg32(word(a))) / 65536.0f; };
+    const x86::reg32 block = kBlocks + number * kBlockSize;
+    const x86::reg32 vertexCount = word(block + kBlockVertexCount);
+    const x86::reg32 vertices = word(block + kBlockVertices);
+    const x86::reg32 nodes = word(kNodes);
+    if (!vertices || vertexCount > 0x10000)
+        return scene;
+    for (const SceneryLevel& kind : kSceneryLevels)
+    {
+        const x86::reg32 level = kind.level;
+        const x86::reg32 count = word(block + kBlockLevelCounts + 4 * level);
+        const x86::reg32 list = word(block + kBlockLevelLists + 4 * level);
+        for (x86::reg32 p = 0; list && p < count && p < kScenery.mostPerBlock; ++p)
+        {
+            ScenePiece piece;
+            std::vector<x86::reg32> seen;
+            for (x86::reg32 k = 0; k < 4; ++k)
+            {
+                const x86::sreg32 n = x86::sreg32(int16_t(app->getMemory<uint16_t>(list + p * kPolygonSize + 2 * k)));
+                if (n < 0 || x86::reg32(n) >= vertexCount || std::find(seen.begin(), seen.end(), x86::reg32(n)) != seen.end())
+                    continue;
+                seen.push_back(x86::reg32(n));
+                const x86::reg32 v = vertices + x86::reg32(n) * 12;
+                piece.corners.push_back({ app->getMemory<float>(v), app->getMemory<float>(v + 4), app->getMemory<float>(v + 8) });
+            }
+            if (piece.corners.size() < 3)
+                continue;
+            float normal[3] = {};
+            piece.low = 1e9f;
+            piece.high = -1e9f;
+            for (std::size_t k = 0; k < piece.corners.size(); ++k)
+            {
+                const auto& a = piece.corners[k];
+                const auto& b = piece.corners[(k + 1) % piece.corners.size()];
+                normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+                piece.low = SDL_min(piece.low, a[1]);
+                piece.high = SDL_max(piece.high, a[1]);
+                piece.x += a[0] / float(piece.corners.size());
+                piece.z += a[2] / float(piece.corners.size());
+            }
+            const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+            if (length <= 0.0f || std::fabs(normal[1]) > kWall.steepest * length || piece.high - piece.low < kind.least)
+                continue;
+            // Inside the road's walls, at the height a car is at, by the nearest node.
+            const x86::sreg32 node = nearestNode(app, piece.x, piece.z);
+            if (node < 0)
+                continue;
+            const x86::reg32 record = nodes + x86::reg32(node) * kNodeSize;
+            const float rx = float(x86::sreg8(app->getMemory<x86::reg8>(record + kNodeRight)));
+            const float rz = float(x86::sreg8(app->getMemory<x86::reg8>(record + kNodeRight + 2)));
+            const float rl = std::hypot(rx, rz);
+            const float left = fixed(record + kNodeLeftWall), right = fixed(record + kNodeRightWall);
+            const float road = fixed(record + 4);
+            if (rl <= 0.0f || (left <= 0.0f && right <= 0.0f))
+                continue;
+            const float across = ((piece.x - fixed(record)) * rx + (piece.z - fixed(record + 8)) * rz) / rl;
+            if (across <= -left + kScenery.inside || across >= right - kScenery.inside)
+                continue;
+            if (piece.low > road + kScenery.over || piece.high < road - kScenery.under)
+                continue;
+            for (const auto& c : piece.corners)
+                piece.radius = SDL_max(piece.radius, std::hypot(c[0] - piece.x, c[2] - piece.z));
+            // Its foot, for the opponents: put with what it is near.
+            const std::vector<shapes::Point> foot = shapes::hull(shapes::slice(piece.corners, road + kScenery.footLow, road + kScenery.footHigh));
+            scene.pieces.push_back(piece);
+            if (foot.size() < 2)
+                continue;
+            SceneThing* with = nullptr;
+            for (SceneThing& thing : scene.things)
+            {
+                const float apart = std::hypot(thing.x - piece.x, thing.z - piece.z);
+                if (apart <= thing.radius + piece.radius + kScenery.gap
+                    && apart + piece.radius + thing.radius <= kScenery.longest * 2.0f)
+                {
+                    with = &thing;
+                    break;
+                }
+            }
+            std::vector<shapes::Point> points;
+            if (with)
+                for (std::size_t k = 0; k + 1 < with->outline.size(); k += 2)
+                    points.push_back({ with->x + with->outline[k], with->z + with->outline[k + 1] });
+            points.insert(points.end(), foot.begin(), foot.end());
+            points = shapes::hull(points);
+            if (!with)
+            {
+                scene.things.emplace_back();
+                with = &scene.things.back();
+            }
+            with->x = with->z = with->radius = 0.0f;
+            for (const auto& q : points)
+            {
+                with->x += q.x / float(points.size());
+                with->z += q.z / float(points.size());
+            }
+            with->outline.clear();
+            for (const auto& q : points)
+            {
+                with->outline.push_back(q.x - with->x);
+                with->outline.push_back(q.z - with->z);
+                with->radius = SDL_max(with->radius, std::hypot(q.x - with->x, q.z - with->z));
+            }
+        }
+    }
+    if (shapesTraced())
+        SDL_Log("[OBJECT] block %u: %zu scenery walls in the road, %zu things to steer round", unsigned(number),
+                scene.pieces.size(), scene.things.size());
+    return scene;
+}
+
+// The car's box across the ground; false when it has none.
+bool carBox(win32::WinApplication* app, x86::reg32 car, shapes::Box& box)
+{
+    auto value = [app](x86::reg32 a) { return app->getMemory<float>(a); };
+    auto flat = [&](x86::reg32 axis, shapes::Point& out) {
+        const float x = value(car + axis), z = value(car + axis + 8), length = std::hypot(x, z);
+        out = { length > 0.0f ? x / length : 0.0f, length > 0.0f ? z / length : 0.0f };
+        return length > 0.0f;
+    };
+    box.centre = { value(car + kCarPosition), value(car + kCarPosition + 8) };
+    box.halfWidth = value(car + kCarHalfWidth);
+    box.halfLength = value(car + kCarHalfLength);
+    return flat(kCarRight, box.right) && flat(kCarForward, box.forward);
+}
+
+/* The car hits the scenery's wall it is deepest in among the blocks either
+ * side of its own and its own: what sub_430da0 does for an object it bounces
+ * off -- the jolt (0x471440), the push back to the wall's face and the speed
+ * into it gone (sub_42efe0, the face's point and its normal), the hit kept
+ * for the sound and sparks as a track object's, and sub_406120 for a car
+ * that has it. */
+void sceneryTouch(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::reg32 number, x86::reg32 blocks)
+{
+    shapes::Box box;
+    if (!carBox(app, car, box))
+        return;
+    const float reach = app->getMemory<float>(car + kCarReach);
+    const float height = app->getMemory<float>(car + kCarHeight);
+    shapes::Touch deepest{}, touch{};
+    bool hit = false;
+    for (const x86::reg32 next : { number + blocks - 1, number, number + 1 })
+    {
+        const SceneBlock& scene = sceneryOf(app, next % blocks);
+        for (const ScenePiece& piece : scene.pieces)
+        {
+            if (std::hypot(box.centre.x - piece.x, box.centre.z - piece.z) > piece.radius + reach
+                || piece.high < height - kWall.below || piece.low > height + kWall.above)
+                continue;
+            const std::vector<shapes::Point> cut = shapes::hull(shapes::slice(piece.corners, height - kWall.below, height + kWall.above));
+            if (shapes::overlap(box, cut, touch) && (!hit || touch.depth > deepest.depth))
+            {
+                deepest = touch;
+                hit = true;
+            }
+        }
+    }
+    if (!hit)
+        return;
+    const float front = box.centre.x * deepest.out.x + box.centre.z * deepest.out.z - deepest.reach;
+    const float at[3] = { box.centre.x - deepest.out.x * front, height, box.centre.z - deepest.out.z * front };
+    const x86::reg32 saved[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi, cpu.ebp, cpu.esp };
+    const x86::reg32 scratch = (cpu.esp - 0x400) & ~0xfu;   // below the stack, free while this runs
+    const float normal[3] = { deepest.out.x, 0.0f, deepest.out.z };
+    for (int k = 0; k < 3; ++k)
+    {
+        app->getMemory<float>(scratch + 4 * x86::reg32(k)) = normal[k];
+        app->getMemory<float>(scratch + 12 + 4 * x86::reg32(k)) = at[k];
+    }
+    bool ran = true;
+    wallForget();
+    cpu.eax = car;
+    cpu.edx = 1;   // bounced off
+    cpu.ecx = x86::reg32(x86::sreg32(std::lround((at[2] - box.centre.z) * 65536.0f)));
+    cpu.ebx = x86::reg32(x86::sreg32(std::lround((at[0] - box.centre.x) * 65536.0f)));
+    cpu.esp = scratch - 0x40;
+    ran = guest::call(app, cpu, kBump);
+    if (ran)
+    {
+        cpu.eax = car;
+        cpu.edx = scratch;
+        cpu.ebx = scratch + 12;
+        ran = guest::call(app, cpu, kPushBack, { 0u });
+    }
+    if (ran && (app->getMemory<x86::reg32>(car + kCarHit) & 0x7fffffffu))
+    {
+        app->getMemory<x86::reg32>(car + kCarHitBy) = kTouchedObject;
+        for (x86::reg32 k = 0; k < 3; ++k)
+            app->getMemory<float>(car + kCarHitAt + 4 * k) = app->getMemory<float>(car + kCarPosition + 4 * k);
+        app->getMemory<float>(car + kCarHit) = app->getMemory<float>(car + kCarHit) * kHitKept;
+    }
+    if (ran && (app->getMemory<x86::reg8>(car + kCarFlags) & kFlagAfterHit))
+    {
+        cpu.eax = car;
+        ran = guest::call(app, cpu, kAfterHit);
+    }
+    if (!ran)
+        return;   // the game stopped in it: everything left as it is
+    cpu.eax = saved[0];
+    cpu.ebx = saved[1];
+    cpu.ecx = saved[2];
+    cpu.edx = saved[3];
+    cpu.esi = saved[4];
+    cpu.edi = saved[5];
+    cpu.ebp = saved[6];
+    cpu.esp = saved[7];
+    if (shapesTraced())
+        SDL_Log("[OBJECT] t %d car %x hits the scenery: %.2f m in, out %.2f %.2f",
+                int(app->getMemory<x86::reg32>(kRaceClock)), unsigned(car), double(deepest.depth),
+                double(deepest.out.x), double(deepest.out.z));
 }
 
 }  // namespace
@@ -229,20 +668,29 @@ bool lampDownNear(float x, float y, float z)
     return false;
 }
 
-/* The solid objects in `block` that stay where they are -- a boulder, a wall,
- * a pillar: kind 1 and neither a tree nor a lamp post (those are knocked down,
- * above) -- standing, as places on the ground with how far they reach: up to
- * `max` of them in `out`, the count as the answer.  What the opponents steer
- * round (native_ai.cpp, dodge). */
+/* The solid objects in `block` that stay where they are -- the scenery's walls
+ * in the road (sceneryOf), then a boulder, a wall, a pillar: kind 1 and neither
+ * a tree nor a lamp post (those are knocked down, above) -- standing, as places
+ * on the ground with how far they reach: up to `max` of them in `out`, the
+ * count as the answer.  What the opponents steer round (native_ai.cpp, dodge). */
 struct HardObject { float x, z, radius; const float* outline; int points; };   // as in native_ai.cpp
 
 int hardObjects(win32::WinApplication* app, x86::reg32 block, HardObject* out, int max)
 {
-    if (!block || !on())
+    if (!block)
         return 0;
-    const x86::reg32 refs = app->getMemory<x86::reg32>(block + kBlockRefs);
+    const x86::reg32 refs = on() ? x86::reg32(app->getMemory<x86::reg32>(block + kBlockRefs)) : 0u;
     const x86::reg32 count = app->getMemory<x86::reg32>(block + kBlockRefCount);
     int n = 0;
+    // The scenery in the road (sceneryOf) first: planters, pillars, boards.
+    const x86::reg32 blocks = app->getMemory<x86::reg32>(kBlockCount) + 1;
+    if (sceneryOn() && block >= kBlocks && (block - kBlocks) % kBlockSize == 0 && (block - kBlocks) / kBlockSize < blocks)
+        for (const SceneThing& thing : sceneryOf(app, (block - kBlocks) / kBlockSize).things)
+        {
+            if (n >= max)
+                break;
+            out[n++] = { thing.x, thing.z, thing.radius, thing.outline.data(), int(thing.outline.size() / 2) };
+        }
     for (x86::reg32 i = 0; refs && i < count && i < 256 && n < max; ++i)
     {
         const x86::reg32 ref = refs + i * kRefSize;
@@ -261,9 +709,147 @@ int hardObjects(win32::WinApplication* app, x86::reg32 block, HardObject* out, i
     return n;
 }
 
+/* At 0x430eaf in sub_430da0, the object at [ebp-0x14] of the car's block
+ * near enough to the car [ebp-0x10] by the game's measure or not: 1 hit, its
+ * circle ([ebp-0x3c], [ebp-0x1c]) and sub_430ce0's answer ([ebp-0x54]) made
+ * of the wall it hit; 0 not; -1 the game's own test for it (above). */
+int objectTouch(win32::WinApplication* app, x86::reg32 ebp)
+{
+    const int game = s_neighbours ? 0 : -1;   // the next blocks: their walls alone
+    if (!shapesOn())
+        return game;
+    auto value = [app](x86::reg32 a) { return app->getMemory<float>(a); };
+    const x86::reg32 car = app->getMemory<x86::reg32>(ebp + kTouchCar);
+    const x86::reg32 index = app->getMemory<x86::reg32>(ebp + kTouchIndex);
+    const x86::reg32 block = app->getMemory<x86::reg32>(car + kCarBlock);
+    const x86::reg32 refs = block ? x86::reg32(app->getMemory<x86::reg32>(block + kBlockRefs)) : 0u;
+    if (!refs || index >= app->getMemory<x86::reg32>(block + kBlockRefCount))
+        return game;
+    const x86::reg32 ref = refs + index * kRefSize;
+    if ((app->getMemory<x86::reg8>(ref + kRefKind) & 0xf) != kKindSolid || kindOf(app, block, index, ref) != Kind::Other)
+        return game;
+    const Model& model = s_kinds[ref];
+    if (!model.found || model.walls.empty())
+        return game;
+
+    shapes::Box box;
+    box.centre = { value(car + kCarPosition), value(car + kCarPosition + 8) };
+    const float reach = value(car + kCarReach);
+    const float apart = std::hypot(box.centre.x - model.at[0], box.centre.z - model.at[2]);
+    if (apart > model.radius + reach)
+        return 0;
+    auto flat = [&](x86::reg32 axis, shapes::Point& out) {
+        const float x = value(car + axis), z = value(car + axis + 8), length = std::hypot(x, z);
+        out = { length > 0.0f ? x / length : 0.0f, length > 0.0f ? z / length : 0.0f };
+        return length > 0.0f;
+    };
+    if (!flat(kCarRight, box.right) || !flat(kCarForward, box.forward))
+        return game;
+    box.halfWidth = value(car + kCarHalfWidth);
+    box.halfLength = value(car + kCarHalfLength);
+
+    // Each wall cut to the car's height, from above, the deepest the car is in.
+    const float height = value(car + kCarHeight) - model.at[1];
+    shapes::Touch deepest{}, touch{};
+    bool hit = false;
+    std::vector<std::array<float, 3>> polygon;
+    for (const auto& wall : model.walls)
+    {
+        polygon.clear();
+        for (const x86::reg32 n : wall)
+            polygon.push_back(model.points[n]);
+        std::vector<shapes::Point> piece = shapes::slice(polygon, height - kWall.below, height + kWall.above);
+        for (auto& p : piece)
+        {
+            p.x += model.at[0];
+            p.z += model.at[2];
+        }
+        piece = shapes::hull(piece);
+        if (shapes::overlap(box, piece, touch) && (!hit || touch.depth > deepest.depth))
+        {
+            deepest = touch;
+            hit = true;
+        }
+    }
+    if (!hit)
+        return 0;
+
+    /* The game's circle: its middle behind the car on the way out, its edge on
+     * the wall's face -- the normal sub_42efe0 is given is the car's centre
+     * less the middle, and the point it pushes the car back to is the edge. */
+    const float front = box.centre.x * deepest.out.x + box.centre.z * deepest.out.z - deepest.reach;
+    const float radius = SDL_max(kWall.firstRadius, kWall.firstRadius - front);
+    const float behind = front + radius;
+    const float x = box.centre.x - deepest.out.x * behind, z = box.centre.z - deepest.out.z * behind;
+    app->getMemory<float>(ebp + kTouchPoint) = x;
+    app->getMemory<float>(ebp + kTouchPoint + 8) = z;
+    app->getMemory<float>(ebp + kTouchRadius) = radius;
+    app->getMemory<float>(ebp + kTouchOffset) = x - box.centre.x;
+    app->getMemory<float>(ebp + kTouchOffset + 4) = 0.0f;
+    app->getMemory<float>(ebp + kTouchOffset + 8) = z - box.centre.z;
+    if (shapesTraced())
+        SDL_Log("[OBJECT] t %d car %x hits ref %x%s: %.2f m in, out %.2f %.2f",
+                int(app->getMemory<x86::reg32>(kRaceClock)), unsigned(car), unsigned(ref),
+                s_neighbours ? " (the next block's)" : "", double(deepest.depth), double(deepest.out.x),
+                double(deepest.out.z));
+    return 1;
+}
+
+/* At 0x431223 in sub_4311d0: sub_430da0 (and objectNeighbours after it) run
+ * for a car only on a slice of road flagged for objects -- bit 0x40 of
+ * [car+0x188], sub_4207e0's word for the slice -- and the scenery in the road
+ * has no such flag, nor has a slice beside an object met from across the road
+ * (a T): the car went through.  Now every tick, the reset's no-collision time
+ * ([car+0x174]) still kept. */
+bool objectsEveryTick()
+{
+    return shapesOn() || sceneryOn();
+}
+
+/* After sub_430da0 in sub_4311d0: the scenery's walls in the road
+ * (sceneryTouch), and the objects' walls of the blocks either side of the
+ * car's, the car's block lent to each of theirs for a call of sub_430da0. */
+void objectNeighbours(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
+{
+    if (!car)
+        return;
+    const x86::reg32 block = app->getMemory<x86::reg32>(car + kCarBlock);
+    const x86::reg32 blocks = app->getMemory<x86::reg32>(kBlockCount) + 1;
+    if (block < kBlocks || (block - kBlocks) % kBlockSize != 0 || blocks > 1000)
+        return;
+    const x86::reg32 number = (block - kBlocks) / kBlockSize;
+    if (number >= blocks)
+        return;
+    if (sceneryOn())
+    {
+        sceneryTouch(app, cpu, car, number, blocks);
+        if (cpu.terminate)
+            return;
+    }
+    if (!shapesOn())
+        return;
+    const x86::reg32 eax = cpu.eax;
+    s_neighbours = true;
+    for (const x86::reg32 next : { number + blocks - 1, number + 1 })
+    {
+        const x86::reg32 other = kBlocks + (next % blocks) * kBlockSize;
+        if (other == block)
+            continue;
+        app->getMemory<x86::reg32>(car + kCarBlock) = other;
+        cpu.eax = car;
+        const bool ran = guest::call(app, cpu, kObjectTouch);
+        app->getMemory<x86::reg32>(car + kCarBlock) = block;
+        if (!ran)
+            break;
+    }
+    s_neighbours = false;
+    cpu.eax = eax;
+}
+
 /* At 0x430f02, before sub_41d350(car eax, index edx). */
 void objectHitBefore(win32::WinApplication* app, x86::reg32 car, x86::reg32 index)
 {
+    wallForget();   // an object's hit, not a wall's (native_effects.cpp)
     s_ref = 0;
     s_asked = Kind::Other;
     if (!on())
@@ -334,7 +920,10 @@ void objectsFrame(win32::WinApplication* app)
     const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
     static x86::sreg32 last = 0;
     if (clock < last)
+    {
         s_kinds.clear();   // a new race, maybe a new track
+        s_scenery.clear();
+    }
     last = clock;
     if (tracing())
     {
