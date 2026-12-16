@@ -267,6 +267,7 @@ private:
         bool light;             // a lamp's glow: drawn into the light layer too (initPost)
         bool wetLight = false;  // a light on a wet road (glw4, the 4444 strip): never the HUD's start
         bool sign = false;      // a road sign's (recogniseSign): u_retro
+        bool glass = false;     // a window's glass (the texture pack's glass.txt): u_glass
         /* A quad or two that covers a quarter of the view and more: a sprite
          * drawn over the view, never a piece of the track.  NFS_SPRITE_TRACE
          * logs it, NFS_TEXTURE_DUMP saves its picture (flush, draw). */
@@ -293,6 +294,7 @@ private:
         bool light;             // a lamp's glow, glw0 or glw3 (the light layer, thrashrenderer.cpp)
         bool wetStreak = false; // glw4, a lamp's streak on a wet road
         bool sign = false;      // a road sign: it shines back under the headlights (recogniseSign)
+        bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
     };
@@ -321,7 +323,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, projection, projCentre, nightLift, level, heightFog, paint, paintPass;
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass;
     } m_locations;
     unsigned int            m_detailTexture = 0;
     bool                    m_carSurface = false;   // the game thread's
@@ -330,6 +332,7 @@ private:
     bool                    m_textureWetStreak = false;
     bool                    m_textureLight = false;
     bool                    m_textureSign = false;
+    bool                    m_textureGlass = false;
     float                   m_wetness = 0.0f;
     bool                    m_wetLightsLit = true;
     // The GL thread's: the last frame, for the wet road's reflection.
@@ -367,6 +370,8 @@ private:
     float                   m_head[14] = {};        // the game thread's: on, origin, direction, projection, up
     float                   m_headStrength = 0.0f;  // NFS_HEADLIGHT_OBJECTS
     float                   m_retroStrength = 0.0f; // NFS_SIGN_REFLECT: the road signs' shine back
+    float                   m_glassStrength = 0.0f; // NFS_GLASS: the windows' shine by the angle they are seen at
+    bool                    m_glassProjected = false;   // the GL thread's: this draw's projection set (u_projScale)
     float                   m_sun[12] = {};         // the game thread's: strength, sun, projection, up, glare
     float                   m_camera[13] = {};      // the game thread's: R, T, known (setCameraMotion)
     int                     m_compositeCamR[3] = { -1, -1, -1 };   // u_camR0..2
