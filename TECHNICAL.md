@@ -2378,24 +2378,31 @@ and grass in one pass) does the ground's grass the same way, with its own tests
 dirt roads as grass is done -- the game's picture kept, with a photograph's
 fine shade (2026-12-16):
 
-- **Which pictures.** Ground and road pictures (chunk 4, 500 square units or
-  more) with half or more of their texels dirt-coloured (red over blue by 12
-  or more, red over green over blue), half or more of their area lying flat
-  (cliffs stand up), and bright on the whole (the mean's brightest channel 150
-  or more). Every warm picture outside the desert is darker -- Hometown's
-  planks, dry grass and leaves, Atlantica's and Aquatica's planks and cobbles,
-  a flower bed -- and stays the game's. A picture taken for asphalt is not
-  taken for dirt. 34: Redrock Ridge's sand, its bushes' ground and its road's
-  sandy edges, Lost Canyons' ground and its pale dirt road.
-- **The dirt.** The game's picture made bigger, its speckle blurred away (1.2
-  texels: dirt's texels carry no clumps worth keeping), times the fine shade of
+- **Which pictures.** Ground and road pictures (chunk 4, 300 square units or
+  more: the desert's small corners too) with 35% or more of their texels
+  dirt-coloured (red over blue by 12 or more, red over green over blue; Lost
+  Canyons' pale road is less warm than its sand), half or more of their area
+  lying flat (cliffs stand up), and either bright on the whole (the mean's
+  brightest channel 150 or more) or a darker field or path -- Hometown's -- (95
+  or more, green over blue by 20 or more, rows' high-passed means within 0.025:
+  no planks' seams across, fine contrast within 0.045: no leaves). The other
+  darker warm pictures -- planks, cobbles, leaves, a flower bed -- stay the
+  game's. A picture taken for asphalt is not taken for dirt. 48: Redrock
+  Ridge's sand and road edges, Lost Canyons' ground and pale dirt road,
+  Hometown's fields and gravel paths (2026-12-16: the first 34 left Hometown's
+  fields and Lost Canyons' pale road out).
+- **The dirt.** The whole picture but its grass-coloured bushes and painted
+  marks (35 over its median brightness, kept as the game's) -- the game's
+  picture made bigger, its speckle blurred away (1.2 texels: the desert's
+  texels carry no clumps worth keeping; a darker field 0.6, as grass, to keep
+  its rows), times the fine shade of
   Poly Haven's `dry_ground_rocks` (CC0, in `assets/textures/`): 3 m a tile (at 2
   m its cracks showed the tiles' grid), its brightness over its brightness
   blurred by side/128 (`DETAIL_REACH`), times 1.5. Bushes keep the grass layer;
   on a dirt picture only the truly grey texels (red over blue by 20 or less)
   take the asphalt photograph -- Redrock's asphalt strip beside the sand -- not
   the pale dirt road, which is near it in colour.
-- 87 pictures with the asphalt and grass, none of the 53 before changed. No
+- 101 pictures with the asphalt and grass, none of the 53 asphalt and grass ones changed. No
   seams (each picture's opposite edges against its neighbouring rows).
 
 ### Reading the game's UI art
