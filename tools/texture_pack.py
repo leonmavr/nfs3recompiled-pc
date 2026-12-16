@@ -73,6 +73,25 @@ dry_ground_rocks (3 m a tile, its shade up to side/128 wide, times 1.5).  On a d
 texels (red over blue by 20 or less) take the asphalt -- a road's asphalt strip,
 not the pale dirt road.
 
+**rock** and **greyrock.** The cliffs of the desert tracks (Redrock Ridge,
+Lost Canyons: rock, Poly Haven's rock_06) and of Rocky Pass (greyrock,
+rock_boulder_dry), each only on its own tracks (ROCK_TRACKS): pictures of 300
+square units or more, 45% of their area or less lying flat, opaque, rough
+(fine contrast 0.02 or more), without long straight lines (no row's or
+column's mean steps 0.15 or more: planks, bricks, buildings) or a black
+tunnel's mouth, and the colour of their kind on the whole (red over blue by 50
+or more and saturation 0.5 or more; or by 8 to 40, saturation 0.15 to 0.35 --
+Rocky Pass's rivers are not warm).  The photograph laid as the asphalt's (5 m a
+tile), its light and shade (times 1.0; grey 1.6) in the game's colour blurred
+by a texel -- the game's shapes and bands kept, its blocks and drawn cracks
+not -- taken from the rock's texels alone.  Trees and bushes keep the grass
+layer; grey rock takes no asphalt (it is asphalt-coloured).  The canyons'
+white bones (a texel's smallest channel 150 or more on the picture, white
+being high in all three and tan rock not) are drawn again sharp: the smallest
+channel made bigger smoothly and cut 60 over its median or 35% of the way up
+to its whitest, whichever is higher, an edge 1.5 pixels wide; in their own
+colour with a little of the photograph's shade, the rock round them darker.
+
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
 
@@ -129,6 +148,24 @@ DIRT_FIELD_LINES, DIRT_FIELD_FINE = 0.025, 0.045     # dirt: a darker field's se
 DIRT_PAINT_OVER = 35.0       # dirt: painted marks, brighter than the picture's median by this (0-255)
 DIRT_LEAST_AREA = 300.0      # dirt: square units covered, at least (the desert's small corners too)
 DIRT_BRIGHT = 150.0          # dirt: its mean's brightest channel (0-255), at least
+ROCK_FLAT_MOST = 0.45        # rock: of its area lying flat, at most (cliffs stand up)
+ROCK_LEAST_AREA = 300.0      # rock: square units covered, at least
+ROCK_LINES_MOST = 0.15       # rock: its rows' or columns' sharpest step (0-1), at most (planks, bricks, buildings have more)
+ROCK_FINE_LEAST = 0.02       # rock: fine contrast, at least (smooth ground and concrete have less)
+ROCK_BLACK_MOST = 0.1        # rock: of its texels near black (a tunnel's mouth), at most
+ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from and to
+    "rock": ((50, 255), (0.5, 1.0)),          # the desert's red and orange canyons
+    "greyrock": ((8, 40), (0.15, 0.35)),      # Rocky Pass's grey-olive cliffs (its rivers are not warm)
+}
+ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}}   # Redrock Ridge, Lost Canyons; Rocky Pass
+ROCK_SOFTEN = 1.0            # rock: the game's colour blurred this wide (its texels): its cracks soft, its shapes kept
+BONE_LEAST = 150.0           # rock: bones (the canyons' white bones) only on a picture whose whitest texel's
+                             # smallest channel is this or more (0-255; pale rock is tan: its blue stays under 140)
+BONE_OVER = 60.0             # rock: a bone's smallest channel over the picture's median by this, at least; its
+BONE_UP = 0.35               # edge there or this far up to the whitest texel, whichever is higher
+BONE_EDGE = 1.5              # rock: a bone's edge this soft, in the new picture's pixels at 1024
+BONE_SHADE = 0.35            # rock: the photograph's light and shade on a bone, this strong
+BONE_SHADOW = 0.45           # rock: the rock round a bone this much darker, at the bone's edge
 
 
 def fnv(data):
@@ -304,6 +341,54 @@ def is_dirt(rgba, flat):
         share, flat, bright, yellow, lines, fine)
 
 
+def rock_test(kind):
+    """The picture test of a rock material: a cliff (standing up), the colour
+    of its kind on the whole, rough (fine contrast), without long straight
+    lines (planks, bricks, buildings) or a black tunnel's mouth."""
+    (warm_lo, warm_hi), (sat_lo, sat_hi) = ROCK_COLOUR[kind]
+
+    def test(rgba, flat):
+        if (rgba[..., 3] < 128).any():
+            return False, "see-through"
+        rgb = rgba[..., :3].astype(np.float32)
+        lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+        fine = float((lum - wrap_blur(lum, 1.0)).std())
+        lines = max(float(np.abs(np.diff(lum.mean(axis=1))).max()), float(np.abs(np.diff(lum.mean(axis=0))).max()))
+        mean = rgb.reshape(-1, 3).mean(axis=0)
+        warm = float(mean[0] - mean[2])
+        mx = rgb.max(axis=2)
+        sat = float(((mx - rgb.min(axis=2)) / (mx + 1)).mean())
+        black = float((mx < 20).mean())
+        ok = flat <= ROCK_FLAT_MOST and warm_lo <= warm <= warm_hi and sat_lo <= sat <= sat_hi \
+            and lines <= ROCK_LINES_MOST and fine >= ROCK_FINE_LEAST and black <= ROCK_BLACK_MOST
+        return ok, "flat %.2f, warm %.0f, sat %.2f, lines %.3f, fine %.3f, black %.2f" % (
+            flat, warm, sat, lines, fine, black)
+    return test
+
+
+def bone_shape(lum, side):
+    """The canyons' white bones on a rock picture, sharp at side: lum (each
+    texel's smallest channel: white is high in all three, tan rock is not)
+    made bigger smoothly (bicubic, wrapping round), and cut at the bones'
+    level -- a clean edge BONE_EDGE wide, not the game's blocks and not a
+    blur.  0 to 1, and the level."""
+    small = lum.shape[1]
+    top = float(lum.max())
+    level = max(float(np.median(lum)) + BONE_OVER, float(np.median(lum)) + BONE_UP * (top - float(np.median(lum))))
+    if top < BONE_LEAST:
+        return np.zeros((side, side), np.float32), level
+    soft = wrap_blur(lum, 0.5)
+    im = Image.fromarray(np.clip(soft, 0, 255).astype(np.uint8))
+    big = np.asarray(wrapped(im, lambda i: i.resize((i.width * side // small, i.height * side // lum.shape[0]),
+                                                     Image.BICUBIC)), np.float32)
+    # The brightness's slope near the edge, in brightness per new pixel: the
+    # edge's width in pixels from it.
+    edge = BONE_EDGE * side / 1024
+    gy, gx = np.gradient(big)
+    slope = np.maximum(np.hypot(gx, gy), 0.5)
+    return np.clip(0.5 + (big - level) / (slope * edge * 2), 0, 1).astype(np.float32), level
+
+
 def wrapped(image, op):
     """op on the picture tiled 3 x 3, the middle kept: what wraps round at its edges."""
     w, h = image.size
@@ -405,8 +490,10 @@ def remake(rgba, side, layers, span, takes=()):
     covered = np.zeros((side, side, 1), np.float32)
     tiles = []
     for name, share, picture, metres, kind, gain, soften in layers:
-        if name == "dirt" and name not in takes:
-            continue   # dirt only on the dirt's own pictures (not leaves, not kerbs)
+        if (name == "dirt" or kind == "rock") and name not in takes:
+            continue   # dirt and rock only on their own pictures (not leaves, not kerbs)
+        if kind == "photo" and name not in takes and any(MATERIALS[t][4] == "rock" for t in takes):
+            continue   # grey rock is asphalt-coloured: no asphalt on a cliff
         if kind == "photo":
             # Asphalt texel by texel of the game's own picture: under leaves,
             # paint or dirt the photograph's asphalt, not the game's.
@@ -426,6 +513,31 @@ def remake(rgba, side, layers, span, takes=()):
             mean = wrap_blur(rgba[..., :3].astype(np.float32) * sure, spread) / np.maximum(weight, 1e-4)
             trust = np.clip(weight / 0.25, 0, 1)
             mean = mean * trust + (ref if ref is not None else mean.mean(axis=(0, 1))) * (1 - trust)
+            colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
+                                        lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
+                                                           Image.BICUBIC)), np.float32)
+        elif kind == "rock":
+            # A rock picture is rock all over but for painted marks (kept sharp,
+            # as on dirt), grass-coloured trees and bushes (the grass's) and
+            # near-black shadow.
+            lum = rgba[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+            white = rgba[..., :3].min(axis=2).astype(np.float32)
+            bones, bone_level = bone_shape(white, side)
+            black = np.clip((30 - rgba[..., :3].max(axis=2).astype(np.float32)) / 15, 0, 1)
+            keep = np.maximum(bigger(black)[..., 0], bones)
+            mask = np.asarray(wrapped(Image.fromarray(((1 - np.maximum(keep, grass_share(looked))) * 255).astype(np.uint8)),
+                                      lambda im: im.filter(ImageFilter.GaussianBlur(side / 128))),
+                              np.float32)[..., None] / 255
+            # Its colour: the game's, its speckle and cracks blurred away (the
+            # shapes and the canyons' bands kept), wrapping round.
+            # From the rock's texels alone: no pale haze where the bones were.
+            rock_w = (1 - np.clip((white - bone_level + 20) / 20, 0, 1))[..., None] if float(bones.max()) > 0 \
+                else np.ones(white.shape + (1,), np.float32)
+            mean = wrap_blur(rgba[..., :3].astype(np.float32) * rock_w, soften) \
+                / np.maximum(wrap_blur(rock_w, soften), 1e-3)
+            far = wrap_blur(rock_w, soften) < 0.05
+            if far.any():
+                mean[far] = (rgba[..., :3].astype(np.float32) * rock_w).sum(axis=(0, 1)) / max(float(rock_w.sum()), 1)
             colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
                                         lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
                                                            Image.BICUBIC)), np.float32)
@@ -452,6 +564,27 @@ def remake(rgba, side, layers, span, takes=()):
         if kind == "photo":
             # The photograph as it is, its mean colour made the game's, place by place.
             layer = real * (colour / real.reshape(-1, 3).mean(axis=0))
+        elif kind == "rock":
+            # The photograph's rock -- its cracks, faces and grain, its light and
+            # shade times gain -- in the game's colour, place by place.
+            ratio = real / real.reshape(-1, 3).mean(axis=0)
+            layer = colour * np.clip(1 + gain * (ratio - 1), 0.15, 2.5)
+            if float(bones.max()) > 0:
+                # The bones, sharp: the rock darker round them (where they lie
+                # on it), then the bones in their own colour with a little of
+                # the photograph's shade.
+                near_bone = np.asarray(wrapped(Image.fromarray((bones * 255).astype(np.uint8)),
+                                               lambda im: im.filter(ImageFilter.GaussianBlur(side / 256))),
+                                       np.float32) / 255
+                ring = np.clip(near_bone * 2, 0, 1) * (1 - bones)
+                layer = layer * (1 - BONE_SHADOW * ring[..., None])
+                lum_real = real @ np.array([0.299, 0.587, 0.114], np.float32)
+                shade = 1 + BONE_SHADE * (lum_real / lum_real.mean() - 1)
+                bright = white >= bone_level
+                tint = np.percentile(rgba[..., :3][bright].astype(np.float32), 75, axis=0)
+                bone_layer = tint[None, None, :] * shade[..., None]
+                out = out * (1 - bones[..., None]) + bone_layer * bones[..., None]
+                covered = np.maximum(covered, bones[..., None])
         else:
             # The game's own clumps and colours (only its blocky texels blurred
             # away), with the photograph's fine light and shade -- blades, leaves
@@ -503,6 +636,10 @@ MATERIALS = {
                 "asphalt_pit_lane", 2.5, "photo", 1.0, 0.0),
     "dirt": (dirt_share, is_dirt, "dry_ground_rocks", 3.0, "detail", 1.5, 1.2),
     "grass": (grass_share, is_grass, "leafy_grass", 1.5, "detail", 1.8, 0.6),
+    # rock: "rock" to lay the photograph in the game's colour blurred (ROCK_SOFTEN);
+    # each only on its own tracks (ROCK_TRACKS)
+    "rock": (None, rock_test("rock"), "rock_06", 5.0, "rock", 1.0, ROCK_SOFTEN),
+    "greyrock": (None, rock_test("greyrock"), "rock_boulder_dry", 5.0, "rock", 1.6, ROCK_SOFTEN),
 }
 
 
@@ -536,7 +673,7 @@ def main():
         for qfs in qfss:
             data, recs = fsh(qfs.read_bytes())
             for q, (area, flat, span) in sorted(road.items()):
-                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA):
+                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA, ROCK_LEAST_AREA):
                     continue
                 name, code, w, h, off = recs[q]
                 if code != 0x7e or w != h or w < 16:
@@ -545,7 +682,10 @@ def main():
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
                 for m in names:
-                    least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
+                    least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
+                             "greyrock": ROCK_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
+                    if number not in ROCK_TRACKS.get(m, {number}):
+                        continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
                                                and flat >= FLAT_SHARE and is_asphalt(rgba)[0]):

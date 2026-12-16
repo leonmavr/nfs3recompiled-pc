@@ -2405,6 +2405,49 @@ fine shade (2026-12-16):
 - 101 pictures with the asphalt and grass, none of the 53 asphalt and grass ones changed. No
   seams (each picture's opposite edges against its neighbouring rows).
 
+### Texture packs: rock
+
+`tools/texture_pack.py rock` and `greyrock` (and `all`) replace the cliffs of
+the desert tracks and of Rocky Pass with photographs, the asphalt's way: the
+photograph's rock in the game's colour (2026-12-16).
+
+- **Which pictures.** Each material only on its own tracks (`ROCK_TRACKS`):
+  `rock` on Redrock Ridge (trk001) and Lost Canyons (trk005), `greyrock` on
+  Rocky Pass (trk003). Pictures of 300 square units or more, 45% of their
+  area or less lying flat (cliffs stand up), opaque, rough (fine contrast 0.02
+  or more: not smooth ground or concrete), without long straight lines (no
+  row's or column's mean steps 0.15 or more: planks, bricks, the canyons'
+  buildings and mine props), at most 10% near black (a tunnel's mouth), and
+  the colour of their kind on the whole: red over blue by 50 or more and
+  saturation 0.5 or more (the desert's red and orange rock), or red over blue
+  by 8 to 40 and saturation 0.15 to 0.35 (Rocky Pass's grey-olive rock; its
+  rivers have no red over blue, its walls lines or no colour). 24 on Redrock
+  Ridge, 23 on Lost Canyons, 19 on Rocky Pass.
+- **The rock.** Poly Haven's `rock_06` (cracked orange rock) for the desert,
+  `rock_boulder_dry` (pale grey rock with dark fractures) for Rocky Pass (CC0,
+  in `assets/textures/`), laid in whole tiles of 5 m (as the asphalt, so the
+  picture still tiles without a seam). Its light and shade -- each channel
+  over its mean, times 1.0 (grey 1.6: `rock_boulder_dry` is soft) -- times the
+  game's colour blurred by a texel (`ROCK_SOFTEN`): the game's shapes and the
+  canyons' bands stay, its blocks and drawn cracks go, the photograph's cracks
+  come. The colour from the rock's texels alone (not the bones'). Trees and
+  bushes over a cliff's edge keep the grass layer. Grey rock takes no asphalt
+  photograph: it is asphalt-coloured (the first try laid the asphalt on
+  Rocky Pass's cliffs). `rock_face_04` (darker, slabs) was too dark for
+  Rocky Pass; at a 1.5-texel blur and gain 1.0 `rock_boulder_dry` came out as
+  mush.
+- **The bones.** The white bones on the canyons' rock (Redrock Ridge #50, #51;
+  Lost Canyons #46, #47) are drawn again, sharp: only on a picture whose
+  whitest texel's smallest channel is 150 or more (white is high in all three
+  channels; the pale tan rock's blue stays under 140), that channel made bigger
+  smoothly (bicubic, wrapping round) and cut 60 over its median or 35% of the
+  way up to the whitest, whichever is higher, with an edge 1.5 pixels wide (at
+  1024) -- the game's shapes, not its blocks and not a blur. In the bones'
+  colour (the 75th percentile of their texels) with 35% of the photograph's
+  shade, the rock round them 45% darker at their edge, fading over side/256.
+- 167 pictures with the asphalt, grass and dirt (363 MB at 1024); the others
+  of the three tracks made again the same. No seams (each picture tiled 2 x 2).
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
