@@ -59,13 +59,17 @@ brightness over its own brightness blurred, times 1.8 (DETAIL_GAIN).  A texel
 is one material at most (asphalt first).
 
 **dirt.** The desert tracks' sand, soil and dirt roads (Redrock Ridge, Lost
-Canyons), the same way as grass: pictures with half or more of their texels
-dirt-coloured (red over blue by 12 or more, red over green over blue), half or
-more of their area lying flat, and bright on the whole (the mean's brightest
-channel 150 or more -- the darker warm pictures elsewhere are planks, cobbles,
-dry grass and leaves).  The game's picture with its speckle blurred away (1.2
-texels), and the fine shade of Poly Haven's dry_ground_rocks (3 m a tile, its
-shade up to side/128 wide, times 1.5).  On a dirt picture, only the truly grey
+Canyons) and Hometown's fields and paths, the same way as grass: pictures of
+300 square units or more with 35% or more of their texels dirt-coloured (red
+over blue by 12 or more, red over green over blue) and half or more of their
+area lying flat, either bright on the whole (the mean's brightest channel 150
+or more) or a darker field or path (95 or more, green over blue by 20, no
+planks' seams across, no leaves' fine contrast -- the other darker warm
+pictures are planks, cobbles, leaves and flower beds).  The whole picture is
+dirt but for grass-coloured bushes and painted marks (35 over its median
+brightness).  The game's picture with its speckle blurred away (1.2 texels; a
+darker field keeps its rows, 0.6 as grass), and the fine shade of Poly Haven's
+dry_ground_rocks (3 m a tile, its shade up to side/128 wide, times 1.5).  On a dirt picture, only the truly grey
 texels (red over blue by 20 or less) take the asphalt -- a road's asphalt strip,
 not the pale dirt road.
 
@@ -117,9 +121,13 @@ GRASS_FLAT = 0.3             # grass: of its area lying flat (the ground; hedges
 GRASS_LEAST_AREA = 500.0     # grass: square units covered, at least
 DETAIL_REACH = {"grass": 64, "dirt": 128}   # "detail": the fine shade's widest, side over this
 DIRT_WARM = 12.0             # dirt: red over blue by this (0-255), at least
-DIRT_SHARE = 0.5             # dirt: of its texels dirt-coloured
+DIRT_SHARE = 0.35            # dirt: of its texels dirt-coloured (Lost Canyons' pale road is less warm)
 DIRT_FLAT = 0.5              # dirt: of its area lying flat (the ground and the road; cliffs stand up)
 DIRT_GREY_MOST = 20.0        # dirt's pictures: asphalt there only this warm (red over blue, 0-255), at most
+DIRT_FIELD_BRIGHT, DIRT_FIELD_YELLOW = 95.0, 20.0   # dirt: a darker field's brightest channel, green over blue
+DIRT_FIELD_LINES, DIRT_FIELD_FINE = 0.025, 0.045     # dirt: a darker field's seams across and fine contrast, at most
+DIRT_PAINT_OVER = 35.0       # dirt: painted marks, brighter than the picture's median by this (0-255)
+DIRT_LEAST_AREA = 300.0      # dirt: square units covered, at least (the desert's small corners too)
 DIRT_BRIGHT = 150.0          # dirt: its mean's brightest channel (0-255), at least
 
 
@@ -279,12 +287,21 @@ def dirt_share(rgb):
 def is_dirt(rgba, flat):
     if (rgba[..., 3] < 128).any():
         return False, "see-through"
-    share = float((dirt_share(rgba[..., :3]) > 0.5).mean())
-    # Sun-baked: bright on the whole.  The darker warm pictures elsewhere are
-    # planks, cobbles, dry grass, leaves and flower beds, not dirt.
-    bright = float(rgba[..., :3].reshape(-1, 3).mean(axis=0).max())
-    ok = share >= DIRT_SHARE and flat >= DIRT_FLAT and bright >= DIRT_BRIGHT
-    return ok, "dirt %.2f, flat %.2f, bright %.0f" % (share, flat, bright)
+    rgb = rgba[..., :3]
+    share = float((dirt_share(rgb) > 0.5).mean())
+    mean = rgb.reshape(-1, 3).mean(axis=0)
+    bright = float(mean.max())
+    yellow = float(mean[1] - mean[2])
+    lum = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    rows = lum.mean(axis=1)
+    lines = float((rows - wrap_blur(rows[:, None], 3)[:, 0]).std())   # planks' seams across
+    fine = float((lum - wrap_blur(lum, 1.0)).std())                    # leaves, cobbles
+    ok = share >= DIRT_SHARE and flat >= DIRT_FLAT and (
+        bright >= DIRT_BRIGHT
+        or bright >= DIRT_FIELD_BRIGHT and yellow >= DIRT_FIELD_YELLOW and lines <= DIRT_FIELD_LINES
+        and fine <= DIRT_FIELD_FINE)
+    return ok, "dirt %.2f, flat %.2f, bright %.0f, yellow %.0f, lines %.3f, fine %.3f" % (
+        share, flat, bright, yellow, lines, fine)
 
 
 def wrapped(image, op):
@@ -412,6 +429,16 @@ def remake(rgba, side, layers, span, takes=()):
             colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
                                         lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
                                                            Image.BICUBIC)), np.float32)
+        elif name == "dirt":
+            # A dirt picture is dirt all over (its pale and its warm texels),
+            # but for painted marks -- texels well over its median brightness,
+            # kept sharp as the game's -- and grass-coloured bushes (the grass's).
+            lum = rgba[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+            marks = np.clip((lum - np.median(lum) - DIRT_PAINT_OVER) / 10, 0, 1)
+            white = bigger(marks)[..., 0]
+            mask = np.asarray(wrapped(Image.fromarray(((1 - np.maximum(white, grass_share(looked))) * 255).astype(np.uint8)),
+                                      lambda im: im.filter(ImageFilter.GaussianBlur(side / 128))),
+                              np.float32)[..., None] / 255
         else:
             mask = share(looked)
             mask = np.asarray(wrapped(Image.fromarray((mask * 255).astype(np.uint8)),
@@ -429,7 +456,10 @@ def remake(rgba, side, layers, span, takes=()):
             # The game's own clumps and colours (only its blocky texels blurred
             # away), with the photograph's fine light and shade -- blades, leaves
             # -- over them: it still looks like the game's grass, only sharp.
-            near = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / small.width * soften))),
+            # A darker field (Hometown's) keeps its rows as grass keeps its clumps.
+            keep = soften if name != "dirt" or rgba[..., :3].reshape(-1, 3).mean(axis=0).max() >= DIRT_BRIGHT \
+                else MATERIALS["grass"][6]
+            near = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / small.width * keep))),
                               np.float32)
             lum = real @ np.array([0.299, 0.587, 0.114], np.float32)
             lit = np.asarray(wrapped(Image.fromarray(np.clip(lum, 0, 255).astype(np.uint8)),
@@ -506,7 +536,7 @@ def main():
         for qfs in qfss:
             data, recs = fsh(qfs.read_bytes())
             for q, (area, flat, span) in sorted(road.items()):
-                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA):
+                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA):
                     continue
                 name, code, w, h, off = recs[q]
                 if code != 0x7e or w != h or w < 16:
@@ -515,7 +545,7 @@ def main():
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
                 for m in names:
-                    least = LEAST_AREA if m == "asphalt" else GRASS_LEAST_AREA
+                    least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
                                                and flat >= FLAT_SHARE and is_asphalt(rgba)[0]):
