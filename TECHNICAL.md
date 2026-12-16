@@ -2319,6 +2319,59 @@ so `tools/texture_pack.py` makes a pack from the game's files alone. Its
 A first try took only the photograph's grain, squeezed into each picture at a
 quarter of its scale, over the game's flat colour, and came out as noise.
 
+**Leaves, sand and paint on the asphalt** (2026-12-15). At first the asphalt
+went in by the colour test alone, read on the picture blurred, and its colour
+was the game's blurred whole: under and between Hometown's leaves the game's
+old asphalt stayed (blurred with the leaves, and tinted by them), and the
+leaf piles' pictures (#137: half leaves) were not taken at all. Now
+`asphalt_texels` finds the asphalt texel by texel: the picture through a blur
+of 0.6 texel (16-bit colour is coarse), the asphalt colour the median of the
+texels `asphalt_share` is surest of, and a texel is asphalt where its hue --
+each channel less the brightness, over the brightness plus 16, so that greys
+of any brightness are one hue -- is within 8 to 13 (soft) of that, and its
+brightness within 30 to 55 of the asphalt's round it (an eighth of the
+picture, so a road darker at one side stays asphalt); a texel whose 3 x 3 is
+mostly one thing follows it. Leaves, their shadows, Redrock's sand, grass and
+paint come out cleanly. The photograph's colour is taken from that asphalt
+alone (its mean over an eighth of the picture, the whole's where little is
+asphalt). The rest -- leaves and all -- is the game's picture made bigger,
+lying on the photograph's asphalt, the mask's edges a third of a texel soft.
+A picture with 8% or more leaves (brown, orange, red or yellow, saturation
+over 0.3) is also taken when the test holds on its asphalt alone (25% of it
+or more, its rows even, little fine contrast there); the first test still
+takes the rest, so dark decks, kerbs and snow banks stay the game's. Four more
+pictures: Hometown's #137 and three of Redrock Ridge's sandy road. 53 in all
+with the grass.
+
+### Texture packs: grass
+
+`tools/texture_pack.py grass` (and `all`, what `just texturepack` runs: asphalt
+and grass in one pass) does the ground's grass the same way, with its own tests
+(`MATERIALS`):
+
+- **Which pictures.** The high-detail set's pictures (chunk 4) covering 500
+  square units or more, 30% of their area or more lying flat, with 25% of their
+  texels or more grass-coloured -- green over red (by 4%) and blue (by 10%),
+  saturation over 0.18 -- and little fine contrast (0.05: hedges and ivy that
+  stand up have more). 13 over the nine tracks: the lawns of Atlantica (#74)
+  and Aquatica (#65), Rocky Pass's ground cover and its edges with the road (8),
+  Hometown's two (grass with leaves), Empire City's one. Every picture the pack makes -- the
+  road's too -- also gets grass wherever it is grass-coloured, so the road's
+  grass edges match the grass beside them; a texel is one material at most,
+  asphalt first.
+- **The grass.** None of Poly Haven's CC0 grass is a lawn as green and even as
+  the game's (they are forest floor, grass with leaves, sparse grass on dirt),
+  and laid recoloured as the asphalt is they lose the game's clumps (Rocky
+  Pass's ivy-like cover came out a flat smear). So grass keeps the game's
+  picture -- made bigger, only its blocky texels blurred away (0.6 of a texel)
+  -- and takes from the photograph (`leafy_grass`, shipped in
+  `assets/textures/`, 1.5 m a tile, whole tiles as for asphalt) only its fine
+  light and shade: its brightness over its brightness blurred (side/64), times
+  1.8 (`DETAIL_GAIN`), clamped 0.2 to 2.2. The colour is the game's everywhere;
+  the blades are real.
+- 49 pictures with the asphalt (53 with the leaves' roads, below), about 100 MB at 1024. Checked for seams by
+  comparing each picture's opposite edges against its neighbouring rows: none.
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
