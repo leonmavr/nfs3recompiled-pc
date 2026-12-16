@@ -129,6 +129,10 @@ by colour nearness, 12), made bigger sharp; no photograph.  **flowers**: half
 or more of its texels pink, purple or orange (red over green by 25%,
 saturated), rough (fine contrast 0.06: not the wooden decks) -- the game's
 flowers with forest_leaves_03's fine shade (no CC0 flower bed exists).
+Every other picture of Atlantica (not on the road's polygons) is tried for
+windows too, by is_glass alone (blue glass towers further off).  Blue glass
+gets a reflection of the sky, tiling: a soft diagonal sheen and faint
+cloud-like light, at most 35%, most on dark glass.
 **stonewall**: purple-brown (red over green by 15%, blue at least green,
 saturation 0.2 to 0.35), rough -- Poly Haven's stone_wall, 9 m a tile, its
 light and shade (times 1.6) on the game's colour blurred by 3 texels.
@@ -222,6 +226,12 @@ RIDGES_LINES = 0.15          # plaster: a ridged or columned wall (its sharpest 
 RIDGES_EDGE = 0.15           # shade blurred along the ridges only, its edges this soft (texels), and
 RIDGES_SHADOW = 0.2          # its grooves this much darker at most (a soft baked shadow)   # plaster: leaves on a wall, the game's, with forest_leaves_03's fine shade
 WINDOWS_LINES = 0.3          # windows: its sharpest step across, at least (mullions, frames)
+GLASS_BLUE = 0.5             # windows off the road's polygons (buildings further off): of its texels blue (blue over
+GLASS_LINES = 0.2            # red by 25, at least green), its sharpest step across, at least;
+GLASS_WHITE_MOST = 0.12      # of its texels white (brightness over 0.75), at most (the road signs' letters),
+GLASS_CYAN_MOST = 0.08       # and cyan (green over red by 25), at most (water, awnings)
+REFLECT = 0.35               # windows: the glass's reflection, at most this much of the sky's colour
+REFLECT_SKY = (205.0, 222.0, 242.0)   # windows: the reflected sky
 DENOISE_COLOUR = 12.0        # windows, plaster: the speckle blurred away within this colour distance (0-255)
 FLOWER_FINE = 0.06           # flowers: fine contrast, at least (smooth wooden decks are warm too)
 FLOWER_SHARE = 0.5           # flowers: of its texels red over green by 25% and saturated (pink, purple, orange)
@@ -526,6 +536,32 @@ def is_windows(rgba, flat):
     return ok, "flat %.2f, lines %.3f" % (flat, lines)
 
 
+def is_glass(rgba, flat):
+    """Blue glass windows that are not on the road's polygons: mostly blue,
+    sharp bars, little white or cyan (signs, water)."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    rgb = rgba[..., :3].astype(np.float32)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    blue = float(((b > r + 25) & (b >= g)).mean())
+    white = float((lum > 0.75).mean())
+    cyan = float(((g > r + 25) & (g > b - 15)).mean())
+    lines = max(float(np.abs(np.diff(lum.mean(axis=1))).max()), float(np.abs(np.diff(lum.mean(axis=0))).max()))
+    ok = blue >= GLASS_BLUE and lines >= GLASS_LINES and white <= GLASS_WHITE_MOST and cyan <= GLASS_CYAN_MOST
+    return ok, "blue %.2f, lines %.3f, white %.2f, cyan %.2f" % (blue, lines, white, cyan)
+
+
+def reflection(side):
+    """A glass's reflection, 0 to 1, that tiles: one soft diagonal sheen a
+    picture, and faint cloud-like light (smooth noise, wrapping round)."""
+    v, u = np.mgrid[0:side, 0:side].astype(np.float32) / side
+    sheen = (0.5 + 0.5 * np.cos(2 * np.pi * (u - v))) ** 3
+    clouds = wrap_blur(np.random.default_rng(7).random((side, side)).astype(np.float32), side / 12)
+    clouds = (clouds - clouds.min()) / max(float(clouds.max() - clouds.min()), 1e-6)
+    return (0.6 * sheen + 0.4 * clouds).astype(np.float32)
+
+
 def flower_share(rgb):
     """Per texel, 0 to 1: a flower -- red over green by 25%, saturated."""
     c = rgb.astype(np.float32)
@@ -677,7 +713,10 @@ def remake(rgba, side, layers, span, takes=()):
     if any(MATERIALS[t][4] in ("plaster", "sharp") for t in takes):
         # A building: its windows, frames and doors, their speckle smoothed
         # away (edges kept), made bigger sharp -- not blurred.
-        base = sharp_bigger(denoise(rgba[..., :3], rounds=1), side)
+        # (A small picture's faint bars are only a texel: not smoothed; its edges harder.)
+        small_one = small.width <= 32
+        base = sharp_bigger(rgba[..., :3] if small_one else denoise(rgba[..., :3], rounds=1), side,
+                            0.15 if small_one or any(MATERIALS[t][4] == "sharp" for t in takes) else 0.3)
     else:
         base = soft_base
     looked = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / 96))))
@@ -696,7 +735,17 @@ def remake(rgba, side, layers, span, takes=()):
         if (name in ("dirt", "flowers") or kind in ("rock", "plaster")) and name not in takes:
             continue   # dirt and rock only on their own pictures (not leaves, not kerbs)
         if kind == "sharp":
-            continue   # windows: only made bigger sharp (above)
+            # Windows: made bigger sharp (above), and their blue glass given a
+            # reflection of the sky.
+            c = denoise(rgba[..., :3], rounds=1).astype(np.float32)
+            lum = c @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+            glass = np.clip((c[..., 2] - c[..., 0] - 15) / 20, 0, 1) * np.clip((0.75 - lum) / 0.1, 0, 1)
+            if float(glass.max()) > 0:
+                # Dark glass shows the sky's reflection most, pale glass little.
+                dark = bigger(np.clip(1.2 - lum * 1.5, 0, 1))
+                k = REFLECT * reflection(side)[..., None] * bigger(glass) * dark
+                out = out * (1 - k) + np.array(REFLECT_SKY, np.float32) * k
+            continue
         if kind == "lawn" and any(MATERIALS[t][4] == "plaster" for t in takes) \
                 and float((grass_share(rgba[..., :3]) > 0.5).mean()) < FOLIAGE_LEAST:
             continue   # a wall's greenish speckle is not leaves
@@ -982,6 +1031,14 @@ def main():
             print("trk%03d: no road or pictures, left out" % number)
             continue
         road = road_pictures(frd.read_bytes())
+        # Windows further off (buildings not on the road's polygons): every
+        # other picture of the track, for the glass test only.
+        offroad = set()
+        if number in ROCK_TRACKS["windows"] and "windows" in names:
+            count = len(fsh(qfss[0].read_bytes())[1])
+            offroad = {q for q in range(count) if q not in road}
+            road = dict(road)
+            road.update({q: (ROCK_LEAST_AREA, 0.0, (6.0, 6.0)) for q in offroad})
         layers = [] if args.what == "list" else layers_for(number)
         chosen = {m: set() for m in names}
         for qfs in qfss:
@@ -995,7 +1052,7 @@ def main():
                 rgba = decode1555(data, off, w, h)
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
-                for m in names:
+                for m in (["windows"] if q in offroad else names):
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
@@ -1003,6 +1060,8 @@ def main():
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
+                    if q in offroad:
+                        ok, why = is_glass(rgba, flat)
                     if ok and m in ("windows", "stonewall") and takes:
                         ok, why = False, "%s first" % takes[0]
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
