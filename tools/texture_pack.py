@@ -122,13 +122,17 @@ of 0.15 or more) keeps its ridges -- its light and shade blurred along them
 only (5 texels), made bigger sharp (edges 0.15 texel), a soft shadow in its
 grooves (up to 20% darker).  Hanging plants over a wall (10% or more of it
 leaves; the wall's share counted over what is not leaves): the game's leaves
-made bigger smoothly with forest_leaves_03's fine shade (2.5 m a tile).
+made bigger crisp (no photograph's grain on any plant: it read as sprinkles).
 **windows**: standing, a step across of 0.3 or more, not a wall -- the game's
 picture, its speckle smoothed away (each texel the mean of its 3 x 3 weighted
 by colour nearness, 12), made bigger sharp; no photograph.  **flowers**: half
 or more of its texels pink, purple or orange (red over green by 25%,
 saturated), rough (fine contrast 0.06: not the wooden decks) -- the game's
-flowers with forest_leaves_03's fine shade (no CC0 flower bed exists).
+flowers and leaves made bigger crisp (no CC0 flower bed exists).
+**palms**: palms, bushes and other green cut-outs (5-85% see-through, 40% of
+the solid texels leaf-green), on the road's polygons or off them: made again
+with their see-through kept (RGBA; remake_palm) -- a smooth sharp outline,
+the game's fronds crisp, a soft shadow in a thick crown's heart.
 Every other picture of Atlantica (not on the road's polygons) is tried for
 windows too, by is_glass alone (blue glass towers further off).  Windows and
 walls are made bigger crisp (crisp_bigger: speckle smoothed, bicubic, edges
@@ -207,7 +211,7 @@ ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from
 ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass's concrete walls are near the moss's colour)
 ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
                "plaster": {2}, "windows": {2}, "flowers": {2},      # Atlantica's buildings, windows, flower beds
-               "stonewall": {2}}                                     # and its brown stone walls
+               "stonewall": {2}, "palms": {2}}                      # and its brown stone walls, palms
 GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks: (photograph, metres a tile,
                   # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
     2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
@@ -221,16 +225,22 @@ PLASTER_LOUD_MOST = 0.15     # plaster: of its texels coloured (saturation over 
 PLASTER_WALL_SAT = 0.32      # plaster: the wall's own colour's saturation, at most (not water, glass)
 PLASTER_WALL_LUM = 150.0     # plaster: the wall's own brightness (0-255), at least (not a metal gate) --
 PLASTER_TAN = (0.15, 100.0)  # or, a tan or sandy wall, its saturation and brightness this or more
-FOLIAGE_GAIN, FOLIAGE_REACH, FOLIAGE_METRES = 1.6, 64, 2.5
 FOLIAGE_LEAST = 0.1          # plaster: leaves on a wall only when this share of it is leaves (no dots from a greenish speckle)
 RIDGES_LINES = 0.15          # plaster: a ridged or columned wall (its sharpest step across this or more): its light and
 RIDGES_EDGE = 0.15           # shade blurred along the ridges only, its edges this soft (texels), and
-RIDGES_SHADOW = 0.2          # its grooves this much darker at most (a soft baked shadow)   # plaster: leaves on a wall, the game's, with forest_leaves_03's fine shade
+RIDGES_SHADOW = 0.2          # its grooves this much darker at most (a soft baked shadow)
 WINDOWS_LINES = 0.3          # windows: its sharpest step across, at least (mullions, frames)
 GLASS_BLUE = 0.5             # windows off the road's polygons (buildings further off): of its texels blue (blue over
 GLASS_LINES = 0.2            # red by 25, at least green), its sharpest step across, at least;
 GLASS_WHITE_MOST = 0.12      # of its texels white (brightness over 0.75), at most (the road signs' letters),
 GLASS_CYAN_MOST = 0.08       # and cyan (green over red by 25), at most (water, awnings)
+AXIS_REACH = 2               # windows: smoothed along their edges this many texels each way
+AXIS_EDGE = 16.0             # windows: a brightness step (0-255, both ways summed) this or more is an edge, not flat glass
+PALM_SEE_THROUGH = (0.05, 0.85)   # palms: of its texels see-through, from and to
+PALM_GREEN = 0.4             # palms: of its solid texels leaf-green, at least
+PALM_SHADOW = 0.28           # palms: the crown's inside this much darker at most (a soft baked shadow)
+LEAF_CRISP_LEAST = 12.0      # plants: a step this or more between a leaf and what is round it made sharp
+WINDOWS_CRISP_LEAST = 8.0    # windows (their noise smoothed already): a step this or more made sharp
 CRISP_LEAST = 18.0           # windows: a step in brightness (0-255) this or more is an edge made sharp
 CRISP_DENOISE = 2            # windows: rounds of smoothing the speckle away first
 DENOISE_COLOUR = 12.0        # windows, plaster: the speckle blurred away within this colour distance (0-255)
@@ -537,6 +547,61 @@ def is_windows(rgba, flat):
     return ok, "flat %.2f, lines %.3f" % (flat, lines)
 
 
+def is_palm(rgba, flat):
+    """A palm, a fern, a frond: a cut-out (some of it see-through) whose solid
+    texels are mostly leaf-green."""
+    clear = rgba[..., 3] < 128
+    see = float(clear.mean())
+    if not PALM_SEE_THROUGH[0] <= see <= PALM_SEE_THROUGH[1]:
+        return False, "see-through %.2f" % see
+    green = float((grass_share(rgba[..., :3])[~clear] > 0.5).mean())
+    return green >= PALM_GREEN, "see-through %.2f, green %.2f" % (see, green)
+
+
+def remake_palm(rgba, side, span):
+    """A palm's cut-out made again at side, its see-through kept (RGBA): its
+    outline sharp and smooth (the alpha made bigger smoothly and cut at half,
+    an edge a pixel wide), its fronds the game's made bigger crisp with
+    forest leaves' fine shade, and a soft shadow baked into the crown's inside
+    (where the fronds lie thickest round a pixel), at most PALM_SHADOW.  The
+    see-through texels take their solid neighbours' colour, so no dark rim
+    shows as the GPU filters and shrinks it."""
+    solid = (rgba[..., 3] >= 128).astype(np.float32)
+    rgb = rgba[..., :3].astype(np.float32)
+    filled = rgb * solid[..., None]
+    have = solid.copy()
+    for sigma in (0.7, 1.5, 3.0, 6.0, 12.0):
+        weight = wrap_blur(solid, sigma)
+        spread = wrap_blur(rgb * solid[..., None], sigma) / np.maximum(weight, 1e-4)[..., None]
+        take = (have < 0.5) & (weight > 1e-3)
+        filled[take] = spread[take]
+        have[take] = 1
+    filled[have < 0.5] = (rgb * solid[..., None]).sum(axis=(0, 1)) / max(float(solid.sum()), 1)
+    base = np.asarray(crisp_bigger(np.clip(filled, 0, 255).astype(np.uint8), side, LEAF_CRISP_LEAST, rounds=0),
+                      np.float32)   # its leaflets' stripes kept, each edge sharp
+    # The outline: the alpha made bigger smoothly, cut at half.
+    small = rgba.shape[1]
+    scale = side / small
+    big = np.asarray(wrapped(Image.fromarray((solid * 255).astype(np.uint8)),
+                             lambda i: i.resize((i.width * side // small, i.height * side // small), Image.BILINEAR)
+                             .filter(ImageFilter.GaussianBlur(scale * 0.45))), np.float32) / 255
+    t = np.clip((big - 0.42) / 0.16, 0, 1)
+    alpha = t * t * (3 - 2 * t)
+    # No photograph's grain on leaves (it read as sprinkles, 2026-12-16): the
+    # game's own fronds, crisp, and the crown's soft shadow.
+    fine = np.ones((side, side), np.float32)
+    # Where the crown is thicker than on the whole: a dense palm all leaves is
+    # not all in shadow, only its heart.
+    thick = wrap_blur(alpha, side / 20)
+    mean = float(thick[alpha > 0.5].mean()) if (alpha > 0.5).any() else 1.0
+    inside = np.clip((thick - mean) / max(1.0 - mean, 0.08), 0, 1)
+    edge_in = np.clip((wrap_blur(alpha, side / 64) - 0.5) * 2, 0, 1)   # and a fringe darker where fronds overlap the clear
+    inside = np.maximum(inside, 0.35 * (1 - edge_in) * (alpha > 0.5))
+    shade = 1 - PALM_SHADOW * inside * inside * (3 - 2 * inside)
+    out = np.dstack([np.clip(base * (fine * shade)[..., None], 0, 255), alpha * 255]).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
 def is_glass(rgba, flat):
     """Blue glass windows that are not on the road's polygons: mostly blue,
     sharp bars, little white or cyan (signs, water)."""
@@ -553,7 +618,36 @@ def is_glass(rgba, flat):
     return ok, "blue %.2f, lines %.3f, white %.2f, cyan %.2f" % (blue, lines, white, cyan)
 
 
-def crisp_bigger(rgb, side):
+def axis_smooth(rgb, reach=AXIS_REACH, rounds=2):
+    """Windows' noise smoothed away along their edges, never across: the game's
+    windows are bars and frames across and up and down, so each texel is
+    smoothed sideways where it lies on a horizontal edge, up and down on a
+    vertical one, and both ways on the flat glass between (wrapping round)."""
+    c = rgb.astype(np.float32)
+    taps = [k for k in range(-reach, reach + 1)]
+    weights = np.array([np.exp(-k * k / (2 * (reach / 2) ** 2)) for k in taps], np.float32)
+    weights /= weights.sum()
+    for _ in range(rounds):
+        lum = c @ np.array([0.299, 0.587, 0.114], np.float32)
+        # Against each neighbour on its own: a bar a texel wide is a step both
+        # ways (its two neighbours are alike, a central difference misses it).
+        gx = np.maximum(np.abs(np.roll(lum, -1, 1) - lum), np.abs(np.roll(lum, 1, 1) - lum))
+        gy = np.maximum(np.abs(np.roll(lum, -1, 0) - lum), np.abs(np.roll(lum, 1, 0) - lum))
+        # A line runs on: the step's strength averaged along it, so the noise's
+        # lone steps fall and a bar's stay.
+        gx = sum(np.roll(gx, k, 0) for k in (-2, -1, 0, 1, 2)) / 5
+        gy = sum(np.roll(gy, k, 1) for k in (-2, -1, 0, 1, 2)) / 5
+        along_x = sum(w * np.roll(c, k, 1) for k, w in zip(taps, weights))   # sideways
+        along_y = sum(w * np.roll(c, k, 0) for k, w in zip(taps, weights))   # up and down
+        both = sum(w * np.roll(along_x, k, 0) for k, w in zip(taps, weights))
+        total = gx * gx + gy * gy + 1e-3
+        horizontal = (gy * gy / total)[..., None]   # an edge across: smooth along it, sideways
+        flat = np.clip(1 - (gx + gy) / AXIS_EDGE, 0, 1)[..., None]
+        c = flat * both + (1 - flat) * (horizontal * along_x + (1 - horizontal) * along_y)
+    return np.clip(c, 0, 255).astype(np.uint8)
+
+
+def crisp_bigger(rgb, side, least=None, rounds=None):
     """A picture made bigger smooth but with its edges sharp, wrapping round:
     its speckle smoothed away (denoise), made bigger smoothly (bicubic), then
     each pixel pushed towards the darker or the lighter side of the edge it is
@@ -561,7 +655,7 @@ def crisp_bigger(rgb, side):
     one (a step of CRISP_LEAST or more) -- frames and bars come out as clean
     lines along their true shape, not as the texels' blocks, and flat glass
     stays flat."""
-    clean = denoise(rgb, rounds=CRISP_DENOISE)
+    clean = denoise(rgb, rounds=CRISP_DENOISE if rounds is None else rounds) if rounds != 0 else rgb
     small = Image.fromarray(clean)
     big = np.asarray(wrapped(small, lambda im: im.resize((im.width * side // small.width,
                                                            im.height * side // small.height), Image.BICUBIC)),
@@ -580,7 +674,8 @@ def crisp_bigger(rgb, side):
     t = np.clip((lum - lo) / np.maximum(span, 1e-3), 0, 1)
     snapped = t * t * (3 - 2 * t)
     snapped = snapped * snapped * (3 - 2 * snapped)              # twice: a crisp edge, a pixel or two wide
-    edge = np.clip((span - CRISP_LEAST) / CRISP_LEAST, 0, 1)      # only where the step is a real one
+    least = CRISP_LEAST if least is None else least
+    edge = np.clip((span - least) / least, 0, 1)                  # only where the step is a real one
     target = lo + span * snapped
     out = big + ((target - lum) * edge)[..., None]
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
@@ -734,10 +829,16 @@ def remake(rgba, side, layers, span, takes=()):
     scale = side / small.width
     soft_base = wrapped(small, lambda im: im.resize((im.width * side // small.width, im.height * side // small.width),
                                                      Image.LANCZOS))
+    if any(MATERIALS[t][4] == "clean" for t in takes):
+        # Plants (flowers): the game's own leaves and petals, crisp -- no
+        # photograph's grain, no other material laid on them.
+        return crisp_bigger(rgba[..., :3], side, LEAF_CRISP_LEAST, rounds=0), []
     if any(MATERIALS[t][4] in ("plaster", "sharp") for t in takes):
         # A building: its windows, frames and doors, their speckle smoothed
         # away (edges kept), made bigger sharp -- not blurred.
-        base = crisp_bigger(rgba[..., :3], side)
+        windows = any(MATERIALS[t][4] == "sharp" for t in takes)
+        base = crisp_bigger(axis_smooth(rgba[..., :3]) if windows else rgba[..., :3], side,
+                            WINDOWS_CRISP_LEAST if windows else None)
     else:
         base = soft_base
     looked = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / 96))))
@@ -755,6 +856,8 @@ def remake(rgba, side, layers, span, takes=()):
     for name, share, picture, metres, kind, gain, soften in layers:
         if (name in ("dirt", "flowers") or kind in ("rock", "plaster")) and name not in takes:
             continue   # dirt and rock only on their own pictures (not leaves, not kerbs)
+        if kind == "palm":
+            continue   # palms: made by remake_palm, never laid on another picture
         if kind == "sharp":
             continue   # windows: their picture is the base (crisp_bigger); the game's shader makes the glass shine
         if kind == "lawn" and any(MATERIALS[t][4] == "plaster" for t in takes) \
@@ -769,10 +872,9 @@ def remake(rgba, side, layers, span, takes=()):
                                       lambda im: im.filter(ImageFilter.GaussianBlur(side / 512))),
                               np.float32)[..., None] / 255
             mask = np.minimum(mask, 1 - covered)
-            leaves = np.asarray(photo_tile(FOLIAGE_PHOTO, side, span, FOLIAGE_METRES)[0], np.float32)
-            lum = leaves @ np.array([0.299, 0.587, 0.114], np.float32)
-            fine = np.clip(1 + FOLIAGE_GAIN * (lum / (wrap_blur(lum, side / FOLIAGE_REACH) + 4) - 1), 0.2, 2.2)[..., None]
-            out = out * (1 - mask) + np.asarray(soft_base, np.float32) * fine * mask
+            # The game's own leaves, crisp (no photograph's grain: it read as sprinkles).
+            leaves = np.asarray(crisp_bigger(rgba[..., :3], side, LEAF_CRISP_LEAST, rounds=0), np.float32)
+            out = out * (1 - mask) + leaves * mask
             covered += mask
             continue
         if kind == "photo" and name not in takes and any(MATERIALS[t][4] in ("rock", "plaster", "sharp") for t in takes):
@@ -986,11 +1088,13 @@ MATERIALS = {
     # windows: "sharp" -- the game's, speckle smoothed away, made bigger sharp (no photograph)
     "windows": (None, is_windows, None, 1.0, "sharp", 0.0, 0.0),
     # flowers: the game's flowers, with forest leaves' fine shade (no CC0 photograph of a flower bed)
-    "flowers": (flower_share, is_flowers, "forest_leaves_03", 1.0, "detail", 1.2, 0.3),
+    "flowers": (flower_share, is_flowers, None, 1.0, "clean", 0.0, 0.0),
     # stonewall: a photograph of irregular stones and mortar in the game's colour, as rock
     "stonewall": (None, is_stonewall, "stone_wall", 9.0, "rock", 1.6, 3.0),
+    # palms: their own remake (remake_palm), the see-through kept
+    "palms": (None, is_palm, None, 1.0, "palm", 0.0, 0.0),
 }
-FOLIAGE_PHOTO_NAME = "forest_leaves_03"
+
 
 
 PHOTOS_LOADED = {}
@@ -1008,13 +1112,8 @@ def layers_for(number):
         if entry[2] is not None and entry[2] not in PHOTOS_LOADED:
             PHOTOS_LOADED[entry[2]] = photo(entry[2])
         layers.append((m, entry[0], PHOTOS_LOADED.get(entry[2])) + entry[3:])
-    global FOLIAGE_PHOTO
-    if FOLIAGE_PHOTO is None:
-        FOLIAGE_PHOTO = photo(FOLIAGE_PHOTO_NAME)
     return layers
 
-
-FOLIAGE_PHOTO = None
 
 
 def main():
@@ -1046,7 +1145,7 @@ def main():
         # Windows further off (buildings not on the road's polygons): every
         # other picture of the track, for the glass test only.
         offroad = set()
-        if number in ROCK_TRACKS["windows"] and "windows" in names:
+        if number in ROCK_TRACKS["windows"] and ("windows" in names or "palms" in names):
             count = len(fsh(qfss[0].read_bytes())[1])
             offroad = {q for q in range(count) if q not in road}
             road = dict(road)
@@ -1064,16 +1163,18 @@ def main():
                 rgba = decode1555(data, off, w, h)
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
-                for m in (["windows"] if q in offroad else names):
+                for m in ([m for m in ("windows", "palms") if m in names] if q in offroad else names):
+                    if m == "palms" and number not in ROCK_TRACKS["palms"]:
+                        continue
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
-                             "stonewall": ROCK_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
+                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if q in offroad:
-                        ok, why = is_glass(rgba, flat)
+                        ok, why = is_glass(rgba, flat) if m == "windows" else is_palm(rgba, flat)
                     if ok and m in ("windows", "stonewall") and takes:
                         ok, why = False, "%s first" % takes[0]
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
@@ -1090,7 +1191,10 @@ def main():
                     continue
                 made.add(file)
                 out.mkdir(parents=True, exist_ok=True)
-                image, tiles = remake(rgba, args.side, layers, span, takes)
+                if "palms" in takes:
+                    image = remake_palm(rgba, args.side, span)
+                else:
+                    image, tiles = remake(rgba, args.side, layers, span, takes)
                 image.save(out / file)
                 written += 1
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))
