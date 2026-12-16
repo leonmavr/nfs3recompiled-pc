@@ -2556,19 +2556,25 @@ the same file, changes there too) (2026-12-16):
   derivatives); those are now set for the main view's world whenever glass
   is on, from the height fog's projection. Not in the mirror. Seen square on
   a window keeps its own picture; along a street the glass turns to sky.
-- **Palms, bushes, cut-out plants** (`palms`, Atlantica, on the road's
-  polygons or off them: #77-#80, the palm trees #158 and #159, the bushes
-  #65 and #66). A cut-out 5-85% see-through whose solid texels are 40% or
-  more leaf-green. Made by `remake_palm`, the see-through kept -- the pack's
-  first RGBA pictures; the renderer uploads a pack picture's alpha as it is.
-  The see-through texels take their solid neighbours' colour (no dark rim as
-  the GPU filters and shrinks it); the outline the alpha made bigger
-  (bilinear, blurred 0.45 texel) and cut softly at half -- smooth and sharp
-  (a smooth upscale cut at half rang into dotted lines); the fronds the
-  game's made bigger crisp, their leaflets' light stripes kept; a soft baked
-  shadow, at most 28% darker, where the crown is thicker than on the whole
-  (only a dense palm's heart) and a lighter one at its fringe.
-- 205 pictures in all (410 MB at 1024).
+- **Bushes** (`palms`, Atlantica: #65 with orange flowers, #66). A cut-out
+  15-50% see-through whose solid texels are 40% or more leaf-green. Made by
+  `remake_palm`, the see-through kept -- the pack's first RGBA pictures; the
+  renderer uploads a pack picture's alpha as it is. The see-through texels
+  take their solid neighbours' colour (no dark rim as the GPU filters and
+  shrinks it); the outline the alpha made bigger (bilinear, blurred 0.45
+  texel) and cut softly at half -- smooth and sharp (a smooth upscale cut at
+  half rang into dotted lines); the leaves the game's made bigger crisp; a
+  soft baked shadow, at most 28% darker, where the crown is thicker than on
+  the whole, and a lighter one at its fringe. The palm trees (#158, #159,
+  76% see-through) and the fan-palm fronds (#77-#80, 6-12%) were made the
+  same way first and looked worse than the game's in it: they are the game's
+  again, until a palm asset (a CC0 model rendered to a sprite) is drawn.
+- **Hedges** (`foliage`, Atlantica: #71, #72 with the sky at their edge, #73
+  their top). Green leaf clumps (70% or more of the solid texels leaf-green,
+  mid-scale contrast 0.04 or more -- a lawn's is under 0.025), at most 5%
+  see-through: made as the bushes, never a lawn (#73 had taken the lawn's
+  photograph).
+- 202 pictures in all (408M at 1024).
 
 ### Reading the game's UI art
 

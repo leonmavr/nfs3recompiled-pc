@@ -211,7 +211,7 @@ ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from
 ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass's concrete walls are near the moss's colour)
 ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
                "plaster": {2}, "windows": {2}, "flowers": {2},      # Atlantica's buildings, windows, flower beds
-               "stonewall": {2}, "palms": {2}}                      # and its brown stone walls, palms
+               "stonewall": {2}, "palms": {2}, "foliage": {2}}                      # and its brown stone walls, palms
 GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks: (photograph, metres a tile,
                   # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
     2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
@@ -236,9 +236,13 @@ GLASS_WHITE_MOST = 0.12      # of its texels white (brightness over 0.75), at mo
 GLASS_CYAN_MOST = 0.08       # and cyan (green over red by 25), at most (water, awnings)
 AXIS_REACH = 2               # windows: smoothed along their edges this many texels each way
 AXIS_EDGE = 16.0             # windows: a brightness step (0-255, both ways summed) this or more is an edge, not flat glass
-PALM_SEE_THROUGH = (0.05, 0.85)   # palms: of its texels see-through, from and to
+PALM_SEE_THROUGH = (0.15, 0.5)    # palms (now bushes only): of its texels see-through, from and to -- the palm
+                                  # trees (0.76) and fan-palm fronds (0.06-0.12) made this way looked worse than the
+                                  # game's (2026-12-16): left the game's until a palm asset is drawn for them
 PALM_GREEN = 0.4             # palms: of its solid texels leaf-green, at least
 PALM_SHADOW = 0.28           # palms: the crown's inside this much darker at most (a soft baked shadow)
+FOLIAGE_CLUMPS = 0.04        # foliage: a hedge's leaf clumps, its mid-scale contrast this or more (a lawn's is under 0.025)
+FOLIAGE_GREEN = 0.7          # foliage: of its solid texels leaf-green, at least
 LEAF_CRISP_LEAST = 12.0      # plants: a step this or more between a leaf and what is round it made sharp
 WINDOWS_CRISP_LEAST = 8.0    # windows (their noise smoothed already): a step this or more made sharp
 CRISP_LEAST = 18.0           # windows: a step in brightness (0-255) this or more is an edge made sharp
@@ -556,6 +560,18 @@ def is_palm(rgba, flat):
         return False, "see-through %.2f" % see
     green = float((grass_share(rgba[..., :3])[~clear] > 0.5).mean())
     return green >= PALM_GREEN, "see-through %.2f, green %.2f" % (see, green)
+
+
+def is_foliage(rgba, flat):
+    """A hedge: green leaf clumps, solid or all but (at most 5% see-through,
+    the palms' least) -- not a lawn, whose blades are fine and even."""
+    clear = rgba[..., 3] < 128
+    if float(clear.mean()) > 0.05:
+        return False, "see-through %.2f" % float(clear.mean())
+    green = float((grass_share(rgba[..., :3])[~clear] > 0.5).mean())
+    lum = rgba[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    clumps = float((wrap_blur(lum, 1) - wrap_blur(lum, rgba.shape[1] / 8)).std())
+    return green >= FOLIAGE_GREEN and clumps >= FOLIAGE_CLUMPS, "green %.2f, clumps %.3f" % (green, clumps)
 
 
 def remake_palm(rgba, side, span):
@@ -1093,6 +1109,8 @@ MATERIALS = {
     "stonewall": (None, is_stonewall, "stone_wall", 9.0, "rock", 1.6, 3.0),
     # palms: their own remake (remake_palm), the see-through kept
     "palms": (None, is_palm, None, 1.0, "palm", 0.0, 0.0),
+    # foliage: hedges, made as the palms are (their leaves crisp), never a lawn
+    "foliage": (None, is_foliage, None, 1.0, "palm", 0.0, 0.0),
 }
 
 
@@ -1164,12 +1182,14 @@ def main():
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
                 for m in ([m for m in ("windows", "palms") if m in names] if q in offroad else names):
-                    if m == "palms" and number not in ROCK_TRACKS["palms"]:
+                    if m in ("palms", "foliage") and number not in ROCK_TRACKS[m]:
+                        continue
+                    if m == "grass" and "foliage" in takes:
                         continue
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
-                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0}.get(m, GRASS_LEAST_AREA)
+                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
@@ -1191,7 +1211,7 @@ def main():
                     continue
                 made.add(file)
                 out.mkdir(parents=True, exist_ok=True)
-                if "palms" in takes:
+                if "palms" in takes or "foliage" in takes:
                     image = remake_palm(rgba, args.side, span)
                 else:
                     image, tiles = remake(rgba, args.side, layers, span, takes)
