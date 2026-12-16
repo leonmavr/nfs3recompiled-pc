@@ -477,6 +477,43 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Done (2026-11-26), to be tested: `NFS_HEIGHT_FOG` (0.7),
     `NFS_HEIGHT_FOG_SCALE` (50 m), in the world's shader after the haze
     (`u_heightFog`; TECHNICAL.md, "Height fog").
+- [ ] Ambient occlusion (SSAO): soft dark contact areas where things meet --
+  corners of buildings, the foot of walls and fences, under and round the cars,
+  between a planter and the road -- from the depth buffer, at half size with a
+  depth-aware blur, in the world's pass before the haze so the fog still covers
+  it far away. Off on the HUD and the sky; a switch and a strength.
+- [ ] Sun rays: light shafts from the sun through trees, gaps between
+  buildings and under bridges, on top of the existing glare (TECHNICAL.md,
+  "Sun glare"). A radial blur towards the sun's place on the screen of what
+  is sky there (the depth at the far plane), at quarter size, only while the
+  sun is in or near the view, faded by the same occlusion as the glare; by
+  day and with no weather.
+- [ ] Water that moves: Atlantica's and Aquatica's water (and any other
+  track's) is a flat texture. Animated normals scrolling two ways, the sky
+  reflected more at grazing angles (Fresnel), and sun glints by day / the lamps'
+  streaks at night. Find the water's polygons by texture per track.
+- [ ] Puddles and aquaplaning: puddles that form on the road after a few
+  minutes of rain, at fixed places per track (low spots, the road's edges),
+  more reflective than the wet road, a big splash through one, and a short
+  loss of grip at speed (aquaplaning) -- for the opponents too. They dry
+  after the rain stops.
+- [ ] Trees and flags in the wind: billboard trees, palms, bushes, banners and
+  flags sway with the track's wind (Hometown's, Rocky Pass's; TECHNICAL.md,
+  "Leaves on the wind"): a vertex offset in the world's shader growing towards
+  a tree's top, gusting with the wind, none on solid objects.
+- [ ] Life by the track: animals and people that react to the cars -- birds
+  flying up from the roadside as a car passes at speed (seagulls on Atlantica,
+  crows on Country Woods), cows and sheep in the fields that look up and trot
+  off, deer by the forest roads, people on Atlantica's and Hometown's
+  pavements who step back or turn to watch. Sprites or small models with short
+  animations, set off by how near and how fast a car is; never on the road
+  itself, and none hit.
+- [ ] Real 3D objects in place of the flat ones: the trees, palms, bushes,
+  lamp posts and signs drawn as billboards (one or two crossed quads) replaced
+  by low-poly 3D models (CC0), drawn by the port where the game's billboard
+  is, the same size and place, keeping the game's own collisions and knock-downs
+  (TECHNICAL.md, "Trees and lamp posts knocked down", "Objects hit by their
+  own walls").
 - [ ] Alpha-to-coverage for the trees and fences (needs multisampling): the
   picture is copied mid-frame three times (the sky for the haze, the wet road's
   reflection, the post passes) and drawn into from seven places, each of which
@@ -1230,11 +1267,7 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Still to do: the removed folders' showcase art and slides are in
     `fedata/art` (and their menus' entries), so a duplicate's picture can still
     be chosen for a slot the car it belonged to no longer fills.
-- [ ] S-class: some cars are way too fast for A-class, such as murcielago and
-  ferrari f40. create a new S-class and be able to select S class as opponents
-  as A+S class. I know these need a slide for the menu but don't worry - i'll
-  create it later and just use a placeholder for it.
-- [ ] Lift the limit of 50 cars for usable cars.
+- [x] Lift the limit of 50 cars for usable cars.
 - [x] Remove airborne slowdown
   - Done (`NFS_AIR_SPEED`, on): off its wheels a car is dragged down by the
     game -- a jump costs speed the ramp never took. Each tick the speed it left
