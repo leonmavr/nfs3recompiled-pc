@@ -1599,6 +1599,106 @@ static const char g_skyOpenShader[] =
 
 /* The soft particles' half-size layer (drawParticles), premultiplied, laid
  * over the picture. */
+/* AMD FidelityFX Super Resolution 1's upscaling (EASU, edge-adaptive spatial
+ * upsampling; FSR 1.0, MIT licence, AMD), for the scaled world's picture on
+ * its way up to the frame (NFS_FSR): for each of the frame's pixels the twelve
+ * texels round it in the smaller picture, their luma's slope at the four
+ * nearest giving the edge's direction and how sharp it is; the twelve weighed
+ * by a windowed lobe stretched along that edge (sharper across it, longer
+ * along it) and the result held within the four nearest texels' range, so it
+ * never rings.  Its sharpening half (RCAS) is the window's CAS (renderer.cpp,
+ * NFS_SHARPEN), after it at the frame's size.  The alpha (the cars' mask) is
+ * the bilinear one. */
+static const char g_easuShader[] =
+"in vec2 v_uv;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_source;"
+"uniform vec2 u_inSize;"
+"uniform vec2 u_outSize;"
+"vec3 easuLoad(vec2 p)"
+"{"
+"    ivec2 q = clamp(ivec2(p), ivec2(0), ivec2(u_inSize) - 1);"
+"    return texelFetch(u_source, q, 0).rgb;"
+"}"
+"float easuLuma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }"
+/* One of the four nearest texels' share of the edge: its luma and the four
+ * round it (a above, b left, c itself, d right, e below), weighed by how near. */
+"void easuSet(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e)"
+"{"
+"    float dirX = d - b;"
+"    float lenX = clamp(abs(dirX) / max(max(abs(d - c), abs(c - b)), 1e-5), 0.0, 1.0);"
+"    dir.x += dirX * w;"
+"    len += lenX * lenX * w;"
+"    float dirY = e - a;"
+"    float lenY = clamp(abs(dirY) / max(max(abs(e - c), abs(c - a)), 1e-5), 0.0, 1.0);"
+"    dir.y += dirY * w;"
+"    len += lenY * lenY * w;"
+"}"
+/* A texel's weight: the lobe (lob) under a window, along the edge and across. */
+"void easuTap(inout vec3 sum, inout float weight, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c)"
+"{"
+"    vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len2;"
+"    float d2 = min(dot(v, v), clp);"
+"    float wB = 0.4 * d2 - 1.0;"
+"    float wA = lob * d2 - 1.0;"
+"    wB *= wB;"
+"    wA *= wA;"
+"    wB = 1.5625 * wB - 0.5625;"
+"    float w = wB * wA;"
+"    weight += w;"
+"    sum += w * c;"
+"}"
+"void main()"
+"{"
+"    vec2 scale = u_inSize / u_outSize;"
+"    vec2 pp = (floor(gl_FragCoord.xy) + 0.5) * scale - 0.5;"
+"    vec2 fp = floor(pp);"
+"    pp -= fp;"
+/*     b c
+ *   e f g h
+ *   i j k l
+ *     n o     f the texel at fp */
+"    vec3 b = easuLoad(fp + vec2(0.0, -1.0)), c = easuLoad(fp + vec2(1.0, -1.0));"
+"    vec3 e = easuLoad(fp + vec2(-1.0, 0.0)), f = easuLoad(fp), g = easuLoad(fp + vec2(1.0, 0.0)), h = easuLoad(fp + vec2(2.0, 0.0));"
+"    vec3 i = easuLoad(fp + vec2(-1.0, 1.0)), j = easuLoad(fp + vec2(0.0, 1.0)), k = easuLoad(fp + vec2(1.0, 1.0)), l = easuLoad(fp + vec2(2.0, 1.0));"
+"    vec3 n = easuLoad(fp + vec2(0.0, 2.0)), o = easuLoad(fp + vec2(1.0, 2.0));"
+"    float bL = easuLuma(b), cL = easuLuma(c), eL = easuLuma(e), fL = easuLuma(f), gL = easuLuma(g), hL = easuLuma(h);"
+"    float iL = easuLuma(i), jL = easuLuma(j), kL = easuLuma(k), lL = easuLuma(l), nL = easuLuma(n), oL = easuLuma(o);"
+"    vec2 dir = vec2(0.0);"
+"    float len = 0.0;"
+"    easuSet(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);"
+"    easuSet(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);"
+"    easuSet(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);"
+"    easuSet(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);"
+"    float dirR = dot(dir, dir);"
+"    bool level = dirR < 1.0 / 32768.0;"
+"    dir = level ? vec2(1.0, 0.0) : dir * inversesqrt(dirR);"
+"    len = len * 0.5;"
+"    len *= len;"
+"    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));"
+"    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);"
+"    float lob = 0.5 - 0.29 * len;"
+"    float clp = 1.0 / lob;"
+"    vec3 sum = vec3(0.0);"
+"    float weight = 0.0;"
+"    easuTap(sum, weight, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);"
+"    easuTap(sum, weight, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);"
+"    easuTap(sum, weight, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);"
+"    easuTap(sum, weight, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);"
+"    easuTap(sum, weight, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, f);"
+"    easuTap(sum, weight, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);"
+"    easuTap(sum, weight, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);"
+"    easuTap(sum, weight, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);"
+"    easuTap(sum, weight, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);"
+"    easuTap(sum, weight, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);"
+"    easuTap(sum, weight, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);"
+"    easuTap(sum, weight, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);"
+"    vec3 lo4 = min(min(f, g), min(j, k));"
+"    vec3 hi4 = max(max(f, g), max(j, k));"
+"    vec3 up = abs(weight) > 1e-5 ? sum / weight : f;"
+"    o_color = vec4(min(hi4, max(lo4, up)), texture(u_source, v_uv).a);"
+"}";
+
 static const char g_softLayerShader[] =
 "in vec2 v_uv;"
 "layout (location=0) out vec4 o_color;"
@@ -3186,6 +3286,11 @@ void ThrashRenderer::initPost()
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
     m_postSmallOn = onOff("NFS_POST_SMALL", 1.0f) > 0.0f;
+    /* NFS_FSR (on; 0 or off for the bilinear blit): the scaled world's picture
+     * (NFS_RENDER_SCALE under 1) taken up to the frame by FSR 1's upscaling
+     * (g_easuShader), its whole-picture pass at the world's size for it (as
+     * NFS_POST_SMALL).  At the whole size there is nothing to take up. */
+    m_fsrOn = onOff("NFS_FSR", 1.0f) > 0.0f;
     m_blurBench = SDL_getenv("NFS_BLUR_BENCH") && onOff("NFS_BLUR_BENCH", 1.0f) > 0.0f;
     {
         // NFS_BLUR_FRINGE: the lens fringe in the blur, 0.6 by default, 0 or off for none, up to 1.
@@ -3268,6 +3373,24 @@ void ThrashRenderer::initPost()
             glGenBuffers(1, &m_particleBuffer);
         }
         m_compositeProgram = postProgram(compileShader, g_compositeShader, snowShaderConstants());
+        if (m_fsrOn)
+        {
+            m_easuProgram = postProgram(compileShader, g_easuShader);
+            GLint linked = 0;
+            glGetProgramiv(m_easuProgram, GL_LINK_STATUS, &linked);
+            if (!linked)
+            {
+                SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] FSR's upscaling did not link: the bilinear blit");
+                glDeleteProgram(m_easuProgram);
+                m_easuProgram = 0;
+            }
+            else
+            {
+                m_easuSource = glGetUniformLocation(m_easuProgram, "u_source");
+                m_easuInSize = glGetUniformLocation(m_easuProgram, "u_inSize");
+                m_easuOutSize = glGetUniformLocation(m_easuProgram, "u_outSize");
+            }
+        }
         if (m_smaa)
             initSmaa();
         m_brightSource = glGetUniformLocation(m_brightProgram, "u_source");
@@ -4277,7 +4400,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
      * pixels; on an Intel UHD it was the frame's dearest part, 40 to 50 ms at
      * 1080p (2026-12-11, NFS_PERF_TRACE=2).  The sharpening at the present
      * (NFS_SHARPEN) is still at the frame's size, after the blit. */
-    const bool postSmall = m_postSmallOn && m_sceneScaled && (width != frameW || height != frameH);
+    const bool fsr = m_fsrOn && m_easuProgram != 0;   // NFS_FSR: up by FSR's upscaling, from the world's size
+    const bool postSmall = (m_postSmallOn || fsr) && m_sceneScaled && (width != frameW || height != frameH);
     if (postSmall && (!m_postSmall || m_postSmallW != width || m_postSmallH != height))
     {
         if (m_postSmall)
@@ -4507,7 +4631,22 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     }
     gputimer::mark("blur");
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (postSmall)
+    if (postSmall && fsr)
+    {
+        // Up to the frame by FSR's upscaling (NFS_FSR, g_easuShader).
+        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glViewport(0, 0, frameW, frameH);
+        glUseProgram(m_easuProgram);
+        glUniform1i(m_easuSource, 0);
+        glUniform2f(m_easuInSize, float(width), float(height));
+        glUniform2f(m_easuOutSize, float(frameW), float(frameH));
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_postSmall);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glUseProgram(m_compositeProgram);
+    }
+    else if (postSmall)
     {
         // Up to the frame, filtered.
         glBindFramebuffer(GL_READ_FRAMEBUFFER, m_postSmallFramebuffer);

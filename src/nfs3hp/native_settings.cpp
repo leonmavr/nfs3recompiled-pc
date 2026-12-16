@@ -68,6 +68,7 @@ each one does.
 # NFS_PACE_EVEN = on
 # NFS_HIGH_DPI = on
 # NFS_POST_SMALL = on
+# NFS_FSR = on
 # NFS_HEIGHT_FOG = 0.7
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0

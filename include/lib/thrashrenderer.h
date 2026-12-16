@@ -458,6 +458,9 @@ private:
     bool                    m_postSmallOn = true;   // NFS_POST_SMALL: the composite at the scaled world's size
     unsigned int            m_postSmall = 0, m_postSmallFramebuffer = 0;
     int                     m_postSmallW = 0, m_postSmallH = 0;
+    bool                    m_fsrOn = true;         // NFS_FSR: the scaled world taken up by FSR 1's upscaling
+    unsigned int            m_easuProgram = 0;      // and its pass (g_easuShader)
+    int                     m_easuSource = -1, m_easuInSize = -1, m_easuOutSize = -1;
     bool                    m_gpuFrameBegun = false;   // NFS_GPU_TIMERS: the frame's first draw marked
     float                   m_lightGlow = 0.0f;     // NFS_LIGHT_GLOW
     float                   m_lightTrails = 0.0f;   // NFS_LIGHT_TRAILS

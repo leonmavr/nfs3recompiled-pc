@@ -4083,10 +4083,9 @@ What was done about the slow frames:
 ### Drawing the world smaller (`NFS_RENDER_SCALE`)
 
 For a weak GPU: the race's world drawn at a share of the frame's width and
-height and scaled up, the rest at the frame's own size. `0.7` by default
-(about half the pixels; since 2026-12-11, when the whole size could not keep a
-night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
-`1`, `0` or `off` for the whole size.
+height and scaled up, the rest at the frame's own size. The whole size by
+default (`1`; 0.7 for a day, 2026-12-11, see the switch's table); `0.5` to
+`0.99` for a share, `1`, `0` or `off` for the whole size.
 
 - **What is smaller**: the track, the cars, the sky, the port's particles and
   rain, and the whole-picture pass over them -- glow, shadows, motion blur,
@@ -4101,6 +4100,18 @@ night race at 1080p smooth on an Intel UHD); `0.5` to `0.99` for another share,
   spread the same values over more pixels -- and it was the frame's dearest
   part on an Intel UHD, 40 to 50 ms at 1080p (2026-12-11, `NFS_PERF_TRACE=2`).
   The sharpening at the present (`NFS_SHARPEN`) is still at the frame's size.
+- **Up by FSR** (`NFS_FSR`, on; `0`/`off` for the bilinear blit): the
+  picture is taken up to the frame by AMD FidelityFX Super Resolution 1's
+  upscaling (EASU, MIT licence; `g_easuShader`), one pass from `m_postSmall`
+  into the frame, instead of a bilinear blit -- and the whole-picture pass is
+  then at the world's size whatever `NFS_POST_SMALL` says. For each of the
+  frame's pixels the twelve texels round it, their luma's slope at the four
+  nearest giving the edge's direction and how sharp it is, weighed by a lobe
+  stretched along the edge and held within the four nearest's range (no
+  ringing). FSR's other half, its sharpening (RCAS), is the window's CAS
+  (`NFS_SHARPEN`) after it. A race frame at 1536x864 taken to 70% and back up
+  (2026-12-17, the shader's maths in numpy): 38.5 dB against the original,
+  the bilinear 37.3, edges crisper. It does nothing at the whole size.
 - **What is not**: the HUD (the game's own gauges and words), the rear-view
   mirror, the port's overlay (minimap, standings, nitro, EMP, boxes, the
   song's panel) and every menu. Those stay sharp.
@@ -5378,6 +5389,7 @@ the next time the game starts.
 | `NFS_RENDER_SCALE_LEAST` | `0.5` | With `NFS_RENDER_SCALE_AUTO`, the least scale (0.3 to 1). |
 | `NFS_PACE_EVEN` | on | Frames spaced at the machine's own sustained rate (the mean of their time less the wait for the clock), never faster than `NFS_FPS_CAP`: each frame carries about two of the race's ticks instead of runs of one and then seven or eight. `0`: held to the cap only, unpaced while slower than it -- more frames a second, in bursts. |
 | `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
+| `NFS_FSR` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE` under 1), its picture blitted up bilinear, as before; on, taken up by FSR 1's upscaling (EASU), the whole-picture pass at the world's size for it. Nothing at the whole size (Drawing the world smaller). |
 | `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
