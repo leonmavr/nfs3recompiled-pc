@@ -2503,8 +2503,7 @@ the same file, changes there too) (2026-12-16):
 - **Hanging plants over a wall** (#75, #76, 128 px). The wall's share counted
   over what is not leaves (they are 63% leaves). The wall as plaster; the
   leaves, where 10% or more of a picture is leaves, the game's made bigger
-  smoothly with `forest_leaves_03`'s fine shade (2.5 m a tile, its shade up
-  to side/64 wide, times 1.6). No leaves on a wall whose greenish speckle only
+  crisp (`crisp_bigger`, no smoothing first, a step of 12 made sharp). No leaves on a wall whose greenish speckle only
   looks like grass (#27 got green dots).
 - **Windows** (`windows`: #9, #10, #11, #25, the metal gate #57, the glass
   #142). Standing, a step across of 0.3 or more, not taken as a wall. The
@@ -2514,8 +2513,9 @@ the same file, changes there too) (2026-12-16):
 - **Flowers** (#69 purple, #70 orange). Half or more of the texels red over
   green by 25% and saturated, fine contrast 0.06 or more (the warm wooden
   decks #129, #130 are smooth). Poly Haven has no CC0 flower bed: the game's
-  flowers made bigger, their blocks blurred 0.3 texel, with
-  `forest_leaves_03`'s fine shade (times 1.2).
+  flowers made bigger crisp, nothing laid on them. A photograph's grain on
+  leaves (`forest_leaves_03`, first on the flowers, the ivy and the palms)
+  read in the game as sprinkles, not leaves (2026-12-16): no plant has one.
 - **Brown stone walls** (`stonewall`, #131). Purple-brown, rough. Poly Haven's
   `stone_wall` (irregular stones, dark mortar) at 9 m a tile -- at 4 m its
   stones were far smaller than the game's -- its light and shade times 1.6 on
@@ -2529,7 +2529,12 @@ the same file, changes there too) (2026-12-16):
   test only (`is_glass`): half or more of it blue (blue over red by 25, at
   least green), a step across of 0.2 or more, at most 12% white (the road
   signs' letters) and 8% cyan (water, awnings).
-- **Windows made bigger crisp** (`crisp_bigger`, all windows and walls). The
+- **Windows made bigger crisp.** The windows' noise first smoothed along
+  their edges, never across (`axis_smooth`: sideways on a horizontal edge, up
+  and down on a vertical one, both ways on flat glass; a step against each
+  neighbour on its own, averaged 5 texels along the line, so a bar a texel
+  wide is kept and the noise's lone steps are not), then `crisp_bigger` with
+  steps of 8 made sharp. `crisp_bigger` (all windows and walls): the
   speckle smoothed away first (twice, each texel the mean of its 3 x 3
   weighted by colour nearness, 12), then made bigger smoothly (bicubic), then
   each pixel pushed towards the darker or the lighter side of the edge it is
@@ -2551,7 +2556,19 @@ the same file, changes there too) (2026-12-16):
   derivatives); those are now set for the main view's world whenever glass
   is on, from the height fog's projection. Not in the mirror. Seen square on
   a window keeps its own picture; along a street the glass turns to sky.
-- 27 pictures on Atlantica; 197 in all (408 MB at 1024).
+- **Palms, bushes, cut-out plants** (`palms`, Atlantica, on the road's
+  polygons or off them: #77-#80, the palm trees #158 and #159, the bushes
+  #65 and #66). A cut-out 5-85% see-through whose solid texels are 40% or
+  more leaf-green. Made by `remake_palm`, the see-through kept -- the pack's
+  first RGBA pictures; the renderer uploads a pack picture's alpha as it is.
+  The see-through texels take their solid neighbours' colour (no dark rim as
+  the GPU filters and shrinks it); the outline the alpha made bigger
+  (bilinear, blurred 0.45 texel) and cut softly at half -- smooth and sharp
+  (a smooth upscale cut at half rang into dotted lines); the fronds the
+  game's made bigger crisp, their leaflets' light stripes kept; a soft baked
+  shadow, at most 28% darker, where the crown is thicker than on the whole
+  (only a dense palm's heart) and a lighter one at its fringe.
+- 205 pictures in all (410 MB at 1024).
 
 ### Reading the game's UI art
 
