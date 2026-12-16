@@ -2567,14 +2567,36 @@ the same file, changes there too) (2026-12-16):
   soft baked shadow, at most 28% darker, where the crown is thicker than on
   the whole, and a lighter one at its fringe. The palm trees (#158, #159,
   76% see-through) and the fan-palm fronds (#77-#80, 6-12%) were made the
-  same way first and looked worse than the game's in it: they are the game's
-  again, until a palm asset (a CC0 model rendered to a sprite) is drawn.
+  same way first and looked worse than the game's in it. The fronds are the
+  game's again.
+- **Palm trees** (`palmtree`, Atlantica #158 and #159, on the road's polygons
+  or off them: 60% or more see-through, its solid part green over a trunk
+  that runs to the bottom). Drawn again from a CC0 model: "Free palm treeZ v3"
+  by Nobiax / Yughues (opengameart.org/node/6731, downloaded into
+  `import/palms/`), rendered in Blender (`assets/palms/palm_render.blend`:
+  Cycles, orthographic from the side, transparent, the pack's diffuse with
+  its alpha and its normal map) to `assets/palms/palm_straight.png` and
+  `palm_bend.png`. `remake_palm_tree` lays the render over the game's sprite:
+  the crown's rows onto the game's crown's rows (the crown's bottom: its
+  lowest row 3 times the trunk's width or more -- its frond tips at the top
+  are as narrow as the trunk), its span across onto the game's; below it the
+  trunk, each row's centre and width the game's trunk's own there, so it
+  bends as the game's does -- each trunk followed from its base up, in each
+  row only the run of texels nearest the row below's (frond tips beside it
+  made a ledge), and below the base the base's values (0 there, smoothed in,
+  had moved its last rows hundreds of pixels); in those rows only the
+  render's trunk is kept, and the last rows read a little above its base, so
+  it reaches the ground. #158 is half a tree, its trunk the right edge (the
+  game mirrors it): the straight palm's left half. #159 a whole bent one: the
+  bent palm, turned to lean as the game's. Fronds and trunk each take the
+  game's colours (mean and spread per channel). The clear texels take the
+  solid's colour round them.
 - **Hedges** (`foliage`, Atlantica: #71, #72 with the sky at their edge, #73
   their top). Green leaf clumps (70% or more of the solid texels leaf-green,
   mid-scale contrast 0.04 or more -- a lawn's is under 0.025), at most 5%
   see-through: made as the bushes, never a lawn (#73 had taken the lawn's
   photograph).
-- 202 pictures in all (408M at 1024).
+- 204 pictures in all (410M at 1024).
 
 ### Reading the game's UI art
 

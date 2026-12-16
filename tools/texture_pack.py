@@ -211,7 +211,7 @@ ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from
 ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass's concrete walls are near the moss's colour)
 ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
                "plaster": {2}, "windows": {2}, "flowers": {2},      # Atlantica's buildings, windows, flower beds
-               "stonewall": {2}, "palms": {2}, "foliage": {2}}                      # and its brown stone walls, palms
+               "stonewall": {2}, "palms": {2}, "foliage": {2}, "palmtree": {2}}                      # and its brown stone walls, palms
 GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks: (photograph, metres a tile,
                   # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
     2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
@@ -560,6 +560,164 @@ def is_palm(rgba, flat):
         return False, "see-through %.2f" % see
     green = float((grass_share(rgba[..., :3])[~clear] > 0.5).mean())
     return green >= PALM_GREEN, "see-through %.2f, green %.2f" % (see, green)
+
+
+PALM_RENDERS = Path(__file__).resolve().parent.parent / "assets" / "palms"
+
+
+def is_palm_tree(rgba, flat):
+    """A palm tree's sprite: mostly see-through (60% or more), its solid part a
+    green crown over a narrow brown trunk that runs to the bottom."""
+    solid = rgba[..., 3] >= 128
+    see = 1 - float(solid.mean())
+    if see < 0.6:
+        return False, "see-through %.2f" % see
+    green = float((grass_share(rgba[..., :3])[solid] > 0.5).mean())
+    bottom = solid[-max(2, rgba.shape[0] // 16):].any(axis=1).all()
+    return green >= 0.3 and bool(bottom), "see-through %.2f, green %.2f, trunk to the bottom %s" % (see, green, bottom)
+
+
+def _rows_shape(alpha):
+    """Of a palm's alpha (H x W, bool): its top row, its crown's bottom row,
+    its base row, and its trunk's width."""
+    rows = np.where(alpha.any(axis=1))[0]
+    top, base = int(rows[0]), int(rows[-1])
+    width = alpha.sum(axis=1)
+    trunk = float(np.median(width[base - max(2, (base - top) // 5):base + 1]))
+    # The crown's bottom: its lowest row three times the trunk's width or more
+    # (its fronds' tips at the top are as narrow as the trunk).
+    wide = np.where(width[:base + 1] > 3 * max(trunk, 1))[0]
+    crown = int(wide[-1]) if len(wide) else top
+    return top, crown, base, trunk
+
+
+def _sample(img, xs, ys):
+    """img (H x W x C, float) at the points xs, ys (H' x W'), bilinear; outside it 0."""
+    h, w = img.shape[:2]
+    x0 = np.floor(xs).astype(int); y0 = np.floor(ys).astype(int)
+    fx = (xs - x0)[..., None]; fy = (ys - y0)[..., None]
+    out = 0
+    for dy, wy in ((0, 1 - fy), (1, fy)):
+        for dx, wx in ((0, 1 - fx), (1, fx)):
+            yy, xx = y0 + dy, x0 + dx
+            ok = ((yy >= 0) & (yy < h) & (xx >= 0) & (xx < w))[..., None]
+            out = out + img[np.clip(yy, 0, h - 1), np.clip(xx, 0, w - 1)] * ok * wy * wx
+    return out
+
+
+def remake_palm_tree(rgba, side):
+    """A palm tree's sprite drawn again from a CC0 palm model rendered in Blender
+    (assets/palms): the render's crown laid over the game's crown, its trunk
+    down the game's trunk (each its own straight stretch up and down; across,
+    the crown's span the game's) -- a half tree (#158: its trunk the right
+    edge, the game mirrors it) from the straight palm cut at its trunk, a
+    whole one (#159) from the bent palm, turned to lean as the game's does.
+    The fronds' and the trunk's colours each the game's (mean and spread per
+    channel); the see-through as rendered, smooth; its clear texels the
+    colour of the solid round them (no dark rim when the GPU filters it)."""
+    n = rgba.shape[0]
+    solid = rgba[..., 3] >= 128
+    half = solid[:, -1].mean() >= 0.4 and solid[:, -2:].any(axis=1)[n // 2:].all()
+    render = np.asarray(Image.open(PALM_RENDERS / ("palm_straight.png" if half else "palm_bend.png")).convert("RGBA"),
+                        np.float32)
+    ra = render[..., 3] > 127
+    gtop, gcrown, gbase, _ = _rows_shape(solid)
+    rtop, rcrown, rbase, _ = _rows_shape(ra)
+    crown_rows = ra[rtop:rcrown + 1]
+    cxs = np.where(crown_rows.any(axis=0))[0]
+    rx0, rx1 = float(cxs[0]), float(cxs[-1])
+    trunk_x = float(np.where(ra[rcrown + 5:rcrown + 25].any(axis=0))[0].mean())
+    base_x = float(np.where(ra[rbase - 3:rbase + 1].any(axis=0))[0].mean())
+    gcx = np.where(solid[gtop:gcrown + 1].any(axis=0))[0]
+    gx0, gx1 = float(gcx[0]), float(gcx[-1]) + 1
+    if not half:
+        g_base_x = float(np.where(solid[gbase - 1:gbase + 1].any(axis=0))[0].mean())
+        if (g_base_x - (gx0 + gx1) / 2) * (base_x - (rx0 + rx1) / 2) < 0:
+            render = render[:, ::-1]                      # lean as the game's
+            ra = ra[:, ::-1]
+            rx0, rx1 = render.shape[1] - 1 - rx1, render.shape[1] - 1 - rx0
+    s = side / n
+    Y, X = np.mgrid[0:side, 0:side].astype(np.float32) + 0.5
+    gy = Y / s
+    # Up and down: the crown's rows to the crown's, the trunk's to the trunk's.
+    ry = np.where(gy <= gcrown,
+                  rtop + (gy - gtop) / max(gcrown - gtop, 1) * (rcrown - rtop),
+                  rcrown + (gy - gcrown) / max(gbase + 1 - gcrown, 1) * (rbase + 1 - rcrown))
+    ry = np.minimum(ry, rbase - 3)          # the trunk down to the bottom edge (the ground), never short of it
+    # Across, in the crown: the crown's span the game's (a half tree: its left
+    # half, the trunk at the right edge).
+    if half:
+        rx = rx0 + (X / s - gx0) / max(n - gx0, 1) * (trunk_x - rx0)
+    else:
+        rx = rx0 + (X / s - gx0) / max(gx1 - gx0, 1) * (rx1 - rx0)
+    # Below it, the trunk: each row's centre and width the game's trunk's own
+    # there (so it bends as the game's does), the render's trunk at that row
+    # laid over it.
+    def trunk_line(a, top_row):
+        # Followed from its base up: in each row only the run of solid texels
+        # nearest the row below's centre (frond tips beside it are not trunk).
+        h = a.shape[0]
+        cs, ws = np.zeros(h, np.float32), np.zeros(h, np.float32)
+        rows = np.where(a.any(axis=1))[0]
+        last = rows[-1]
+        prev = float(np.where(a[last])[0].mean())
+        prev_w = 1.0
+        for y in range(last, -1, -1):
+            xs = np.where(a[y])[0]
+            if len(xs):
+                runs = np.split(xs, np.where(np.diff(xs) > 1)[0] + 1)
+                best = min(runs, key=lambda r: abs(r.mean() - prev))
+                if abs(best.mean() - prev) <= max(3 * prev_w, 4):
+                    prev, prev_w = float(best.mean()), float(len(best))
+            cs[y], ws[y] = prev, prev_w
+        cs[last + 1:], ws[last + 1:] = cs[last], ws[last]   # below its base: the base's (not 0, which the smoothing would pull in)
+        k = max(1, h // 40)
+        smooth = np.ones(2 * k + 1, np.float32) / (2 * k + 1)
+        cs[top_row:] = np.convolve(np.pad(cs[top_row:], k, mode="edge"), smooth, mode="valid")
+        ws[top_row:] = np.convolve(np.pad(ws[top_row:], k, mode="edge"), smooth, mode="valid")
+        return cs, ws
+    g_c, g_w = trunk_line(np.pad(solid, ((0, 0), (0, n if half else 0)), mode="reflect") if half else solid, gcrown)
+    r_c, r_w = trunk_line(ra, rcrown)
+    gyi = np.clip(gy.astype(int), 0, n - 1)
+    ryi = np.clip(ry.astype(int), 0, render.shape[0] - 1)
+    in_trunk = gy > gcrown + 1
+    t_rx = r_c[ryi] + (X / s - g_c[gyi]) * r_w[ryi] / np.maximum(g_w[gyi], 1)
+    rx = np.where(in_trunk, t_rx, rx)
+    out = _sample(render, rx - 0.5, ry - 0.5)
+    alpha = np.clip(out[..., 3] / 255, 0, 1)
+    # In the trunk's rows, only the render's trunk (not frond tips or its flared
+    # foot beside it in the same row), its edge a pixel soft.
+    off_trunk = np.abs(rx - r_c[ryi]) - (r_w[ryi] / 2 + 1)
+    alpha = np.where(in_trunk, alpha * np.clip(1 - off_trunk, 0, 1), alpha)
+    rgb = out[..., :3] / np.maximum(alpha, 1e-4)[..., None]   # the render's colour, not darkened at its edge
+    # Colours: fronds and trunk each the game's.
+    game = rgba[..., :3].astype(np.float32)
+    g_leaf = solid & (grass_share(rgba[..., :3]) > 0.5)
+    rows_g = np.arange(n)[:, None] > gcrown
+    g_trunk = solid & ~g_leaf & rows_g
+    r_solid = alpha > 0.5
+    below = (Y / s) > gcrown + 1                                   # the trunk's rows (the crown's midribs are not trunk)
+    r_trunk = r_solid & below
+    r_leaf = r_solid & ~below
+    for rm, gm in ((r_leaf, g_leaf), (r_trunk, g_trunk)):
+        if rm.sum() < 16 or gm.sum() < 4:
+            continue
+        rmean, rstd = rgb[rm].mean(axis=0), rgb[rm].std(axis=0) + 1
+        gmean, gstd = game[gm].mean(axis=0), game[gm].std(axis=0) + 1
+        k = np.clip(gstd / rstd, 0.6, 1.6)
+        sel = rm if rm is r_trunk else (alpha > 0) & ~r_trunk
+        rgb[sel] = (rgb[sel] - rmean) * k + gmean
+    # Clear texels take the solid's colour round them.
+    filled = rgb * alpha[..., None]
+    weight = alpha.copy()
+    for sigma in (2.0, 8.0, 32.0):
+        wb = wrap_blur(alpha, sigma)
+        cb = wrap_blur(rgb * alpha[..., None], sigma) / np.maximum(wb, 1e-4)[..., None]
+        take = (weight < 0.02) & (wb > 1e-3)
+        filled[take] = cb[take]
+        weight[take] = 1
+    colour = np.where(alpha[..., None] > 0.02, rgb, filled)
+    return Image.fromarray(np.dstack([np.clip(colour, 0, 255), alpha * 255]).astype(np.uint8), "RGBA")
 
 
 def is_foliage(rgba, flat):
@@ -1111,6 +1269,8 @@ MATERIALS = {
     "palms": (None, is_palm, None, 1.0, "palm", 0.0, 0.0),
     # foliage: hedges, made as the palms are (their leaves crisp), never a lawn
     "foliage": (None, is_foliage, None, 1.0, "palm", 0.0, 0.0),
+    # palmtree: palm trees' sprites drawn again from a CC0 model rendered in Blender (remake_palm_tree)
+    "palmtree": (None, is_palm_tree, None, 1.0, "palm", 0.0, 0.0),
 }
 
 
@@ -1163,7 +1323,7 @@ def main():
         # Windows further off (buildings not on the road's polygons): every
         # other picture of the track, for the glass test only.
         offroad = set()
-        if number in ROCK_TRACKS["windows"] and ("windows" in names or "palms" in names):
+        if number in ROCK_TRACKS["windows"] and ({"windows", "palms", "palmtree"} & set(names)):
             count = len(fsh(qfss[0].read_bytes())[1])
             offroad = {q for q in range(count) if q not in road}
             road = dict(road)
@@ -1181,20 +1341,20 @@ def main():
                 rgba = decode1555(data, off, w, h)
                 file = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
                 takes = []
-                for m in ([m for m in ("windows", "palms") if m in names] if q in offroad else names):
-                    if m in ("palms", "foliage") and number not in ROCK_TRACKS[m]:
+                for m in ([m for m in ("windows", "palms", "palmtree") if m in names] if q in offroad else names):
+                    if m in ("palms", "foliage", "palmtree") and number not in ROCK_TRACKS[m]:
                         continue
                     if m == "grass" and "foliage" in takes:
                         continue
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
-                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0}.get(m, GRASS_LEAST_AREA)
+                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if q in offroad:
-                        ok, why = is_glass(rgba, flat) if m == "windows" else is_palm(rgba, flat)
+                        ok, why = {"windows": is_glass, "palms": is_palm, "palmtree": is_palm_tree}[m](rgba, flat)
                     if ok and m in ("windows", "stonewall") and takes:
                         ok, why = False, "%s first" % takes[0]
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
@@ -1211,7 +1371,9 @@ def main():
                     continue
                 made.add(file)
                 out.mkdir(parents=True, exist_ok=True)
-                if "palms" in takes or "foliage" in takes:
+                if "palmtree" in takes:
+                    image = remake_palm_tree(rgba, args.side)
+                elif "palms" in takes or "foliage" in takes:
                     image = remake_palm(rgba, args.side, span)
                 else:
                     image, tiles = remake(rgba, args.side, layers, span, takes)
