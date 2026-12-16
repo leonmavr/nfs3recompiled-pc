@@ -92,6 +92,31 @@ channel made bigger smoothly and cut 60 over its median or 35% of the way up
 to its whitest, whichever is higher, an edge 1.5 pixels wide; in their own
 colour with a little of the photograph's shade, the rock round them darker.
 
+**mossrock.** Rocky Pass's streaked, mossy grey faces, as rock: red over blue
+by -5 to 7, saturation 0.06 to 0.22, no step across of 0.08 or more (its
+concrete walls are near in colour); rock_boulder_dry's light and shade only
+(times 1.4, ROCK_LUM_ONLY), on the game's colour blurred by 0.7 texels -- its
+water streaks kept.
+
+**Grass as a photograph.** On GRASS_PHOTO's tracks -- Atlantica and Aquatica
+(sparse_grass, 2 m a tile, the game's colour blurred by 2 texels), Rocky Pass
+(leafy_grass, 2 m, 0.7: its leafy clumps kept) -- the grass layer ("lawn")
+is the photograph in the colour of the game's grass-coloured texels alone,
+not the game's picture with a fine shade: the photograph's shade up to
+side/16 wide only (FINE_REACH; its blots would repeat), times 1.6.
+
+**plaster.** Atlantica's buildings' walls (ROCK_TRACKS): standing pictures
+whose plain wall (plaster_texels: near the median of the pale, quiet texels in
+hue and brightness, through a texel's blur) is 30% of them or more, its own
+colour quiet (saturation 0.25 or less) and pale (150 or more), few other
+coloured texels (signs), no one step across of over 0.45 (glass), no smooth
+dark gradient.  The wall: Poly Haven's white_plaster_02 (6 m a tile, its grain
+only, up to side/32), in the wall's one colour times the game's brightness
+there (blurred by 1.5 texels) -- the game's pastel speckle gone, its columns
+and shadows kept.  The rest -- windows, frames, doors -- the game's made
+bigger sharp (each texel a block, edges 0.3 texel soft).  No lawn and no
+asphalt on a wall.
+
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
 
@@ -154,10 +179,29 @@ ROCK_LINES_MOST = 0.15       # rock: its rows' or columns' sharpest step (0-1), 
 ROCK_FINE_LEAST = 0.02       # rock: fine contrast, at least (smooth ground and concrete have less)
 ROCK_BLACK_MOST = 0.1        # rock: of its texels near black (a tunnel's mouth), at most
 ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from and to
+    "mossrock": ((-5, 7), (0.06, 0.22)),      # Rocky Pass's streaked, mossy grey faces
     "rock": ((50, 255), (0.5, 1.0)),          # the desert's red and orange canyons
     "greyrock": ((8, 40), (0.15, 0.35)),      # Rocky Pass's grey-olive cliffs (its rivers are not warm)
 }
-ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}}   # Redrock Ridge, Lost Canyons; Rocky Pass
+ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass's concrete walls are near the moss's colour)
+ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
+               "plaster": {2}}                                       # Atlantica's buildings
+GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks: (photograph, metres a tile,
+                  # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
+    2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
+LAWN_GAIN = 1.6              # grass as a photograph: its shade's strength
+ROCK_LUM_ONLY = {"mossrock"}   # rock: only the photograph's light and shade, the game's hue (its streaks' grey)
+FINE_REACH = 16              # lawn, plaster: the photograph's shade only up to side/FINE_REACH wide (its blots would repeat)
+PLASTER_PALE = 0.5           # plaster: the wall's brightness (0-1), at least
+PLASTER_SAT_MOST = 0.3       # plaster: the wall's saturation, at most
+PLASTER_SHARE = 0.3          # plaster: of a picture's texels wall, at least
+PLASTER_LOUD_MOST = 0.15     # plaster: of its texels coloured (saturation over 0.25, bright) and not wall, at most (signs)
+PLASTER_WALL_SAT = 0.25      # plaster: the wall's own colour's saturation, at most (not water, glass, planks)
+PLASTER_WALL_LUM = 150.0     # plaster: the wall's own brightness (0-255), at least (not a metal gate)
+PLASTER_LINES_MOST = 0.45    # plaster: its sharpest step across, at most (glass's reflections step more)
+PLASTER_GRADIENT = 0.25      # plaster: with this share of dark texels or more, a window's sharp edges needed (not a smooth shadow)
+PLASTER_HUE_NEAR, PLASTER_HUE_FAR = 10.0, 18.0   # plaster: a texel's hue off the wall's (% of brightness)
+PLASTER_LUM_NEAR, PLASTER_LUM_FAR = 50.0, 80.0   # plaster: its brightness off the wall's (0-255)
 ROCK_SOFTEN = 1.0            # rock: the game's colour blurred this wide (its texels): its cracks soft, its shapes kept
 BONE_LEAST = 150.0           # rock: bones (the canyons' white bones) only on a picture whose whitest texel's
                              # smallest channel is this or more (0-255; pale rock is tan: its blue stays under 140)
@@ -360,10 +404,59 @@ def rock_test(kind):
         sat = float(((mx - rgb.min(axis=2)) / (mx + 1)).mean())
         black = float((mx < 20).mean())
         ok = flat <= ROCK_FLAT_MOST and warm_lo <= warm <= warm_hi and sat_lo <= sat <= sat_hi \
-            and lines <= ROCK_LINES_MOST and fine >= ROCK_FINE_LEAST and black <= ROCK_BLACK_MOST
+            and lines <= ROCK_LINES.get(kind, ROCK_LINES_MOST) and fine >= ROCK_FINE_LEAST and black <= ROCK_BLACK_MOST
         return ok, "flat %.2f, warm %.0f, sat %.2f, lines %.3f, fine %.3f, black %.2f" % (
             flat, warm, sat, lines, fine, black)
     return test
+
+
+def plaster_texels(rgb):
+    """Per texel, 0 to 1: a building's plain wall -- near the colour of the
+    picture's pale, quiet texels (their median), in hue and brightness, read
+    through a texel-wide blur (the game's stucco is a pastel speckle), lone
+    texels following their neighbours.  Windows, frames, doors, lamps are not."""
+    c = wrap_blur(rgb.astype(np.float32), 1.0)
+    weights = np.array([0.299, 0.587, 0.114], np.float32)
+    lum = c @ weights
+    mx, mn = c.max(axis=2), c.min(axis=2)
+    sat = (mx - mn) / (mx + 1)
+    pale = (lum >= PLASTER_PALE * 255) & (sat <= PLASTER_SAT_MOST)
+    if pale.sum() < 8:
+        return np.zeros(lum.shape, np.float32)
+    ref = np.median(c[pale], axis=0)
+    reflum = float(ref @ weights)
+    off = np.linalg.norm(((c - lum[..., None]) / (lum[..., None] + 16) - (ref - reflum) / (reflum + 16)) * 100, axis=-1)
+    m = np.clip((PLASTER_HUE_FAR - off) / (PLASTER_HUE_FAR - PLASTER_HUE_NEAR), 0, 1) \
+        * np.clip((PLASTER_LUM_FAR - np.abs(lum - reflum)) / (PLASTER_LUM_FAR - PLASTER_LUM_NEAR), 0, 1)
+    around = sum(np.roll(np.roll(m, dy, 0), dx, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    m = np.where(around < 0.35, np.minimum(m, around), np.where(around > 0.7, np.maximum(m, around), m))
+    return m.astype(np.float32)
+
+
+def is_plaster(rgba, flat):
+    """A building's wall: standing, mostly plain pale wall (plaster_texels),
+    little strong colour (not a sign, water or the sky)."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    rgb = rgba[..., :3].astype(np.float32)
+    wall = plaster_texels(rgba[..., :3]) > 0.5
+    share = float(wall.mean())
+    if not wall.any():
+        return False, "no wall"
+    ref = rgb[wall].mean(axis=0)
+    ref_sat = float((ref.max() - ref.min()) / (ref.max() + 1))
+    ref_lum = float(ref @ np.array([0.299, 0.587, 0.114], np.float32))
+    mx = rgb.max(axis=2)
+    sat = (mx - rgb.min(axis=2)) / (mx + 1)
+    loud = float(((sat > 0.25) & (mx > 100) & ~wall).mean())
+    lum = rgb @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    dark = float((lum < 0.25).mean())
+    lines = max(float(np.abs(np.diff(lum.mean(axis=1))).max()), float(np.abs(np.diff(lum.mean(axis=0))).max()))
+    ok = flat <= ROCK_FLAT_MOST and share >= PLASTER_SHARE and loud <= PLASTER_LOUD_MOST \
+        and ref_sat <= PLASTER_WALL_SAT and ref_lum >= PLASTER_WALL_LUM \
+        and not (dark >= PLASTER_GRADIENT and lines < ROCK_LINES_MOST) and lines <= PLASTER_LINES_MOST
+    return ok, "flat %.2f, wall %.2f, wall's sat %.2f, lum %.0f, loud %.2f, dark %.2f, lines %.3f" % (
+        flat, share, ref_sat, ref_lum, loud, dark, lines)
 
 
 def bone_shape(lum, side):
@@ -474,9 +567,15 @@ def remake(rgba, side, layers, span, takes=()):
     the photograph where the game's picture is that colour, the game's own
     (made bigger) everywhere else."""
     small = Image.fromarray(rgba[..., :3])
-    base = wrapped(small, lambda im: im.resize((im.width * side // small.width, im.height * side // small.width),
-                                                Image.LANCZOS))
     scale = side / small.width
+    if any(MATERIALS[t][4] == "plaster" for t in takes):
+        # A building: its windows, frames and doors made bigger sharp -- each
+        # texel a block, its edges a third of a texel soft -- not blurred.
+        base = wrapped(small, lambda im: im.resize((im.width * side // small.width, im.height * side // small.height),
+                                                    Image.NEAREST).filter(ImageFilter.GaussianBlur(scale * 0.3)))
+    else:
+        base = wrapped(small, lambda im: im.resize((im.width * side // small.width, im.height * side // small.width),
+                                                    Image.LANCZOS))
     looked = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / 96))))
 
     def bigger(a):
@@ -490,9 +589,11 @@ def remake(rgba, side, layers, span, takes=()):
     covered = np.zeros((side, side, 1), np.float32)
     tiles = []
     for name, share, picture, metres, kind, gain, soften in layers:
-        if (name == "dirt" or kind == "rock") and name not in takes:
+        if (name == "dirt" or kind in ("rock", "plaster")) and name not in takes:
             continue   # dirt and rock only on their own pictures (not leaves, not kerbs)
-        if kind == "photo" and name not in takes and any(MATERIALS[t][4] == "rock" for t in takes):
+        if kind == "lawn" and any(MATERIALS[t][4] == "plaster" for t in takes):
+            continue   # a wall's greenish speckle is not grass
+        if kind == "photo" and name not in takes and any(MATERIALS[t][4] in ("rock", "plaster") for t in takes):
             continue   # grey rock is asphalt-coloured: no asphalt on a cliff
         if kind == "photo":
             # Asphalt texel by texel of the game's own picture: under leaves,
@@ -541,6 +642,32 @@ def remake(rgba, side, layers, span, takes=()):
             colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
                                         lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
                                                            Image.BICUBIC)), np.float32)
+        elif kind in ("lawn", "plaster"):
+            # Grass as a photograph (its grass-coloured texels), or a building's
+            # plain wall: the photograph there, in the colour of those texels
+            # alone, blurred by soften texels (the game's speckle away).
+            game = rgba[..., :3]
+            texels = grass_share(game) if kind == "lawn" else plaster_texels(game)
+            if kind == "lawn":
+                mask = np.asarray(wrapped(Image.fromarray((share(looked) * 255).astype(np.uint8)),
+                                          lambda im: im.filter(ImageFilter.GaussianBlur(side / 128))),
+                                  np.float32)[..., None] / 255
+            else:
+                mask = bigger(texels)
+            w = texels[..., None]
+            weight = wrap_blur(w, max(soften, 0.5))
+            mean = wrap_blur(game.astype(np.float32) * w, max(soften, 0.5)) / np.maximum(weight, 1e-3)
+            whole = (game.astype(np.float32) * w).sum(axis=(0, 1)) / max(float(w.sum()), 1e-3)
+            trust = np.clip(weight / 0.25, 0, 1)
+            mean = mean * trust + whole * (1 - trust)
+            if kind == "plaster":
+                # One colour, the wall's: its light and shade the game's, its
+                # pastel speckle (pink, green, blue blots) not.
+                l = mean @ np.array([0.299, 0.587, 0.114], np.float32)
+                mean = whole[None, None, :] * (l / max(float(whole @ np.array([0.299, 0.587, 0.114], np.float32)), 1))[..., None]
+            colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
+                                        lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
+                                                           Image.BICUBIC)), np.float32)
         elif name == "dirt":
             # A dirt picture is dirt all over (its pale and its warm texels),
             # but for painted marks -- texels well over its median brightness,
@@ -564,10 +691,21 @@ def remake(rgba, side, layers, span, takes=()):
         if kind == "photo":
             # The photograph as it is, its mean colour made the game's, place by place.
             layer = real * (colour / real.reshape(-1, 3).mean(axis=0))
+        elif kind in ("lawn", "plaster"):
+            # The photograph's fine shade only (blades, the plaster's grain):
+            # each texel over the photograph blurred by side/FINE_REACH.
+            if kind == "plaster":
+                l = real @ np.array([0.299, 0.587, 0.114], np.float32)
+                ratio = (l / (wrap_blur(l, side / (2 * FINE_REACH)) + 1))[..., None]
+            else:
+                ratio = real / (wrap_blur(real, side / FINE_REACH) + 1)
+            layer = colour * np.clip(1 + gain * (ratio - 1), 0.15, 2.5)
         elif kind == "rock":
             # The photograph's rock -- its cracks, faces and grain, its light and
             # shade times gain -- in the game's colour, place by place.
             ratio = real / real.reshape(-1, 3).mean(axis=0)
+            if name in ROCK_LUM_ONLY:
+                ratio = (ratio @ np.array([0.299, 0.587, 0.114], np.float32))[..., None]
             layer = colour * np.clip(1 + gain * (ratio - 1), 0.15, 2.5)
             if float(bones.max()) > 0:
                 # The bones, sharp: the rock darker round them (where they lie
@@ -640,7 +778,28 @@ MATERIALS = {
     # each only on its own tracks (ROCK_TRACKS)
     "rock": (None, rock_test("rock"), "rock_06", 5.0, "rock", 1.0, ROCK_SOFTEN),
     "greyrock": (None, rock_test("greyrock"), "rock_boulder_dry", 5.0, "rock", 1.6, ROCK_SOFTEN),
+    "mossrock": (None, rock_test("mossrock"), "rock_boulder_dry", 5.0, "rock", 1.4, 0.7),
+    # plaster: "plaster" to lay the photograph on a building's plain wall, in its colour
+    "plaster": (None, is_plaster, "white_plaster_02", 6.0, "plaster", 1.0, 1.5),
 }
+
+
+PHOTOS_LOADED = {}
+
+
+def layers_for(number):
+    """Every material's layer for a track's pictures: as MATERIALS, but the
+    grass a photograph in the game's colour ("lawn") on GRASS_PHOTO's tracks."""
+    layers = []
+    for m in sorted(MATERIALS):
+        entry = MATERIALS[m]
+        if m == "grass" and number in GRASS_PHOTO:
+            name, metres, soften = GRASS_PHOTO[number]
+            entry = (grass_share, is_grass, name, metres, "lawn", LAWN_GAIN, soften)
+        if entry[2] not in PHOTOS_LOADED:
+            PHOTOS_LOADED[entry[2]] = photo(entry[2])
+        layers.append((m, entry[0], PHOTOS_LOADED[entry[2]]) + entry[3:])
+    return layers
 
 
 def main():
@@ -659,8 +818,7 @@ def main():
     names = sorted(MATERIALS) if args.what in ("all", "list") else [args.what]
     # Every material's layer goes on every picture made (the road's grass edges
     # too); which a picture was taken for decides the rest (remake).
-    layers = [] if args.what == "list" else [(m, MATERIALS[m][0], photo(MATERIALS[m][2])) + MATERIALS[m][3:]
-                                             for m in sorted(MATERIALS)]
+    layers = []
     written = 0
     made = set()
     for number in (int(t) for t in args.tracks.split(",")):
@@ -669,6 +827,7 @@ def main():
             print("trk%03d: no road or pictures, left out" % number)
             continue
         road = road_pictures(frd.read_bytes())
+        layers = [] if args.what == "list" else layers_for(number)
         chosen = {m: set() for m in names}
         for qfs in qfss:
             data, recs = fsh(qfs.read_bytes())
@@ -683,7 +842,8 @@ def main():
                 takes = []
                 for m in names:
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
-                             "greyrock": ROCK_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
+                             "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
+                             "plaster": ROCK_LEAST_AREA}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")

@@ -2448,6 +2448,46 @@ photograph's rock in the game's colour (2026-12-16).
 - 167 pictures with the asphalt, grass and dirt (363 MB at 1024); the others
   of the three tracks made again the same. No seams (each picture tiled 2 x 2).
 
+### Texture packs: grass as a photograph, mossy rock, Atlantica's walls
+
+The same way as the rock -- a photograph in the game's colour -- for three
+more things (2026-12-16):
+
+- **Grass as a photograph** (`GRASS_PHOTO`). On Atlantica and Aquatica (their
+  lawn is the same picture, Atlantica #74 / Aquatica #65) Poly Haven's
+  `sparse_grass` at 2 m a tile, on the game's grass colour blurred by 2 texels
+  (its speckle away, its mowing stripes kept); on Rocky Pass (its forest
+  ground #108-#115 and the trees over its cliffs' edges) `leafy_grass` at 2 m,
+  the game's colour blurred by only 0.7 texels -- its leafy clumps are the
+  look, at 2 texels it was mush, and `forrest_ground_01` made it flat mud. The
+  colour from the grass-coloured texels alone. Only the photograph's shade up
+  to side/16 wide (`FINE_REACH`): wider, its blots repeated in a grid. Times
+  1.6. The other tracks keep the hybrid grass.
+- **Mossy rock** (`mossrock`, Rocky Pass #92-#101: streaked grey faces with
+  moss at their edges). The rock test with red over blue -5 to 7, saturation
+  0.06 to 0.22 and no step across of 0.08 or more (its concrete walls,
+  -6 to -9 and steps over 0.1, stay the game's). `rock_boulder_dry`'s light
+  and shade only (`ROCK_LUM_ONLY`), times 1.4, on the game's colour blurred by
+  0.7 texels: the water streaks stay. `mossy_rock` turned them purple and its
+  black cracks repeated.
+- **Atlantica's walls** (`plaster`, Atlantica only). The plain wall texels:
+  near the median colour of the pale (brightness 0.5 or more), quiet
+  (saturation 0.3 or less) texels, within 10-18% in hue and 50-80 in
+  brightness, read through a texel's blur. A picture is taken when it stands
+  up, its wall is 30% of it or more, the wall's own colour has saturation 0.25
+  or less and brightness 150 or more (not the cyan glass, planks or the metal
+  gate), at most 15% of it is other bright colour (not the chevron signs), no
+  step across is over 0.45 (not the glass's reflections) and it is not a
+  smooth dark gradient. 8: the white, blue-white and tan stucco walls and the
+  tan wall with arched windows (#24, #26, #34, #41, #46, #54, #56, #87). The
+  wall: `white_plaster_02`, one tile a wall (6 m), its grain only (up to
+  side/32), in the wall's one colour times the game's brightness there --
+  the game's pastel speckle (pink, green, blue blots of the 16-bit colour) is
+  gone, its columns and shadows stay. Windows, frames and doors are the
+  game's made bigger sharp: each texel a block, its edges 0.3 of a texel soft.
+  No lawn on a wall (its greenish speckle took it) and no asphalt.
+- 183 pictures (393 MB at 1024).
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
