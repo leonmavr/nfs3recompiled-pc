@@ -58,6 +58,17 @@ leaves) of Poly Haven's leafy_grass, laid at 1.5 m a tile the same way: its
 brightness over its own brightness blurred, times 1.8 (DETAIL_GAIN).  A texel
 is one material at most (asphalt first).
 
+**dirt.** The desert tracks' sand, soil and dirt roads (Redrock Ridge, Lost
+Canyons), the same way as grass: pictures with half or more of their texels
+dirt-coloured (red over blue by 12 or more, red over green over blue), half or
+more of their area lying flat, and bright on the whole (the mean's brightest
+channel 150 or more -- the darker warm pictures elsewhere are planks, cobbles,
+dry grass and leaves).  The game's picture with its speckle blurred away (1.2
+texels), and the fine shade of Poly Haven's dry_ground_rocks (3 m a tile, its
+shade up to side/128 wide, times 1.5).  On a dirt picture, only the truly grey
+texels (red over blue by 20 or less) take the asphalt -- a road's asphalt strip,
+not the pale dirt road.
+
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
 
@@ -104,7 +115,12 @@ GRASS_SAT = 0.18             # grass: saturation over this
 GRASS_FINE_MOST = 0.05       # grass: fine contrast at most (bushes, hedges and ivy have more)
 GRASS_FLAT = 0.3             # grass: of its area lying flat (the ground; hedges and walls stand up)
 GRASS_LEAST_AREA = 500.0     # grass: square units covered, at least
-DETAIL_GAIN = 1.8            # grass: how strongly the photograph's fine shade shows
+DETAIL_REACH = {"grass": 64, "dirt": 128}   # "detail": the fine shade's widest, side over this
+DIRT_WARM = 12.0             # dirt: red over blue by this (0-255), at least
+DIRT_SHARE = 0.5             # dirt: of its texels dirt-coloured
+DIRT_FLAT = 0.5              # dirt: of its area lying flat (the ground and the road; cliffs stand up)
+DIRT_GREY_MOST = 20.0        # dirt's pictures: asphalt there only this warm (red over blue, 0-255), at most
+DIRT_BRIGHT = 150.0          # dirt: its mean's brightest channel (0-255), at least
 
 
 def fnv(data):
@@ -246,6 +262,31 @@ def is_grass(rgba, flat):
     return ok, "grass %.2f, fine %.3f, flat %.2f" % (share, fine, flat)
 
 
+def dirt_share(rgb):
+    """Per texel, 0 to 1: how dirt-coloured -- sand, soil, a dirt road: warm
+    (red over green over blue, red over blue by 12 of 255 or more), not green,
+    not dark (soft edges)."""
+    c = rgb.astype(np.float32)
+    r, g, b = c[..., 0], c[..., 1], c[..., 2]
+
+    def step(x, a, b):
+        t = np.clip((x - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+    return step(r - b, DIRT_WARM - 6, DIRT_WARM + 6) * step(r / (g + 1), 0.95, 1.0) * step(g / (b + 1), 0.92, 0.98) \
+        * step(c.max(axis=2), 25, 40)
+
+
+def is_dirt(rgba, flat):
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    share = float((dirt_share(rgba[..., :3]) > 0.5).mean())
+    # Sun-baked: bright on the whole.  The darker warm pictures elsewhere are
+    # planks, cobbles, dry grass, leaves and flower beds, not dirt.
+    bright = float(rgba[..., :3].reshape(-1, 3).mean(axis=0).max())
+    ok = share >= DIRT_SHARE and flat >= DIRT_FLAT and bright >= DIRT_BRIGHT
+    return ok, "dirt %.2f, flat %.2f, bright %.0f" % (share, flat, bright)
+
+
 def wrapped(image, op):
     """op on the picture tiled 3 x 3, the middle kept: what wraps round at its edges."""
     w, h = image.size
@@ -325,7 +366,7 @@ def photo_tile(picture, side, span, metres):
     return np.asarray(out, np.float32), (across, along)
 
 
-def remake(rgba, side, layers, span):
+def remake(rgba, side, layers, span, takes=()):
     """The picture made again at side: for each material of layers -- (its
     colour test, its photograph, the metres of ground a tile of it covers) --
     the photograph where the game's picture is that colour, the game's own
@@ -346,11 +387,19 @@ def remake(rgba, side, layers, span):
     out = np.asarray(base, np.float32)
     covered = np.zeros((side, side, 1), np.float32)
     tiles = []
-    for share, picture, metres, kind in layers:
+    for name, share, picture, metres, kind, gain, soften in layers:
+        if name == "dirt" and name not in takes:
+            continue   # dirt only on the dirt's own pictures (not leaves, not kerbs)
         if kind == "photo":
             # Asphalt texel by texel of the game's own picture: under leaves,
             # paint or dirt the photograph's asphalt, not the game's.
             texels, ref = asphalt_texels(rgba[..., :3])
+            if "dirt" in takes and "asphalt" not in takes:
+                # On dirt's pictures only the truly grey (a road's asphalt
+                # strip), never the pale dirt road it is near in colour to.
+                blurred = wrap_blur(rgba[..., :3].astype(np.float32), 0.6)
+                warm = blurred[..., 0] - blurred[..., 2]
+                texels = texels * np.clip((DIRT_GREY_MOST + 6 - warm) / 12, 0, 1)
             mask = bigger(texels)
             # The road's colour, from its asphalt alone (leaves' colour left
             # out), wrapping round; where there is little asphalt, its own.
@@ -380,12 +429,13 @@ def remake(rgba, side, layers, span):
             # The game's own clumps and colours (only its blocky texels blurred
             # away), with the photograph's fine light and shade -- blades, leaves
             # -- over them: it still looks like the game's grass, only sharp.
-            near = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / small.width * 0.6))),
+            near = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / small.width * soften))),
                               np.float32)
             lum = real @ np.array([0.299, 0.587, 0.114], np.float32)
             lit = np.asarray(wrapped(Image.fromarray(np.clip(lum, 0, 255).astype(np.uint8)),
-                                     lambda im: im.filter(ImageFilter.GaussianBlur(side / 64))), np.float32)
-            fine = np.clip(1 + DETAIL_GAIN * (lum / (lit + 4) - 1), 0.2, 2.2)[..., None]
+                                     lambda im: im.filter(ImageFilter.GaussianBlur(side / DETAIL_REACH[name]))),
+                              np.float32)
+            fine = np.clip(1 + gain * (lum / (lit + 4) - 1), 0.2, 2.2)[..., None]
             layer = near * fine
         out = out * (1 - mask) + layer * mask
         covered += mask
@@ -416,10 +466,13 @@ def track_files(number):
 MATERIALS = {
     # name: (its colour test, its picture test, Poly Haven's photograph, metres of ground
     # a tile covers, "photo" to lay the photograph recoloured or "detail" to keep the
-    # game's picture and add the photograph's fine shade)
+    # game's picture and add the photograph's fine shade, how strongly that shade shows,
+    # and for "detail" how much of the game's picture is blurred away, in its texels:
+    # grass keeps its clumps, dirt's texels are only speckle)
     "asphalt": (asphalt_share, lambda rgba, flat: is_asphalt(rgba) if flat >= FLAT_SHARE else (False, "not flat"),
-                "asphalt_pit_lane", 2.5, "photo"),
-    "grass": (grass_share, is_grass, "leafy_grass", 1.5, "detail"),
+                "asphalt_pit_lane", 2.5, "photo", 1.0, 0.0),
+    "dirt": (dirt_share, is_dirt, "dry_ground_rocks", 3.0, "detail", 1.5, 1.2),
+    "grass": (grass_share, is_grass, "leafy_grass", 1.5, "detail", 1.8, 0.6),
 }
 
 
@@ -437,8 +490,10 @@ def main():
         sys.exit("--side is a power of two, 16 to 4096")
     out = Path(args.out)
     names = sorted(MATERIALS) if args.what in ("all", "list") else [args.what]
-    layers = [] if args.what == "list" else [(MATERIALS[m][0], photo(MATERIALS[m][2]), MATERIALS[m][3], MATERIALS[m][4])
-                                             for m in names]
+    # Every material's layer goes on every picture made (the road's grass edges
+    # too); which a picture was taken for decides the rest (remake).
+    layers = [] if args.what == "list" else [(m, MATERIALS[m][0], photo(MATERIALS[m][2])) + MATERIALS[m][3:]
+                                             for m in sorted(MATERIALS)]
     written = 0
     made = set()
     for number in (int(t) for t in args.tracks.split(",")):
@@ -462,6 +517,9 @@ def main():
                 for m in names:
                     least = LEAST_AREA if m == "asphalt" else GRASS_LEAST_AREA
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
+                    if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
+                                               and flat >= FLAT_SHARE and is_asphalt(rgba)[0]):
+                        ok, why = False, "asphalt first"
                     if qfs == qfss[0] and (ok or args.what == "list"):
                         print("trk%03d %s #%d %dx%d: %s -- %s" % (number, qfs.name, q, w, h, why, m if ok else "not " + m))
                     if ok:
@@ -471,7 +529,7 @@ def main():
                     continue
                 made.add(file)
                 out.mkdir(parents=True, exist_ok=True)
-                image, tiles = remake(rgba, args.side, layers, span)
+                image, tiles = remake(rgba, args.side, layers, span, takes)
                 image.save(out / file)
                 written += 1
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))

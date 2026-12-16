@@ -2372,6 +2372,32 @@ and grass in one pass) does the ground's grass the same way, with its own tests
 - 49 pictures with the asphalt (53 with the leaves' roads, below), about 100 MB at 1024. Checked for seams by
   comparing each picture's opposite edges against its neighbouring rows: none.
 
+### Texture packs: dirt
+
+`tools/texture_pack.py dirt` (and `all`) does the desert tracks' sand, soil and
+dirt roads as grass is done -- the game's picture kept, with a photograph's
+fine shade (2026-12-16):
+
+- **Which pictures.** Ground and road pictures (chunk 4, 500 square units or
+  more) with half or more of their texels dirt-coloured (red over blue by 12
+  or more, red over green over blue), half or more of their area lying flat
+  (cliffs stand up), and bright on the whole (the mean's brightest channel 150
+  or more). Every warm picture outside the desert is darker -- Hometown's
+  planks, dry grass and leaves, Atlantica's and Aquatica's planks and cobbles,
+  a flower bed -- and stays the game's. A picture taken for asphalt is not
+  taken for dirt. 34: Redrock Ridge's sand, its bushes' ground and its road's
+  sandy edges, Lost Canyons' ground and its pale dirt road.
+- **The dirt.** The game's picture made bigger, its speckle blurred away (1.2
+  texels: dirt's texels carry no clumps worth keeping), times the fine shade of
+  Poly Haven's `dry_ground_rocks` (CC0, in `assets/textures/`): 3 m a tile (at 2
+  m its cracks showed the tiles' grid), its brightness over its brightness
+  blurred by side/128 (`DETAIL_REACH`), times 1.5. Bushes keep the grass layer;
+  on a dirt picture only the truly grey texels (red over blue by 20 or less)
+  take the asphalt photograph -- Redrock's asphalt strip beside the sand -- not
+  the pale dirt road, which is near it in colour.
+- 87 pictures with the asphalt and grass, none of the 53 before changed. No
+  seams (each picture's opposite edges against its neighbouring rows).
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
