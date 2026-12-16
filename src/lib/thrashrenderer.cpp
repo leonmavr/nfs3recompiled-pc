@@ -111,6 +111,7 @@ static const char g_fragmentShader[] =
 "uniform float u_haze;"
 "uniform float u_headlight;"
 "uniform float u_retro;"      /* a road sign (recogniseSign): how much it shines back under the headlights, 0 none */
+"uniform float u_glass;"      /* a window's glass (the texture pack's glass.txt): how much it shines, 0 none */
 "uniform vec3 u_headOrigin;"
 "uniform vec3 u_headDir;"
 "uniform vec3 u_headUp;"
@@ -291,6 +292,28 @@ static const char g_fragmentShader[] =
 "            float distant = 1.0 / (1.0 + dist * dist / (kRetroNear * kRetroNear)) * (1.0 - smoothstep(kRetroFrom, kRetroTo, dist));"
 "            float back = u_headlight * u_retro * cone * distant * mix(kRetroFacing, 1.0, facing);"
 "            color.rgb += textureColor.rgb * vec3(1.0, 0.97, 0.9) * back;"
+"        }"
+"    }"
+/* A window's glass (u_glass, NFS_GLASS; the texture pack lists its pictures in
+ * glass.txt): it shines by the angle it is seen at, as glass does -- little
+ * seen square on, most at a grazing angle (Schlick's curve), the sky's colour
+ * at the horizon (the fog's) taking the place of what is behind it.  Its
+ * facing comes as the headlights' does: the pixel's place in the view from the
+ * screen and its 1/w (u_projScale, u_projCentre), the surface's normal from
+ * how that place changes across the screen.  Only the panes shine: the
+ * texels bluer than they are red and not pale, not the frames between. */
+"    if (u_glass > 0.0 && v_combine.q > 0.5) {"
+"        float z = 1.0 / max(v_texCoord.p, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        vec3 n = cross(dFdx(P), dFdy(P));"
+"        if (dot(n, n) > 0.0) {"
+"            float facing = abs(dot(normalize(n), normalize(P)));"
+"            float edge = 1.0 - facing;"
+"            float fresnel = 0.05 + 0.95 * edge * edge * edge * edge * edge;"
+"            float l = dot(textureColor.rgb, vec3(0.299, 0.587, 0.114));"
+"            float pane = smoothstep(0.02, 0.10, textureColor.b - textureColor.r) * (1.0 - smoothstep(0.55, 0.8, l));"
+"            vec3 sky = min(u_fogColor * 1.15, vec3(1.0));"
+"            color.rgb = mix(color.rgb, sky, clamp(u_glass * pane * (0.12 + 0.88 * fresnel), 0.0, 0.85));"
 "        }"
 "    }"
 /* The rest of the world's grain (initGl, NFS_OBJECT_DETAIL): the same noise,
@@ -840,6 +863,7 @@ void ThrashRenderer::initGl()
     glUniform1i(m_locations.sky, 3);
     glUniform1f(m_locations.headlight, 0.0f);
     glUniform1f(m_locations.retro, 0.0f);
+    glUniform1f(m_locations.glass, 0.0f);
     glUniform1f(m_locations.detailScale, 8.0f);
     glUniform1f(m_locations.detail, 0.0f);
     glUniform1i(m_locations.reflection, 2);
@@ -932,6 +956,7 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.headDir = glGetUniformLocation(m_program, "u_headDir");
     m_locations.headUp = glGetUniformLocation(m_program, "u_headUp");
     m_locations.retro = glGetUniformLocation(m_program, "u_retro");
+    m_locations.glass = glGetUniformLocation(m_program, "u_glass");
     m_locations.projection = glGetUniformLocation(m_program, "u_projScale");
     m_locations.projCentre = glGetUniformLocation(m_program, "u_projCentre");
     m_locations.level = glGetUniformLocation(m_program, "u_level");
@@ -1188,6 +1213,8 @@ void ThrashRenderer::flush()
     batch.headlit = !m_carSurface && m_zTest && !m_chromaKey && m_alphaBlend;
     // A road sign shines back under them (recogniseSign), cut out by a chroma key or not.
     batch.sign = m_textureSign && !m_carSurface && m_zTest && m_retroStrength > 0.0f;
+    // A window's glass shines by the angle it is seen at (u_glass).
+    batch.glass = m_textureGlass && !m_carSurface && m_zTest && m_glassStrength > 0.0f;
     /* The cars, and what the race adds over the world from gamedata/render --
      * smoke, dust, spray, sparks: 8888 and 4444 pictures where the track's are
      * 1555 and 565 -- are not things that stand in the sun's way. */
@@ -3154,6 +3181,7 @@ void ThrashRenderer::initPost()
     }
     m_headStrength = onOff("NFS_HEADLIGHT_OBJECTS", 1.6f);
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
+    m_glassStrength = SDL_min(onOff("NFS_GLASS", 1.0f), 2.0f);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
@@ -4686,6 +4714,14 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     }
     else
         glUniform2f(m_locations.heightFog, 0.0f, 1.0f);
+    /* The windows' glass (u_glass) needs the projection too: the main view's
+     * world only, as the height fog's (set above when that is on). */
+    m_glassProjected = !m_hudBegun && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f && m_glassStrength > 0.0f;
+    if (m_glassProjected && !(draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && !without(kPerfHaze)))
+    {
+        glUniform2f(m_locations.projection, draw.sun[4] * sx, draw.sun[5] * sy);
+        glUniform2f(m_locations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
+    }
     float hazeSet = -1.0f;  // what u_haze holds now (per batch, below)
     glUniform1f(m_locations.haze, 0.0f);
     float liftSet = 0.0f;   // and u_nightLift: the mirror's world at night only
@@ -4853,6 +4889,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                         (batch.headlit || batch.sign) && !without(kPerfHeadlights) ? headlight : 0.0f);
         if (!previous || batch.sign != previous->sign)
             glUniform1f(m_locations.retro, batch.sign && !without(kPerfHeadlights) ? m_retroStrength : 0.0f);
+        if (!previous || batch.glass != previous->glass)
+            glUniform1f(m_locations.glass, batch.glass && m_glassProjected ? m_glassStrength : 0.0f);
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
         /* The paint of this batch's car (setCarPaint): its own in a race, an
@@ -5767,6 +5805,7 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_textureLight = found->second.light;
         m_textureWetStreak = found->second.wetStreak;
         m_textureSign = found->second.sign;
+        m_textureGlass = found->second.glass;
     }
     found->second.useStamp = m_renderStamp;
 }
@@ -6135,6 +6174,7 @@ struct Pack
     std::unordered_set<std::string> names;                       // the pack's files, in lower case
     std::unordered_map<std::string, std::shared_ptr<Picture>> loaded;
     std::unordered_set<std::string> dumped;
+    std::unordered_set<std::string> glass;                       // glass.txt: the pictures whose panes shine (u_glass)
 };
 
 Pack& pack()
@@ -6168,6 +6208,27 @@ Pack& pack()
         SDL_free(files);
         if (count > 0)
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %d pictures in %s", count, p.folder.c_str());
+        // glass.txt: one picture's name a line, its glass shining by the angle (u_glass).
+        std::size_t length = 0;
+        if (void* text = SDL_LoadFile((p.folder + "glass.txt").c_str(), &length))
+        {
+            std::string line;
+            const char* at = static_cast<const char*>(text);
+            for (std::size_t i = 0; i <= length; ++i)
+            {
+                const char ch = i < length ? at[i] : '\n';
+                if (ch == '\n' || ch == '\r')
+                {
+                    if (!line.empty())
+                        p.glass.insert(line);
+                    line.clear();
+                }
+                else if (ch != ' ' && ch != '\t')
+                    line += char(SDL_tolower((unsigned char)ch));
+            }
+            SDL_free(text);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %zu of them glass", p.glass.size());
+        }
     }
     return p;
 }
@@ -6287,6 +6348,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     // A texture pack's picture in its place (texturepack, above), known by the game's own.
     texturepack::Pack& pack = texturepack::pack();
     std::shared_ptr<texturepack::Picture> packed;
+    bool glass = false;
     if (!pack.folder.empty() || !pack.dump.empty())
     {
         const std::string name = texturepack::nameOf(
@@ -6294,6 +6356,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
                             std::size_t(size) * size * (format == TF_ARGB_8888 ? 4 : 2)));
         texturepack::dump(pack, static_cast<const x86::reg8*>(data), size, format, name);
         packed = texturepack::find(pack, name);
+        glass = packed && pack.glass.count(name) > 0;
     }
     /* The lamps' glow comes in 16 bits too (4444, the race's own copy of
      * gamedata/render/pc's pictures): widened to 32 here, so that its softened
@@ -6402,8 +6465,12 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     }
     // A road sign (recogniseSign): the texels as upload() keeps them, 1555 turned round.
     texture.sign = recogniseSign(copied, size, format);
+    texture.glass = glass;
     if (texture.index == m_texture)
+    {
         m_textureSign = texture.sign;
+        m_textureGlass = texture.glass;
+    }
     const x86::reg32 index = texture.index;
     if (packed)
     {

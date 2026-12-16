@@ -130,9 +130,10 @@ or more of its texels pink, purple or orange (red over green by 25%,
 saturated), rough (fine contrast 0.06: not the wooden decks) -- the game's
 flowers with forest_leaves_03's fine shade (no CC0 flower bed exists).
 Every other picture of Atlantica (not on the road's polygons) is tried for
-windows too, by is_glass alone (blue glass towers further off).  Blue glass
-gets a reflection of the sky, tiling: a soft diagonal sheen and faint
-cloud-like light, at most 35%, most on dark glass.
+windows too, by is_glass alone (blue glass towers further off).  Windows and
+walls are made bigger crisp (crisp_bigger: speckle smoothed, bicubic, edges
+pushed sharp).  The windows' names go into the pack's glass.txt: the game
+makes their blue panes shine by the angle they are seen at (u_glass).
 **stonewall**: purple-brown (red over green by 15%, blue at least green,
 saturation 0.2 to 0.35), rough -- Poly Haven's stone_wall, 9 m a tile, its
 light and shade (times 1.6) on the game's colour blurred by 3 texels.
@@ -230,8 +231,8 @@ GLASS_BLUE = 0.5             # windows off the road's polygons (buildings furthe
 GLASS_LINES = 0.2            # red by 25, at least green), its sharpest step across, at least;
 GLASS_WHITE_MOST = 0.12      # of its texels white (brightness over 0.75), at most (the road signs' letters),
 GLASS_CYAN_MOST = 0.08       # and cyan (green over red by 25), at most (water, awnings)
-REFLECT = 0.35               # windows: the glass's reflection, at most this much of the sky's colour
-REFLECT_SKY = (205.0, 222.0, 242.0)   # windows: the reflected sky
+CRISP_LEAST = 18.0           # windows: a step in brightness (0-255) this or more is an edge made sharp
+CRISP_DENOISE = 2            # windows: rounds of smoothing the speckle away first
 DENOISE_COLOUR = 12.0        # windows, plaster: the speckle blurred away within this colour distance (0-255)
 FLOWER_FINE = 0.06           # flowers: fine contrast, at least (smooth wooden decks are warm too)
 FLOWER_SHARE = 0.5           # flowers: of its texels red over green by 25% and saturated (pink, purple, orange)
@@ -552,14 +553,37 @@ def is_glass(rgba, flat):
     return ok, "blue %.2f, lines %.3f, white %.2f, cyan %.2f" % (blue, lines, white, cyan)
 
 
-def reflection(side):
-    """A glass's reflection, 0 to 1, that tiles: one soft diagonal sheen a
-    picture, and faint cloud-like light (smooth noise, wrapping round)."""
-    v, u = np.mgrid[0:side, 0:side].astype(np.float32) / side
-    sheen = (0.5 + 0.5 * np.cos(2 * np.pi * (u - v))) ** 3
-    clouds = wrap_blur(np.random.default_rng(7).random((side, side)).astype(np.float32), side / 12)
-    clouds = (clouds - clouds.min()) / max(float(clouds.max() - clouds.min()), 1e-6)
-    return (0.6 * sheen + 0.4 * clouds).astype(np.float32)
+def crisp_bigger(rgb, side):
+    """A picture made bigger smooth but with its edges sharp, wrapping round:
+    its speckle smoothed away (denoise), made bigger smoothly (bicubic), then
+    each pixel pushed towards the darker or the lighter side of the edge it is
+    on (the least and most round it, a texel wide) where that edge is a real
+    one (a step of CRISP_LEAST or more) -- frames and bars come out as clean
+    lines along their true shape, not as the texels' blocks, and flat glass
+    stays flat."""
+    clean = denoise(rgb, rounds=CRISP_DENOISE)
+    small = Image.fromarray(clean)
+    big = np.asarray(wrapped(small, lambda im: im.resize((im.width * side // small.width,
+                                                           im.height * side // small.height), Image.BICUBIC)),
+                     np.float32)
+    reach = max(1, int(round(side / small.width / 2)))
+    lum = big @ np.array([0.299, 0.587, 0.114], np.float32)
+    lo, hi = lum.copy(), lum.copy()
+    for axis in (0, 1):
+        a, b = lo.copy(), hi.copy()
+        for k in range(1, reach + 1):
+            for d in (-k, k):
+                a = np.minimum(a, np.roll(lo, d, axis))
+                b = np.maximum(b, np.roll(hi, d, axis))
+        lo, hi = a, b
+    span = hi - lo
+    t = np.clip((lum - lo) / np.maximum(span, 1e-3), 0, 1)
+    snapped = t * t * (3 - 2 * t)
+    snapped = snapped * snapped * (3 - 2 * snapped)              # twice: a crisp edge, a pixel or two wide
+    edge = np.clip((span - CRISP_LEAST) / CRISP_LEAST, 0, 1)      # only where the step is a real one
+    target = lo + span * snapped
+    out = big + ((target - lum) * edge)[..., None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
 
 
 def flower_share(rgb):
@@ -713,10 +737,7 @@ def remake(rgba, side, layers, span, takes=()):
     if any(MATERIALS[t][4] in ("plaster", "sharp") for t in takes):
         # A building: its windows, frames and doors, their speckle smoothed
         # away (edges kept), made bigger sharp -- not blurred.
-        # (A small picture's faint bars are only a texel: not smoothed; its edges harder.)
-        small_one = small.width <= 32
-        base = sharp_bigger(rgba[..., :3] if small_one else denoise(rgba[..., :3], rounds=1), side,
-                            0.15 if small_one or any(MATERIALS[t][4] == "sharp" for t in takes) else 0.3)
+        base = crisp_bigger(rgba[..., :3], side)
     else:
         base = soft_base
     looked = np.asarray(wrapped(base, lambda im: im.filter(ImageFilter.GaussianBlur(side / 96))))
@@ -735,17 +756,7 @@ def remake(rgba, side, layers, span, takes=()):
         if (name in ("dirt", "flowers") or kind in ("rock", "plaster")) and name not in takes:
             continue   # dirt and rock only on their own pictures (not leaves, not kerbs)
         if kind == "sharp":
-            # Windows: made bigger sharp (above), and their blue glass given a
-            # reflection of the sky.
-            c = denoise(rgba[..., :3], rounds=1).astype(np.float32)
-            lum = c @ np.array([0.299, 0.587, 0.114], np.float32) / 255
-            glass = np.clip((c[..., 2] - c[..., 0] - 15) / 20, 0, 1) * np.clip((0.75 - lum) / 0.1, 0, 1)
-            if float(glass.max()) > 0:
-                # Dark glass shows the sky's reflection most, pale glass little.
-                dark = bigger(np.clip(1.2 - lum * 1.5, 0, 1))
-                k = REFLECT * reflection(side)[..., None] * bigger(glass) * dark
-                out = out * (1 - k) + np.array(REFLECT_SKY, np.float32) * k
-            continue
+            continue   # windows: their picture is the base (crisp_bigger); the game's shader makes the glass shine
         if kind == "lawn" and any(MATERIALS[t][4] == "plaster" for t in takes) \
                 and float((grass_share(rgba[..., :3]) > 0.5).mean()) < FOLIAGE_LEAST:
             continue   # a wall's greenish speckle is not leaves
@@ -1025,6 +1036,7 @@ def main():
     layers = []
     written = 0
     made = set()
+    glass_files = set()
     for number in (int(t) for t in args.tracks.split(",")):
         frd, qfss = track_files(number)
         if not frd.exists() or not qfss:
@@ -1072,6 +1084,8 @@ def main():
                     if ok:
                         takes.append(m)
                         chosen[m].add(file)
+                        if m == "windows":
+                            glass_files.add(file)
                 if not takes or args.what == "list" or file in made:
                     continue
                 made.add(file)
@@ -1082,6 +1096,14 @@ def main():
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))
     if args.what != "list":
         print("%d written to %s" % (written, out))
+    # glass.txt: the windows' pictures, whose blue panes the game makes shine
+    # by the angle they are seen at (thrashrenderer.cpp, u_glass); added to
+    # what is there (the pack is made a track or two at a time).
+    if args.what != "list" and glass_files:
+        listed = out / "glass.txt"
+        names_now = set(listed.read_text().split()) if listed.exists() else set()
+        listed.write_text("".join(n + "\n" for n in sorted(names_now | glass_files)))
+        print("%d in %s" % (len(names_now | glass_files), listed))
 
 
 if __name__ == "__main__":
