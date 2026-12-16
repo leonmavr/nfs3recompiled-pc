@@ -2523,7 +2523,18 @@ the same file, changes there too) (2026-12-16):
 - `photo_tile` now makes a tile smaller than 1024 when there are more than 6
   across (the lot at most 6144 a side): the leaves at 1 m a tile ran the
   process out of memory. No picture made before changes.
-- 25 pictures on Atlantica; 195 in all (407 MB at 1024).
+- **Windows further off, and reflections.** The pack takes only pictures on
+  the road's polygons (chunk 4); Atlantica's blue glass towers further off
+  (#12, #145) are on none. On Atlantica every other picture is also tried, for
+  the glass test only (`is_glass`): half or more of it blue (blue over red by
+  25, at least green), a step across of 0.2 or more, at most 12% white (the
+  road signs' letters) and 8% cyan (water, awnings). All windows' blue glass
+  (blue over red by 15 or more, brightness under 0.75) gets a reflection of
+  the sky (205, 222, 242): one soft diagonal sheen a picture and faint
+  cloud-like light (smooth noise), both wrapping round, at most 35%, most on
+  dark glass. A 32-texel picture is not smoothed (its faint bars are a texel
+  wide) and its edges are 0.15 of a texel soft, as all windows'.
+- 27 pictures on Atlantica; 197 in all (408 MB at 1024).
 
 ### Reading the game's UI art
 
