@@ -9,3 +9,6 @@ Poly Haven (polyhaven.com), CC0 -- public domain, no attribution required:
 - sparse_grass_diff_2k.jpg -- https://polyhaven.com/a/sparse_grass (Atlantica's and Aquatica's lawns)
 - white_plaster_02_diff_2k.jpg -- https://polyhaven.com/a/white_plaster_02 (Atlantica's buildings' walls)
 - stone_wall_diff_2k.jpg -- https://polyhaven.com/a/stone_wall (Atlantica's brown stone walls)
+
+The palm trees' sprites (assets/palms/) are rendered from "Free palm treeZ v3" by
+Nobiax / Yughues, CC0 -- https://opengameart.org/node/6731 (see assets/palms/README.md).
