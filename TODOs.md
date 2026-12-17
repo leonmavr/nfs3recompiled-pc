@@ -482,6 +482,9 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   between a planter and the road -- from the depth buffer, at half size with a
   depth-aware blur, in the world's pass before the haze so the fog still covers
   it far away. Off on the HUD and the sky; a switch and a strength.
+  - Done (2026-12-17), to be tested: `NFS_SSAO` (0.6), in the object
+    shadows' half-size pass, blurred 4x4 by depth, applied in the composite
+    (TECHNICAL.md, "Ambient occlusion").
 - [ ] Sun rays: light shafts from the sun through trees, gaps between
   buildings and under bridges, on top of the existing glare (TECHNICAL.md,
   "Sun glare"). A radial blur towards the sun's place on the screen of what

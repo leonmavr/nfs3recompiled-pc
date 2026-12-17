@@ -458,6 +458,8 @@ private:
     bool                    m_postSmallOn = true;   // NFS_POST_SMALL: the composite at the scaled world's size
     unsigned int            m_postSmall = 0, m_postSmallFramebuffer = 0;
     int                     m_postSmallW = 0, m_postSmallH = 0;
+    float                   m_ao = 0.6f;            // NFS_SSAO: the ambient occlusion's strength, 0 for none
+    unsigned int            m_aoBlurProgram = 0, m_aoBlurred = 0;   // and its blur (g_aoBlurShader), at half size
     bool                    m_fsrOn = true;         // NFS_FSR: the scaled world taken up by FSR 1's upscaling
     unsigned int            m_easuProgram = 0;      // and its pass (g_easuShader)
     int                     m_easuSource = -1, m_easuInSize = -1, m_easuOutSize = -1;

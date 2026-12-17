@@ -644,7 +644,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask, m_blurHalf, m_postSmall })
+        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -667,6 +667,10 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteProgram(m_shadowProgram);
         if (m_compositeProgram)
             glDeleteProgram(m_compositeProgram);
+        if (m_aoBlurProgram)
+            glDeleteProgram(m_aoBlurProgram);
+        if (m_easuProgram)
+            glDeleteProgram(m_easuProgram);
         glDeleteFramebuffers(1, &framebuffer);
         glDeleteRenderbuffers(1, &depthBuffer);
         glDeleteProgram(program);
@@ -1855,6 +1859,8 @@ static const char g_compositeShader[] =
 "uniform float u_shadow;"
 "uniform sampler2D u_shadowMask;"
 "uniform bool u_shadowHalf;"
+"uniform float u_ao;"           /* NFS_SSAO: the ambient occlusion's strength, 0 for none */
+"uniform sampler2D u_aoBlurred;"  /* and it, blurred, at half size (g_aoBlurShader) */
 "uniform float u_carSun;"       /* NFS_CAR_SUN times the weather's, 0 for none: u_shadowMask's g */
 "uniform vec3 u_sun;"
 "uniform vec2 u_scale;"
@@ -2124,6 +2130,31 @@ NFS_SUN_SHADOW_GLSL
  * pixels into u_shadowMask (g_shadowMaskShader) and read back filtered; what is
  * level, the sky and the cars still tested pixel by pixel, so the shadows keep
  * off the walls and the cars as sharply as before. */
+/* The ambient occlusion (NFS_SSAO: worked out at half size in
+ * g_shadowMaskShader, blurred in g_aoBlurShader): from the four half-size texels round the pixel,
+ * each as near as bilinear and as like in depth -- its depth taken where it
+ * was worked out -- so it does not bleed over an edge onto what is far
+ * behind or in front. */
+"float aoUp(vec2 uv)"
+"{"
+"    if (texture(u_source, uv).a < 0.5) return 0.0;"
+"    float z = viewZ(uv);"
+"    ivec2 halfSize = textureSize(u_aoBlurred, 0);"
+"    vec2 h = uv * vec2(halfSize) - 0.5;"
+"    vec2 base = floor(h);"
+"    vec2 f = h - base;"
+"    float sum = 0.0, weight = 0.0;"
+"    for (int j = 0; j < 2; ++j)"
+"        for (int i = 0; i < 2; ++i) {"
+"            ivec2 t = clamp(ivec2(base) + ivec2(i, j), ivec2(0), halfSize - 1);"
+"            float zt = viewZ((vec2(t) * 2.0 + 0.5) / u_size);"
+"            float near = max(1.0 - abs(zt - z) / (0.05 * z + 0.1), 0.0);"
+"            float w = ((i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y) + 1e-4) * near;"
+"            sum += texelFetch(u_aoBlurred, t, 0).r * w;"
+"            weight += w;"
+"        }"
+"    return weight > 1e-5 ? sum / weight : 0.0;"
+"}"
 "float sunShadowHalf(vec2 uv)"
 "{"
 "    vec3 p;"
@@ -2422,6 +2453,8 @@ NFS_SUN_SHADOW_GLSL
  * speed (2026-12-15). */
 "    if (drop > 0.0)"
 "        c = mix(c, texture(u_source, seen).rgb * g_lensShade, drop);"
+"    if (u_ao > 0.0)"
+"        c *= 1.0 - u_ao * aoUp(v_uv);"
 "    if (u_shadow > 0.0)"
 "        c *= 1.0 - u_shadow * (u_shadowHalf ? sunShadowHalf(v_uv) : sunShadow(v_uv));"
 /* The sun's sheen on the cars' paint (carSheen, at half size in u_shadowMask's
@@ -2518,7 +2551,66 @@ static const char g_shadowMaskShader[] =
 "uniform vec2 u_size;"
 "uniform float u_wantShadow;"   /* 1: the ground's shadows (r) */
 "uniform float u_wantSheen;"    /* 1: the cars' sheen (g) */
+"uniform float u_wantAo;"       /* 1: the ambient occlusion (b) */
 NFS_SUN_SHADOW_GLSL
+/* Ambient occlusion (NFS_SSAO): how much of the sky round a pixel what stands
+ * near it hides -- dark where things meet: the foot of a wall or a fence, under
+ * and round a car, the corners of buildings, a planter on the road.  From the
+ * depth: the pixel's place in the view and its normal (from the neighbour on
+ * the side with the smaller step, so an edge does not bend it), then
+ * AO_SAMPLES points on a spiral out to AO_RADIUS metres round it on the screen,
+ * each turned by the pixel's place in a 4x4 tile; each point in front of the pixel's
+ * surface occludes by how squarely it stands over it (the cosine, less
+ * AO_COS_BIAS so a flat road's depth steps do not), and less the further it is.
+ * The 16-bit depth's steps grow with the square of the distance, so it fades
+ * from AO_FADE to AO_FAR metres; none on the sky or on a car's own pixels (its
+ * paint is lit its own way), though a car occludes what is round it. */
+"const float AO_RADIUS = 1.2;"        /* m round the pixel */
+"const int AO_SAMPLES = 12;"
+"const float AO_COS_BIAS = 0.10;"
+"const float AO_MOST_PIXELS = 90.0;"  /* the reach on the screen at most, full-size pixels */
+"const float AO_FADE = 25.0;"
+"const float AO_FAR = 45.0;"
+"const float AO_GAIN = 5.0;"
+/* Each pixel's spiral turned by its place in a 4x4 tile (a Bayer order), so
+ * the 4x4 blur after it (g_aoBlurShader) takes in every turn once and the
+ * pattern is gone, where a pixel's own noise left a grain no small blur hid. */
+"const float AO_TURNS[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);"
+"vec3 viewAt(vec2 uv) { float z = viewZ(uv); return vec3((uv * u_size - u_centre) * z / u_scale, z); }"
+"float ambientOcclusion(vec2 uv)"
+"{"
+"    float d = texture(u_depth, uv).r;"
+"    if (d >= 0.9999 || texture(u_source, uv).a < 0.5) return 0.0;"
+"    float z = 1.0 / max(1.0 - d, 1e-5);"
+"    if (z < 1.0 || z > AO_FAR) return 0.0;"
+"    vec3 p = vec3((uv * u_size - u_centre) * z / u_scale, z);"
+"    vec2 px = 1.0 / u_size;"
+"    vec3 xr = viewAt(uv + vec2(px.x, 0.0)) - p, xl = p - viewAt(uv - vec2(px.x, 0.0));"
+"    vec3 yu = viewAt(uv + vec2(0.0, px.y)) - p, yd = p - viewAt(uv - vec2(0.0, px.y));"
+"    vec3 n = cross(abs(xr.z) < abs(xl.z) ? xr : xl, abs(yu.z) < abs(yd.z) ? yu : yd);"
+"    if (dot(n, n) <= 0.0) return 0.0;"
+"    n = normalize(n);"
+"    if (dot(n, p) > 0.0) n = -n;"   /* towards the eye */
+"    vec2 reach = min(AO_RADIUS * u_scale / z, vec2(AO_MOST_PIXELS)) / u_size;"
+"    ivec2 cell = ivec2(gl_FragCoord.xy) & 3;"
+"    float turn = 6.2831853 * (AO_TURNS[cell.y * 4 + cell.x] + 0.5) / 16.0;"
+"    float step2 = 3.0e-5 * z * z;"   /* the depth's step there, as in shadowMarch */
+"    float occ = 0.0;"
+"    for (int i = 0; i < AO_SAMPLES; ++i) {"
+"        float t = (float(i) + 0.5) / float(AO_SAMPLES);"
+"        float a = turn + float(i) * 2.39996323;"
+"        vec2 at = uv + vec2(cos(a), sin(a)) * reach * t;"
+"        if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) continue;"
+"        if (texture(u_depth, at).r >= 0.9999) continue;"
+"        vec3 v = viewAt(at) - p;"
+"        float vv = dot(v, v);"
+"        float vn = dot(v, n);"
+"        if (vn <= 2.0 * step2) continue;"
+"        float falloff = max(1.0 - vv / (AO_RADIUS * AO_RADIUS), 0.0);"
+"        occ += max(vn * inversesqrt(vv) - AO_COS_BIAS, 0.0) * falloff;"
+"    }"
+"    return clamp(occ * AO_GAIN / float(AO_SAMPLES), 0.0, 1.0) * (1.0 - smoothstep(AO_FADE, AO_FAR, z));"
+"}"
 /* From the middle of the full-size pixel at the top left of this one's four:
  * the middle of a half-size pixel is the corner between four full-size ones,
  * whose depth is the nearest of either row's -- the place worked out from the
@@ -2531,7 +2623,44 @@ NFS_SUN_SHADOW_GLSL
 "    vec3 p;"
 "    float shade = u_wantShadow > 0.5 && shadowLevel(uv, p) > 0.0 ? shadowMarch(p) : 0.0;"
 "    float sheen = u_wantSheen > 0.5 ? carSheen(uv) : 0.0;"
-"    o_color = vec4(shade, sheen, 0.0, 1.0);"
+"    float ao = u_wantAo > 0.5 ? ambientOcclusion(uv) : 0.0;"
+"    o_color = vec4(shade, sheen, ao, 1.0);"
+"}";
+
+/* The ambient occlusion blurred (NFS_SSAO): a 4x4 box over the half-size
+ * mask's b (its tile of turns, g_shadowMaskShader), each texel weighed by how
+ * like in depth it is to this one -- its depth where it was worked out -- so
+ * the corner's dark does not cross onto what is far behind or in front. */
+static const char g_aoBlurShader[] =
+"in vec2 v_uv;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_mask;"
+"uniform sampler2D u_depth;"
+"uniform vec2 u_size;"   /* the world's, full size */
+"float zAt(ivec2 t, out bool sky)"
+"{"
+"    float d = texture(u_depth, (vec2(t) * 2.0 + 0.5) / u_size).r;"
+"    sky = d >= 0.9999;"
+"    return 1.0 / max(1.0 - d, 1e-5);"
+"}"
+"void main()"
+"{"
+"    ivec2 here = ivec2(gl_FragCoord.xy);"
+"    ivec2 most = textureSize(u_mask, 0) - 1;"
+"    bool sky;"
+"    float z = zAt(here, sky);"
+"    if (sky) { o_color = vec4(0.0); return; }"
+"    float sum = 0.0, weight = 0.0;"
+"    for (int j = -2; j < 2; ++j)"
+"        for (int i = -2; i < 2; ++i) {"
+"            ivec2 t = clamp(here + ivec2(i, j), ivec2(0), most);"
+"            bool away;"
+"            float zt = zAt(t, away);"
+"            float w = away ? 0.0 : max(1.0 - abs(zt - z) / (0.05 * z + 0.1), 0.0);"
+"            sum += texelFetch(u_mask, t, 0).b * w;"
+"            weight += w;"
+"        }"
+"    o_color = vec4(weight > 1e-5 ? sum / weight : 0.0, 0.0, 0.0, 1.0);"
 "}";
 
 /* The port's own particles (drawParticles; native_particles.cpp makes them):
@@ -2919,12 +3048,12 @@ static bool perfTraced()
 enum PerfLeftOut
 {
     kPerfNone, kPerfHaze, kPerfSharpen, kPerfGrain, kPerfWet, kPerfHeadlights, kPerfShadows, kPerfBlur,
-    kPerfAa, kPerfBloom, kPerfHalo, kPerfTrails, kPerfLens, kPerfExposure, kPerfCount
+    kPerfAa, kPerfBloom, kPerfHalo, kPerfTrails, kPerfLens, kPerfExposure, kPerfAo, kPerfCount
 };
 static const char* const kPerfNames[kPerfCount] = { "nothing", "haze", "bicubic textures", "grain", "wet road",
                                                      "headlights on objects", "object shadows", "motion blur", "FXAA",
                                                      "glow", "lamps' halo", "light trails", "lens rain",
-                                                     "auto-exposure" };
+                                                     "auto-exposure", "ambient occlusion" };
 static int s_perfLeftOut = kPerfNone;   // this frame's
 static bool perfCycling()
 {
@@ -3069,6 +3198,9 @@ constexpr float kLongestStep = 0.1f;     // seconds: a frame's step, at most
 
 // The texture unit the composite reads the half-size motion blur from (u_blurred).
 constexpr GLint kBlurHalfUnit = 9;
+// The ambient occlusion's (NFS_SSAO): the mask into its blur, the blurred into the composite.
+// SMAA's edges use it only inside its own passes and bind it again each frame.
+constexpr GLint kAoUnit = 12;
 
 static float onOff(const char* name, float otherwise)
 {
@@ -3286,6 +3418,8 @@ void ThrashRenderer::initPost()
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
     m_postSmallOn = onOff("NFS_POST_SMALL", 1.0f) > 0.0f;
+    // NFS_SSAO (0.6; up to 1.5, 0 or off for none): the ambient occlusion's strength (g_shadowMaskShader).
+    m_ao = SDL_min(onOff("NFS_SSAO", 0.6f), 1.5f);
     /* NFS_FSR (on; 0 or off for the bilinear blit): the scaled world's picture
      * (NFS_RENDER_SCALE under 1) taken up to the frame by FSR 1's upscaling
      * (g_easuShader), its whole-picture pass at the world's size for it (as
@@ -3445,8 +3579,11 @@ void ThrashRenderer::initPost()
             m_carSun = parsed >= 0.0f && parsed <= 3.0f ? parsed : 1.0f;
         }
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the sun on the cars %.2f", double(m_carSun));
-        if (m_shadowHalf || m_carSun > 0.0f)
+        if (m_shadowHalf || m_carSun > 0.0f || m_ao > 0.0f)
             m_shadowProgram = postProgram(compileShader, g_shadowMaskShader);
+        if (m_ao > 0.0f)
+            m_aoBlurProgram = postProgram(compileShader, g_aoBlurShader);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] ambient occlusion %.2f", double(m_ao));
         m_softHalf = onOff("NFS_PARTICLES_HALF", 1.0f) > 0.0f;
         if (m_exposure > 0.0f)
         {
@@ -4232,9 +4369,18 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
             glDeleteTextures(1, &m_shadowMask);
         glGenTextures(1, &m_shadowMask);
         glBindTexture(GL_TEXTURE_2D, m_shadowMask);
-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RG8, halfW, halfH);   // r the ground's shadows, g the cars' sheen
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);   // r the ground's shadows, g the cars' sheen, b the AO
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (m_aoBlurred)
+            glDeleteTextures(1, &m_aoBlurred);
+        glGenTextures(1, &m_aoBlurred);   // NFS_SSAO: the AO blurred (g_aoBlurShader)
+        glBindTexture(GL_TEXTURE_2D, m_aoBlurred);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         m_postW = width;
@@ -4367,7 +4513,9 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
      * world's depth. */
     const bool shadowsHalf = shadows && !without(kPerfShadows) && m_shadowHalf && m_shadowProgram && m_shadowMask;
     const bool sheenOn = carSun > 0.0f && m_shadowProgram && m_shadowMask;
-    if (shadowsHalf || sheenOn)
+    const bool aoOn = m_ao > 0.0f && !without(kPerfAo) && m_shadowProgram && m_shadowMask && m_aoBlurProgram
+                      && m_aoBlurred;   // NFS_SSAO
+    if (shadowsHalf || sheenOn || aoOn)
     {
         glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_shadowMask, 0);
@@ -4382,8 +4530,22 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform2f(glGetUniformLocation(m_shadowProgram, "u_size"), float(width), float(height));
         glUniform1f(glGetUniformLocation(m_shadowProgram, "u_wantShadow"), shadowsHalf ? 1.0f : 0.0f);
         glUniform1f(glGetUniformLocation(m_shadowProgram, "u_wantSheen"), sheenOn ? 1.0f : 0.0f);
+        glUniform1f(glGetUniformLocation(m_shadowProgram, "u_wantAo"), aoOn ? 1.0f : 0.0f);
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, m_postDepth);
+        glActiveTexture(GL_TEXTURE0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (aoOn && m_aoBlurProgram && m_aoBlurred)
+    {
+        // The ambient occlusion blurred (g_aoBlurShader), from the mask's b.
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_aoBlurred, 0);
+        glUseProgram(m_aoBlurProgram);
+        glUniform1i(glGetUniformLocation(m_aoBlurProgram, "u_mask"), kAoUnit);
+        glUniform1i(glGetUniformLocation(m_aoBlurProgram, "u_depth"), 2);
+        glUniform2f(glGetUniformLocation(m_aoBlurProgram, "u_size"), float(width), float(height));
+        glActiveTexture(GL_TEXTURE0 + kAoUnit);
+        glBindTexture(GL_TEXTURE_2D, m_shadowMask);
         glActiveTexture(GL_TEXTURE0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
@@ -4437,7 +4599,15 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_smaaResult"), smaa::kResultUnit);
     glUniform1i(glGetUniformLocation(m_compositeProgram, "u_shadowHalf"), shadowsHalf ? 1 : 0);
     glUniform1f(glGetUniformLocation(m_compositeProgram, "u_carSun"), sheenOn ? carSun : 0.0f);
-    if (shadowsHalf || sheenOn)
+    glUniform1f(glGetUniformLocation(m_compositeProgram, "u_ao"), aoOn ? m_ao : 0.0f);
+    if (aoOn)
+    {
+        glUniform1i(glGetUniformLocation(m_compositeProgram, "u_aoBlurred"), kAoUnit);
+        glActiveTexture(GL_TEXTURE0 + kAoUnit);
+        glBindTexture(GL_TEXTURE_2D, m_aoBlurred);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    if (shadowsHalf || sheenOn || aoOn)
     {
         glUniform1i(glGetUniformLocation(m_compositeProgram, "u_shadowMask"), 10);
         glActiveTexture(GL_TEXTURE10);

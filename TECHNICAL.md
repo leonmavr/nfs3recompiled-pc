@@ -406,6 +406,34 @@ picture's alpha), and faded at the screen's edges, past which what casts may
 lie. Fainter in the rain and at night as the cars' own are.
 `NFS_OBJECT_SHADOWS`, 0.45.
 
+### Ambient occlusion (`NFS_SSAO`)
+
+Soft dark where things meet -- the foot of a wall or a fence, under and round
+a car, a building's corners, a planter on the road -- from the depth buffer,
+by day and by night (`thrashrenderer.cpp`; `NFS_SSAO`, 0.6, up to 1.5, `0`/`off`
+none). In the half-size pass the object shadows already have
+(`g_shadowMaskShader`, its mask now RGBA8: r the shadows, g the cars' sheen, b
+this), each pixel's place in the view comes back from the depth (1 - 1/z) and
+the projection, and its normal from the neighbours on the side with the
+smaller step, so an edge does not bend it. Twelve points on a spiral out to
+1.2 m round it on the screen (90 pixels at most), each in front of the
+surface occluding by how squarely it stands over it -- the cosine less 0.1, so
+the 16-bit depth's steps on a flat road do not -- and less the further it is;
+times 5, held to 1, faded out from 25 to 45 m where the depth's steps grow
+coarse. None on the sky or on a car's own pixels (its paint is lit its own
+way); a car still darkens the road round it. Each pixel's spiral is turned by
+its place in a 4x4 tile (a Bayer order) and a 4x4 box blur at half size
+(`g_aoBlurShader`, `m_aoBlurred`) takes in every turn once -- a pixel's own noise
+left a grain no small blur hid -- each texel weighed by how like in depth it is,
+so the dark does not cross an edge. The composite then takes it up from the
+four half-size texels round each pixel, again by depth (`aoUp`), and darkens
+the world by `NFS_SSAO` times it, before the object shadows and before the
+glow and the grade. Checked on a made-up scene in numpy with the shader's maths
+(2026-12-17): nothing on the open road or a wall's face, 0.33 on the road
+against a wall's foot falling to nothing 0.9 m out, a box on the road dark
+round its foot. `NFS_PERF_TRACE=2` times the frames without it ("ambient
+occlusion").
+
 ### The sun on the cars' paint
 
 `NFS_CAR_SUN` (1; up to 3, `0`/`off` none): a smeared sheen of sunlight on
@@ -5391,6 +5419,7 @@ the next time the game starts.
 | `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
 | `NFS_FSR` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE` under 1), its picture blitted up bilinear, as before; on, taken up by FSR 1's upscaling (EASU), the whole-picture pass at the world's size for it. Nothing at the whole size (Drawing the world smaller). |
 | `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
+| `NFS_SSAO` | on (`0.6`) | `0`/`off`: no ambient occlusion. A number up to 1.5: how dark where things meet (Ambient occlusion). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |

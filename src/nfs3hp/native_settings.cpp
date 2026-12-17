@@ -70,6 +70,7 @@ each one does.
 # NFS_POST_SMALL = on
 # NFS_FSR = on
 # NFS_HEIGHT_FOG = 0.7
+# NFS_SSAO = 0.6
 # NFS_GAMMA = 1.0
 # NFS_BRIGHTNESS = 1.0
 # NFS_CONTRAST = 1.0
