@@ -16,6 +16,8 @@ page (no saving: copy its lines by hand).  On it:
     darker, flat ground lighter, what stands up darkest), its road's nodes (the
     .col's road vectors, the ones native_world_objects.cpp places by) as a line,
     its collision walls (each node's left and right wall, the .col's) in red,
+    its flat cards (trees, bushes, the corn's and the forests' walls: billboards) in
+    orange,
     every tenth numbered, node 0 (the start and finish) marked, and the objects
     already in placements.txt for this track;
   - drag to move, the wheel to zoom;
@@ -108,6 +110,75 @@ def polygons(frd):
     return out
 
 
+def billboards(frd, folder, number):
+    """The track's flat cards seen from above: [x0, z0, x1, z1] each -- a polygon
+    standing up (its normal within 60 degrees of level) whose picture is cut out or
+    blended (its texture block's flags 4 or 2), or that assets/trees/models.txt draws as a
+    3D model instead (the corn's wall is opaque); of the blocks' high-detail polygons
+    (chunk 4) and their objects (each at its reference point).  A segment between the
+    card's two corners farthest apart."""
+    track = port_track.read_nfs3(frd.read_bytes())
+    blocks = track["lights"]   # the texture blocks (47 bytes): flags at 40, the .qfs index at 45
+    modelled = set()
+    models = ROOT / "assets" / "trees" / "models.txt"
+    if models.exists():
+        for line in models.read_text().splitlines():
+            w = line.split()
+            if w and not w[0].startswith("#"):
+                modelled.add(w[0].lower())
+    names = {}
+    qfs = folder / ("tr%02x0.qfs" % number)
+    if qfs.exists() and modelled:
+        from export_textures import fsh
+        from texture_pack import fnv
+        data, recs = fsh(qfs.read_bytes())
+        for q, (name, code, w, h, off) in enumerate(recs):
+            if code == 0x7e:
+                names[q] = "%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2]))
+
+    def flat_card(tex):
+        if tex >= len(blocks):
+            return False
+        e = blocks[tex]
+        return bool(e[40] & 6) or names.get(struct.unpack_from("<H", e, 45)[0], "") in modelled
+
+    out = []
+
+    def add(points, data):
+        count = len(points)
+        for at in range(0, len(data), 14):
+            idx = struct.unpack_from("<4H", data, at)
+            tex = struct.unpack_from("<H", data, at + 8)[0] & 0x7ff
+            if max(idx) >= count or not flat_card(tex):
+                continue
+            p = [points[i] for i in idx]
+            ax, ay, az = (p[1][k] - p[0][k] for k in range(3))
+            bx, by, bz = (p[2][k] - p[0][k] for k in range(3))
+            nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+            length = (nx * nx + ny * ny + nz * nz) ** 0.5
+            if length == 0 or abs(ny) / length > 0.5:
+                continue
+            best = max(((i, j) for i in range(4) for j in range(i + 1, 4)),
+                       key=lambda ij: (p[ij[0]][0] - p[ij[1]][0]) ** 2 + (p[ij[0]][2] - p[ij[1]][2]) ** 2)
+            a, b = p[best[0]], p[best[1]]
+            out.append([round(a[0], 2), round(a[2], 2), round(b[0], 2), round(b[2], 2)])
+
+    for b in track["blocks"]:
+        v = b["vertex_data"]
+        points = [struct.unpack_from("<3f", v, i * 12) for i in range(len(v) // 12)]
+        if b["chunks"][4]:
+            add(points, b["chunks"][4]["data"])
+        for objects in b["object_chunks"] or []:
+            for o in objects or []:
+                if o.get("cross_type") != 4 or len(o.get("head", b"")) < 12:
+                    continue
+                ox, oy, oz = struct.unpack_from("<3f", o["head"], 0)
+                ov = o["vertex_data"]
+                add([(x + ox, y + oy, z + oz) for x, y, z in
+                     (struct.unpack_from("<3f", ov, i * 12) for i in range(len(ov) // 12))], o["poly_data"])
+    return out
+
+
 def placed(number):
     out = []
     if PLACEMENTS.exists():
@@ -137,7 +208,7 @@ canvas { position: fixed; top: 36px; left: 0; }
 <canvas id="c"></canvas>
 <div id="out"><div id="info">-</div><div id="saved" style="font: 12px monospace; color: #8c8">-</div><textarea id="lines" spellcheck="false"></textarea></div>
 <script>
-const TRACK = __TRACK__, NODES = __NODES__, POLYS = __POLYS__, PLACED = __PLACED__;
+const TRACK = __TRACK__, NODES = __NODES__, POLYS = __POLYS__, PLACED = __PLACED__, CARDS = __CARDS__;
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 let W, H, scale = 1, ox = 0, oy = 0;
 const lines = document.getElementById('lines'), info = document.getElementById('info');
@@ -229,6 +300,10 @@ function draw() {
     });
     cx.closePath(); cx.stroke();
   }
+  // The flat cards (trees, bushes, the corn's and the forests' walls), orange.
+  cx.strokeStyle = '#ff9a2e'; cx.lineWidth = 1.5; cx.beginPath();
+  for (const c of CARDS) { const a = toScreen(c[0], c[1]), b = toScreen(c[2], c[3]); cx.moveTo(a[0], a[1]); cx.lineTo(b[0], b[1]); }
+  cx.stroke();
   // The road's nodes.
   cx.strokeStyle = '#d8c060'; cx.lineWidth = 1; cx.beginPath();
   NODES.forEach((n, i) => { const s = toScreen(n[0], n[2]); i ? cx.lineTo(s[0], s[1]) : cx.moveTo(s[0], s[1]); });
@@ -403,7 +478,8 @@ def main():
     for key, value in (("__TRK__", "%03d" % args.track), ("__TRACK__", str(args.track)), ("__NAME__", args.name),
                        ("__NODES__", json.dumps(nodes(folder, args.track), separators=(",", ":"))),
                        ("__POLYS__", json.dumps(polygons(frd), separators=(",", ":"))),
-                       ("__PLACED__", json.dumps(placed(args.track), separators=(",", ":")))):
+                       ("__PLACED__", json.dumps(placed(args.track), separators=(",", ":"))),
+                       ("__CARDS__", json.dumps(billboards(frd, folder, args.track), separators=(",", ":")))):
         page = page.replace(key, value)
     out = Path(args.out) if args.out else ROOT / "Claude outputs" / ("place_trk%03d.html" % args.track)
     out.parent.mkdir(parents=True, exist_ok=True)
