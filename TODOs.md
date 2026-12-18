@@ -4,6 +4,32 @@ Features to implement in the future. Generally try to implement them with
 low-cost solutions. We want the game to be playable on low-end CPUs too.
 
 ### Graphics/immersion
+- [ ] The scenic backdrops (the mountains, hills and fields round each track)
+  are a horizon ring of small pictures (64x64 or 128x128) that turns with the
+  camera and never comes nearer: flat, pixelated, a stepped skyline, no
+  parallax. Plan (2026-12-18), in this order:
+  1. Layered parallax panorama (the easiest, and it keeps the design).
+     - For each backdrop strip, a script makes a map of its zones from the
+       game's own picture: snow, bare rock, pine forest, grass and fields. Then
+       it paints each zone again at 8-16x the resolution with CC0 photographic
+       textures (aerial rock, forest canopy, snow, grass). The layout stays the
+       same (the same peaks, snow patches and tree zones), but the picture
+       becomes sharp and realistic, with a smooth skyline.
+     - The same zone map divides the strip into 2-3 depth layers: far peaks
+       and snow, middle ridges, and near forested hills. The renderer draws
+       each layer as its own ring at a different distance (for example 3 km,
+       1.5 km and 700 m) round the track, not round the camera. When you
+       drive, the near ridges move against the far peaks: that is the
+       parallax. Each far layer also gets more haze (bluer and lighter).
+     - Medium work. Everything is pictures and one new draw pass, so the cost
+       at run time is very small.
+  2. True 3D terrain. A script makes a height mesh from the skyline of each
+     layer, with ridges that fall off behind, textured from the same zone map,
+     with sun shading, fog and LOD. Real parallax and lighting, but more work,
+     more cost at run time, and it agrees less with the original design. For
+     the nearest hills only.
+  3. (Not recommended.) A parallax shader on the existing strip: cheap, but at
+     that distance the effect is too small to see.
 - [x] More realistic snow/mud/ground and finer particles that react to speed
   (density/height/profile reaction) and fall with gravity. I tihnk currently the
   game uses static images for it. If you find a cheap procudural approach that

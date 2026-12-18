@@ -72,6 +72,7 @@ constexpr double kDepthSlack = 16.0;      // Glide's depth (of 65536): a card's 
 constexpr unsigned kDepthTrial = 300;     // corners held to the formula before it is given up for the cards' own
 constexpr float kNearPixels = 70.0f;      // a tree this tall on the screen gets its near-only triangles
 constexpr float kAlphaRef = 0.5f;         // the leaves cut out where their alpha is below
+constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
 constexpr double kRowFar = 300.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
 constexpr x86::reg32 kModelAddress = 0xfff00000u;   // the textures' addresses: past any of the game's
 constexpr int kMostSide = 4096;
@@ -99,7 +100,13 @@ struct ModelMesh
      * taller card's field is drawn at most rowMost tall, and the patch grows
      * with its plants every way (rowLength too), so they keep their shape. */
     double rowDesign = 0.0, rowMost = 0.0;
+    bool rowKeep = false;  // "keep": the card drawn too, behind its rows (the field's depth)
     bool hidden = false;   // "-  -  hide": the game's picture drawn as nothing (its field's other cards stand for it)
+    /* An animated mesh ("anim N seconds", then "frame k" and a "p x y z" for
+     * each vertex): its corners' places in each of N frames, a cycle of
+     * `period` seconds, drawn between the two frames either side. */
+    std::vector<std::vector<float>> frames;
+    double period = 0.0;
 };
 }  // namespace
 
@@ -125,6 +132,23 @@ struct ThrashRenderer::ModelSet
     double scaleX = 1, scaleY = 1, centreX = 0, centreY = 0, depthScale = 0, depthOffset = 0;
     modelfin::Trees trees;                       // which trees are drawn, and each one's yaw
     std::unordered_set<long long> rowsDrawn;     // the field's patches drawn in this view, by where they stand
+    /* Every patch a card has told, kept by where it stands while the camera is
+     * within kRowForget of it: drawn in each view whether or not its card is
+     * (a card seen from behind, off the screen or cut by it is not sent, and
+     * its patches flickered with the angle). */
+    struct RowPatch
+    {
+        int model;
+        double world[3], up[3], right[3];
+        double reach, height;
+        x86::reg32 rgb;
+    };
+    std::unordered_map<long long, RowPatch> rowKnown;
+    bool pending = false;                        // a view begun whose known patches and objects are not drawn yet
+    std::unordered_map<std::string, int> byName; // the world's objects' models (objects.txt)
+    std::vector<WorldObject> objects;            // this frame's (setWorldObjects)
+    double seconds = 0.0;
+    std::vector<float> animated;                 // an animated mesh's corners now (kept: no allocation an object)
     /* The depth the game's cards have against what setModelView says they
      * should: corners held to it, and how many were off by more than
      * kDepthSlack.  Most of the first kDepthTrial off, and each tree takes
@@ -224,10 +248,21 @@ bool readMesh(const std::string& path, ModelMesh& model)
     const std::vector<std::string> all = lines(path);
     if (all.empty() || words(all[0]) != std::vector<std::string>{ "nfs3-model", "1" })
         return false;
+    std::size_t wanted = 0;
     for (const std::string& line : all)
     {
         const std::vector<std::string> w = words(line);
-        if (w.size() == 7 && w[0] == "v")
+        if (w.size() == 3 && w[0] == "anim")
+        {
+            wanted = std::size_t(SDL_atoi(w[1].c_str()));
+            model.period = SDL_atof(w[2].c_str());
+        }
+        else if (w.size() == 2 && w[0] == "frame")
+            model.frames.emplace_back();
+        else if (w.size() == 4 && w[0] == "p" && !model.frames.empty())
+            for (int k = 1; k < 4; ++k)
+                model.frames.back().push_back(float(SDL_atof(w[std::size_t(k)].c_str())));
+        else if (w.size() == 7 && w[0] == "v")
             for (int k = 1; k < 7; ++k)
                 model.vertices.push_back(float(SDL_atof(w[std::size_t(k)].c_str())));
         else if (w.size() == 5 && w[0] == "t")
@@ -241,6 +276,15 @@ bool readMesh(const std::string& path, ModelMesh& model)
     for (std::uint32_t index : model.triangles)
         if (index >= count)
             return false;
+    // An animation whose frames do not each place every corner is left out (the mesh drawn still).
+    bool whole = wanted > 0 && model.frames.size() == wanted && model.period > 0.0;
+    for (const std::vector<float>& f : model.frames)
+        whole = whole && f.size() == count * 3;
+    if (!whole)
+    {
+        model.frames.clear();
+        model.period = 0.0;
+    }
     return count > 0 && !model.triangles.empty();
 }
 
@@ -361,6 +405,7 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     model.rowLength = SDL_atof(w[6].c_str());
                     model.rowDesign = w.size() >= 9 && w[7][0] != '#' ? SDL_atof(w[7].c_str()) : 0.0;
                     model.rowMost = w.size() >= 9 && w[8][0] != '#' ? SDL_atof(w[8].c_str()) : 0.0;
+                    model.rowKeep = w.size() >= 10 && w[9] == "keep";
                     if (!(model.rowHeight > 0.0 && model.rowLength > 0.1))
                         model.row = false;
                 }
@@ -383,6 +428,28 @@ int ThrashRenderer::modelFor(const std::string& picture)
                 set.byPicture[model.picture] = int(set.models.size());
                 SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[MODEL] %s for the game's %s: %zu triangles",
                             w[1].c_str(), model.picture.c_str(), model.triangles.size());
+                set.models.push_back(std::move(model));
+            }
+            /* assets/objects/objects.txt: "<name> <mesh> <picture>" a line -- the
+             * world's own objects, placed by the game (setWorldObjects). */
+            const char* base = SDL_GetBasePath();
+            const std::string objects = std::string(base ? base : "") + "assets/objects/";
+            for (const std::string& line : lines(objects + "objects.txt"))
+            {
+                const std::vector<std::string> w = words(line);
+                if (w.size() < 3 || w[0][0] == '#')
+                    continue;
+                ModelSet::Model model;
+                model.picture = "object:" + w[0];
+                if (!readMesh(objects + w[1], model) || !(model.levels = readPicture(objects + w[2], model.side)))
+                {
+                    SDL_Log("[MODEL] cannot read the object %s (%s, %s): left out", w[0].c_str(), w[1].c_str(), w[2].c_str());
+                    continue;
+                }
+                model.address = kModelAddress + x86::reg32(set.models.size());
+                set.byName[w[0]] = int(set.models.size());
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[MODEL] object %s: %zu triangles, %zu frames over %.1f s",
+                            w[0].c_str(), model.triangles.size() / 3, model.frames.size(), model.period);
                 set.models.push_back(std::move(model));
             }
         }
@@ -436,6 +503,7 @@ void ThrashRenderer::modelViewBegun()
         return;
     m_models->known = false;
     m_models->stale = true;
+    m_models->pending = true;
     ++m_models->view;
 }
 
@@ -706,6 +774,20 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         to = std::max(to, r);
     }
     const double slot = length / runPerUnit;
+    /* A field whose card is drawn too ("keep"): its rows stood out in front of
+     * the card (the side the camera sees it from), not half behind it. */
+    double front[3] = { 0.0, 0.0, 0.0 };
+    if (m.rowKeep)
+    {
+        double normal[3];
+        cross3(along, down, normal);
+        if (normalise3(normal))
+        {
+            const double toward = dot3(normal, origin) > 0.0 ? -1.0 : 1.0;
+            for (int c = 0; c < 3; ++c)
+                front[c] = normal[c] * toward * kRowFront * 0.5 * length;
+        }
+    }
     long long first = 0;
     const int count = modelfin::rowSlots(from, to, slot, kMostSlots, first);
     for (int k = 0; k < count; ++k)
@@ -714,7 +796,7 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         const double s = axis == 0 ? base : at, t = axis == 0 ? at : base;
         double foot[3];
         for (int c = 0; c < 3; ++c)
-            foot[c] = origin[c] + s * along[c] + t * down[c];
+            foot[c] = origin[c] + s * along[c] + t * down[c] + front[c];
         if (foot[2] < kBehind)
             continue;
         double world[3];
@@ -731,9 +813,122 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         double way[3];
         for (int c = 0; c < 3; ++c)
             way[c] = turned ? -right[c] : right[c];
+        // Kept, in the world's terms, for the views its card is not sent in (drawWorldExtras).
+        ModelSet::RowPatch patch{};
+        patch.model = model;
+        std::copy(world, world + 3, patch.world);
+        for (int j = 0; j < 3; ++j)
+        {
+            patch.up[j] = up[0] * set.matrix[j * 3 + 0] + up[1] * set.matrix[j * 3 + 1] + up[2] * set.matrix[j * 3 + 2];
+            patch.right[j] = way[0] * set.matrix[j * 3 + 0] + way[1] * set.matrix[j * 3 + 1] + way[2] * set.matrix[j * 3 + 2];
+        }
+        patch.reach = 0.5 * length;
+        patch.height = height;
+        patch.rgb = rgb;
+        set.rowKnown[key] = patch;
         drawModel(model, foot, up, way, 0.5 * length, height, rgb);
     }
-    return true;
+    return !m.rowKeep;
+}
+
+/* A world point (the game's) into this view: p M + T. */
+static void intoView(const double matrix[9], const double move[3], const double world[3], double view[3], bool point)
+{
+    for (int k = 0; k < 3; ++k)
+        view[k] = world[0] * matrix[0 * 3 + k] + world[1] * matrix[1 * 3 + k] + world[2] * matrix[2 * 3 + k]
+                + (point ? move[k] : 0.0);
+}
+
+bool ThrashRenderer::modelsPending()
+{
+    const bool pending = m_models->pending;
+    m_models->pending = false;
+    return pending;
+}
+
+void ThrashRenderer::setWorldObjects(const WorldObject* objects, int count, double seconds)
+{
+    if (!m_models)
+        modelFor(std::string());   // objects.txt is read with the models
+    ModelSet& set = *m_models;
+    set.objects.assign(objects, objects + std::max(0, count));
+    set.seconds = seconds;
+}
+
+/* A view's own drawing, at its first triangle of the world (finishTriangle):
+ * the field patches known within kRowNear in front of the camera (whether or
+ * not their cards are sent this view), forgetting those past kRowForget; and
+ * the world's objects, each at its frame of its animation. */
+void ThrashRenderer::drawWorldExtras()
+{
+    constexpr double kRowNear = 220.0;     // m: known patches drawn this near
+    constexpr double kRowForget = 450.0;   // m: and forgotten this far
+    ModelSet& set = *m_models;
+    if (!set.known && set.stale && s_cameraSource)
+    {
+        set.stale = false;
+        float matrix[9], move[3], projection[4], depth[2];
+        if (s_cameraSource(matrix, move, projection, depth))
+            setModelView(matrix, move, projection[0], projection[1], projection[2], projection[3], depth[0], depth[1]);
+    }
+    if (!set.known || !set.on)
+        return;
+    set.treeDepth[0] = set.depthOffset;
+    set.treeDepth[1] = set.depthScale;
+    double eye[3];
+    for (int j = 0; j < 3; ++j)
+        eye[j] = -(set.move[0] * set.matrix[j * 3 + 0] + set.move[1] * set.matrix[j * 3 + 1] + set.move[2] * set.matrix[j * 3 + 2]);
+    for (auto it = set.rowKnown.begin(); it != set.rowKnown.end();)
+    {
+        const ModelSet::RowPatch& p = it->second;
+        const double d[3] = { p.world[0] - eye[0], p.world[1] - eye[1], p.world[2] - eye[2] };
+        const double far = std::sqrt(dot3(d, d));
+        if (far > kRowForget || p.model >= int(set.models.size()))
+        {
+            it = set.rowKnown.erase(it);
+            continue;
+        }
+        if (far <= kRowNear && set.view <= 1)   // the main view's (the mirror's is small: its cards' own)
+        {
+            double foot[3], up[3], right[3];
+            intoView(set.matrix, set.move, p.world, foot, true);
+            intoView(set.matrix, set.move, p.up, up, false);
+            intoView(set.matrix, set.move, p.right, right, false);
+            if (foot[2] > -(p.height + 2.0 * p.reach) && set.rowsDrawn.insert(it->first).second)
+                drawModel(p.model, foot, up, right, p.reach, p.height, p.rgb);
+        }
+        ++it;
+    }
+    for (const WorldObject& o : set.objects)
+    {
+        const auto found = set.byName.find(std::string(o.name, strnlen(o.name, sizeof o.name)));
+        if (found == set.byName.end())
+            continue;
+        const ModelSet::Model& m = set.models[std::size_t(found->second)];
+        const double at[3] = { o.at[0], o.at[1], o.at[2] }, nose[3] = { o.nose[0], o.nose[1], o.nose[2] },
+                     upW[3] = { o.up[0], o.up[1], o.up[2] };
+        double foot[3], up[3], right[3];
+        intoView(set.matrix, set.move, at, foot, true);
+        if (foot[2] < -30.0)
+            continue;
+        intoView(set.matrix, set.move, upW, up, false);
+        intoView(set.matrix, set.move, nose, right, false);
+        if (!normalise3(up) || !normalise3(right))
+            continue;
+        const float* positions = nullptr;
+        if (!m.frames.empty())
+        {
+            const double cycle = std::fmod(std::max(0.0, set.seconds), m.period) / m.period * double(m.frames.size());
+            const std::size_t a = std::size_t(cycle) % m.frames.size(), b = (a + 1) % m.frames.size();
+            const float f = float(cycle - std::floor(cycle));
+            set.animated.resize(m.frames[a].size());
+            for (std::size_t i = 0; i < set.animated.size(); ++i)
+                set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
+            positions = set.animated.data();
+        }
+        // The mesh is made in metres (x, z over its reach, y over its height): 1.5 and 1.6 at scale 1 (objects.txt).
+        drawModel(found->second, foot, up, right, 1.5 * o.scale, 1.6 * o.scale, 0xffffffu, positions);
+    }
 }
 
 /* A triangle of a model, clipped at kNearestZ, onto the screen as the game's
@@ -768,7 +963,7 @@ void ThrashRenderer::emitModelTriangle(const ModelCorner (&corners)[3])
 }
 
 void ThrashRenderer::drawModel(int model, const double foot[3], const double up[3], const double right[3],
-                               double reach, double height, x86::reg32 rgb)
+                               double reach, double height, x86::reg32 rgb, const float* positions)
 {
     ModelSet& set = *m_models;
     const ModelSet::Model& m = set.models[std::size_t(model)];
@@ -821,10 +1016,11 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
     for (std::size_t i = 0; i < count; ++i)
     {
         const float* v = &m.vertices[i * 6];
+        const float* p = positions ? positions + i * 3 : v;   // an animation's frame, or the mesh at rest
         ModelCorner& c = corners[i];
-        c.x = foot[0] + v[0] * X[0] + v[1] * Y[0] + v[2] * Z[0];
-        c.y = foot[1] + v[0] * X[1] + v[1] * Y[1] + v[2] * Z[1];
-        c.z = foot[2] + v[0] * X[2] + v[1] * Y[2] + v[2] * Z[2];
+        c.x = foot[0] + p[0] * X[0] + p[1] * Y[0] + p[2] * Z[0];
+        c.y = foot[1] + p[0] * X[1] + p[1] * Y[1] + p[2] * Z[1];
+        c.z = foot[2] + p[0] * X[2] + p[1] * Y[2] + p[2] * Z[2];
         c.s = double(v[3]) * kGlideSpan;
         c.t = double(v[4]) * kGlideSpan;
         x86::reg32 colour = 0xff000000u;

@@ -28,7 +28,7 @@
  *
  * Here a kind-1 object whose model (its XOBJ, type 4, crossno = index, in one
  * of its block's four lists at +0x564) is a lamp post -- tall and thin -- or a
- * tree -- 2.5 to 25 m tall, within 10 m of its foot, one to two quads (a
+ * tree -- 2.5 to 45 m tall, within 10 m of its foot, one to two quads (a
  * billboard or two crossed: Redrock's and Hometown's trees, Atlantica's palms,
  * Country Woods' pines; nearly every kind-1 object is one) -- is taken
  * as a sign for that one question (its kind 2 while sub_41d350 runs), so it is
@@ -149,7 +149,7 @@ constexpr float kClearance = 5.0f;                   // m: no car this near when
 struct Shape
 {
     float lampHeight = 4.0f, lampRadius = 0.6f;               // a lamp post: taller, thinner
-    float treeLow = 2.5f, treeHigh = 25.0f, treeRadius = 10.0f; // a tree: a billboard or crossed ones
+    float treeLow = 2.5f, treeHigh = 45.0f, treeRadius = 10.0f; // a tree: a billboard or crossed ones (Rocky Pass's pines, on slopes: up to 41 m from foot to top)
     x86::reg32 treeVerts = 8;
 };
 constexpr Shape kShape{};

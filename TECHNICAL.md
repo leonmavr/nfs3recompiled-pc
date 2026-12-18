@@ -2606,6 +2606,37 @@ reaches (`modelfin::rowSlots`), each drawn once a view by where it stands in
 the world, half turned end for end. A card wholly farther than 300 m
 (`kRowFar`) is drawn as the game's, and so is a hidden one.
 
+**The corn, steadier and deeper** (later the same day). A card seen from
+behind, off the screen or cut by its edge is not sent, so its patches came and
+went with the angle. Now every patch a card tells is kept by where it stands
+in the world (`rowKnown`) and drawn in each view, sent or not, while the
+camera is within 220 m (forgotten past 450 m): the view's known patches are
+drawn at its first triangle of the world (`drawWorldExtras`, from
+`finishTriangle`). And the wall's cards are drawn too ("keep" in models.txt),
+behind the rows (stood out 0.45 of a patch's half length in front of the card,
+on the side the camera sees): their picture is the field seen deep
+(`tools/make_corn_wall.py`, in Blender: rows of the port's corn going back 40 m
+up an orthographic view tilted 14 degrees, two patches wide so it repeats
+along the card, laid over the field's dark green, turned as the card's picture
+lies), so no sky shows where the game's wall stood taller than the plants.
+
+**The world's own animated objects** (`NFS_WORLD_OBJECTS`, on).
+`assets/objects/objects.txt` names their models (`<name> <mesh> <picture>`), a
+mesh with an animation: `anim N seconds`, then `frame k` and a `p x y z` for
+each vertex, drawn between the two frames either side. `placements.txt` places
+them: track, road node, metres across, along and up, yaw from the road's right,
+scale, name. `native_world_objects.cpp` sends them with the race's seconds each
+view (`glide2x::worldObjects`); the renderer draws them at the view's first
+triangle of the world, with the trees' camera (`drawWorldExtras`). The first:
+"Low Poly Cow" by xTerryx (OpenGameArt, CC0), `tools/make_cow.py` in Blender:
+its neck (Bone.003) turned round about its foot -- left, down, right, up --
+twelve frames in three seconds (1175 triangles), its own picture of black and
+white patches; on Hometown's finish line (node 0) for testing.
+
+**Rocky Pass's pines knocked down**: a tree is now up to 45 m from foot to top
+(`treeHigh`; on its slopes a pine's card reaches 41 m), so the tall pines fall
+as the others do.
+
 **Rocky Pass's trees** (2026-12-18). The bush (tr030.qfs #107) is grown as the
 other trees (`coast_live_oak`, 2.6 m). The pine #151 grown again: Decimate's
 collapse had joined a branch's tip to the trunk's foot and top in one sheet of

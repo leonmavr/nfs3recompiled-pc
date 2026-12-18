@@ -87,6 +87,18 @@ void modelCameraSource(ModelCameraSource source);
 /* A view's drawing begins: its camera is read again at its first tree card. */
 void modelViewBegun();
 
+/* The world's own animated objects (assets/objects/objects.txt; native_world_objects.cpp
+ * places them): each frame, the ones to draw -- their model's name, where they stand in
+ * the game's world, the way their nose points, up, their scale -- and the race's seconds
+ * for their animation.  ThrashRenderer::WorldObject's layout. */
+struct WorldObject
+{
+    char name[24];
+    float at[3], nose[3], up[3];
+    float scale;
+};
+void worldObjects(const WorldObject* objects, int count, double seconds);
+
 /* The camera's motion over the race's last tick, for the motion blur: a point
  * p in this view was at p R + T in the last tick's (R row-major); on false,
  * none known. */

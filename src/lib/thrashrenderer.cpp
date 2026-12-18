@@ -7240,10 +7240,22 @@ void ThrashRenderer::drawCorners(const Corner& a, const Corner& b, const Corner&
 
 void ThrashRenderer::finishTriangle(ThrashVertex* out)
 {
+    const bool fogged = (m_fogMode & 0x3) == 0x2;
+    /* A view's first triangle of the world: its known field patches and the
+     * world's objects first (thrashmodels.cpp), the triangle kept aside while
+     * they are added. */
+    if (fogged && m_models && !m_drawingModel && modelsPending())
+    {
+        ThrashVertex kept[3] = { out[0], out[1], out[2] };
+        drawWorldExtras();
+        out = reserveTriangle();
+        out[0] = kept[0];
+        out[1] = kept[1];
+        out[2] = kept[2];
+    }
     // A piece of one of the game's flat trees: its 3D model drawn there instead (thrashmodels.cpp).
     if (m_textureModel >= 0 && !m_drawingModel && drawModelFin(out))
         return;
-    const bool fogged = (m_fogMode & 0x3) == 0x2;
     const x86::reg8 combine[4] = { x86::reg8(m_colorFactor != 0.f && !m_textureSkid),
                                    x86::reg8(m_alphaFactor != 0.f), 0, x86::reg8(fogged) };
     if ((m_wrapS || m_wrapT) && rebaseOn())

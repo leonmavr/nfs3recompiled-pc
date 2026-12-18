@@ -200,6 +200,17 @@ public:
      * (modelViewBegun); a view with none known draws the game's trees. */
     typedef bool (*ModelCameraSource)(float matrix[9], float move[3], float projection[4], float depth[2]);
     static void setModelCameraSource(ModelCameraSource source);
+    /* The world's own objects (assets/objects/objects.txt), animated: each frame,
+     * the ones to draw -- their model's name, where they stand (the game's
+     * world), the way their nose points and up, their scale -- and the race's
+     * seconds, for their animation.  Drawn in each view (drawWorldExtras). */
+    struct WorldObject
+    {
+        char name[24];
+        float at[3], nose[3], up[3];
+        float scale;
+    };
+    void setWorldObjects(const WorldObject* objects, int count, double seconds);
     void modelViewBegun();
     void setModelView(const float matrix[9], const float move[3], float scaleX, float scaleY, float centreX,
                       float centreY, float depthScale, float depthOffset);
@@ -335,7 +346,9 @@ private:
     int modelFor(const std::string& picture);
     bool drawModelFin(const ThrashVertex* fin);
     void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
-                   double height, x86::reg32 rgb);
+                   double height, x86::reg32 rgb, const float* positions = nullptr);
+    void drawWorldExtras();   // a view's known field patches and world objects (thrashmodels.cpp)
+    bool modelsPending();     // a view's extras not drawn yet (and now they will be)
     void emitModelTriangle(const ModelCorner (&corners)[3]);
     bool drawModelRow(int model, const void* corners, x86::reg32 rgb);   // a field's rows (thrashmodels.cpp)
     x86::reg32 modelTexture(int model);

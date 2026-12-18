@@ -1,0 +1,4 @@
+# The world's own objects (src/lib/thrashmodels.cpp, setWorldObjects), placed by
+# placements.txt (src/nfs3hp/native_world_objects.cpp):
+# <name> <mesh> <picture>
+cow cow.mesh cow.png   # Low Poly Cow by xTerryx (OpenGameArt, CC0), looking round: tools/make_cow.py

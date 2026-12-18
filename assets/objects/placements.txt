@@ -1,0 +1,6 @@
+# Where the world's objects stand (src/nfs3hp/native_world_objects.cpp):
+# <track> <node> <across, m> <along, m> <up, m> <yaw, degrees> <scale> <name>
+#   track: the game's number (0 Hometown); node: of its road (0 the start/finish);
+#   across: metres to the road's right; yaw: its nose from the road's right towards
+#   the road's way on (90: facing along the road).
+0 0 0.0 0.0 0.0 0.0 1.0 cow   # for testing: on the finish line, side on to the road

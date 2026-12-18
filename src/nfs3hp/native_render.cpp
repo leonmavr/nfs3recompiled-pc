@@ -34,6 +34,7 @@
  * memory once a second (nativeCheckWhole in native_vertices.cpp). */
 namespace nfs3hp
 {
+void worldObjectsFrame(win32::WinApplication* app);   // native_world_objects.cpp
 
 // nfs3hp_main.cpp: a view pass's kind as the main view's where the mirror is drawn in full.
 x86::reg32 mirrorAsMain(x86::reg32 kind);
@@ -5942,6 +5943,7 @@ void begin(win32::WinApplication* app, x86::reg32 view)
     s_view = view;
     static const bool registered = (win32::glide2x::modelCameraSource(read), true);
     (void)registered;
+    worldObjectsFrame(app);   // the world's animated objects (native_world_objects.cpp)
     win32::glide2x::modelViewBegun();
 }
 }

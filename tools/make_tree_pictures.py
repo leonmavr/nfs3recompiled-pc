@@ -192,7 +192,7 @@ def main():
                 "# written by tools/make_tree_pictures.py (tools/trees3d.py):\n"
                 "# <the game's picture, as texture packs name it: side_hash.png>  <mesh>  <its picture>\n"
                 "#   then \"row <s|t><0|1> <height share> <metres> <made for, m> <tallest, m>\": a field's rows along the card\n"
-                "#   (its ground at the picture's s or t of 0 or 256); \"<picture> - - hide\": drawn as nothing\n")
+                "#   (its ground at the picture's s or t of 0 or 256), then \"keep\" to draw the card too; \"<picture> - - hide\": drawn as nothing\n")
         for track, number, name, title, pack in lines:
             f.write("%s %s.mesh %s.png   # %s (trk%03d #%d)\n" % (pack, name, name, title, track, number))
         for line in kept:

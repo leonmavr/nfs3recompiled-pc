@@ -176,6 +176,13 @@ void modelViewBegun()
         s_directRenderer->modelViewBegun();
 }
 
+void worldObjects(const WorldObject* objects, int count, double seconds)
+{
+    static_assert(sizeof(WorldObject) == sizeof(ThrashRenderer::WorldObject), "the same layout");
+    if (s_directRenderer)
+        s_directRenderer->setWorldObjects(reinterpret_cast<const ThrashRenderer::WorldObject*>(objects), count, seconds);
+}
+
 void cameraMotion(bool known, const float R[9], const float T[3])
 {
     if (s_directRenderer)
