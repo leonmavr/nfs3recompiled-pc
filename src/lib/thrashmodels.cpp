@@ -22,9 +22,9 @@
  * each half of the picture, the trunk on the picture's right edge and its foot
  * on the bottom one -- seen as flat as soon as the camera passes one edge on.
  * A picture listed in assets/trees/models.txt is drawn as a mesh instead
- * (tools/make_tree3d.py: a trunk, branches and cards of leaf clusters round
- * the crown, assets/trees/autumn_tree.mesh, its picture beside it), the game's
- * cards never.
+ * (grown in Blender by Sapling Tree Gen, tools/make_tree3d.py; its picture
+ * drawn from the game's, tools/make_tree_pictures.py; the list of trees in
+ * tools/trees3d.py), the game's cards never.
  *
  * Nothing of the game's has to know: each triangle of such a picture that
  * reaches the renderer (finishTriangle) -- a card whole, or a piece of one the
@@ -54,7 +54,7 @@
  * corners' colours, the night and the track's shade in them) times the mesh's
  * own shade (the crown darker inside and below).  Clipped at kNearestZ in the
  * view.  The cut-out leaves have no halo: the picture's see-through texels
- * hold their nearest leaf's colour (tools/generate_tree_atlas.py), and each
+ * hold their nearest leaf's colour (tools/make_tree_pictures.py), and each
  * smaller level keeps as much of the leaves as the whole one (coverage, at the
  * alpha test's level), so a far tree does not thin to nothing.  The near-only
  * triangles (a mesh's lod 1) only for a tree kNearPixels tall on the screen

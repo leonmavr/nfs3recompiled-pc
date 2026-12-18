@@ -434,77 +434,124 @@ against a wall's foot falling to nothing 0.9 m out, a box on the road dark
 round its foot. `NFS_PERF_TRACE=2` times the frames without it ("ambient
 occlusion").
 
-### 3D trees (`NFS_TREES_3D`)
+### 3D trees (`NFS_TREES_3D`), and 3D models for the game's flat objects
 
-The game's trees are cards: Hometown's orange autumn tree (`tr000.qfs` #165,
-about 200 of them, a dozen track objects and the rest the blocks' scenery) is
-three of them standing out from its trunk at about 120 degrees, each half of
-the picture -- its trunk on the picture's right edge, its foot on the bottom
-one -- 12 m tall and 5.5 m from the trunk to the crown's edge. Seen along a
-card, the tree was a line. Now it is a mesh (`src/lib/thrashmodels.cpp`): a
-trunk, nine branches and some 290 cards of leaf clusters round the crown, 820
-triangles (`assets/trees/autumn_tree.mesh`, made by `tools/make_tree3d.py` in
-Blender; its picture, leaf clusters and bark, by `tools/generate_tree_atlas.py`,
-in the game's tree's own colours), as tall as the game's tree and as wide
-across every way as the game's is across its cards.
+The game's trees are cards: a few quads standing out from the trunk, each
+showing half the tree's picture (the trunk on one upright edge, the foot on
+the bottom one). Hometown's orange autumn tree (`tr000.qfs` #165, about 200 of
+them) is three at about 120 degrees, 12 m tall, 5.5 m from the trunk to the
+crown's edge; seen along a card it was a line. Now 21 of the nine tracks'
+tree pictures are drawn as real trees (`assets/trees/`): Hometown's five and
+its pine, Redrock Ridge's and Lost Canyons' desert trees, Rocky Pass's,
+Country Woods' and The Summit's pines, Country Woods' frosted birch.
+`NFS_TREES_3D=0` (or `off`) draws the game's cards again; `NFS_MODEL_TRACE=1`
+logs once a second the trees and triangles drawn a frame, the views and
+cards seen, and which depth the trees take.
 
-The game knows nothing of it. `assets/trees/models.txt` names a picture of the
-game's by its texture-pack name; such a picture's triangles reaching the
-renderer (`finishTriangle`) are never drawn, each one -- a whole card, or a
-piece the game subdivided or cut at the near plane or the screen's edge --
-telling the tree instead. Its corners come back into the view from the screen
-and 1/w through the view's projection, read when the renderer meets the
-view's first tree card (`modelcamera`, `native_render.cpp`, through
-`glide2x::modelCameraSource`): the view each view pass (`sub_41b9b0`) is
-entered with -- the main one and the mirror's -- its matrix and move, and the
-projection the card was just put on the screen through. Read there because
+**The models.** Each is grown in Blender by Sapling Tree Gen (the free
+extension, extensions.blender.org, installed in Leo's Blender) from a species
+preset -- `cambridge_oak`, `coast_live_oak`, `silver_birch`, `balsam_fir` --
+kept light (`tools/trees3d.py`: three levels of branches, a few cards of leaf
+clusters on each twig, square cards; the presets alone grow 300 000 to
+900 000 triangles, these 5 000 to 11 000, of which half are near only), at
+the game's tree's height (`tools/make_tree3d.py`, run in Blender). The
+branches fork and bend as the species does; the leaves grow along the
+twigs, each card a cluster of them -- a twig, its leaves, a side twig or two
+-- or for a conifer a fir's branch tip, side shoots of needles up a main one.
+Not balls of leaves nor crossed cards round the crown: both looked made
+(2026-12-18). The pictures (`tools/make_tree_pictures.py`, 512 x 512: three
+cluster cards and a strip of bark) are drawn from the game's tree's picture
+alone: leaves and needles in colours taken at random from its crown, the
+bark in its trunk's (a pine's brown where its picture has needles to the
+ground). The GPL extension's own leaf pictures are not used: the repository
+is not GPL; what Sapling grows is the port's own. Every see-through texel
+holds its nearest leaf's colour, and the renderer makes each smaller level
+keep as much of the leaves above the alpha test as the whole picture
+(coverage), so there is no halo round the leaves and a far tree does not thin
+to its twigs. Near only (lod 1, drawn for a tree 70 pixels tall on the screen
+and more): the twigs and every third leaf card.
+
+**Drawing them** (`src/lib/thrashmodels.cpp`). The game knows nothing of
+it. `assets/trees/models.txt` names a picture of the game's by its
+texture-pack name (`<side>_<hash>.png`, Texture packs); such a picture's
+triangles reaching the renderer (`finishTriangle`) are never drawn, each one
+-- a whole card, or a piece the game subdivided or cut at the near plane or
+the screen's edge -- telling the tree instead. Its corners come back into the
+view from the screen and 1/w through the view's projection, read when the
+renderer meets the view's first tree card (`modelcamera`, `native_render.cpp`,
+through `glide2x::modelCameraSource`): the view each view pass (`sub_41b9b0`)
+is entered with -- the main one and the mirror's -- its matrix and move, and
+the projection the card was just put on the screen through. Read there because
 the game draws a view through its own code whenever the FPU is not at single
 precision, and a camera handed over from inside the port's view pass never
-came (2026-12-18: the trace's views 0, every card drawn flat). And with their s and t the card's plane is P(s, t) = O + sA + tB:
-256|B| tall up -B, reaching 256|A|, its upright edges' feet P(256, 256) --
-where the picture's trunk is -- and P(0, 256) (`include/lib/modelfin.h`). The
-trunk is not always the first: the game lays the picture the other way round
-on a third of Hometown's cards (191 of 557: the polygon's corners in the other
-order, its flags the same), the trunk at the card's far edge, the crown's edge
-at the trunk. So the trunk is the edge a card shares with another card of the
-tree in the same view, or the one a tree of an earlier frame stands on (within
-1.5 m in the world, followed as it moves); a card that says neither waits for
-the next of its tree, and the first that says draws the tree, once a view --
-the rest of its cards and pieces have an edge at it and are left out
-(`modelfin::Trees`). A tree never seen before whose one card alone is on the
-screen waits until another shows. Each tree is turned by a yaw of its own
-about the trunk, kept from frame to frame. `tools/model_fin_checks.cpp` holds
-this to made-up trees in made-up views, in floats as the renderer has them:
-whole cards, subdivided, cut at the near plane, upside down, a mirror's
-projection (the foot within 0.03 mm); four trees -- two 5.4 m apart, their
-cards crossing, as close as Hometown's come -- with cards laid either way,
-dealt in six orders, each drawn once at its trunk, and the next frame from one
+came (2026-12-18: the trace's views 0, every card drawn flat). With the
+corners' s and t the card's plane is P(s, t) = O + sA + tB: 256|B| tall up
+-B, reaching 256|A|, its upright edges' feet P(256, 256) and P(0, 256)
+(`include/lib/modelfin.h`). Which edge is the trunk: the game lays the
+picture the other way round on a third of Hometown's cards (191 of 557: the
+polygon's corners in the other order, its flags the same), and Rocky Pass's
+thin pine has its trunk on the picture's left; so the trunk is the edge a
+card shares with another card of the tree in the same view, or the one a
+tree of an earlier frame stands on (within 1.5 m in the world, followed as
+it moves); a card that says neither waits for the next of its tree, and the
+first that says draws the tree, once a view -- the rest of its cards and
+pieces have an edge at it and are left out (`modelfin::Trees`). A tree never
+seen before whose one card alone is on the screen waits until another shows,
+and a tree whose cards are all off the screen is not drawn: one at the very
+edge can show a little late. Each tree is turned by a yaw of its own about
+the trunk (from its place in the world), kept from frame to frame.
+`tools/model_fin_checks.cpp` (`-DNFS_BUILD_MODEL_TESTS=ON`) holds all of this
+to made-up trees in made-up views, in floats as the renderer has them: whole
+cards, subdivided, cut at the near plane, upside down, a mirror's projection
+(the foot within 0.03 mm); four trees -- two 5.4 m apart, their cards
+crossing, as close as Hometown's come -- with cards laid either way, dealt in
+six orders, each drawn once at its trunk, and the next frame from one
 reversed card alone; the yaw kept over 30 frames of a moving camera.
 
 So the rest comes as it is: a tree knocked down (Trees and lamp posts knocked
-down) falls with its cards, and the collisions are the game's own, unchanged.
-The mesh's triangles go into the picture as the game's do, through the depth
-buffer -- leaves, branches and trunk in front of and behind each other and
-everything else, the shadows of what stands by the road and the ambient
-occlusion read from it, the fog, the headlights -- with a state of their own:
-depth tested and written, blended, cut out at alpha 0.5, both faces, a batch
-that casts a shadow (its RGBA picture would have made it a car's or an
-effect's, which cast none). Its colour is the game's light on the card (its
-corners' colours: the night, the track's shade) times the mesh's own shade,
-the crown darker inside and below. Its depth is the game's from 1/w
-(polygonDepth's offset + scale (1 - 1/w), times voodoo2a's z to ooz); should
-most of the cards' own corners say otherwise over the first 300, each tree
-takes its card's (the line through its corners), and says so (`[MODEL]`).
-No halo round the leaves: every see-through texel of the picture holds its
-nearest leaf's colour, so no filtered or smaller level brings in black or the
-key's pink, and each smaller level keeps as much of the leaves above the alpha
-test as the whole picture does (its alpha scaled to it), so a far tree does not
-thin to its twigs. A tree shorter than 70 pixels on the screen leaves out its
-smaller cards and every other branch (a third of its triangles). A tree whose
-cards are all off the screen is not drawn either, so one standing at the very
-edge may show a little late. `NFS_TREES_3D` (on; `0`/`off` the game's cards),
-`NFS_MODEL_TRACE=1` logs once a second the trees and triangles drawn a frame
-and which depth they take.
+down) falls with its cards, and the collisions are the game's own, unchanged
+(the cards are never walls: The scenery's walls in the road). The mesh goes
+into the picture as the game's triangles do, through the depth buffer --
+leaves, branches and trunk in front of and behind each other and everything
+else, the shadows of what stands by the road and the ambient occlusion read
+from it, the fog, the headlights -- with a state of its own: depth tested and
+written, blended, cut out at alpha 0.5, both faces, a batch that casts a
+shadow (its RGBA picture would have made it a car's or an effect's, which
+cast none), its picture at an address past any of the game's (uploaded again
+after the game's are let go). Its colour is the game's light on the card
+(its corners' colours: the night, the track's shade) times the mesh's own
+shade (the crown lighter outside and to its top). Its depth is Glide's from
+1/w as the game's (polygonDepth's offset + scale (1 - 1/w), times voodoo2a's
+z to ooz); should most of the cards' own corners say otherwise over the
+first 300, each tree takes its card's line, and says so (`[MODEL]`); on
+Hometown none was off.
+
+**Doing it for another object** -- a palm, a bush, a lamp post, a sign:
+
+1. Find its picture: `tools/export_textures.py`, or the tracks' FRD (`tools/port_track.py`
+   reads it: the objects' and the scenery's polygons, their pictures through
+   the texture blocks, whose flag at `+0x28` says cut out (4) or blended
+   (2)); its pack name is `<side>_<fnv>.png` of its texels as the `.qfs`
+   holds them (`tools/texture_pack.py`, `fnv`). `NFS_MODEL_TRACE=2` logs
+   every picture's name as the game uploads it, to check.
+2. Its shape on the track: how its cards stand round it. The card frame
+   above works for any object made of upright cards with its foot on the
+   picture's bottom edge and its axis on one upright edge; one whose axis is
+   the picture's middle (a whole tree on one card, crossed) needs a third
+   kind of edge in `cardFrame` (P(128, 256), reach 128|A|) -- not written
+   yet. Anything not made of cards (a sign's board, a post) needs another
+   way in: its own polygons' corners give its frame the same way.
+3. A mesh in the file `thrashmodels.cpp` reads (`nfs3-model 1`: `v x y z u v
+   shade`, `t a b c lod`; the foot at 0, y 0 to 1 the card's height, x and z
+   -1 to 1 its reach) and a square picture of a power of two, both in
+   `assets/trees/`, and its line in `models.txt`. Grown, modelled or
+   downloaded (CC0 only: the repository is not open source), kept to a few
+   thousand triangles, the far ones marked near only.
+4. A run of `tools/race_bench.py` on its track: `NFS_AUTORACE_STEER=1` drives
+   the player's car along the road and `NFS_AUTORACE_STOP=<node>` stops it at
+   a node of the track (`tr<NN>.col`'s road, about 6 m each), with
+   `NFS_SCREENSHOT_MS` short, to look at it; `NFS_MODEL_TRACE=1` for what is
+   drawn, and the frame times against `NFS_TREES_3D=0`.
 
 ### The sun on the cars' paint
 

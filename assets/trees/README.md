@@ -1,9 +1,10 @@
-The 3D trees drawn in place of some of the game's flat ones (src/lib/thrashmodels.cpp,
-TECHNICAL.md "3D trees"). Made for the port, no outside asset: CC0 like the rest of
-the port's own art.
+The 3D trees drawn in place of the game's flat ones (src/lib/thrashmodels.cpp,
+TECHNICAL.md "3D trees"), made for the port.
 
-- models.txt: which of the game's pictures each model stands in for.
-- autumn_tree.mesh: Hometown's orange autumn tree (tr000.qfs #165), made by
-  tools/make_tree3d.py (in Blender, `blender -b -P tools/make_tree3d.py`, or with plain
-  Python for the mesh alone); autumn_tree.blend is that scene, to look at it.
-- autumn_tree.png: its leaf clusters and bark, made by tools/generate_tree_atlas.py.
+- models.txt: which of the game's pictures each model stands in for (by its texture-pack name).
+- trkNNN_P.mesh: the tree for trkNNN's picture P, grown in Blender by Sapling Tree Gen
+  (extensions.blender.org) with tools/make_tree3d.py; the trees and their presets are in
+  tools/trees3d.py.
+- trkNNN_P.png: its leaf (or needle) clusters and bark, drawn from the game's picture's own
+  colours by tools/make_tree_pictures.py, which also writes models.txt. No outside picture
+  is used.

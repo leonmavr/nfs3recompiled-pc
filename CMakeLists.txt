@@ -288,7 +288,7 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/nitro"
         COMMENT "Copying the nitro bottle beside nfs3hp"
         VERBATIM)
-    set(TREE_MODEL "${NFS_ROOT_DIR}/assets/trees/autumn_tree.mesh")
+    set(TREE_MODEL "${NFS_ROOT_DIR}/assets/trees/models.txt")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${TREE_MODEL}")
     add_custom_command(TARGET nfs3hp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

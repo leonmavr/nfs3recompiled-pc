@@ -1,4 +1,24 @@
-# The game's pictures drawn as 3D models (src/lib/thrashmodels.cpp, NFS_TREES_3D):
+# The game's pictures drawn as 3D models (src/lib/thrashmodels.cpp, NFS_TREES_3D),
+# written by tools/make_tree_pictures.py (tools/trees3d.py):
 # <the game's picture, as texture packs name it: side_hash.png>  <mesh>  <its picture>
-# Hometown's autumn tree, orange (trk000, tr000.qfs #165): tools/make_tree3d.py, tools/generate_tree_atlas.py
-128_b7982639.png autumn_tree.mesh autumn_tree.png
+128_b7982639.png trk000_165.mesh trk000_165.png   # Hometown's orange autumn tree (trk000 #165)
+128_bcd54e61.png trk000_167.mesh trk000_167.png   # Hometown's yellow-green tree (trk000 #167)
+128_9dda8251.png trk000_164.mesh trk000_164.png   # Hometown's red autumn tree (trk000 #164)
+128_d663bc0d.png trk000_160.mesh trk000_160.png   # Hometown's brown-green tree (trk000 #160)
+128_10e5b1cd.png trk000_161.mesh trk000_161.png   # Hometown's tall bush (trk000 #161)
+128_5e981ba1.png trk000_162.mesh trk000_162.png   # Hometown's pine (trk000 #162)
+64_2b7ae7dd.png trk001_188.mesh trk001_188.png   # Redrock Ridge's small desert tree (trk001 #188)
+64_ccd73c31.png trk001_189.mesh trk001_189.png   # Redrock Ridge's desert tree (trk001 #189)
+64_a9addd4a.png trk001_190.mesh trk001_190.png   # Redrock Ridge's big desert tree (trk001 #190)
+128_815a2d19.png trk003_151.mesh trk003_151.png   # Rocky Pass's pine (trk003 #151)
+128_b9fa1edf.png trk003_152.mesh trk003_152.png   # Rocky Pass's dark pine (trk003 #152)
+64_fc02485d.png trk003_155.mesh trk003_155.png   # Rocky Pass's thin pine (trk003 #155)
+64_180c3da5.png trk003_191.mesh trk003_191.png   # Rocky Pass's small pine (trk003 #191)
+64_63043f15.png trk004_142.mesh trk004_142.png   # Country Woods' snowy pine (trk004 #142)
+128_50d5995d.png trk004_143.mesh trk004_143.png   # Country Woods' pine (trk004 #143)
+128_cf3d933a.png trk004_145.mesh trk004_145.png   # Country Woods' frosted tree (trk004 #145)
+64_dd66c2b5.png trk005_222.mesh trk005_222.png   # Lost Canyons' small desert tree (trk005 #222)
+64_a60075b1.png trk005_223.mesh trk005_223.png   # Lost Canyons' desert tree (trk005 #223)
+64_af6eb671.png trk005_224.mesh trk005_224.png   # Lost Canyons' big desert tree (trk005 #224)
+128_380f0098.png trk007_53.mesh trk007_53.png   # The Summit's snowy pine (trk007 #53)
+128_4541bdc0.png trk007_54.mesh trk007_54.png   # The Summit's pine (trk007 #54)
