@@ -2527,6 +2527,49 @@ Poly Haven's `forest_leaves_03` (CC0, shipped in `assets/textures/`).
   leaves made this way: the piles #131, #136 and #137, and #132, #133 and #134
   (a thin band at the kerbs and scattered blots).
 
+**Hometown's slopes, leaf litter and tunnel planks** (2026-12-18). Before this
+the slopes beside the road were the game's own pictures, each blurred its own
+way, so where two met there was a seam. Now each kind takes the same
+photographs at the same size in metres, so neighbours read as one surface:
+
+ - **leafrock** (#71, #72, #75, #76, #81): pale grey rock with moss and leaves,
+   standing or steep (30% or less flat), brightest channel 100 to 135,
+   saturation 0.18 to 0.3, as rough across as down (`EVEN_MOST`), few leaves.
+   Rock as mossrock: `rock_boulder_dry`'s light and shade only, 4 m a tile,
+   times 1.4, on the game's colour blurred by 0.7 texels. The moss keeps the
+   grass layer; the leaves on the rock (`leaf_texels`: warm and coloured) take
+   `forest_leaves_03` as on the road (`leaves_on_road` with its `texels`).
+ - **leaflitter** (#82): 90% or more of its texels leaves, not dark, even --
+   `forest_leaves_03` all over, in the game's leaves' colour.
+ - **planks** (#36, #39, #122, #123, the tunnel): dark (brightest channel 75 or
+   less), warm, its steps across the planks 1.7 times those along them or more.
+   The game's planks and seams kept (its colour blurred along the planks only,
+   3 texels, made bigger sharp, a soft shadow in the seams) with the grain of
+   Poly Haven's `wood_planks` (CC0): 2 m a tile, turned to run along the
+   planks, each row's mean taken out and smoothed along the planks (its own
+   seams, shades and planks' ends gone), times 2.
+
+**The road's leaves in the game** (`python3 tools/texture_pack.py ground`,
+`assets/leaves/ground.txt`, `native_leaf_ground.cpp`). The file lists, for
+Hometown, each picture of the road and its slopes with leaves (its .qfs index
+and the leaves' share in 8 bands across it, along the polygon's first edge) and
+each lane polygon (the FRD's chunk 6) that lies on half leaves or more. Then:
+
+ - **The lanes under the leaves** (`NFS_LANES_UNDER_LEAVES`, on). The lines are
+   their own polygons, drawn over the road; on #131, #136 and #137 (and the
+   kerbs of #132 to #134) the edge line lay over the leaf piles. Such a lane
+   polygon is made a polygon of no size every frame (its four vertex numbers
+   its first's), only when its picture is the one the file names: 523 of them.
+ - **Leaves thrown up by the wheels** (`NFS_LEAVES_KICKED`, on; up to 3 for
+   more; 0 or off). As grass throws blades: each wheel on the ground of each
+   car over 3 m/s within 90 m of the camera throws 0.9 leaves a second for each
+   m/s, times the leaves' share under it (the road polygon of the car's block or
+   the next ones under the wheel, nearest in height; the band the wheel is in).
+   They are the wind's leaves (the atlas's sprites, `moveLeaf`), dry colours,
+   thrown up and out faster and higher the faster the car, at most 500 at once.
+   The renderer draws them with the grains and blades (`kSharpAlpha`), so the
+   motion blur never smears them (their dryness is sent 2 over, the mark).
+
 ### Texture packs: grass
 
 `tools/texture_pack.py grass` (and `all`, what `just texturepack` runs: asphalt

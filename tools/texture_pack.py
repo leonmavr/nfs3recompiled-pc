@@ -170,6 +170,32 @@ pulled to the game's own there (all of it at the edge), the grain kept -- the
 far edge's colour the wrapping blurs carried in is gone, and each edge meets
 its neighbour as the game's did.
 
+**Hometown's rock, leaf litter and tunnel planks** (LEAF_TRACKS).  The
+slopes beside the road -- pale grey rock with moss and fallen leaves
+(leafrock: standing or steep, 30% or less flat, brightest channel 100 to 135,
+saturation 0.18 to 0.3, no more grain one way than the other, few leaves) --
+are rock as mossrock is: rock_boulder_dry's light and shade only (times 1.4),
+4 m a tile, on the game's colour blurred by 0.7 texels; the moss keeps the
+grass layer, the leaves on them Poly Haven's forest_leaves_03 as on the road
+(leaves_on_road, on their leaf-coloured texels).  Every such picture takes the
+same photographs at the same size, so neighbours read as one slope.  The leaf
+litter (leaflitter: 90% or more of its texels leaves, not dark, even) is
+forest_leaves_03 all over, in the game's leaves' colour.  The tunnel's wood
+(planks: dark -- brightest channel 75 or less --, warm, its steps across the
+planks 1.7 times or more those along them) keeps the game's planks and seams,
+its colour blurred along the planks only (3 texels) and made bigger sharp, a
+soft shadow in the seams, with the grain of Poly Haven's wood_planks (2 m a
+tile, turned to run along the planks, each row's mean taken out and smoothed
+along the planks: its own seams, planks' shades and planks' ends gone, the
+grain kept; times 2).
+
+**ground.txt** (python3 tools/texture_pack.py ground): for the game,
+assets/leaves/ground.txt -- on LEAF_TRACKS, each picture of the road and its
+slopes with fallen leaves on it and the share of it that is leaves (the cars
+throw leaves up off it, native_particles.cpp), and each lane polygon (the
+FRD's chunk 6: lines painted over the road) lying on leaves, LANE_UNDER_LEAVES
+of it or more (it is not drawn: the line is under the leaves).
+
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
 
@@ -219,6 +245,21 @@ LEAF_HUE = 0.4               # the photograph's own hue kept this much (the rest
 LEAF_SHADOW = 0.3            # the asphalt beside the leaves this much darker at most (their soft shadow)
 LEAF_TRACKS = {0}            # leaves on the road only on these tracks (Hometown): elsewhere brown-orange is sand
 TRACK = [None]               # the track being made (main), for LEAF_TRACKS
+LEAFROCK_BRIGHT = (100.0, 135.0)   # leafrock: its mean's brightest channel (0-255), from and to
+LEAFROCK_SAT = (0.18, 0.3)   # leafrock: its texels' mean saturation, from and to
+LEAFROCK_FLAT_MOST = 0.3     # leafrock: of its area lying flat, at most (slopes, not the road's edge)
+LEAFROCK_LEAVES_MOST = 0.3   # leafrock: of its texels leaves, at most
+EVEN_MOST = 1.3              # leafrock, leaflitter: its steps one way over the other's, at most (no planks, rows)
+LITTER_LEAVES = 0.9          # leaflitter: of its texels leaves, at least
+LITTER_BRIGHT = 80.0         # leaflitter: its mean's brightest channel, at least (the planks are darker)
+PLANK_DARK_MOST = 75.0       # planks: their mean's brightest channel, at most
+PLANK_WARM = 10.0            # planks: red over blue (0-255), at least
+PLANK_GRAIN = 1.7            # planks: steps across the planks over steps along them, at least
+PLANK_JOINT = 96             # planks: the grain smoothed along them side/this wide (the photograph's planks' ends gone)
+PLANK_SEAM_SHADOW = 0.25     # planks: the seams this much darker at most (a soft baked shadow)
+PLANK_GRAIN_MOST = (0.55, 1.6)   # planks: the photograph's grain, its light and shade kept within this
+LANE_UNDER_LEAVES = 0.5      # ground.txt: a lane polygon on this share of leaves or more is not drawn
+GROUND_TXT = Path(__file__).resolve().parent.parent / "assets" / "leaves" / "ground.txt"
 ASPHALT_HUE_NEAR, ASPHALT_HUE_FAR = 8.0, 13.0    # asphalt: hue off the picture's asphalt's (% of brightness)
 ASPHALT_LUM_NEAR, ASPHALT_LUM_FAR = 30.0, 55.0   # asphalt: brightness off it (0-255)
 GRASS_SHARE = 0.25           # of its texels grass-coloured
@@ -250,7 +291,8 @@ ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass
 ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
                "plaster": {2}, "windows": {2}, "flowers": {2},      # Atlantica's buildings, windows, flower beds
                "stonewall": {2}, "palms": {2}, "foliage": {2}, "palmtree": {2},
-               "snow": {4, 7}}                                      # Country Woods, The Summit                      # and its brown stone walls, palms
+               "snow": {4, 7},
+               "leafrock": {0}, "leaflitter": {0}, "planks": {0}}   # Hometown's slopes, leaf litter, tunnel                                      # Country Woods, The Summit                      # and its brown stone walls, palms
 SNOW_LUM = (130.0, 155.0)    # snow: a texel's brightness (0-255), from (none) to (all snow) -- below it slush, asphalt, rock
 SNOW_SAT = (0.18, 0.26)      # snow: its saturation, from and to (a bluish texel, blue over red, may have 0.2 more:
 SNOW_BLUE_SAT = 0.2          # the blue shadows in Country Woods' drifts)
@@ -274,7 +316,7 @@ GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks:
                   # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
     2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
 LAWN_GAIN = 1.6              # grass as a photograph: its shade's strength
-ROCK_LUM_ONLY = {"mossrock", "stonewall"}   # rock: only the photograph's light and shade, the game's hue (its streaks' grey)
+ROCK_LUM_ONLY = {"mossrock", "stonewall", "leafrock"}   # rock: only the photograph's light and shade, the game's hue (its streaks' grey)
 FINE_REACH = 16              # lawn, plaster: the photograph's shade only up to side/FINE_REACH wide (its blots would repeat)
 PLASTER_PALE = 0.5           # plaster: the wall's brightness (0-1), at least
 PLASTER_SAT_MOST = 0.3       # plaster: the wall's saturation, at most
@@ -1066,6 +1108,62 @@ def is_stonewall(rgba, flat):
     return ok, "mean %s, sat %.2f, fine %.3f, flowers %.2f" % (m.astype(int), sat, fine, flowers)
 
 
+def steps(rgb):
+    """The picture's mean brightness steps from texel to texel across (x)
+    and down (y), wrapping round."""
+    lum = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    return float(np.abs(lum - np.roll(lum, 1, 1)).mean()), float(np.abs(lum - np.roll(lum, 1, 0)).mean())
+
+
+def is_leafrock(rgba, flat):
+    """Hometown's slopes: pale grey rock with moss and a few leaves, standing
+    or steep, as rough one way as the other."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    rgb = rgba[..., :3].astype(np.float32)
+    m = rgb.reshape(-1, 3).mean(axis=0)
+    mx = rgb.max(axis=2)
+    sat = float(((mx - rgb.min(axis=2)) / (mx + 1)).mean())
+    gx, gy = steps(rgba[..., :3])
+    even = max(gx, gy) / max(min(gx, gy), 1e-4)
+    leaves = leaf_share(rgba[..., :3])
+    ok = flat <= LEAFROCK_FLAT_MOST and LEAFROCK_BRIGHT[0] <= m.max() <= LEAFROCK_BRIGHT[1] and m[0] >= m[1] >= m[2] \
+        and LEAFROCK_SAT[0] <= sat <= LEAFROCK_SAT[1] and even <= EVEN_MOST and leaves <= LEAFROCK_LEAVES_MOST
+    return ok, "mean %s, sat %.2f, even %.2f, leaves %.2f, flat %.2f" % (m.astype(int), sat, even, leaves, flat)
+
+
+def is_leaflitter(rgba, flat):
+    """Hometown's leaf litter: leaves all over, not dark, as rough one way as
+    the other."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    m = rgba[..., :3].astype(np.float32).reshape(-1, 3).mean(axis=0)
+    gx, gy = steps(rgba[..., :3])
+    even = max(gx, gy) / max(min(gx, gy), 1e-4)
+    leaves = leaf_share(rgba[..., :3])
+    ok = leaves >= LITTER_LEAVES and m.max() >= LITTER_BRIGHT and even <= EVEN_MOST
+    return ok, "leaves %.2f, bright %d, even %.2f" % (leaves, m.max(), even)
+
+
+def is_planks(rgba, flat):
+    """Hometown's tunnel: dark, warm wooden planks, their seams one way."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    m = rgba[..., :3].astype(np.float32).reshape(-1, 3).mean(axis=0)
+    gx, gy = steps(rgba[..., :3])
+    grain = max(gx, gy) / max(min(gx, gy), 1e-4)
+    ok = m.max() <= PLANK_DARK_MOST and m[0] - m[2] >= PLANK_WARM and grain >= PLANK_GRAIN
+    return ok, "bright %d, warm %d, grain %.2f" % (m.max(), m[0] - m[2], grain)
+
+
+def leaf_texels(rgb):
+    """Per texel, 0 to 1: a fallen leaf's -- warm (red over green), coloured --
+    read through a texel's blur (on the slopes, beside rock and moss)."""
+    c = wrap_blur(rgb.astype(np.float32), 0.6)
+    sat = (c.max(axis=2) - c.min(axis=2)) / (c.max(axis=2) + 1)
+    return (np.clip((c[..., 0] - c[..., 1] * 1.04) / 12, 0, 1) * np.clip((sat - 0.22) / 0.1, 0, 1)).astype(np.float32)
+
+
 def bone_shape(lum, side):
     """The canyons' white bones on a rock picture, sharp at side: lum (each
     texel's smallest channel: white is high in all three, tan rock is not)
@@ -1211,6 +1309,10 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
             continue   # palms: made by remake_palm, never laid on another picture
         if kind == "sharp":
             continue   # windows: their picture is the base (crisp_bigger); the game's shader makes the glass shine
+        if kind == "leaves":
+            continue   # leaf litter: laid last, all over (leaves_on_road)
+        if kind == "planks" and name not in takes:
+            continue   # the tunnel's planks: only on their own pictures
         if kind == "lawn" and any(MATERIALS[t][4] == "plaster" for t in takes) \
                 and float((grass_share(rgba[..., :3]) > 0.5).mean()) < FOLIAGE_LEAST:
             continue   # a wall's greenish speckle is not leaves
@@ -1228,8 +1330,8 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
             out = out * (1 - mask) + leaves * mask
             covered += mask
             continue
-        if kind == "photo" and name not in takes and any(MATERIALS[t][4] in ("rock", "plaster", "sharp") for t in takes):
-            continue   # grey rock is asphalt-coloured: no asphalt on a cliff
+        if kind == "photo" and name not in takes and any(MATERIALS[t][4] in ("rock", "plaster", "sharp", "leaves", "planks") for t in takes):
+            continue   # grey rock is asphalt-coloured: no asphalt on a cliff (nor on leaves, nor on planks)
         if kind == "photo" and name not in takes and "snow" in takes and flat < FLAT_SHARE:
             continue   # a snowy cliff's grey rock: no asphalt (only the road's snow pictures have it)
         if kind == "snow" and not {"snow", "asphalt"} & set(takes):
@@ -1267,7 +1369,8 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
             # near-black shadow.
             lum = rgba[..., :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
             white = rgba[..., :3].min(axis=2).astype(np.float32)
-            bones, bone_level = bone_shape(white, side)
+            bones, bone_level = bone_shape(white, side) if name != "leafrock" \
+                else (np.zeros((side, side), np.float32), 255.0)   # Hometown's pale rock has no bones
             black = np.clip((30 - rgba[..., :3].max(axis=2).astype(np.float32)) / 15, 0, 1)
             keep = np.maximum(bigger(black)[..., 0], bones)
             mask = np.asarray(wrapped(Image.fromarray(((1 - np.maximum(keep, grass_share(looked))) * 255).astype(np.uint8)),
@@ -1351,6 +1454,20 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
                 around = wrap_blur(l, 2 * scale)
                 groove = np.clip((around - l) / (around * 0.15 + 1), 0, 1)
                 colour = colour * (1 - RIDGES_SHADOW * wrap_blur(groove, scale * 0.4))[..., None]
+        elif kind == "planks":
+            # The tunnel's planks: the game's planks and seams kept -- its colour
+            # blurred along the planks only (5 texels), made bigger sharp, a soft
+            # shadow in the seams (where darker than round it, two texels).
+            game = rgba[..., :3].astype(np.float32)
+            gx, gy = steps(rgba[..., :3])
+            plank_axis = 1 if gy >= gx else 0   # the planks run along this axis (x: 1)
+            mean = sum(np.roll(game, k, plank_axis) for k in range(-1, 2)) / 3
+            colour = np.asarray(sharp_bigger(np.clip(mean, 0, 255).astype(np.uint8), side, RIDGES_EDGE), np.float32)
+            l = colour @ np.array([0.299, 0.587, 0.114], np.float32)
+            around = wrap_blur(l, 2 * scale)
+            seam = np.clip((around - l) / (around * 0.15 + 1), 0, 1)
+            colour = colour * (1 - PLANK_SEAM_SHADOW * wrap_blur(seam, scale * 0.4))[..., None]
+            mask = np.ones((side, side, 1), np.float32)
         elif name == "dirt":
             # A dirt picture is dirt all over (its pale and its warm texels),
             # but for painted marks -- texels well over its median brightness,
@@ -1369,6 +1486,8 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
         mask = np.minimum(mask, 1 - covered)   # a texel is one material at most
         if float(mask.max()) <= 0:
             continue
+        if kind == "planks" and plank_axis == 0:
+            picture = picture.rotate(90, expand=True)   # the photograph's planks run along x: turned to run along y
         real, n = photo_tile(picture, side, span, metres)
         tiles.append(n)
         if kind == "photo":
@@ -1389,6 +1508,19 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
             else:
                 ratio = real / (wrap_blur(real, side / FINE_REACH) + 1)
             layer = colour * np.clip(1 + gain * (ratio - 1), 0.15, 2.5)
+        elif kind == "planks":
+            # The wood's grain: the photograph's brightness over its mean along
+            # the planks (each row's, or column's) -- its own seams and planks'
+            # shades gone, the grain and knots kept -- times gain.
+            l = real @ np.array([0.299, 0.587, 0.114], np.float32)
+            ratio = l / (l.mean(axis=plank_axis, keepdims=True) + 1)
+            # Smoothed along the planks (side/PLANK_JOINT wide): the grain's long
+            # streaks kept, the photograph's planks' ends (short that way) gone.
+            f = np.fft.fftfreq(side)
+            g = np.exp(-2 * (np.pi * side / PLANK_JOINT) ** 2 * f * f)
+            ratio = np.real(np.fft.ifft(np.fft.fft(ratio, axis=plank_axis)
+                                        * (g[None, :] if plank_axis == 1 else g[:, None]), axis=plank_axis))
+            layer = colour * np.clip(1 + gain * (ratio - 1), *PLANK_GRAIN_MOST)[..., None]
         elif kind == "rock":
             # The photograph's rock -- its cracks, faces and grain, its light and
             # shade times gain -- in the game's colour, place by place.
@@ -1431,10 +1563,14 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
         covered += mask
     if "asphalt" in takes and TRACK[0] in LEAF_TRACKS and leaf_share(rgba[..., :3]) >= LEAVES_LEAST:
         out = leaves_on_road(out, rgba, side, span, bigger)
+    if "leafrock" in takes:
+        out = leaves_on_road(out, rgba, side, span, bigger, leaf_texels(rgba[..., :3]))   # the leaves on the slopes
+    if "leaflitter" in takes:
+        out = leaves_on_road(out, rgba, side, span, bigger, np.ones(rgba.shape[:2], np.float32))   # leaves all over
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB"), tiles
 
 
-def leaves_on_road(out, rgba, side, span, bigger):
+def leaves_on_road(out, rgba, side, span, bigger, texels=None):
     """Fallen leaves on the road (Hometown's road edges and its scattered
     leaves): where the game's picture is not asphalt (asphalt_texels) and not
     paint, a photograph of fallen leaves (LEAF_PHOTO), at LEAF_METRES a tile
@@ -1442,16 +1578,16 @@ def leaves_on_road(out, rgba, side, span, bigger):
     edge, and each picture repeated, meet without a seam.  Their colour the
     game's leaves' there, place by place; their outline the game's (made
     bigger smoothly) shaped by the photograph's own leaves, so the edge is
-    leaves, not a blur; a soft shadow on the asphalt beside them."""
+    leaves, not a blur; a soft shadow on the asphalt beside them.  texels,
+    when given, are where the leaves lie (0 to 1 a texel) instead."""
     if LEAF_PHOTO not in PHOTOS_LOADED:
         PHOTOS_LOADED[LEAF_PHOTO] = photo(LEAF_PHOTO)
     real, _ = photo_tile(PHOTOS_LOADED[LEAF_PHOTO], side, span, LEAF_METRES)
     game = rgba[..., :3].astype(np.float32)
-    road, _ = asphalt_texels(rgba[..., :3])
     blurred = wrap_blur(game, 0.6)
     sat = (blurred.max(axis=2) - blurred.min(axis=2)) / (blurred.max(axis=2) + 1)
-    paint = np.clip((blurred.min(axis=2) - 125) / 25, 0, 1) * np.clip((0.25 - sat) / 0.1, 0, 1)
-    texels = np.clip(1 - road - paint, 0, 1)
+    if texels is None:
+        texels = road_leaf_texels(rgba)
     if float(texels.max()) <= 0:
         return out
     weights = np.array([0.299, 0.587, 0.114], np.float32)
@@ -1487,6 +1623,16 @@ def leaves_on_road(out, rgba, side, span, bigger):
     out = out * (1 - LEAF_SHADOW * np.clip(near - mask, 0, 1) * 2)[..., None].clip(1 - LEAF_SHADOW, 1)
     m = mask[..., None]
     return out * (1 - m) + layer * m
+
+
+def road_leaf_texels(rgba):
+    """Per texel, 0 to 1: the leaves on a picture of the road -- not its
+    asphalt (asphalt_texels) and not paint (pale and grey)."""
+    road, _ = asphalt_texels(rgba[..., :3])
+    blurred = wrap_blur(rgba[..., :3].astype(np.float32), 0.6)
+    sat = (blurred.max(axis=2) - blurred.min(axis=2)) / (blurred.max(axis=2) + 1)
+    paint = np.clip((blurred.min(axis=2) - 125) / 25, 0, 1) * np.clip((0.25 - sat) / 0.1, 0, 1)
+    return np.clip(1 - road - paint, 0, 1).astype(np.float32)
 
 
 def photo(name):
@@ -1542,6 +1688,12 @@ MATERIALS = {
     "snow": (snow_share, is_snow, "snow_02", 3.0, "snow", 2.0, 0.8),
     # palmtree: palm trees' sprites drawn again from a CC0 model rendered in Blender (remake_palm_tree)
     "palmtree": (None, is_palm_tree, None, 1.0, "palm", 0.0, 0.0),
+    # Hometown's slopes: rock as mossrock (its light and shade only), 4 m a tile, the leaves on them laid after
+    "leafrock": (None, is_leafrock, "rock_boulder_dry", 4.0, "rock", 1.4, 0.7),
+    # Hometown's leaf litter: forest_leaves_03 all over (leaves_on_road)
+    "leaflitter": (None, is_leaflitter, None, 1.0, "leaves", 0.0, 0.0),
+    # Hometown's tunnel: the game's planks, sharp, with wood_planks' grain (2 m a tile, along the planks)
+    "planks": (None, is_planks, "wood_planks", 2.0, "planks", 2.0, 0.0),
 }
 
 
@@ -1567,10 +1719,131 @@ def layers_for(number):
 
 
 
+GROUND_BANDS = 8             # ground.txt: a picture's leaves in this many bands across it (its x, the polygon's first edge)
+GROUND_LEAST = 0.05          # ground.txt: a picture listed with this share of leaves or more
+
+
+def leaf_columns(rgba, takes):
+    """Per column of a picture (its x), 0 to 1: the share of it that is fallen
+    leaves -- on the road, what is not asphalt and not paint; on the slopes
+    and the road's leafy edges, the leaf-coloured texels; leaf litter, all."""
+    if "leaflitter" in takes:
+        return np.ones(rgba.shape[1], np.float32)
+    texels = road_leaf_texels(rgba) if "asphalt" in takes else leaf_texels(rgba[..., :3])
+    return texels.mean(axis=0)
+
+
+def ground_lines(number):
+    """ground.txt's lines for a track: each picture of its road and slopes
+    with leaves (its qfs index, then the leaves' share in GROUND_BANDS bands
+    across it), and each lane polygon lying on LANE_UNDER_LEAVES of leaves or
+    more (its block, its place in the block's chunk 6, its texture block)."""
+    frd, qfss = track_files(number)
+    if not frd.exists() or not qfss:
+        return []
+    TRACK[0] = number
+    road = road_pictures(frd.read_bytes())
+    data, recs = fsh(qfss[0].read_bytes())
+    columns = {}
+    for q, (area, flat, span) in sorted(road.items()):
+        if q >= len(recs):
+            continue
+        name, code, w, h, off = recs[q]
+        if code != 0x7e or w != h or w < 16:
+            continue
+        rgba = decode1555(data, off, w, h)
+        if (rgba[..., 3] < 128).any() or is_planks(rgba, flat)[0]:
+            continue
+        takes = []
+        if area >= LEAST_AREA and flat >= FLAT_SHARE and is_asphalt(rgba)[0]:
+            takes.append("asphalt")
+        elif area >= ROCK_LEAST_AREA and is_leaflitter(rgba, flat)[0]:
+            takes.append("leaflitter")
+        elif area >= ROCK_LEAST_AREA and is_leafrock(rgba, flat)[0]:
+            takes.append("leafrock")
+        elif area >= DIRT_LEAST_AREA and is_dirt(rgba, flat)[0] and float((asphalt_texels(rgba[..., :3])[0] > 0.5).mean()) >= 0.05:
+            takes.append("dirt")   # a dirt path or verge beside the road (its leaves at its edge)
+        else:
+            continue
+        col = leaf_columns(rgba, takes)
+        if float(col.mean()) >= GROUND_LEAST:
+            columns[q] = col
+    lines = ["track %d" % number]
+    for q, col in sorted(columns.items()):
+        bands = col.reshape(GROUND_BANDS, -1).mean(axis=1)
+        lines.append("picture %d %s" % (q, " ".join("%.2f" % b for b in bands)))
+    # The lanes on leaves: each lane polygon's middle, in the road polygon
+    # under it (chunk 4, nearest in height); its reach across that picture
+    # (the first edge's way), and the leaves there.
+    track = port_track.read_nfs3(frd.read_bytes())
+    blocks = texture_blocks(track)
+
+    def polygons(b, chunk):
+        c = b["chunks"][chunk]
+        return [] if not c else [(struct.unpack_from("<4H", c["data"], at),
+                                  struct.unpack_from("<H", c["data"], at + 8)[0] & 0x7ff)
+                                 for at in range(0, len(c["data"]), 14)]
+
+    def inside(p, q):
+        side = None
+        for k in range(4):
+            a, b = q[k], q[(k + 1) % 4]
+            cross = (b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0])
+            if abs(cross) < 1e-9:
+                continue
+            if side is None:
+                side = cross > 0
+            elif side != (cross > 0):
+                return False
+        return True
+    hidden = 0
+    for number_b, b in enumerate(track["blocks"]):
+        v = np.frombuffer(b["vertex_data"], dtype="<f4").reshape(-1, 3)
+        under = [(v[list(i)], blocks[t][1]) for i, t in polygons(b, ROAD_CHUNK)
+                 if t < len(blocks) and not blocks[t][0] and blocks[t][1] in columns]
+        if not under:
+            continue
+        for k, (i, t) in enumerate(polygons(b, 6)):
+            if t >= len(blocks) or not blocks[t][0]:
+                continue
+            corners = v[list(i)]
+            middle = corners.mean(axis=0)
+            best = None
+            for q, picture in under:
+                if inside(middle, q):
+                    d = abs(float(q[:, 1].mean() - middle[1]))
+                    if best is None or d < best[0]:
+                        best = (d, q, picture)
+            if best is None or best[0] > 1.0:
+                continue
+            q, col = best[1], columns[best[2]]
+            edge = q[1] - q[0]
+            us = [float(np.dot(c - q[0], edge) / np.dot(edge, edge)) for c in corners]
+            lo, hi = int(np.floor(max(min(us), 0.0) * len(col))), int(np.ceil(min(max(us), 1.0) * len(col)))
+            if hi <= lo or float(col[lo:hi].mean()) < LANE_UNDER_LEAVES:
+                continue
+            lines.append("lane %d %d %d" % (number_b, k, t))
+            hidden += 1
+    print("trk%03d: %d pictures with leaves, %d lane polygons on leaves" % (number, len(columns), hidden))
+    return lines
+
+
+def write_ground(numbers):
+    """assets/leaves/ground.txt, for the game (native_particles.cpp): the
+    leaves on the road for the cars to throw up, and the lanes under them."""
+    lines = ["# Made by python3 tools/texture_pack.py ground: the fallen leaves on the tracks' road (see its docstring).",
+             "# track N; picture <qfs index> <leaves' share in %d bands across it>; "
+             "lane <block> <polygon in chunk 6> <texture block>: not drawn" % GROUND_BANDS]
+    for number in numbers:
+        lines += ground_lines(number)
+    GROUND_TXT.write_text("\n".join(lines) + "\n")
+    print("written", GROUND_TXT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["all", "list"] + sorted(MATERIALS),
+    parser.add_argument("what", choices=["all", "list", "ground"] + sorted(MATERIALS),
                         help="all the materials, one of them, or list what each would take")
     parser.add_argument("--tracks", default=",".join(str(k) for k in range(GAME_TRACKS)),
                         help="the game's tracks by number, 0 to 8 (default all)")
@@ -1580,6 +1853,10 @@ def main():
     if args.side & (args.side - 1) or not 16 <= args.side <= 4096:
         sys.exit("--side is a power of two, 16 to 4096")
     out = Path(args.out)
+    if args.what == "ground":
+        given = [int(t) for t in args.tracks.split(",")]
+        write_ground([t for t in given if t in LEAF_TRACKS])
+        return
     names = sorted(MATERIALS) if args.what in ("all", "list") else [args.what]
     # Every material's layer goes on every picture made (the road's grass edges
     # too); which a picture was taken for decides the rest (remake).
@@ -1623,13 +1900,14 @@ def main():
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
-                             "stonewall": ROCK_LEAST_AREA, "snow": SNOW_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
+                             "stonewall": ROCK_LEAST_AREA, "snow": SNOW_LEAST_AREA, "leafrock": ROCK_LEAST_AREA,
+                             "leaflitter": ROCK_LEAST_AREA, "planks": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if q in offroad:
                         ok, why = {"windows": is_glass, "palms": is_palm, "palmtree": is_palm_tree}[m](rgba, flat)
-                    if ok and m in ("windows", "stonewall") and takes:
+                    if ok and m in ("windows", "stonewall", "leafrock", "leaflitter", "planks") and takes:
                         ok, why = False, "%s first" % takes[0]
                     if ok and m == "dirt" and ("asphalt" in takes or "asphalt" not in names and area >= LEAST_AREA
                                                and flat >= FLAT_SHARE and is_asphalt(rgba)[0]):

@@ -266,6 +266,7 @@ if(NOT ANDROID)
         VERBATIM)
     set(LEAF_ATLAS "${NFS_ROOT_DIR}/assets/leaves/leaf-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${LEAF_ATLAS}")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/leaves/ground.txt")
     add_custom_command(TARGET nfs3hp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${NFS_ROOT_DIR}/assets/leaves"

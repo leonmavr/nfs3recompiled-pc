@@ -110,6 +110,7 @@ struct Particle
     // far it has tumbled about its length and how fast, and how dry it is.
     float turn, spin, tumble, tumbleRate, dry;
     bool blown;            // dust on the wind (windDust): moved by its gust (moveDust)
+    bool kicked;           // a leaf thrown up off the road by a wheel (leavesFromWheels), not the wind's
 };
 
 /* Snow throws a great many more grains than the first frost did; the pool grew
@@ -125,6 +126,7 @@ constexpr std::size_t kMostWeather = 2200;   // enough for the heaviest shower (
 std::size_t s_frostCount = 0;
 constexpr std::size_t kMostFrost = 6000;
 std::size_t s_leafCount = 0;   // leaves in the air (windLeaves)
+std::size_t s_kickedCount = 0;   // leaves thrown up off the road (leavesFromWheels)
 
 /* An exhaust flame: which of the car's exhausts it burns at, in the car's own
  * space, and how far through its second of life it is.  It does not move --
@@ -1776,12 +1778,14 @@ void move(float dt)
     s_weatherCount = 0;
     s_frostCount = 0;
     s_leafCount = 0;
+    s_kickedCount = 0;
     s_dustGrains = s_dustPuffs = 0;
     for (const Particle& q : s_particles)
     {
         s_weatherCount += q.type == EffectParticle::Droplet || q.type == EffectParticle::Flake ? 1 : 0;
         s_frostCount += q.frost ? 1 : 0;
-        s_leafCount += q.type == EffectParticle::Leaf ? 1 : 0;
+        s_leafCount += q.type == EffectParticle::Leaf && !q.kicked ? 1 : 0;
+        s_kickedCount += q.kicked ? 1 : 0;
         s_dustGrains += q.blown && q.type == EffectParticle::Grain ? 1 : 0;
         s_dustPuffs += q.blown && q.type == EffectParticle::Puff ? 1 : 0;
     }
@@ -1957,6 +1961,116 @@ void grassFromWheels(win32::WinApplication* app, float dt)
             float at[3];
             wheelContact(app, car, w, at);
             throwDirt(at, velocity, true, 1 + int(random01() * 2.5f), random01() < 0.05f);
+        }
+    }
+}
+
+float leavesUnderWheel(win32::WinApplication* app, x86::reg32 car, const float at[3]);   // native_leaf_ground.cpp
+
+/* Port: fallen leaves thrown up off the road by the wheels (NFS_LEAVES_KICKED,
+ * on; a number up to 3 for more, 0 or off for none) -- as grass throws
+ * blades, on the road's leaves (assets/leaves/ground.txt, Hometown's).  From
+ * each wheel on the ground of each car going faster than kLeast, kRate
+ * leaves a second for each m/s, times the share of leaves under the wheel
+ * (leavesUnderWheel): a car crawling over a few leaves lifts one now and
+ * then, one at speed through a deep drift a cloud of them.  They are the
+ * wind's leaves (the atlas's sprites, moveLeaf): thrown up and out off the
+ * tread, faster and higher the faster the car, taken by the air and
+ * fluttering, spinning and tumbling down, and gone a moment after they land;
+ * dry ones, yellow through orange to brown.  Never smeared by the motion
+ * blur (the renderer draws them with the grains and blades).  Only near the
+ * camera (kNear). */
+namespace kicked
+{
+constexpr float kLeast = 3.0f;                          // m/s: slower, none
+constexpr float kRate = 0.9f;                           // leaves a second a wheel, for each m/s, on leaves all over
+constexpr std::size_t kMost = 500;                      // in the air at once
+constexpr float kNear = 90.0f;                          // m from the camera, at most
+constexpr float kSizeLeast = 0.05f, kSizeMost = 0.09f;  // m: half a leaf's length
+constexpr int kFirstColour = 2;                         // leaves::kPalette from this one: dry, fallen
+}  // namespace kicked
+
+float kickedSetting()
+{
+    static const float value = windSetting("NFS_LEAVES_KICKED");
+    return value;
+}
+
+void leavesFromWheels(win32::WinApplication* app, float dt)
+{
+    static float s_owed[16][4] = {};
+    const float amount = kickedSetting() * setting();
+    if (amount <= 0.0f || !s_cameraKnown)
+        return;
+    const bool night = app->getMemory<x86::reg32>(0x6fd4c8) != 0;
+    const bool weather = app->getMemory<x86::reg32>(0x6fd4cc) != 0;
+    const float dim = (night ? leaves::kNight : 1.0f) * (weather ? leaves::kWeather : 1.0f);
+    for (x86::reg32 k = 0; k < 16; ++k)
+    {
+        const x86::reg32 car = 0x5e1120 + k * 0x9ac;
+        const float speed = std::fabs(float(app->getMemory<float>(car + 0xb8)));
+        if (!(speed > kicked::kLeast) || app->getMemory<uint16_t>(car + 0x164) != 0)
+        {
+            for (float& owed : s_owed[k])
+                owed = 0.0f;
+            continue;
+        }
+        const float velocity[3] = { app->getMemory<float>(car + 0xa4), app->getMemory<float>(car + 0xa8),
+                                    app->getMemory<float>(car + 0xac) };
+        const float pace = SDL_min(speed / 30.0f, 1.5f);
+        for (int w = 0; w < 4; ++w)
+        {
+            float at[3];
+            wheelContact(app, car, w, at);
+            const float d[3] = { at[0] - s_camera[0], at[1] - s_camera[1], at[2] - s_camera[2] };
+            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > kicked::kNear * kicked::kNear)
+            {
+                s_owed[k][w] = 0.0f;
+                continue;
+            }
+            const float share = leavesUnderWheel(app, car, at);
+            if (share <= 0.01f)
+            {
+                s_owed[k][w] = 0.0f;
+                continue;
+            }
+            float& owed = s_owed[k][w];
+            owed += kicked::kRate * speed * share * amount * dt;
+            for (; owed >= 1.0f && s_kickedCount < kicked::kMost; owed -= 1.0f, ++s_kickedCount)
+            {
+                Particle q{};
+                for (int i = 0; i < 3; ++i)
+                {
+                    q.p[i] = at[i] + (i == 1 ? randomRange(0.02f, 0.12f) : randomRange(-0.2f, 0.2f));
+                    q.origin[i] = at[i];
+                }
+                // Up and out off the tread, with some of the car's way.
+                const float out = randomRange(0.4f, 1.8f) * (0.5f + pace);
+                const float turn = randomRange(0.0f, 6.2832f);
+                q.v[0] = velocity[0] * randomRange(0.25f, 0.6f) + std::cos(turn) * out;
+                q.v[2] = velocity[2] * randomRange(0.25f, 0.6f) + std::sin(turn) * out;
+                q.v[1] = randomRange(1.5f, 3.8f) * (0.5f + pace);
+                q.floor = at[1];
+                q.life = randomRange(2.5f, 4.5f);
+                q.size = randomRange(kicked::kSizeLeast, kicked::kSizeMost);
+                q.seed = random01();
+                q.alpha = 1.0f;
+                q.noGround = true;
+                q.kicked = true;
+                q.type = EffectParticle::Leaf;
+                const float pick = kicked::kFirstColour + random01() * float(leaves::kColours - 1 - kicked::kFirstColour);
+                const int c = SDL_min(int(pick), leaves::kColours - 2);
+                const float u = pick - float(c);
+                for (int i = 0; i < 3; ++i)
+                    q.colour[i] = (leaves::kPalette[c][i] + (leaves::kPalette[c + 1][i] - leaves::kPalette[c][i]) * u) * dim;
+                q.dry = random01() * 0.4f + 0.6f;
+                q.turn = randomRange(0.0f, 6.2832f);
+                q.spin = randomRange(-7.0f, 7.0f);
+                q.tumble = randomRange(0.0f, 6.2832f);
+                q.tumbleRate = randomRange(4.0f, 12.0f) * (random01() < 0.5f ? -1.0f : 1.0f);
+                add(q);
+            }
+            owed = SDL_min(owed, 1.0f);
         }
     }
 }
@@ -2424,6 +2538,7 @@ void frameParticles(win32::WinApplication* app)
         if (setting() > 0.0f && app->getMemory<x86::reg32>(0x6fd3b0) != 1)
         {
             grassFromWheels(app, dt);
+            leavesFromWheels(app, dt);
             dirtFromWheels(app, dt);
             frostFromWheels(app, dt);
             tyreSmoke(app, dt);
@@ -2568,11 +2683,14 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                 continue;
             e.turn = q.turn;
             e.tx = std::cos(q.tumble);
-            e.ty = q.dry;
+            /* How dry it is; a leaf a wheel threw up 2 more (the renderer
+             * draws it with what the wheels throw, never smeared by the
+             * motion blur). */
+            e.ty = q.dry + (q.kicked ? 2.0f : 0.0f);
             e.r = q.colour[0];
             e.g = q.colour[1];
             e.b = q.colour[2];
-            e.a = q.alpha * near * SDL_min(1.0f, q.age / 0.3f) * SDL_min(1.0f, left * 3.0f);
+            e.a = q.alpha * near * SDL_min(1.0f, q.age / (q.kicked ? 0.05f : 0.3f)) * SDL_min(1.0f, left * 3.0f);
             s_out.push_back(e);
             continue;
         }

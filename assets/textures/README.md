@@ -11,6 +11,7 @@ Poly Haven (polyhaven.com), CC0 -- public domain, no attribution required:
 - stone_wall_diff_2k.jpg -- https://polyhaven.com/a/stone_wall (Atlantica's brown stone walls)
 - forest_leaves_03_diff_2k.jpg -- https://polyhaven.com/a/forest_leaves_03 (the fallen leaves on Hometown's road)
 - snow_02_diff_2k.jpg -- https://polyhaven.com/a/snow_02 (the snow of Country Woods and The Summit)
+- wood_planks_diff_2k.jpg -- https://polyhaven.com/a/wood_planks (the grain of Hometown's tunnel planks)
 
 The palm trees' sprites (assets/palms/) are rendered from "Free palm treeZ v3" by
 Nobiax / Yughues, CC0 -- https://opengameart.org/node/6731 (see assets/palms/README.md).

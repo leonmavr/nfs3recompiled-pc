@@ -3984,14 +3984,17 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         }
         const bool cloud = !additive && m_softHalf
                            && (p.type == EffectParticle::Puff || p.type == EffectParticle::Smoke);
+        // A leaf a wheel threw up has 2 over its dryness (native_particles.cpp, leavesFromWheels).
+        const bool kickedLeaf = p.type == EffectParticle::Leaf && p.ty >= 2.0f;
         const bool thrown = !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
-                                          || p.type == EffectParticle::Frost);
+                                          || p.type == EffectParticle::Frost || kickedLeaf);
         std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
         const float cy = stretch ? 0.5f * (p.y + p.ty) : p.y;
         const float fromX = stretch ? -1.0f : p.tx;
         auto corner = [&](float s, float t) {
-            into.push_back({ cx + ax * s + bx * t, cy + ay * s + by * t, s, t, p.r, p.g, p.b, p.a, fromX, p.ty,
+            into.push_back({ cx + ax * s + bx * t, cy + ay * s + by * t, s, t, p.r, p.g, p.b, p.a, fromX,
+                             kickedLeaf ? p.ty - 2.0f : p.ty,
                                 p.depth, p.seed, p.type, p.turn });
         };
         corner(-1, -1); corner(1, -1); corner(1, 1);
