@@ -3859,21 +3859,34 @@ Now (`sceneryTouch`, `native_objects.cpp`, from `objectNeighbours` after
 the road's walls by 0.5 m at the nearest node (`[0x5dd948]`, 0x24 bytes each:
 the middle, the right at `+0x18`, the walls' distances at `+0x1c` and `+0x20`) --
 none caught while scraping a wall -- and that reaches from 0.5 m under the road
-to 2 m over it is a wall, worked out once a race (`sceneryOf`). Each tick the
+to 2 m over it is a wall, worked out once a race (`sceneryOf`). Never one whose
+picture is see-through or the ground's (`notWalls`, once a race): the track's
+picture records (`[0x552df4]`, 47 bytes each, the FRD's texture blocks) mark at
+`+0x28` a picture cut out by its key (4: trees', bushes' and hedges' cards,
+railings) or blended (2: the shade and fade planes the game sorts and draws
+last), and a picture of which most of the area of the blocks' most detailed
+level lies flat (its normal within 32 degrees of upright) is the ground's --
+grass and rock, whose steep bank is only a slope's side. Without them (to
+2026-12-18) the walls' distances, 25 to 35 m out across Hometown's fields and
+verges, took in every tree's three cards out to 5.5 m from its trunk, the
+hedges, a dark fade plane standing in the road (blocks 21 to 27) and the grass
+banks: walls standing where nothing is seen, all over what is driven on. Hometown
+keeps 41 of its 288 (buildings, a wooden wall, a grate, a pole, a rocky
+bank), the rock tracks about half, the rest nearly all. Each tick the
 car's box is tried against those of its own block and the two either side,
 cut to the car's height, by the same separating axes; the one it is deepest
 in is hit as `sub_430da0` hits an object it bounces off: the jolt (`0x471440`),
 `sub_42efe0` with the wall's face and its normal (the push back, the speed into
 it gone), `[car+0x170]` 0x6000a with the place and half the hit kept for the
 sparks and the sound, and `sub_406120` for a car with `[+0x200]` bit 2. Every
-track has some: 611 such polygons on Atlantica, 100 to 620 on the others.
+track has some: 554 such polygons on Atlantica, 30 to 540 on the others.
 The track's own mesh at its two most detailed levels (4, and 5 where a track
 has it -- fences and railings) is taken the same way, 0.6 m tall at least so a
 kerb or a step is still driven over: a building's wall or a fence that stands
 out ahead of the road's own wall -- the road's walls are the nodes' distances,
 straight from slice to slice, and often a metre or more behind what is seen --
-was driven into, most of all met square on (211 such polygons on Atlantica,
-140 to 440 on the others). Their
+was driven into, most of all met square on (203 such polygons on Atlantica,
+11 to 330 on the others). Their
 feet -- 0.5 m under the road to 1.5 m over it, put together where they are
 within 1 m of one another, at most 24 m long so a divider follows the road --
 go to the opponents with the objects (`hardObjects`), so they steer round

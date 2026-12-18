@@ -124,6 +124,14 @@ constexpr x86::reg32 kBlockLevelCounts = 0, kBlockLevelLists = 0x2c;
 // right (signed bytes) at +0x18, the walls' distances left and right (16.16) at +0x1c, +0x20.
 constexpr x86::reg32 kNodes = 0x5dd948, kNodeCount = 0x5dd940, kNodeSize = 0x24;
 constexpr x86::reg32 kNodeRight = 0x18, kNodeLeftWall = 0x1c, kNodeRightWall = 0x20;
+// The track's pictures' records ([0x552df4], [0x552df8] of them, 47 bytes each, the
+// FRD's texture blocks): a polygon's picture is the word at +8 (low 11 bits); the
+// record's flags at +0x28: 4 cut out by its key (trees, hedges, railings), 2 blended
+// (shade and fades: the game sorts them and draws them last, native_vertices.cpp).
+constexpr x86::reg32 kPictures = 0x552df4, kPictureCount = 0x552df8, kPictureSize = 47, kPictureFlags = 0x28;
+constexpr x86::reg32 kPolygonPicture = 8, kPictureMask = 0x7ff;
+constexpr x86::reg32 kDetailLevel = 4;              // a block's most detailed polygons
+constexpr x86::reg8 kSeeThrough = 4 | 2;
 
 // The port's.
 struct Heavy
@@ -169,6 +177,8 @@ struct SceneryRule
     float footLow = -0.5f, footHigh = 1.5f;   // m about the road: its foot, for the opponents
     float gap = 1.0f;             // m: feet nearer than this are one thing to steer round
     float longest = 12.0f;        // m: and no longer than this, so a long divider follows the road
+    float groundFlat = 0.85f;     // |normal's y| at least: a polygon of the track's mesh that lies flat
+    float groundShare = 0.5f;     // of a picture's area on the track's mesh lying flat: the ground's, never a wall
     x86::reg32 mostPerBlock = 4096;
 };
 constexpr SceneryRule kScenery{};
@@ -380,6 +390,12 @@ struct SceneBlock
     std::vector<SceneThing> things;
 };
 std::vector<SceneBlock> s_scenery;   // by block number, for this race
+/* Each of the track's pictures, whether it is never a wall: see-through (cut
+ * out or blended -- trees' and bushes' cards, railings, the shade planes) or
+ * the ground's (kScenery.groundShare of its area on the track's mesh lying
+ * flat -- grass and rock, which a slope too steep to climb is still only
+ * the side of).  Worked out once a race (notWalls). */
+std::vector<bool> s_notWall;
 
 // The node nearest (x, z), by the track's nodes; -1 for none.
 x86::sreg32 nearestNode(win32::WinApplication* app, float x, float z)
@@ -404,8 +420,66 @@ x86::sreg32 nearestNode(win32::WinApplication* app, float x, float z)
     return best;
 }
 
+/* s_notWall for this track: the pictures' flags, and how much of each lies
+ * flat over the most detailed level of every block. */
+void notWalls(win32::WinApplication* app)
+{
+    auto word = [app](x86::reg32 a) { return app->getMemory<x86::reg32>(a); };
+    const x86::reg32 pictures = word(kPictures), count = word(kPictureCount);
+    s_notWall.assign(count < 0x10000 ? count : 0, false);
+    if (!pictures)
+        return;
+    std::vector<float> area(s_notWall.size(), 0.0f), flat(s_notWall.size(), 0.0f);
+    const x86::reg32 blocks = word(kBlockCount) + 1;
+    for (x86::reg32 number = 0; number < blocks && number < 0x400; ++number)
+    {
+        const x86::reg32 block = kBlocks + number * kBlockSize;
+        const x86::reg32 vertexCount = word(block + kBlockVertexCount), vertices = word(block + kBlockVertices);
+        const x86::reg32 polygons = word(block + kBlockLevelCounts + 4 * kDetailLevel);
+        const x86::reg32 list = word(block + kBlockLevelLists + 4 * kDetailLevel);
+        if (!vertices || !list || vertexCount > 0x10000)
+            continue;
+        for (x86::reg32 p = 0; p < polygons && p < kScenery.mostPerBlock; ++p)
+        {
+            const x86::reg32 polygon = list + p * kPolygonSize;
+            const x86::reg32 picture = app->getMemory<uint16_t>(polygon + kPolygonPicture) & kPictureMask;
+            if (picture >= area.size())
+                continue;
+            std::array<float, 3> c[4];
+            int n = 0;
+            for (x86::reg32 k = 0; k < 4; ++k)
+            {
+                const x86::sreg32 at = x86::sreg32(int16_t(app->getMemory<uint16_t>(polygon + 2 * k)));
+                if (at < 0 || x86::reg32(at) >= vertexCount)
+                    continue;
+                const x86::reg32 v = vertices + x86::reg32(at) * 12;
+                c[n++] = { app->getMemory<float>(v), app->getMemory<float>(v + 4), app->getMemory<float>(v + 8) };
+            }
+            float normal[3] = {};
+            for (int k = 0; k < n; ++k)
+            {
+                const auto& a = c[k];
+                const auto& b = c[(k + 1) % n];
+                normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+            if (n < 3 || length <= 0.0f)
+                continue;
+            area[picture] += length;
+            if (std::fabs(normal[1]) > kScenery.groundFlat * length)
+                flat[picture] += length;
+        }
+    }
+    for (std::size_t k = 0; k < s_notWall.size(); ++k)
+        s_notWall[k] = (app->getMemory<x86::reg8>(pictures + x86::reg32(k) * kPictureSize + kPictureFlags) & kSeeThrough) != 0
+                       || (area[k] > 0.0f && flat[k] > kScenery.groundShare * area[k]);
+}
+
 /* The block's scenery walls: its polygons at the scenery's four levels and at
- * its two most detailed levels of the track's own mesh (kSceneryLevels) that
+ * its two most detailed levels of the track's own mesh (kSceneryLevels) --
+ * none of a see-through picture or the ground's (s_notWall) -- that
  * stand up (as a model's walls, kWall; the mesh's kScenery.meshLeast tall),
  * inside the road's walls by kScenery.inside at the nearest node and reaching
  * the height a car is at there -- a planter, a pillar, a board in the road, a
@@ -420,6 +494,7 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
     {
         s_scenery.clear();
         s_track = track;
+        notWalls(app);
     }
     if (s_scenery.size() <= number)
         s_scenery.resize(number + 1);
@@ -442,6 +517,10 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
         const x86::reg32 list = word(block + kBlockLevelLists + 4 * level);
         for (x86::reg32 p = 0; list && p < count && p < kScenery.mostPerBlock; ++p)
         {
+            // Never a wall: a see-through picture's, or the ground's (notWalls).
+            const x86::reg32 picture = app->getMemory<uint16_t>(list + p * kPolygonSize + kPolygonPicture) & kPictureMask;
+            if (picture < s_notWall.size() && s_notWall[picture])
+                continue;
             ScenePiece piece;
             std::vector<x86::reg32> seen;
             for (x86::reg32 k = 0; k < 4; ++k)
