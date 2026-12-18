@@ -142,6 +142,30 @@ makes their blue panes shine by the angle they are seen at (u_glass).
 saturation 0.2 to 0.35), rough -- Poly Haven's stone_wall, 9 m a tile, its
 light and shade (times 1.6) on the game's colour blurred by 3 texels.
 
+**snow.** Country Woods' and The Summit's snow (ROCK_TRACKS): pictures of 300
+square units or more with 10% or more of their texels snow-coloured (bright,
+130 to 155 of 255 and over; near grey, saturation under 0.18 to 0.26, a bluish
+texel 0.2 more; never warm), no step across of over 0.26 (buildings, siding),
+and that snow bluish on the whole (blue over red by 3 or more) -- or, lying
+flat on the road, grey slush by the asphalt (-2 or more): the ground's snow,
+its drifts, the road's snowy edges and the snow at the cliffs' feet.  The
+snow: Poly Haven's snow_02, smooth powder, its footprints' dark marks smoothed
+away (clean_snow: filled from the photograph moved round, so it still tiles), 3 m a tile, its light and shade (times 2.0) on the colour
+of the game's snow texels alone, blurred by 0.8 texels.  Where snow meets
+asphalt each is masked out of the other first: the asphalt only on texels
+that are not snow, the snow's colour only from snow texels, the slush between
+the game's made bigger -- so no grey runs into the snow and no white into the
+road.  No asphalt on a standing snow picture (a cliff's grey rock); the rock
+and dirt beside the snow are the game's made bigger.  Every snow picture takes
+the same photograph at the same size, so neighbours read as one snowfield.
+Most snow pictures are strips that the game does not repeat (rock over snow,
+snow beside asphalt: a step across an edge 3 times its steps inside, or
+more), so at those edges the colour is put right afterwards
+(unwrapped_edges): within 2 texels of such an edge, the broad colour is
+pulled to the game's own there (all of it at the edge), the grain kept -- the
+far edge's colour the wrapping blurs carried in is gone, and each edge meets
+its neighbour as the game's did.
+
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
 
@@ -211,7 +235,27 @@ ROCK_COLOUR = {              # rock: (red over blue, 0-255) and saturation, from
 ROCK_LINES = {"mossrock": 0.08}   # rock: ROCK_LINES_MOST for a kind (Rocky Pass's concrete walls are near the moss's colour)
 ROCK_TRACKS = {"rock": {1, 5}, "greyrock": {3}, "mossrock": {3},   # Redrock Ridge, Lost Canyons; Rocky Pass
                "plaster": {2}, "windows": {2}, "flowers": {2},      # Atlantica's buildings, windows, flower beds
-               "stonewall": {2}, "palms": {2}, "foliage": {2}, "palmtree": {2}}                      # and its brown stone walls, palms
+               "stonewall": {2}, "palms": {2}, "foliage": {2}, "palmtree": {2},
+               "snow": {4, 7}}                                      # Country Woods, The Summit                      # and its brown stone walls, palms
+SNOW_LUM = (130.0, 155.0)    # snow: a texel's brightness (0-255), from (none) to (all snow) -- below it slush, asphalt, rock
+SNOW_SAT = (0.18, 0.26)      # snow: its saturation, from and to (a bluish texel, blue over red, may have 0.2 more:
+SNOW_BLUE_SAT = 0.2          # the blue shadows in Country Woods' drifts)
+SNOW_WARM_MOST = (-22.0, -12.0)   # snow: blue over red (0-255), from (none) to (all): never warm (cream walls, sand)
+SNOW_SHARE = 0.1             # snow: of a picture's texels snow, at least (a cliff's foot of snow too)
+SNOW_LEAST_AREA = 300.0      # snow: square units covered, at least
+SNOW_LINES_MOST = 0.26       # snow: its rows' or columns' sharpest step, at most (siding, buildings, windows have more)
+SNOW_BLUE_LEAST = 3.0        # snow: on a standing picture, its snow's mean blue over red, at least (grey hedges and
+SNOW_ROAD_BLUE_LEAST = -2.0  # concrete are not bluish); on the road (lying flat) at least this (grey slush by the asphalt)
+SNOW_MARK_REACH = 40         # snow's photograph (clean_snow): a footprint is its brightness at mid scale (against this
+SNOW_MARK_STEP = 4.0         # round it, pixels at 2048) this far off (0-255), either way, or its rim stepping
+SNOW_RIM_STEP = 14.0         # this or more against 20 pixels round it;
+SNOW_SHIFTS = ((0.5, 0), (0, 0.5), (0.5, 0.5), (0.25, 0.75), (0.75, 0.25), (1 / 3, 1 / 6), (1 / 6, 2 / 3))   # filled from
+                             # the photograph moved by these parts of its side (wrapping round: it still tiles)
+SNOW_SPECK_PERCENT = 1.5     # and its darkest fine specks (this percent) lifted
+EDGE_WRAP_MOST = 3.0         # snow: a picture whose own step across an edge (to the far edge) is this many times its
+                             # steps inside does not repeat that way (a strip: rock over snow, snow beside asphalt):
+EDGE_BLUR = 0.2              # there its broad colour (blurred by this, in the game's texels) made the game's,
+EDGE_BAND = 2.0              # all of it at the edge and none this many texels in (unwrapped_edges)
 GRASS_PHOTO = {   # grass as a photograph in the game's colour, on these tracks: (photograph, metres a tile,
                   # the game's colour's blur in its texels -- Rocky Pass keeps its leafy clumps)
     2: ("sparse_grass", 2.0, 2.0), 6: ("sparse_grass", 2.0, 2.0), 3: ("leafy_grass", 2.0, 0.7)}
@@ -436,6 +480,124 @@ def is_dirt(rgba, flat):
         and fine <= DIRT_FIELD_FINE)
     return ok, "dirt %.2f, flat %.2f, bright %.0f, yellow %.0f, lines %.3f, fine %.3f" % (
         share, flat, bright, yellow, lines, fine)
+
+
+def snow_share(rgb):
+    """Per texel, 0 to 1: how snow-coloured -- bright, near grey or bluish
+    (blue over red), never warm (soft edges)."""
+    c = rgb.astype(np.float32)
+    r, b = c[..., 0], c[..., 2]
+    lum = c @ np.array([0.299, 0.587, 0.114], np.float32)
+    mx = c.max(axis=2)
+    sat = (mx - c.min(axis=2)) / (mx + 1)
+
+    def step(x, a, b):
+        t = np.clip((x - a) / (b - a), 0, 1)
+        return t * t * (3 - 2 * t)
+    blue = step(b - r, -2, 8) * SNOW_BLUE_SAT
+    return step(lum, *SNOW_LUM) * (1 - step(sat, SNOW_SAT[0] + blue, SNOW_SAT[1] + blue)) \
+        * step(b - r, *SNOW_WARM_MOST)
+
+
+def is_snow(rgba, flat):
+    """Snow: a share of its texels snow-coloured (snow_share), no long straight
+    lines (buildings, siding), and that snow bluish -- or, on the road, grey
+    slush by the asphalt (Country Woods, The Summit only: ROCK_TRACKS)."""
+    if (rgba[..., 3] < 128).any():
+        return False, "see-through"
+    rgb = rgba[..., :3]
+    m = snow_share(rgb) > 0.5
+    share = float(m.mean())
+    lum = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32) / 255
+    lines = max(float(np.abs(np.diff(lum.mean(axis=1))).max()), float(np.abs(np.diff(lum.mean(axis=0))).max()))
+    blue = float((rgb[m][:, 2].astype(np.float32) - rgb[m][:, 0]).mean()) if m.any() else -255.0
+    ok = share >= SNOW_SHARE and lines <= SNOW_LINES_MOST \
+        and blue >= (SNOW_ROAD_BLUE_LEAST if flat >= FLAT_SHARE else SNOW_BLUE_LEAST)
+    return ok, "snow %.2f, lines %.3f, blue %.1f, flat %.2f" % (share, lines, blue, flat)
+
+
+def clean_snow(picture):
+    """Snow's photograph with its footprints taken out, so they do not repeat
+    on every tile: a footprint is where the brightness at mid scale (a few
+    pixels against SNOW_MARK_REACH round it) is SNOW_MARK_STEP darker or
+    lighter, or its rim steps SNOW_RIM_STEP or more, grown a little; it is
+    filled from the photograph moved by part of its side (SNOW_SHIFTS,
+    wrapping round, so the photograph still tiles) where that is clean.
+    Then its broad blotches made even (the game's colour shades the snow)
+    and the darkest fine specks lifted: only the powder's grain is left."""
+    a = np.asarray(picture, np.float32)
+    side = a.shape[0]
+    s = side / 2048
+
+    def lum(x):
+        return x @ np.array([0.299, 0.587, 0.114], np.float32)
+    l = lum(a)
+    mid = wrap_blur(l, 4 * s) - wrap_blur(l, SNOW_MARK_REACH * s)
+    mark = np.clip((np.abs(mid) - SNOW_MARK_STEP) / SNOW_MARK_STEP, 0, 1)
+    mark = np.maximum(mark, np.clip((np.abs(l - wrap_blur(l, 20 * s)) - SNOW_RIM_STEP) / 6, 0, 1))
+    mark = np.clip(wrap_blur(mark, 10 * s) * 4, 0, 1)
+    out = a
+    for fy, fx in SNOW_SHIFTS:
+        moved = np.roll(out, (int(side * fy), int(side * fx)), (0, 1))
+        moved_mark = np.roll(mark, (int(side * fy), int(side * fx)), (0, 1))
+        take = mark * (1 - moved_mark)
+        out = out * (1 - take[..., None]) + moved * take[..., None]
+        mark = mark * (1 - take) + mark * moved_mark * take
+    l = lum(out)
+    out = out * (l.mean() / wrap_blur(l, 80 * s))[..., None]
+    l = lum(out)
+    fine = l - wrap_blur(l, 6 * s)
+    out = out + (np.maximum(fine, np.percentile(fine, SNOW_SPECK_PERCENT)) - fine)[..., None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+
+
+def unwrapped_edges(image, rgba):
+    """A picture made by remake (which wraps round, as for a picture the game
+    repeats) put right at the edges the game's picture does not repeat across
+    (its step there EDGE_WRAP_MOST times its steps inside, or more: a strip
+    such as rock over snow, or snow beside asphalt): near such an edge its
+    broad colour (blurred by EDGE_BLUR texels, the edge held) made the game's
+    there as the GPU draws it (bilinear, its last texel's colour at the edge) -- all of it at the
+    edge, none EDGE_BAND texels in; the photograph's grain kept.  So each edge
+    meets its neighbouring picture as the game's did, and the far edge's
+    colour the wrapping blurs carried in is gone."""
+    game = rgba[..., :3].astype(np.float32)
+    small, side = game.shape[0], image.size[0]
+    scale = side / small
+    steps = [float(np.abs(np.diff(game, axis=a)).mean()) + 1 for a in (0, 1)]
+    edge = [float(np.abs(game.take(0, axis=a) - game.take(-1, axis=a)).mean()) for a in (0, 1)]
+    held = [edge[a] / steps[a] >= EDGE_WRAP_MOST for a in (0, 1)]
+    if not any(held):
+        return image
+
+    def held_blur(a, pad):
+        # A blur that holds the edges marked held (padded with the edge) and
+        # wraps round the others.
+        widths = [(pad, pad) if held[0] else (0, 0), (pad, pad) if held[1] else (0, 0)] + [(0, 0)] * (a.ndim - 2)
+        b = wrap_blur(np.pad(a, widths, mode="edge"), EDGE_BLUR * scale)
+        return b[pad if held[0] else 0:, pad if held[1] else 0:][:a.shape[0], :a.shape[1]]
+    pad = 4
+    padded = np.pad(game, [(pad, pad) if held[0] else (0, 0), (pad, pad) if held[1] else (0, 0), (0, 0)], mode="edge")
+    im = Image.fromarray(np.clip(padded, 0, 255).astype(np.uint8))
+    # As the GPU draws the game's picture: bilinear between texels' centres,
+    # its last texel's colour at the edge.
+    big = np.asarray(wrapped(im, lambda i: i.resize((round(i.width * scale), round(i.height * scale)), Image.BILINEAR)),
+                     np.float32)
+    cut = round(pad * scale)
+    target = big[cut if held[0] else 0:, cut if held[1] else 0:][:side, :side]
+    out = np.asarray(image, np.float32)
+    broad = held_blur(out, cut)
+    band = np.zeros((side, side), np.float32)
+    d = np.minimum(np.arange(side), np.arange(side)[::-1]) + 0.5
+    reach = EDGE_BAND * scale
+    fade = 1 - np.clip(d / reach, 0, 1)
+    fade = fade * fade * (3 - 2 * fade)
+    if held[0]:
+        band = np.maximum(band, fade[:, None])
+    if held[1]:
+        band = np.maximum(band, fade[None, :])
+    out = out + (target - broad) * band[..., None]
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
 
 
 def rock_test(kind):
@@ -994,7 +1156,7 @@ def photo_tile(picture, side, span, metres):
     return np.asarray(out, np.float32), (across, along)
 
 
-def remake(rgba, side, layers, span, takes=()):
+def remake(rgba, side, layers, span, takes=(), flat=1.0):
     """The picture made again at side: for each material of layers -- (its
     colour test, its photograph, the metres of ground a tile of it covers) --
     the photograph where the game's picture is that colour, the game's own
@@ -1053,6 +1215,10 @@ def remake(rgba, side, layers, span, takes=()):
             continue
         if kind == "photo" and name not in takes and any(MATERIALS[t][4] in ("rock", "plaster", "sharp") for t in takes):
             continue   # grey rock is asphalt-coloured: no asphalt on a cliff
+        if kind == "photo" and name not in takes and "snow" in takes and flat < FLAT_SHARE:
+            continue   # a snowy cliff's grey rock: no asphalt (only the road's snow pictures have it)
+        if kind == "snow" and not {"snow", "asphalt"} & set(takes):
+            continue   # snow: on its own pictures and the road's snowy edges
         if kind == "photo":
             # Asphalt texel by texel of the game's own picture: under leaves,
             # paint or dirt the photograph's asphalt, not the game's.
@@ -1063,6 +1229,11 @@ def remake(rgba, side, layers, span, takes=()):
                 blurred = wrap_blur(rgba[..., :3].astype(np.float32), 0.6)
                 warm = blurred[..., 0] - blurred[..., 2]
                 texels = texels * np.clip((DIRT_GREY_MOST + 6 - warm) / 12, 0, 1)
+            if any(l[4] == "snow" for l in layers):
+                # Where snow meets the road, its snow masked out first: the
+                # asphalt's colour and photograph never reach the snow (a pale
+                # snow picture's own greyest texels are not asphalt either).
+                texels = texels * (1 - snow_share(np.clip(wrap_blur(rgba[..., :3].astype(np.float32), 0.6), 0, 255)))
             mask = bigger(texels)
             # The road's colour, from its asphalt alone (leaves' colour left
             # out), wrapping round; where there is little asphalt, its own.
@@ -1097,6 +1268,25 @@ def remake(rgba, side, layers, span, takes=()):
             far = wrap_blur(rock_w, soften) < 0.05
             if far.any():
                 mean[far] = (rgba[..., :3].astype(np.float32) * rock_w).sum(axis=(0, 1)) / max(float(rock_w.sum()), 1)
+            colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
+                                        lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
+                                                           Image.BICUBIC)), np.float32)
+        elif kind == "snow":
+            # Snow: the photograph's powder in the colour of the snow-coloured
+            # texels alone (the asphalt, rock and slush beside it masked out,
+            # so none of their grey reaches the snow), blurred by soften texels
+            # -- the game's drifts, blue shadows and fades kept, its blocks not.
+            texels = snow_share(rgba[..., :3])
+            mask = np.asarray(wrapped(Image.fromarray((snow_share(looked) * 255).astype(np.uint8)),
+                                      lambda im: im.filter(ImageFilter.GaussianBlur(side / 128))),
+                              np.float32)[..., None] / 255
+            w = texels[..., None]
+            game = rgba[..., :3].astype(np.float32)
+            weight = wrap_blur(w, soften)
+            mean = wrap_blur(game * w, soften) / np.maximum(weight, 1e-3)
+            whole = (game * w).sum(axis=(0, 1)) / max(float(w.sum()), 1e-3)
+            trust = np.clip(weight / 0.25, 0, 1)
+            mean = mean * trust + whole * (1 - trust)
             colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
                                         lambda i: i.resize((i.width * side // small.width, i.height * side // small.height),
                                                            Image.BICUBIC)), np.float32)
@@ -1169,6 +1359,12 @@ def remake(rgba, side, layers, span, takes=()):
         if kind == "photo":
             # The photograph as it is, its mean colour made the game's, place by place.
             layer = real * (colour / real.reshape(-1, 3).mean(axis=0))
+        elif kind == "snow":
+            # The powder's light and shade (its brightness over the photograph's
+            # mean, times gain) on the snow's colour: the same photograph at the
+            # same size on every snow picture, so neighbours read as one field.
+            l = real @ np.array([0.299, 0.587, 0.114], np.float32)
+            layer = colour * np.clip(1 + gain * (l / l.mean() - 1), 0.6, 1.4)[..., None]
         elif kind in ("lawn", "plaster"):
             # The photograph's fine shade only (blades, the plaster's grain):
             # each texel over the photograph blurred by side/FINE_REACH.
@@ -1269,6 +1465,9 @@ MATERIALS = {
     "palms": (None, is_palm, None, 1.0, "palm", 0.0, 0.0),
     # foliage: hedges, made as the palms are (their leaves crisp), never a lawn
     "foliage": (None, is_foliage, None, 1.0, "palm", 0.0, 0.0),
+    # snow: Poly Haven's snow_02 (smooth powder; its footprints' marks smoothed away, clean_snow), 3 m a
+    # tile, its shade times 2.0, on the game's snow colour blurred by 0.8 texels (Country Woods, The Summit)
+    "snow": (snow_share, is_snow, "snow_02", 3.0, "snow", 2.0, 0.8),
     # palmtree: palm trees' sprites drawn again from a CC0 model rendered in Blender (remake_palm_tree)
     "palmtree": (None, is_palm_tree, None, 1.0, "palm", 0.0, 0.0),
 }
@@ -1287,8 +1486,10 @@ def layers_for(number):
         if m == "grass" and number in GRASS_PHOTO:
             name, metres, soften = GRASS_PHOTO[number]
             entry = (grass_share, is_grass, name, metres, "lawn", LAWN_GAIN, soften)
+        if entry[4] == "snow" and number not in ROCK_TRACKS["snow"]:
+            continue   # snow only on its own tracks (white walls and paint elsewhere are not snow)
         if entry[2] is not None and entry[2] not in PHOTOS_LOADED:
-            PHOTOS_LOADED[entry[2]] = photo(entry[2])
+            PHOTOS_LOADED[entry[2]] = clean_snow(photo(entry[2])) if entry[4] == "snow" else photo(entry[2])
         layers.append((m, entry[0], PHOTOS_LOADED.get(entry[2])) + entry[3:])
     return layers
 
@@ -1349,7 +1550,7 @@ def main():
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
-                             "stonewall": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
+                             "stonewall": ROCK_LEAST_AREA, "snow": SNOW_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
@@ -1376,7 +1577,9 @@ def main():
                 elif "palms" in takes or "foliage" in takes:
                     image = remake_palm(rgba, args.side, span)
                 else:
-                    image, tiles = remake(rgba, args.side, layers, span, takes)
+                    image, tiles = remake(rgba, args.side, layers, span, takes, flat)
+                    if "snow" in takes:
+                        image = unwrapped_edges(image, rgba)
                 image.save(out / file)
                 written += 1
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))

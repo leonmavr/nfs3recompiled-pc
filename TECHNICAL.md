@@ -2626,6 +2626,53 @@ the same file, changes there too) (2026-12-16):
   photograph).
 - 204 pictures in all (410M at 1024).
 
+### Texture packs: snow
+
+`tools/texture_pack.py snow` (and `all`) replaces the snow of Country Woods
+(trk004) and The Summit (trk007) with a photograph of powder snow, in the
+game's colour (2026-12-17).
+
+- **Which pictures.** Only on those two tracks (`ROCK_TRACKS["snow"]`).
+  Pictures of 300 square units or more, opaque, with 10% or more of their
+  texels snow-coloured (`snow_share`: brightness 130 to 155 of 255 and over,
+  saturation under 0.18 to 0.26 -- a bluish texel 0.2 more, for the blue
+  shadows in Country Woods' drifts -- and never warm), no step across of over
+  0.26 (buildings, siding, windows), and that snow bluish on the whole (blue
+  over red by 3 or more); on the road (lying flat), grey slush by the asphalt
+  is allowed (-2 or more). This takes the ground's snow and drifts, the road's
+  snowy edges and the snow at the feet of cliffs and dirt banks: 6 on Country
+  Woods, 21 on The Summit. It leaves out the grey hedge (#82), the concrete
+  blocks (#148), the cream walls and the white siding.
+- **The snow.** Poly Haven's `snow_02` (smooth powder; CC0, in
+  `assets/textures/`). Its footprints would repeat on every tile, so
+  `clean_snow` takes them out first: a footprint is where the mid-scale
+  brightness is 4 or more off what is round it (either way), or its rim steps
+  14 or more; it is filled from the photograph moved by part of its side
+  (wrapping round, so the photograph still tiles), its broad blotches made
+  even and its darkest specks lifted. Laid in whole tiles of 3 m, its light
+  and shade times 2.0 on the colour of the game's snow texels alone, blurred
+  by 0.8 texels: the game's drifts, blue shadows and fades stay, its blocks
+  go. Every snow picture takes the same photograph at the same size, so
+  neighbours read as one snowfield.
+- **Where snow meets asphalt.** Each is masked out of the other first. The
+  asphalt photograph only on texels that are not snow (`asphalt_texels` times
+  1 - `snow_share`), and its colour from asphalt texels only; the snow's
+  colour only from snow texels; the grey slush between is the game's made
+  bigger. So no grey runs into the snow and no white into the road. A
+  standing snow picture (a cliff's grey rock) takes no asphalt.
+- **Edges that do not repeat.** Most snow pictures are strips (rock over
+  snow, snow beside asphalt) that the game does not repeat across an edge,
+  but the pack's blurs wrap round: the first build carried the snow onto the
+  rock's top row (#34: 210 for the game's 93). `unwrapped_edges` puts this
+  right on any edge whose step to the far edge is 3 times the picture's steps
+  inside, or more: within 2 texels of it, the colour (blurred by 0.2 texels)
+  is pulled to the game's as the GPU draws it (bilinear, the last texel's
+  colour at the edge), the grain kept. The edges now come within about 15 of
+  the game's (#34: 109); the snow-only pictures repeat without a seam (their
+  step at the edge the same as inside).
+- The rock and dirt beside the snow are the game's made bigger (The Summit
+  has no rock material yet).
+
 ### Reading the game's UI art
 
 What the port draws in the game's own style it takes from the game's files,
