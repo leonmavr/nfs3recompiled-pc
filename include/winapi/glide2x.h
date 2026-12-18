@@ -96,6 +96,7 @@ struct WorldObject
     char name[24];
     float at[3], nose[3], up[3];
     float scale;
+    float phase;   // where in its animation's cycle it starts, 0 to 1
 };
 void worldObjects(const WorldObject* objects, int count, double seconds);
 

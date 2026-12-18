@@ -2,6 +2,7 @@
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -10,15 +11,17 @@
  *
  * assets/objects/placements.txt places them, a line each:
  *
- *     <track> <node> <across> <along> <up> <yaw> <scale> <name>
+ *     <track> <node> <across> <along> <up> <yaw> <scale> <name> [<phase>]
  *
  * the game's track number ([0x6fd4ac]: 0 Hometown), a node of its road (the
  * nodes at [0x5dd948], 0x24 bytes each: the middle as three 16.16 at +0, the
  * road's right as signed bytes at +0x18), metres to the road's right of it,
  * along the road and up, degrees its nose is turned from the road's right
  * (towards the road's way on: 90 faces along the road), its size (1 as
- * made), and its model's name in assets/objects/objects.txt (the renderer's,
- * src/lib/thrashmodels.cpp).  Each view of a race (from native_render.cpp's
+ * made), its model's name in assets/objects/objects.txt (the renderer's,
+ * src/lib/thrashmodels.cpp), and where in its animation's cycle it starts (0
+ * to 1; left out, drawn at random from where it stands, the same every race:
+ * a herd is not in step).  Each view of a race (from native_render.cpp's
  * view pass) they go to the renderer with the race's seconds (its clock, 64
  * ticks a second), which runs their animation: standing with the race, and
  * from its start. */
@@ -36,6 +39,7 @@ struct Placement
 {
     x86::reg32 track, node;
     float across, along, up, yaw, scale;
+    float phase;   // where in its animation's cycle it starts, 0 to 1
     std::string name;
 };
 
@@ -80,6 +84,24 @@ void read()
         p.track = track;
         p.node = node;
         p.name = name;
+        /* Its place in its animation's cycle: a ninth column (0 to 1) if given,
+         * else drawn from where it stands -- each its own, the same every race. */
+        float given = -1.0f;
+        const std::size_t hash = line.find('#');
+        const std::string fields = line.substr(0, hash);
+        if (SDL_sscanf(fields.c_str(), "%*u %*u %*f %*f %*f %*f %*f %*63s %f", &given) == 1 && given >= 0.0f)
+            p.phase = std::fmod(given, 1.0f);
+        else
+        {
+            std::uint32_t h = 2166136261u;
+            for (const float f : { float(track), float(node), p.across, p.along, p.up, p.yaw })
+            {
+                std::uint32_t bits;
+                std::memcpy(&bits, &f, sizeof bits);
+                h = (h ^ bits) * 16777619u;
+            }
+            p.phase = float(h % 10000u) / 10000.0f;
+        }
         s_placements.push_back(p);
     }
     SDL_Log("[OBJECTS] %s: %zu placed", path.c_str(), s_placements.size());
@@ -126,6 +148,7 @@ void worldObjectsFrame(win32::WinApplication* app)
             }
             o.at[1] += p.up;
             o.scale = p.scale;
+            o.phase = p.phase;
             out.push_back(o);
         }
     const double seconds = double(app->getMemory<x86::reg32>(kRaceClock)) / 64.0;

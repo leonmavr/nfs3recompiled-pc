@@ -2631,7 +2631,13 @@ triangle of the world, with the trees' camera (`drawWorldExtras`). The first:
 "Low Poly Cow" by xTerryx (OpenGameArt, CC0), `tools/make_cow.py` in Blender:
 its neck (Bone.003) turned round about its foot -- left, down, right, up --
 twelve frames in three seconds (1175 triangles), its own picture of black and
-white patches; on Hometown's finish line (node 0) for testing.
+white patches; on Hometown's finish line (node 0) for testing. Each object starts its cycle at its own place in it
+(a ninth column, 0 to 1, or else drawn from where it stands, the same every
+race), so a herd is not in step. `tools/place_objects.py --track N` writes a
+page with a map of the track from above (its polygons, its nodes numbered,
+the start and finish, the objects placed): a click places an object (Shift and
+drag: its nose pointed), standing on the ground under it, and gives the
+placements.txt line.
 
 **Rocky Pass's pines knocked down**: a tree is now up to 45 m from foot to top
 (`treeHigh`; on its slopes a pine's card reaches 41 m), so the tall pines fall

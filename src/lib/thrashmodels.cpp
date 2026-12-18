@@ -918,7 +918,9 @@ void ThrashRenderer::drawWorldExtras()
         const float* positions = nullptr;
         if (!m.frames.empty())
         {
-            const double cycle = std::fmod(std::max(0.0, set.seconds), m.period) / m.period * double(m.frames.size());
+            // Its own place in the cycle (phase), so that a herd is not in step.
+            const double cycle = std::fmod(std::max(0.0, set.seconds) / m.period + double(o.phase), 1.0)
+                               * double(m.frames.size());
             const std::size_t a = std::size_t(cycle) % m.frames.size(), b = (a + 1) % m.frames.size();
             const float f = float(cycle - std::floor(cycle));
             set.animated.resize(m.frames[a].size());
