@@ -4,4 +4,3 @@
 #   across: metres to the road's right; yaw: its nose from the road's right towards
 #   the road's way on (90: facing along the road); phase: where its animation starts (left out: at
 #   random, its own). Place them with tools/place_objects.py (a map of the track).
-0 0 0.0 0.0 0.0 0.0 1.0 cow   # for testing: on the finish line, side on to the road
