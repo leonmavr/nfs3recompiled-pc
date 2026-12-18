@@ -453,7 +453,7 @@ extension, extensions.blender.org, installed in Leo's Blender) from a species
 preset -- `cambridge_oak`, `coast_live_oak`, `silver_birch`, `balsam_fir` --
 kept light (`tools/trees3d.py`: three levels of branches, a few cards of leaf
 clusters on each twig, square cards; the presets alone grow 300 000 to
-900 000 triangles, these 5 000 to 11 000, of which half are near only), at
+900 000 triangles, these 1 900 to 6 100), at
 the game's tree's height (`tools/make_tree3d.py`, run in Blender). The
 branches fork and bend as the species does; the leaves grow along the
 twigs, each card a cluster of them -- a twig, its leaves, a side twig or two
@@ -468,8 +468,14 @@ is not GPL; what Sapling grows is the port's own. Every see-through texel
 holds its nearest leaf's colour, and the renderer makes each smaller level
 keep as much of the leaves above the alpha test as the whole picture
 (coverage), so there is no halo round the leaves and a far tree does not thin
-to its twigs. Near only (lod 1, drawn for a tree 70 pixels tall on the screen
-and more): the twigs and every third leaf card.
+to its twigs. The branches are decimated in Blender to a third of their faces; near
+only (lod 1, drawn for a tree 70 pixels tall on the screen and more, never
+in the mirror): the twigs and every other leaf card -- 1 900 to 6 100
+triangles near, 900 to 1 800 far. Hometown at 20 s of driving
+(`tools/race_bench.py`, 2026-12-18): 17 to 33 trees and 64 000 to 89 000 of
+their triangles a frame (both views), 18.4 fps against 18.5 with the game's
+cards, the game thread 2.8 ms a frame more; twice that many triangles had
+made the frames uneven.
 
 **Drawing them** (`src/lib/thrashmodels.cpp`). The game knows nothing of
 it. `assets/trees/models.txt` names a picture of the game's by its

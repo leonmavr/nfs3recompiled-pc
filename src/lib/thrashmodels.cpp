@@ -58,7 +58,7 @@
  * smaller level keeps as much of the leaves as the whole one (coverage, at the
  * alpha test's level), so a far tree does not thin to nothing.  The near-only
  * triangles (a mesh's lod 1) only for a tree kNearPixels tall on the screen
- * and more.  NFS_TREES_3D (on; 0/off: the game's trees), NFS_MODEL_TRACE=1
+ * and more, and never in the mirror (the frame's second view).  NFS_TREES_3D (on; 0/off: the game's trees), NFS_MODEL_TRACE=1
  * logs, once a second, the trees and triangles drawn a frame. */
 namespace win32
 {
@@ -106,6 +106,7 @@ struct ThrashRenderer::ModelSet
     // This view's camera (setModelView); none known: the game's trees.
     bool known = false;
     bool stale = false;                          // a view begun whose camera is not read yet (modelViewBegun)
+    int view = 0;                                // the frame's views begun: 1 the main one, then the mirror's
     double matrix[9] = {}, move[3] = {};
     double scaleX = 1, scaleY = 1, centreX = 0, centreY = 0, depthScale = 0, depthOffset = 0;
     modelfin::Trees trees;                       // which trees are drawn, and each one's yaw
@@ -117,6 +118,7 @@ struct ThrashRenderer::ModelSet
     bool depthFromCards = false;
     double treeDepth[2] = {};                    // the tree drawn now: offset, scale
     std::vector<ModelCorner> corners;            // and its corners in the view (kept: no allocation a tree)
+    std::vector<ThrashVertex> screen;            // and on the screen, each projected once (the ones past kNearestZ)
     int trace = 0;
     unsigned tracedTrees = 0, tracedTriangles = 0, tracedFrames = 0;
     unsigned tracedViews = 0, tracedCards = 0, tracedBlind = 0;   // views set; cards' triangles seen, with no view known
@@ -393,6 +395,7 @@ void ThrashRenderer::modelViewBegun()
         return;
     m_models->known = false;
     m_models->stale = true;
+    ++m_models->view;
 }
 
 void ThrashRenderer::modelFrameDone()
@@ -402,6 +405,7 @@ void ThrashRenderer::modelFrameDone()
     ModelSet& set = *m_models;
     set.known = false;
     set.stale = false;
+    set.view = 0;
     set.trees.endFrame();
     if (set.trace)
     {
@@ -615,7 +619,8 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
     }
     // How tall it stands on the screen, for its near-only triangles.
     const double middle = std::max(kNearestZ, foot[2] + 0.5 * Y[2]);
-    const bool near = float(height * std::fabs(set.scaleY) / middle) >= kNearPixels;
+    // The mirror's view (the frame's second) a small picture: its trees always the far ones.
+    const bool near = set.view <= 1 && float(height * std::fabs(set.scaleY) / middle) >= kNearPixels;
 
     // Its own state, the game's put back after.
     flush();
@@ -663,14 +668,47 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
             colour |= x86::reg32(std::min(255.0f, float(rgb >> (8 * k) & 0xff) * v[5] + 0.5f)) << (8 * k);
         c.color = colour;
     }
+    /* Each corner onto the screen once, as emitModelTriangle puts one; a
+     * triangle wholly past the near plane takes its three as they are, one cut
+     * by it is clipped (emitModelTriangle). */
+    std::vector<ThrashVertex>& screen = set.screen;
+    screen.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const ModelCorner& c = corners[i];
+        if (c.z < kNearestZ)
+            continue;
+        const double w = 1.0 / c.z;
+        ThrashVertex& out = screen[i];
+        out.x = float(set.centreX + set.scaleX * c.x * w);
+        out.y = float(set.centreY + set.scaleY * c.y * w);
+        out.z = float(set.treeDepth[0] + set.treeDepth[1] * (1.0 - std::min(1.0, w)));
+        out.oow = float(w);
+        out.u = float(c.s * w);
+        out.v = float(c.t * w);
+        out.color = c.color;
+        out.combine[2] = 0;
+    }
     for (std::size_t k = 0; k < m.lod.size(); ++k)
     {
         if (m.lod[k] && !near)
             continue;
-        const ModelCorner three[3] = { corners[m.triangles[k * 3]], corners[m.triangles[k * 3 + 1]],
-                                       corners[m.triangles[k * 3 + 2]] };
-        if (three[0].z < kNearestZ && three[1].z < kNearestZ && three[2].z < kNearestZ)
+        const std::uint32_t a = m.triangles[k * 3], b = m.triangles[k * 3 + 1], c = m.triangles[k * 3 + 2];
+        const bool inA = corners[a].z >= kNearestZ, inB = corners[b].z >= kNearestZ, inC = corners[c].z >= kNearestZ;
+        if (!inA && !inB && !inC)
             continue;
+        if (inA && inB && inC)
+        {
+            ThrashVertex* out = reserveTriangle();
+            out[0] = screen[a];
+            out[1] = screen[b];
+            out[2] = screen[c];
+            finishTriangle(out);
+            if (set.trace)
+                ++set.tracedTriangles;
+            continue;
+        }
+        const ModelCorner three[3] = { corners[a], corners[b], corners[c] };
         emitModelTriangle(three);
     }
     if (set.trace)

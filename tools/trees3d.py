@@ -7,20 +7,21 @@ grown in Blender by Sapling Tree Gen).  Each entry:
   track, picture     the game's flat tree: trkNNN's trNN0.qfs, the picture's number
   preset, changes    Sapling's species preset and what is changed of it: kept low
                      (three levels of branches at most, few leaf cards a twig,
-                     each card a whole cluster of leaves) -- a few thousand
-                     triangles, where the preset grows hundreds of thousands
+                     each card a whole cluster of leaves; the branches decimated
+                     by tools/make_tree3d.py) -- 2 000 to 5 000 triangles, where
+                     the preset grows hundreds of thousands
   foliage            "leaves" (broadleaf clusters) or "needles" (conifer sprays)
   height, reach      metres: the cards' median on the track, for the shape's own
                      proportions (the game's card decides the size it is drawn at)
 """
 
 # Changes kept to every broadleaf and every conifer, over the preset's own.
-BROADLEAF = dict(levels=3, branches=(0, 18, 9, 0), leaves=14, ratio=0.028, curveRes=(4, 3, 2, 1),
+BROADLEAF = dict(levels=3, branches=(0, 16, 8, 0), leaves=9, ratio=0.028, curveRes=(4, 3, 2, 1),
                  bevelRes=0, resU=1, makeMesh=False, showLeaves=True, leafShape="rect", leafScaleX=1.0)
-CONIFER = dict(levels=3, branches=(0, 50, 7, 0), leaves=16, ratio=0.02, curveRes=(6, 2, 1, 1),
+CONIFER = dict(levels=3, branches=(0, 42, 6, 0), leaves=11, ratio=0.02, curveRes=(6, 2, 1, 1),
                bevelRes=0, resU=1, makeMesh=False, showLeaves=True, leafShape="rect", leafScaleX=1.0)
-LEAF_CARD = 0.13     # of the tree's height: a leaf cluster's card
-NEEDLE_CARD = 0.11   # and a conifer's spray of needles
+LEAF_CARD = 0.16     # of the tree's height: a leaf cluster's card (fewer, bigger: the crown as full)
+NEEDLE_CARD = 0.13   # and a conifer's spray of needles
 
 TREES = [
     # Hometown

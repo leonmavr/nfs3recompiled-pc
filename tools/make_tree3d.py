@@ -17,8 +17,9 @@ The branches' bark and the leaf cards' clusters are laid on the tree's own
 picture (tools/make_tree_pictures.py's: three cluster cards, a strip of
 bark), the cards taking the three in turn.  Shade: the leaves lighter outside
 the crown and to its top, darker inside and under it; the bark a little dark.
-Near only (lod 1): the twigs (thin faces) and every third leaf card -- a far
-tree keeps its limbs and most of its leaves.  Needs Sapling Tree Gen
+The branches are decimated to BRANCH_KEEP of their faces.  Near only (lod
+1): the twigs (thin faces) and every other leaf card -- a far tree keeps its
+limbs and half its leaves.  Needs Sapling Tree Gen
 (extensions.blender.org, sapling_tree_gen, 1.3 or later).
 """
 import ast
@@ -35,7 +36,8 @@ import trees3d  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(HERE), "assets", "trees")
 TWIG = 0.004            # of the tree's height squared: a branch face smaller than this is a twig's (near only)
-FAR_LEAVES = 3          # every this-many-th leaf card is near only
+FAR_LEAVES = 2          # every this-many-th leaf card is near only
+BRANCH_KEEP = 0.35      # of the branches' faces kept (Blender's Decimate, collapse): their shape, fewer rings
 BARK_SHADE = 0.85
 
 
@@ -64,6 +66,9 @@ def grow(preset, changes, foliage, height):
     settings.update(changes)
     known = bpy.ops.curve.tree_add.get_rna_type().properties.keys()
     bpy.ops.curve.tree_add(**{k: v for k, v in settings.items() if k in known})
+    decimate = bpy.data.objects["tree"].modifiers.new("fewer", "DECIMATE")
+    decimate.decimate_type = "COLLAPSE"
+    decimate.ratio = BRANCH_KEEP
 
 
 def faces(name):
