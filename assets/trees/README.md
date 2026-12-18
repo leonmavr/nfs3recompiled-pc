@@ -8,3 +8,5 @@ TECHNICAL.md "3D trees"), made for the port.
 - trkNNN_P.png: its leaf (or needle) clusters and bark, drawn from the game's picture's own
   colours by tools/make_tree_pictures.py, which also writes models.txt. No outside picture
   is used.
+- corn_row.mesh, corn.png: Hometown's corn field (trk000 #74), a patch of three rows drawn along
+  the game's corn cards ("row" in models.txt); made by tools/make_corn.py, no outside picture or model.

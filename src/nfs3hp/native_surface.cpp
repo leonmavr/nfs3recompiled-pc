@@ -782,14 +782,12 @@ static void gyroscope(win32::WinApplication* app, int ticks)
 }
 
 void objectsFrame(win32::WinApplication* app);   // native_objects.cpp
-void leafGroundFrame(win32::WinApplication* app);   // native_leaf_ground.cpp
 void crashFrame(win32::WinApplication* app);     // native_crash.cpp
 void skidFrame(win32::WinApplication* app);      // native_skids.cpp
 
 void surfaceFrame(win32::WinApplication* app)
 {
     objectsFrame(app);
-    leafGroundFrame(app);
     crashFrame(app);
     skidFrame(app);
     static x86::sreg32 last = -1;

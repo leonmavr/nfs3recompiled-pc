@@ -281,6 +281,7 @@ private:
         bool wetLight = false;  // a light on a wet road (glw4, the 4444 strip): never the HUD's start
         bool sign = false;      // a road sign's (recogniseSign): u_retro
         bool glass = false;     // a window's glass (the texture pack's glass.txt): u_glass
+        bool leaves = false;    // a road picture with fallen leaves (the pack's leaves.txt): its leaves over the lines
         /* A quad or two that covers a quarter of the view and more: a sprite
          * drawn over the view, never a piece of the track.  NFS_SPRITE_TRACE
          * logs it, NFS_TEXTURE_DUMP saves its picture (flush, draw). */
@@ -308,6 +309,7 @@ private:
         bool wetStreak = false; // glw4, a lamp's streak on a wet road
         bool sign = false;      // a road sign: it shines back under the headlights (recogniseSign)
         bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
+        bool leaves = false;    // a road picture with fallen leaves (leaves.txt): its leaves over the lines
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
         int model = -1;         // a 3D model drawn for it (thrashmodels.cpp), -1 for none
@@ -335,6 +337,7 @@ private:
     void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
                    double height, x86::reg32 rgb);
     void emitModelTriangle(const ModelCorner (&corners)[3]);
+    void drawModelRow(int model, const void* corners, x86::reg32 rgb);   // a field's rows (thrashmodels.cpp)
     x86::reg32 modelTexture(int model);
     void modelFrameDone();
     std::shared_ptr<ModelSet> m_models;   // made when first asked (thrashmodels.cpp)
@@ -365,6 +368,7 @@ private:
     bool                    m_textureLight = false;
     bool                    m_textureSign = false;
     bool                    m_textureGlass = false;
+    bool                    m_textureLeaves = false;
     float                   m_wetness = 0.0f;
     bool                    m_wetLightsLit = true;
     // The GL thread's: the last frame, for the wet road's reflection.
@@ -404,6 +408,12 @@ private:
     float                   m_retroStrength = 0.0f; // NFS_SIGN_REFLECT: the road signs' shine back
     float                   m_glassStrength = 0.0f; // NFS_GLASS: the windows' shine by the angle they are seen at
     bool                    m_glassProjected = false;   // the GL thread's: this draw's projection set (u_projScale)
+    /* The leaves over the road's lines (NFS_LANES_UNDER_LEAVES): their depth
+     * written again, as if they lay m_leafLift metres thick (g_leafShader). */
+    float                   m_leafLift = 0.0f;
+    unsigned int            m_leafProgram = 0;
+    int                     m_leafTransform = -1, m_leafProjScale = -1, m_leafProjCentre = -1, m_leafLevel = -1,
+                            m_leafLiftAt = -1;
     float                   m_sun[12] = {};         // the game thread's: strength, sun, projection, up, glare
     float                   m_camera[13] = {};      // the game thread's: R, T, known (setCameraMotion)
     int                     m_compositeCamR[3] = { -1, -1, -1 };   // u_camR0..2

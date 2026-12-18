@@ -524,6 +524,63 @@ static const char g_fragmentShader[] =
 "\n#endif\n"
 "}";
 
+/* The leaves over the road's lines (NFS_LANES_UNDER_LEAVES, on; 0 or off: the
+ * game's order, the lines over everything).  A line (a lane polygon: the FRD's
+ * chunk 6) lies 2.5 cm over the road and is drawn after it, so it covered the
+ * fallen leaves the texture pack laid on Hometown's road.  Each batch of a
+ * picture the pack's leaves.txt names is drawn again at once, in depth alone
+ * (no colour), and only on its leaves (warm, coloured texels): the depth of
+ * the road as if the leaves lay m_leafLift (5 cm) thick -- along the pixel's
+ * own ray, to the plane that far over the road (the world's up in the view,
+ * u_level; the pixel's place from its 1/w and the projection), then turned
+ * into the depth buffer's by how its depth and 1/w change across the screen.
+ * A line drawn after it is under that, and hidden where the leaves are; on
+ * the asphalt it shows as before.  Only the tyres' last few centimetres sink
+ * into the leaves. */
+static const char g_leafVertexShader[] = ""
+"in vec3 g_position;"
+"in vec3 g_texCoord;"
+"out vec3 v_texCoord;"
+"uniform mat4 u_transform;"
+"void main()"
+"{"
+"    v_texCoord = g_texCoord;"
+"    gl_Position = u_transform * vec4(g_position, 1.0);"
+"}";
+static const char g_leafFragmentShader[] =
+"in vec3 v_texCoord;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_texture;"
+"uniform vec2 u_projScale;"
+"uniform vec2 u_projCentre;"
+"uniform vec3 u_level;"
+"uniform float u_lift;"
+"void main()"
+"{"
+"    float oow = v_texCoord.p;"
+"    float z = gl_FragCoord.z;"
+"    vec2 dz = vec2(dFdx(z), dFdy(z));"
+"    vec2 dw = vec2(dFdx(oow), dFdy(oow));"
+"    vec2 uv = (v_texCoord.st / max(oow, 1e-9)) / 256.0;"
+"    vec3 c = texture(u_texture, uv).rgb;"
+"    float hi = max(max(c.r, c.g), c.b), lo = min(min(c.r, c.g), c.b);"
+"    float sat = (hi - lo) / (hi + 0.004);"
+"    if (c.r < c.g * 1.15 || sat < 0.33 || hi < 0.05) discard;"
+"    float w = 1.0 / max(oow, 1e-6);"
+"    vec3 d = vec3((gl_FragCoord.xy - u_projCentre) / u_projScale, 1.0);"
+"    float down = -dot(d, u_level);"
+"    float nearer = min(u_lift / max(down, 0.03), 0.4 * w);"
+"    float k = abs(dw.x) >= abs(dw.y) ? (abs(dw.x) > 1e-12 ? dz.x / dw.x : 0.0)"
+"                                      : dz.y / dw.y;"
+"    float moved = z + k * (1.0 / (w - nearer) - oow);"
+"    if (!(moved < z)) discard;"
+"\n#ifdef NFS_DEPTH16\n"
+"    moved = (floor(moved * 65536.0) + 0.5) / 65536.0;"
+"\n#endif\n"
+"    gl_FragDepth = clamp(moved, 0.0, 1.0);"
+"    o_color = vec4(0.0);"
+"}";
+
 static const x86::reg32 s_maxVertices = ThrashRenderer::s_maxVertices;
 
 static std::mutex s_poolMutex;
@@ -929,6 +986,43 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.color = glGetAttribLocation(m_program, "g_color");
     m_locations.texCoord = glGetAttribLocation(m_program, "g_texCoord");
     m_locations.combine = glGetAttribLocation(m_program, "g_combine");
+    // The leaves' depth (g_leafFragmentShader): the same corners, at the same places.
+    {
+        const GLuint leafVertex = compileShader(GL_VERTEX_SHADER, "", g_leafVertexShader);
+        const GLuint leafFragment = compileShader(GL_FRAGMENT_SHADER, m_depth16 ? "#define NFS_DEPTH16 1\n" : "",
+                                                  g_leafFragmentShader);
+        m_leafProgram = glCreateProgram();
+        glAttachShader(m_leafProgram, leafVertex);
+        glAttachShader(m_leafProgram, leafFragment);
+        if (m_locations.position >= 0)
+            glBindAttribLocation(m_leafProgram, GLuint(m_locations.position), "g_position");
+        if (m_locations.texCoord >= 0)
+            glBindAttribLocation(m_leafProgram, GLuint(m_locations.texCoord), "g_texCoord");
+        glLinkProgram(m_leafProgram);
+        GLint linked = 0;
+        glGetProgramiv(m_leafProgram, GL_LINK_STATUS, &linked);
+        glDeleteShader(leafVertex);
+        glDeleteShader(leafFragment);
+        if (!linked)
+        {
+            GLchar log[2048];
+            GLsizei length = 0;
+            glGetProgramInfoLog(m_leafProgram, sizeof log, &length, log);
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] the leaves' depth program: %s", log);
+            glDeleteProgram(m_leafProgram);
+            m_leafProgram = 0;
+        }
+        else
+        {
+            m_leafTransform = glGetUniformLocation(m_leafProgram, "u_transform");
+            m_leafProjScale = glGetUniformLocation(m_leafProgram, "u_projScale");
+            m_leafProjCentre = glGetUniformLocation(m_leafProgram, "u_projCentre");
+            m_leafLevel = glGetUniformLocation(m_leafProgram, "u_level");
+            m_leafLiftAt = glGetUniformLocation(m_leafProgram, "u_lift");
+            glUseProgram(m_leafProgram);
+            glUniform1i(glGetUniformLocation(m_leafProgram, "u_texture"), 0);
+        }
+    }
     m_locations.transform = glGetUniformLocation(m_program, "u_transform");
     m_locations.fogW = glGetUniformLocation(m_program, "u_fogW");
     m_locations.fogTable = glGetUniformLocation(m_program, "u_fogTable");
@@ -1219,6 +1313,8 @@ void ThrashRenderer::flush()
     batch.sign = m_textureSign && !m_carSurface && m_zTest && m_retroStrength > 0.0f;
     // A window's glass shines by the angle it is seen at (u_glass).
     batch.glass = m_textureGlass && !m_carSurface && m_zTest && m_glassStrength > 0.0f;
+    // A road picture with leaves: its leaves' depth over the lines drawn after it.
+    batch.leaves = m_textureLeaves && !m_carSurface && m_zTest && m_zBuffer && m_leafLift > 0.0f;
     /* The cars, and what the race adds over the world from gamedata/render --
      * smoke, dust, spray, sparks: 8888 and 4444 pictures where the track's are
      * 1555 and 565 -- are not things that stand in the sun's way. */
@@ -1238,6 +1334,7 @@ void ThrashRenderer::flush()
         batch.car = batch.carBody = batch.carShine = false;
         batch.paint = -1;
         batch.decal = batch.light = batch.wetLight = batch.sign = batch.glass = batch.skipDraw = false;
+        batch.leaves = false;
         batch.detail = false;
         batch.sharpen = false;
         batch.headlit = true;
@@ -3427,6 +3524,7 @@ void ThrashRenderer::initPost()
     m_headStrength = onOff("NFS_HEADLIGHT_OBJECTS", 1.6f);
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_glassStrength = SDL_min(onOff("NFS_GLASS", 1.0f), 2.0f);
+    m_leafLift = onOff("NFS_LANES_UNDER_LEAVES", 0.05f);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
@@ -5047,6 +5145,20 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform2f(m_locations.projection, draw.sun[4] * sx, draw.sun[5] * sy);
         glUniform2f(m_locations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
     }
+    /* The leaves' depth (batch.leaves): the main view's world only, its up and
+     * its projection known. */
+    const bool leafDepth = m_leafProgram && m_leafLift > 0.0f && !m_hudBegun && draw.race && draw.level[3] > 0.5f
+                           && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f;
+    if (leafDepth)
+    {
+        glUseProgram(m_leafProgram);
+        glUniformMatrix4fv(m_leafTransform, 1, GL_FALSE, matrix);
+        glUniform2f(m_leafProjScale, draw.sun[4] * sx, draw.sun[5] * sy);
+        glUniform2f(m_leafProjCentre, draw.sun[6] * sx, draw.sun[7] * sy);
+        glUniform3f(m_leafLevel, draw.level[0], draw.level[1], draw.level[2]);
+        glUniform1f(m_leafLiftAt, m_leafLift);
+        glUseProgram(m_program);
+    }
     float hazeSet = -1.0f;  // what u_haze holds now (per batch, below)
     glUniform1f(m_locations.haze, 0.0f);
     float liftSet = 0.0f;   // and u_nightLift: the mirror's world at night only
@@ -5363,6 +5475,20 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         scissor = clipped;
         previous = &batch;
         glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(batch.end - first));
+        /* A road picture with leaves: its leaves' depth again, as if they lay
+         * m_leafLift thick, so the lines drawn after it go under them. */
+        if (leafDepth && batch.leaves && batch.zTest && !batch.zTestAlways && !batch.skipDraw)
+        {
+            GLboolean mask[4];
+            glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+            glUseProgram(m_leafProgram);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glDepthMask(GL_TRUE);
+            glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(batch.end - first));
+            glColorMask(mask[0], mask[1], mask[2], mask[3]);
+            glDepthMask(batch.zBuffer && !batch.decal && !lit ? GL_TRUE : GL_FALSE);
+            glUseProgram(m_program);
+        }
         /* A lamp's glow, drawn again onto the lamps' layer (allocateLightLayer)
          * -- behind what stands before it, by the same depth -- for the halo
          * and the trails postProcess makes of it. */
@@ -6132,6 +6258,7 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_textureWetStreak = found->second.wetStreak;
         m_textureSign = found->second.sign;
         m_textureGlass = found->second.glass;
+        m_textureLeaves = found->second.leaves;
     }
     m_textureModel = found->second.model;
     found->second.useStamp = m_renderStamp;
@@ -6502,7 +6629,32 @@ struct Pack
     std::unordered_map<std::string, std::shared_ptr<Picture>> loaded;
     std::unordered_set<std::string> dumped;
     std::unordered_set<std::string> glass;                       // glass.txt: the pictures whose panes shine (u_glass)
+    std::unordered_set<std::string> leaves;                      // leaves.txt: the road's pictures with fallen leaves
 };
+
+/* A list of the pack's (glass.txt, leaves.txt): one picture's name a line. */
+void readNames(const std::string& path, std::unordered_set<std::string>& into)
+{
+    std::size_t length = 0;
+    void* text = SDL_LoadFile(path.c_str(), &length);
+    if (!text)
+        return;
+    std::string line;
+    const char* at = static_cast<const char*>(text);
+    for (std::size_t i = 0; i <= length; ++i)
+    {
+        const char ch = i < length ? at[i] : '\n';
+        if (ch == '\n' || ch == '\r')
+        {
+            if (!line.empty())
+                into.insert(line);
+            line.clear();
+        }
+        else if (ch != ' ' && ch != '\t')
+            line += char(SDL_tolower((unsigned char)ch));
+    }
+    SDL_free(text);
+}
 
 Pack& pack()
 {
@@ -6556,6 +6708,10 @@ Pack& pack()
             SDL_free(text);
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %zu of them glass", p.glass.size());
         }
+        // leaves.txt: the road's pictures with fallen leaves, whose leaves go over the lines.
+        readNames(p.folder + "leaves.txt", p.leaves);
+        if (!p.leaves.empty())
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %zu of them with leaves", p.leaves.size());
     }
     return p;
 }
@@ -6676,6 +6832,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     texturepack::Pack& pack = texturepack::pack();
     std::shared_ptr<texturepack::Picture> packed;
     bool glass = false;
+    bool leaves = false;
     int model = -1;
     {
         const std::string name = texturepack::nameOf(
@@ -6686,6 +6843,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
             texturepack::dump(pack, static_cast<const x86::reg8*>(data), size, format, name);
             packed = texturepack::find(pack, name);
             glass = packed && pack.glass.count(name) > 0;
+            leaves = pack.leaves.count(name) > 0;
         }
         // A tree drawn as a 3D model instead (thrashmodels.cpp): its picture is never seen.
         model = modelFor(name);
@@ -6798,6 +6956,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     // A road sign (recogniseSign): the texels as upload() keeps them, 1555 turned round.
     texture.sign = recogniseSign(copied, size, format);
     texture.glass = glass;
+    texture.leaves = leaves;
     texture.model = model;
     if (texture.index == m_texture)
     {

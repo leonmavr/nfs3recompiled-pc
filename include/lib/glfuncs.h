@@ -32,6 +32,7 @@ extern PFNGLLINKPROGRAMPROC             glLinkProgram;
 extern PFNGLSHADERSOURCEPROC            glShaderSource;
 extern PFNGLUSEPROGRAMPROC              glUseProgram;
 extern PFNGLGETATTRIBLOCATIONPROC       glGetAttribLocation;
+extern PFNGLBINDATTRIBLOCATIONPROC      glBindAttribLocation;
 extern PFNGLVERTEXATTRIBPOINTERPROC     glVertexAttribPointer;
 extern PFNGLGENVERTEXARRAYSPROC         glGenVertexArrays;
 extern PFNGLDELETEVERTEXARRAYSPROC      glDeleteVertexArrays;

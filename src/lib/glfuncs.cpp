@@ -23,6 +23,7 @@ PFNGLLINKPROGRAMPROC             glLinkProgram;
 PFNGLSHADERSOURCEPROC            glShaderSource;
 PFNGLUSEPROGRAMPROC              glUseProgram;
 PFNGLGETATTRIBLOCATIONPROC       glGetAttribLocation;
+PFNGLBINDATTRIBLOCATIONPROC      glBindAttribLocation;
 PFNGLVERTEXATTRIBPOINTERPROC     glVertexAttribPointer;
 PFNGLGENVERTEXARRAYSPROC         glGenVertexArrays;
 PFNGLDELETEVERTEXARRAYSPROC      glDeleteVertexArrays;
@@ -107,6 +108,7 @@ void loadGlFunctions()
     load(glShaderSource,            "glShaderSource");
     load(glUseProgram,              "glUseProgram");
     load(glGetAttribLocation,       "glGetAttribLocation");
+    load(glBindAttribLocation,      "glBindAttribLocation");
     load(glVertexAttribPointer,     "glVertexAttribPointer");
     load(glGenVertexArrays,         "glGenVertexArrays");
     load(glDeleteVertexArrays,      "glDeleteVertexArrays");

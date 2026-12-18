@@ -22,3 +22,4 @@
 64_af6eb671.png trk005_224.mesh trk005_224.png   # Lost Canyons' big desert tree (trk005 #224)
 128_380f0098.png trk007_53.mesh trk007_53.png   # The Summit's snowy pine (trk007 #53)
 128_4541bdc0.png trk007_54.mesh trk007_54.png   # The Summit's pine (trk007 #54)
+64_4bb4eeac.png corn_row.mesh corn.png row s1 0.38 2.0   # Hometown's corn field (trk000 #74): rows along its cards, tools/make_corn.py

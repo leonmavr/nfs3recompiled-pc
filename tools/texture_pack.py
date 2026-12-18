@@ -181,7 +181,7 @@ grass layer, the leaves on them Poly Haven's forest_leaves_03 as on the road
 same photographs at the same size, so neighbours read as one slope.  The leaf
 litter (leaflitter: 90% or more of its texels leaves, not dark, even) is
 forest_leaves_03 all over, in the game's leaves' colour.  The tunnel's wood
-(planks: dark -- brightest channel 75 or less --, warm, its steps across the
+(planks: dark -- brightest channel 85 or less --, warm, its steps across the
 planks 1.7 times or more those along them) keeps the game's planks and seams,
 its colour blurred along the planks only (3 texels) and made bigger sharp, a
 soft shadow in the seams, with the grain of Poly Haven's wood_planks (2 m a
@@ -192,9 +192,9 @@ grain kept; times 2).
 **ground.txt** (python3 tools/texture_pack.py ground): for the game,
 assets/leaves/ground.txt -- on LEAF_TRACKS, each picture of the road and its
 slopes with fallen leaves on it and the share of it that is leaves (the cars
-throw leaves up off it, native_particles.cpp), and each lane polygon (the
-FRD's chunk 6: lines painted over the road) lying on leaves, LANE_UNDER_LEAVES
-of it or more (it is not drawn: the line is under the leaves).
+throw leaves up off it, native_particles.cpp); and the pack's leaves.txt, the
+road's pictures with leaves, whose leaves the renderer draws over the lines
+(thrashrenderer.cpp, NFS_LANES_UNDER_LEAVES).  `all` and `asphalt` write both.
 
 (A first try took only the photograph's grain, squeezed into a quarter of the
 size, over the game's flat colour: it came out as noise, 2026-12-15.)
@@ -252,13 +252,15 @@ LEAFROCK_LEAVES_MOST = 0.3   # leafrock: of its texels leaves, at most
 EVEN_MOST = 1.3              # leafrock, leaflitter: its steps one way over the other's, at most (no planks, rows)
 LITTER_LEAVES = 0.9          # leaflitter: of its texels leaves, at least
 LITTER_BRIGHT = 80.0         # leaflitter: its mean's brightest channel, at least (the planks are darker)
-PLANK_DARK_MOST = 75.0       # planks: their mean's brightest channel, at most
+PLANK_LEAST_AREA = 50.0      # planks: square units covered, at least (the tunnel's posts and frames are small)
+PLANK_DARK_MOST = 85.0       # planks: their mean's brightest channel, at most
 PLANK_WARM = 10.0            # planks: red over blue (0-255), at least
-PLANK_GRAIN = 1.7            # planks: steps across the planks over steps along them, at least
+PLANK_GRAIN = 1.7            # planks: steps across the planks over steps along them, at least --
+PLANK_GRAIN_SURE = 2.0       # this much, or the picture very dark (brightest channel PLANK_VERY_DARK or less):
+PLANK_VERY_DARK = 60.0       # a brick wall's joints step both ways (Hometown's #63: 1.74)
 PLANK_JOINT = 96             # planks: the grain smoothed along them side/this wide (the photograph's planks' ends gone)
 PLANK_SEAM_SHADOW = 0.25     # planks: the seams this much darker at most (a soft baked shadow)
 PLANK_GRAIN_MOST = (0.55, 1.6)   # planks: the photograph's grain, its light and shade kept within this
-LANE_UNDER_LEAVES = 0.5      # ground.txt: a lane polygon on this share of leaves or more is not drawn
 GROUND_TXT = Path(__file__).resolve().parent.parent / "assets" / "leaves" / "ground.txt"
 ASPHALT_HUE_NEAR, ASPHALT_HUE_FAR = 8.0, 13.0    # asphalt: hue off the picture's asphalt's (% of brightness)
 ASPHALT_LUM_NEAR, ASPHALT_LUM_FAR = 30.0, 55.0   # asphalt: brightness off it (0-255)
@@ -1152,7 +1154,8 @@ def is_planks(rgba, flat):
     m = rgba[..., :3].astype(np.float32).reshape(-1, 3).mean(axis=0)
     gx, gy = steps(rgba[..., :3])
     grain = max(gx, gy) / max(min(gx, gy), 1e-4)
-    ok = m.max() <= PLANK_DARK_MOST and m[0] - m[2] >= PLANK_WARM and grain >= PLANK_GRAIN
+    ok = m.max() <= PLANK_DARK_MOST and m[0] - m[2] >= PLANK_WARM and grain >= PLANK_GRAIN \
+        and (grain >= PLANK_GRAIN_SURE or m.max() <= PLANK_VERY_DARK)   # bricks' joints step both ways
     return ok, "bright %d, warm %d, grain %.2f" % (m.max(), m[0] - m[2], grain)
 
 
@@ -1456,12 +1459,25 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
                 colour = colour * (1 - RIDGES_SHADOW * wrap_blur(groove, scale * 0.4))[..., None]
         elif kind == "planks":
             # The tunnel's planks: the game's planks and seams kept -- its colour
-            # blurred along the planks only (5 texels), made bigger sharp, a soft
-            # shadow in the seams (where darker than round it, two texels).
+            # blurred along the planks only (3 texels), made bigger sharp, a soft
+            # shadow in the seams (where darker than round it, two texels).  The
+            # way the wood runs is read texel by texel (along_x: 1 along x, 0
+            # along y), from which way it steps more round it (1.5 texels): a
+            # post or a frame across the planks runs its own way, not smeared
+            # flat across.
             game = rgba[..., :3].astype(np.float32)
+            lum_g = game @ np.array([0.299, 0.587, 0.114], np.float32)
+            step_x = wrap_blur(np.abs(lum_g - np.roll(lum_g, 1, 1)), 1.5)
+            step_y = wrap_blur(np.abs(lum_g - np.roll(lum_g, 1, 0)), 1.5)
             gx, gy = steps(rgba[..., :3])
-            plank_axis = 1 if gy >= gx else 0   # the planks run along this axis (x: 1)
-            mean = sum(np.roll(game, k, plank_axis) for k in range(-1, 2)) / 3
+            whole = 1.0 if gy >= gx else 0.0   # the picture's own way, where a texel's is not clear
+            lean = (step_y - step_x) / (step_y + step_x + 1.0)
+            sure = np.clip((step_x + step_y) / 6.0, 0, 1)
+            along_x = np.clip(0.5 + 1.5 * lean, 0, 1) * sure + whole * (1 - sure)
+            along_x = wrap_blur(along_x, 0.7).astype(np.float32)
+            mean_x = sum(np.roll(game, k, 1) for k in range(-1, 2)) / 3
+            mean_y = sum(np.roll(game, k, 0) for k in range(-1, 2)) / 3
+            mean = mean_x * along_x[..., None] + mean_y * (1 - along_x[..., None])
             colour = np.asarray(sharp_bigger(np.clip(mean, 0, 255).astype(np.uint8), side, RIDGES_EDGE), np.float32)
             l = colour @ np.array([0.299, 0.587, 0.114], np.float32)
             around = wrap_blur(l, 2 * scale)
@@ -1486,8 +1502,6 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
         mask = np.minimum(mask, 1 - covered)   # a texel is one material at most
         if float(mask.max()) <= 0:
             continue
-        if kind == "planks" and plank_axis == 0:
-            picture = picture.rotate(90, expand=True)   # the photograph's planks run along x: turned to run along y
         real, n = photo_tile(picture, side, span, metres)
         tiles.append(n)
         if kind == "photo":
@@ -1511,15 +1525,21 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
         elif kind == "planks":
             # The wood's grain: the photograph's brightness over its mean along
             # the planks (each row's, or column's) -- its own seams and planks'
-            # shades gone, the grain and knots kept -- times gain.
-            l = real @ np.array([0.299, 0.587, 0.114], np.float32)
-            ratio = l / (l.mean(axis=plank_axis, keepdims=True) + 1)
-            # Smoothed along the planks (side/PLANK_JOINT wide): the grain's long
-            # streaks kept, the photograph's planks' ends (short that way) gone.
+            # shades gone, the grain and knots kept -- times gain; along x and,
+            # turned, along y, each where the wood runs that way (along_x).
             f = np.fft.fftfreq(side)
             g = np.exp(-2 * (np.pi * side / PLANK_JOINT) ** 2 * f * f)
-            ratio = np.real(np.fft.ifft(np.fft.fft(ratio, axis=plank_axis)
-                                        * (g[None, :] if plank_axis == 1 else g[:, None]), axis=plank_axis))
+
+            def grain(photo_real, axis):
+                l = photo_real @ np.array([0.299, 0.587, 0.114], np.float32)
+                ratio = l / (l.mean(axis=axis, keepdims=True) + 1)
+                # Smoothed along the planks (side/PLANK_JOINT wide): the grain's long
+                # streaks kept, the photograph's planks' ends (short that way) gone.
+                return np.real(np.fft.ifft(np.fft.fft(ratio, axis=axis)
+                                           * (g[None, :] if axis == 1 else g[:, None]), axis=axis))
+            turned, _ = photo_tile(picture.rotate(90, expand=True), side, span, metres)
+            way = bigger(along_x)[..., 0]
+            ratio = grain(real, 1) * way + grain(turned, 0) * (1 - way)
             layer = colour * np.clip(1 + gain * (ratio - 1), *PLANK_GRAIN_MOST)[..., None]
         elif kind == "rock":
             # The photograph's rock -- its cracks, faces and grain, its light and
@@ -1740,11 +1760,12 @@ def ground_lines(number):
     more (its block, its place in the block's chunk 6, its texture block)."""
     frd, qfss = track_files(number)
     if not frd.exists() or not qfss:
-        return []
+        return [], set()
     TRACK[0] = number
     road = road_pictures(frd.read_bytes())
     data, recs = fsh(qfss[0].read_bytes())
     columns = {}
+    names = set()   # the road's pictures with leaves, by the pack's names (leaves.txt)
     for q, (area, flat, span) in sorted(road.items()):
         if q >= len(recs):
             continue
@@ -1768,76 +1789,35 @@ def ground_lines(number):
         col = leaf_columns(rgba, takes)
         if float(col.mean()) >= GROUND_LEAST:
             columns[q] = col
+            if "asphalt" in takes:
+                names.add("%d_%08x.png" % (w, fnv(data[off + 16:off + 16 + w * h * 2])))
     lines = ["track %d" % number]
     for q, col in sorted(columns.items()):
         bands = col.reshape(GROUND_BANDS, -1).mean(axis=1)
         lines.append("picture %d %s" % (q, " ".join("%.2f" % b for b in bands)))
-    # The lanes on leaves: each lane polygon's middle, in the road polygon
-    # under it (chunk 4, nearest in height); its reach across that picture
-    # (the first edge's way), and the leaves there.
-    track = port_track.read_nfs3(frd.read_bytes())
-    blocks = texture_blocks(track)
-
-    def polygons(b, chunk):
-        c = b["chunks"][chunk]
-        return [] if not c else [(struct.unpack_from("<4H", c["data"], at),
-                                  struct.unpack_from("<H", c["data"], at + 8)[0] & 0x7ff)
-                                 for at in range(0, len(c["data"]), 14)]
-
-    def inside(p, q):
-        side = None
-        for k in range(4):
-            a, b = q[k], q[(k + 1) % 4]
-            cross = (b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0])
-            if abs(cross) < 1e-9:
-                continue
-            if side is None:
-                side = cross > 0
-            elif side != (cross > 0):
-                return False
-        return True
-    hidden = 0
-    for number_b, b in enumerate(track["blocks"]):
-        v = np.frombuffer(b["vertex_data"], dtype="<f4").reshape(-1, 3)
-        under = [(v[list(i)], blocks[t][1]) for i, t in polygons(b, ROAD_CHUNK)
-                 if t < len(blocks) and not blocks[t][0] and blocks[t][1] in columns]
-        if not under:
-            continue
-        for k, (i, t) in enumerate(polygons(b, 6)):
-            if t >= len(blocks) or not blocks[t][0]:
-                continue
-            corners = v[list(i)]
-            middle = corners.mean(axis=0)
-            best = None
-            for q, picture in under:
-                if inside(middle, q):
-                    d = abs(float(q[:, 1].mean() - middle[1]))
-                    if best is None or d < best[0]:
-                        best = (d, q, picture)
-            if best is None or best[0] > 1.0:
-                continue
-            q, col = best[1], columns[best[2]]
-            edge = q[1] - q[0]
-            us = [float(np.dot(c - q[0], edge) / np.dot(edge, edge)) for c in corners]
-            lo, hi = int(np.floor(max(min(us), 0.0) * len(col))), int(np.ceil(min(max(us), 1.0) * len(col)))
-            if hi <= lo or float(col[lo:hi].mean()) < LANE_UNDER_LEAVES:
-                continue
-            lines.append("lane %d %d %d" % (number_b, k, t))
-            hidden += 1
-    print("trk%03d: %d pictures with leaves, %d lane polygons on leaves" % (number, len(columns), hidden))
-    return lines
+    print("trk%03d: %d pictures with leaves, %d of the road's" % (number, len(columns), len(names)))
+    return lines, names
 
 
-def write_ground(numbers):
+def write_ground(numbers, out=PACK):
     """assets/leaves/ground.txt, for the game (native_particles.cpp): the
-    leaves on the road for the cars to throw up, and the lanes under them."""
+    leaves on the road for the cars to throw up; and the pack's leaves.txt,
+    the road's pictures with leaves (the renderer draws the lines under
+    them, thrashrenderer.cpp)."""
     lines = ["# Made by python3 tools/texture_pack.py ground: the fallen leaves on the tracks' road (see its docstring).",
-             "# track N; picture <qfs index> <leaves' share in %d bands across it>; "
-             "lane <block> <polygon in chunk 6> <texture block>: not drawn" % GROUND_BANDS]
+             "# track N; picture <qfs index> <leaves' share in %d bands across it>" % GROUND_BANDS]
+    names = set()
     for number in numbers:
-        lines += ground_lines(number)
+        more, found = ground_lines(number)
+        lines += more
+        names |= found
     GROUND_TXT.write_text("\n".join(lines) + "\n")
     print("written", GROUND_TXT)
+    out.mkdir(parents=True, exist_ok=True)
+    listed = out / "leaves.txt"
+    before = set(listed.read_text().split()) if listed.exists() else set()
+    listed.write_text("".join(n + "\n" for n in sorted(before | names)))
+    print("%d in %s" % (len(before | names), listed))
 
 
 def main():
@@ -1855,7 +1835,7 @@ def main():
     out = Path(args.out)
     if args.what == "ground":
         given = [int(t) for t in args.tracks.split(",")]
-        write_ground([t for t in given if t in LEAF_TRACKS])
+        write_ground([t for t in given if t in LEAF_TRACKS], out)
         return
     names = sorted(MATERIALS) if args.what in ("all", "list") else [args.what]
     # Every material's layer goes on every picture made (the road's grass edges
@@ -1884,7 +1864,7 @@ def main():
         for qfs in qfss:
             data, recs = fsh(qfs.read_bytes())
             for q, (area, flat, span) in sorted(road.items()):
-                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA, ROCK_LEAST_AREA):
+                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA, ROCK_LEAST_AREA, PLANK_LEAST_AREA):
                     continue
                 name, code, w, h, off = recs[q]
                 if code != 0x7e or w != h or w < 16:
@@ -1901,7 +1881,7 @@ def main():
                              "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
                              "stonewall": ROCK_LEAST_AREA, "snow": SNOW_LEAST_AREA, "leafrock": ROCK_LEAST_AREA,
-                             "leaflitter": ROCK_LEAST_AREA, "planks": ROCK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
+                             "leaflitter": ROCK_LEAST_AREA, "planks": PLANK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
@@ -1936,6 +1916,9 @@ def main():
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))
     if args.what != "list":
         print("%d written to %s" % (written, out))
+    leafy = [int(t) for t in args.tracks.split(",") if int(t) in LEAF_TRACKS]
+    if args.what in ("all", "asphalt") and leafy:
+        write_ground(leafy, out)   # the leaves' lists, for the game
     # glass.txt: the windows' pictures, whose blue panes the game makes shine
     # by the angle they are seen at (thrashrenderer.cpp, u_glass); added to
     # what is there (the pack is made a track or two at a time).

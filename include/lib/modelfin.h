@@ -113,6 +113,58 @@ inline bool cardFrame(const ScreenCorner (&c)[3], const Camera& camera, const do
     return true;
 }
 
+/* A card's plane in the view from one of its triangles: P(s, t) = origin +
+ * s along + t down, s and t the picture's (0 to kGlideSpan a picture, more
+ * where the card repeats it).  False for a triangle at the eye or spanning
+ * none of the picture. */
+inline bool cardAxes(const ScreenCorner (&c)[3], const Camera& camera, double origin[3], double along[3], double down[3])
+{
+    double p[3][3];
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!(c[i].oow > 0.0))
+            return false;
+        const double z = 1.0 / c[i].oow;
+        p[i][0] = (c[i].x - camera.centreX) * z / camera.scaleX;
+        p[i][1] = (c[i].y - camera.centreY) * z / camera.scaleY;
+        p[i][2] = z;
+    }
+    const double m[3][3] = { { 1.0, c[0].s, c[0].t }, { 1.0, c[1].s, c[1].t }, { 1.0, c[2].s, c[2].t } };
+    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                     + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (!(std::fabs(det) > kLeastDet))
+        return false;
+    const double inv[3][3] = {
+        { (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det,
+          (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det },
+        { (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det,
+          (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det },
+        { (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det,
+          (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det },
+    };
+    for (int k = 0; k < 3; ++k)
+    {
+        origin[k] = inv[0][0] * p[0][k] + inv[0][1] * p[1][k] + inv[0][2] * p[2][k];
+        along[k] = inv[1][0] * p[0][k] + inv[1][1] * p[1][k] + inv[1][2] * p[2][k];
+        down[k] = inv[2][0] * p[0][k] + inv[2][1] * p[1][k] + inv[2][2] * p[2][k];
+    }
+    return true;
+}
+
+/* A field's row of plants along a card (a "row" model): where along the run
+ * (the picture's coordinate across the plants' way up, rowFrom to rowTo over
+ * the triangle) a slot of `slot` (in the same coordinate) stands, its middle
+ * at (k + 0.5) slot: the first k and the count, at most `most`. */
+inline int rowSlots(double rowFrom, double rowTo, double slot, int most, long long& first)
+{
+    if (!(slot > 0.0) || !(rowTo > rowFrom))
+        return 0;
+    first = (long long)std::ceil(rowFrom / slot - 0.5);
+    const long long last = (long long)std::ceil(rowTo / slot - 0.5) - 1;
+    const long long count = last - first + 1;
+    return count <= 0 ? 0 : int(count > most ? most : count);
+}
+
 /* A triangle in the view cut where it comes nearer than `nearest` (z): the
  * polygon left, 0 to 4 corners, each carrying its attributes along the edge it
  * was cut on.  Corner: x, y, z, s, t and a colour. */

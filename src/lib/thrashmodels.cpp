@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /* Port: 3D trees in place of some of the game's flat ones (NFS_TREES_3D).
@@ -86,6 +87,13 @@ struct ModelMesh
     int side = 0;
     std::shared_ptr<const std::vector<std::vector<unsigned char>>> levels;   // RGBA, the whole first
     x86::reg32 address = 0;
+    /* A field's rows ("row" in models.txt): drawn along the card, a patch every
+     * rowLength metres, the plants standing up from its ground edge -- the
+     * picture's s (rowAxis 0) or t (1) at rowBase -- rowHeight of the
+     * picture's span that way tall. */
+    bool row = false;
+    int rowAxis = 0;
+    double rowBase = 0.0, rowHeight = 0.0, rowLength = 2.0;
 };
 }  // namespace
 
@@ -110,6 +118,7 @@ struct ThrashRenderer::ModelSet
     double matrix[9] = {}, move[3] = {};
     double scaleX = 1, scaleY = 1, centreX = 0, centreY = 0, depthScale = 0, depthOffset = 0;
     modelfin::Trees trees;                       // which trees are drawn, and each one's yaw
+    std::unordered_set<long long> rowsDrawn;     // the field's patches drawn in this view, by where they stand
     /* The depth the game's cards have against what setModelView says they
      * should: corners held to it, and how many were off by more than
      * kDepthSlack.  Most of the first kDepthTrial off, and each tree takes
@@ -324,6 +333,18 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     continue;
                 ModelSet::Model model;
                 model.picture = w[0];
+                /* "row <s|t><0|1> <height share> <metres>": a field's rows along the
+                 * card, its ground at the picture's s or t of 0 or 256 (drawModelRow). */
+                if (w.size() >= 7 && w[3] == "row" && w[4].size() == 2)
+                {
+                    model.row = true;
+                    model.rowAxis = w[4][0] == 't' ? 1 : 0;
+                    model.rowBase = w[4][1] == '1' ? kGlideSpan : 0.0;
+                    model.rowHeight = SDL_atof(w[5].c_str());
+                    model.rowLength = SDL_atof(w[6].c_str());
+                    if (!(model.rowHeight > 0.0 && model.rowLength > 0.1))
+                        model.row = false;
+                }
                 for (char& c : model.picture)
                     c = char(SDL_tolower((unsigned char)c));
                 if (!readMesh(where + w[1], model))
@@ -380,6 +401,7 @@ void ThrashRenderer::setModelView(const float matrix[9], const float move[3], fl
     set.depthScale = depthScale;
     set.depthOffset = depthOffset;
     set.trees.beginView(set.matrix, set.move);
+    set.rowsDrawn.clear();
     if (set.trace)
         ++set.tracedViews;
 }
@@ -407,6 +429,7 @@ void ThrashRenderer::modelFrameDone()
     set.stale = false;
     set.view = 0;
     set.trees.endFrame();
+    set.rowsDrawn.clear();
     if (set.trace)
     {
         ++set.tracedFrames;
@@ -536,6 +559,16 @@ bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
             fit[0] = meanZ - fit[1] * meanQ;
         }
     }
+    // A field's rows: its patches along this triangle of the card.
+    if (set.models[std::size_t(m_textureModel)].row)
+    {
+        const x86::reg32 rgb = m_colorFactor == 0.0f ? 0xffffffu
+                                                     : (colour[0] / 3) | (colour[1] / 3) << 8 | (colour[2] / 3) << 16;
+        set.treeDepth[0] = fit[0];
+        set.treeDepth[1] = fit[1];
+        drawModelRow(m_textureModel, corners, rgb);
+        return true;
+    }
     // Which edge is the trunk, and whether its tree is drawn already in this view.
     modelfin::Trees::Placed tree;
     if (!set.trees.card(frame, tree))
@@ -570,6 +603,84 @@ bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
     set.treeDepth[1] = fit[1];
     drawModel(m_textureModel, foot, up, right, tree.reach, tree.height, rgb);
     return true;
+}
+
+/* A field's rows along one triangle of its card (a "row" model): the card's
+ * plane from the triangle (modelfin::cardAxes), its ground edge (the
+ * picture's s or t at rowBase), the way the plants stand up (the world's up,
+ * or the card's own from its ground edge when the world's is not known), and
+ * the run along the card across that.  Over the triangle's reach along the
+ * run, a patch of the field every rowLength metres (modelfin::rowSlots), its
+ * middle on the ground edge; each drawn once a view (the card's other
+ * triangle, and the pieces the game cut it in, reach the same patches: kept
+ * by where they stand in the world), half of them turned end for end (by
+ * where they stand, the same every frame) so the patch does not repeat. */
+void ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 rgb)
+{
+    constexpr int kMostSlots = 64;          // patches from one triangle, at most
+    constexpr double kBehind = -2.0;        // m: a patch's ground this far behind the eye or more is left out
+    ModelSet& set = *m_models;
+    const ModelSet::Model& m = set.models[std::size_t(model)];
+    const modelfin::ScreenCorner (&corners)[3] = *static_cast<const modelfin::ScreenCorner (*)[3]>(cornersIn);
+    double origin[3], along[3], down[3];
+    if (!modelfin::cardAxes(corners, { set.scaleX, set.scaleY, set.centreX, set.centreY }, origin, along, down))
+        return;
+    const double* grow = m.rowAxis == 0 ? along : down;
+    const double* run = m.rowAxis == 0 ? down : along;
+    const double growPerUnit = std::sqrt(dot3(grow, grow));
+    const double height = m.rowHeight * growPerUnit * kGlideSpan;
+    if (!(height > 0.2 && height < 20.0))
+        return;
+    // Up: the world's, or the card's from its ground edge.
+    double up[3] = { set.matrix[3], set.matrix[4], set.matrix[5] };
+    double cardUp[3];
+    const double away = m.rowBase > 0.5 * kGlideSpan ? -1.0 : 1.0;
+    for (int c = 0; c < 3; ++c)
+        cardUp[c] = grow[c] * away / growPerUnit;
+    if (!normalise3(up) || dot3(up, cardUp) < 0.3)
+        std::copy(cardUp, cardUp + 3, up);
+    double right[3];
+    const double lean = dot3(run, up);
+    for (int c = 0; c < 3; ++c)
+        right[c] = run[c] - lean * up[c];
+    const double runPerUnit = std::sqrt(dot3(right, right));
+    if (!normalise3(right) || !(runPerUnit > 1e-6))
+        return;
+    double from = 1e30, to = -1e30;
+    for (int i = 0; i < 3; ++i)
+    {
+        const double r = m.rowAxis == 0 ? corners[i].t : corners[i].s;
+        from = std::min(from, r);
+        to = std::max(to, r);
+    }
+    const double slot = m.rowLength / runPerUnit;
+    long long first = 0;
+    const int count = modelfin::rowSlots(from, to, slot, kMostSlots, first);
+    for (int k = 0; k < count; ++k)
+    {
+        const double at = (double(first + k) + 0.5) * slot;
+        const double s = m.rowAxis == 0 ? m.rowBase : at, t = m.rowAxis == 0 ? at : m.rowBase;
+        double foot[3];
+        for (int c = 0; c < 3; ++c)
+            foot[c] = origin[c] + s * along[c] + t * down[c];
+        if (foot[2] < kBehind)
+            continue;
+        double world[3];
+        for (int j = 0; j < 3; ++j)
+            world[j] = (foot[0] - set.move[0]) * set.matrix[j * 3 + 0] + (foot[1] - set.move[1]) * set.matrix[j * 3 + 1]
+                     + (foot[2] - set.move[2]) * set.matrix[j * 3 + 2];
+        const double cell = 0.5 * m.rowLength;
+        const long long gx = std::llround(world[0] / cell), gy = std::llround(world[1] / cell),
+                        gz = std::llround(world[2] / cell);
+        const long long key = (gx & 0x1fffff) | (gy & 0x1fffff) << 21 | (gz & 0x1fffff) << 42;
+        if (!set.rowsDrawn.insert(key).second)
+            continue;
+        const bool turned = ((gx * 73856093LL) ^ (gz * 19349663LL)) & 1;
+        double way[3];
+        for (int c = 0; c < 3; ++c)
+            way[c] = turned ? -right[c] : right[c];
+        drawModel(model, foot, up, way, 0.5 * m.rowLength, height, rgb);
+    }
 }
 
 /* A triangle of a model, clipped at kNearestZ, onto the screen as the game's

@@ -13,14 +13,9 @@
  * The file names, for each track with leaves on its road (Hometown), each
  * picture of the road and its slopes that has leaves on it -- its index in the
  * track's .qfs, and the share of it that is leaves in eight bands across it
- * (its x: the way of the polygon's first edge) -- and each lane polygon (the
- * FRD's chunk 6, the lines painted over the road) that lies on leaves.
+ * (its x: the way of the polygon's first edge).  (The lines under the leaves
+ * are the renderer's: thrashrenderer.cpp, NFS_LANES_UNDER_LEAVES.)
  *
- * - The lanes under the leaves (NFS_LANES_UNDER_LEAVES, on; 0 or off: drawn
- *   as the game has them): such a lane polygon is not drawn -- its four
- *   vertex numbers made its first's, a polygon of no size -- so the line goes
- *   under the leaves, not over them.  Checked every frame (a race loads its
- *   blocks again), and only when its picture is the one the file names.
  * - The leaves under a wheel (leavesUnderWheel, for native_particles.cpp's
  *   leavesFromWheels): the road polygon (chunk 4) of the car's block or the
  *   blocks either side under the wheel, seen from above and nearest in
@@ -35,7 +30,7 @@ constexpr x86::reg32 kTrack = 0x6fd4ac;
 constexpr x86::reg32 kBlocks = 0x571370, kBlockSize = 0x5c0, kBlockCount = 0x5dd83c;
 constexpr x86::reg32 kBlockVertexCount = 0x58, kBlockVertices = 0x70;
 constexpr x86::reg32 kBlockLevelCounts = 0, kBlockLevelLists = 0x2c;
-constexpr x86::reg32 kRoadLevel = 4, kLaneLevel = 6;
+constexpr x86::reg32 kRoadLevel = 4;
 constexpr x86::reg32 kPolygonSize = 14, kPolygonPicture = 8, kPictureMask = 0x7ff;
 // The track's pictures' records (the FRD's texture blocks, 47 bytes): the .qfs index at +45.
 constexpr x86::reg32 kPictures = 0x552df4, kPictureCount = 0x552df8, kPictureSize = 47, kPictureQfs = 45;
@@ -43,15 +38,9 @@ constexpr x86::reg32 kCarBlock = 0xc;
 constexpr int kBands = 8;
 constexpr float kHeightMost = 1.5f;   // m: a wheel this far over or under a polygon at most
 
-struct Lane
-{
-    x86::reg32 block, polygon, picture;
-};
-
 struct Track
 {
     std::unordered_map<x86::reg32, std::array<float, kBands>> pictures;   // by .qfs index
-    std::vector<Lane> lanes;
 };
 
 /* A road polygon with leaves, seen from above: its corners, its height, and
@@ -83,14 +72,14 @@ void load()
     char* text = static_cast<char*>(SDL_LoadFile(path.c_str(), &length));
     if (!text)
     {
-        SDL_Log("[LEAVES] no %s: no leaves thrown up off the road, the lanes over them", path.c_str());
+        SDL_Log("[LEAVES] no %s: no leaves thrown up off the road", path.c_str());
         return;
     }
     const std::string all(text, length);
     SDL_free(text);
     Track* track = nullptr;
     std::size_t at = 0;
-    int pictures = 0, lanes = 0;
+    int pictures = 0;
     while (at < all.size())
     {
         std::size_t end = all.find('\n', at);
@@ -98,7 +87,7 @@ void load()
             end = all.size();
         const std::string line = all.substr(at, end - at);
         at = end + 1;
-        unsigned a = 0, b = 0, c = 0;
+        unsigned a = 0;
         float v[kBands] = {};
         if (SDL_sscanf(line.c_str(), "track %u", &a) == 1)
             track = &s_tracks[a];
@@ -110,13 +99,8 @@ void load()
                 bands[k] = v[k];
             ++pictures;
         }
-        else if (track && SDL_sscanf(line.c_str(), "lane %u %u %u", &a, &b, &c) == 3)
-        {
-            track->lanes.push_back({ a, b, c });
-            ++lanes;
-        }
     }
-    SDL_Log("[LEAVES] %s: %d pictures with leaves, %d lanes under them", path.c_str(), pictures, lanes);
+    SDL_Log("[LEAVES] %s: %d pictures with leaves", path.c_str(), pictures);
 }
 
 const Track* trackNow(win32::WinApplication* app)
@@ -124,15 +108,6 @@ const Track* trackNow(win32::WinApplication* app)
     load();
     const auto found = s_tracks.find(word(app, kTrack));
     return found == s_tracks.end() ? nullptr : &found->second;
-}
-
-bool lanesSetting()
-{
-    static const bool on = [] {
-        const char* text = SDL_getenv("NFS_LANES_UNDER_LEAVES");
-        return !(text && (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0));
-    }();
-    return on;
 }
 
 /* The block's road polygons whose pictures have leaves, once a race. */
@@ -248,35 +223,6 @@ float leavesUnderWheel(win32::WinApplication* app, x86::reg32 car, const float a
             share = (*q.bands)[band];
         }
     return share;
-}
-
-/* Every frame: the lanes on leaves made polygons of no size (not drawn). */
-void leafGroundFrame(win32::WinApplication* app)
-{
-    if (!lanesSetting())
-        return;
-    const Track* track = trackNow(app);
-    if (!track)
-        return;
-    const x86::reg32 blocks = word(app, kBlockCount) + 1;
-    if (blocks > 1000)
-        return;
-    for (const Lane& lane : track->lanes)
-    {
-        if (lane.block >= blocks)
-            continue;
-        const x86::reg32 block = kBlocks + lane.block * kBlockSize;
-        const x86::reg32 count = word(app, block + kBlockLevelCounts + 4 * kLaneLevel);
-        const x86::reg32 list = word(app, block + kBlockLevelLists + 4 * kLaneLevel);
-        if (!list || lane.polygon >= count)
-            continue;
-        const x86::reg32 polygon = list + lane.polygon * kPolygonSize;
-        if ((app->getMemory<uint16_t>(polygon + kPolygonPicture) & kPictureMask) != lane.picture)
-            continue;   // not the polygon the file names: left alone
-        const uint16_t first = app->getMemory<uint16_t>(polygon);
-        for (x86::reg32 k = 1; k < 4; ++k)
-            app->getMemory<uint16_t>(polygon + 2 * k) = first;
-    }
 }
 
 }  // namespace nfs3hp

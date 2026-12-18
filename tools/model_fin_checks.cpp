@@ -309,6 +309,39 @@ int main()
                     yawLater, moving.known());
     }
 
+    // cardAxes: a corn card standing 30 m ahead, its picture repeated 4 times along
+    // t (16 m), s up it (5.3 m); P(s, t) back at its corners.
+    {
+        const V3 base = { -6.0, 0.0, 30.0 }, runWay = { 4.0, 0.0, 0.0 }, upWay = { 0.0, 5.3, 0.0 };
+        auto corner = [&](double s, double t) {
+            const V3 p = ahead.toView(base + runWay * (t / 256.0) + upWay * (1.0 - s / 256.0));
+            return Corner{ p.x, p.y, p.z, s, t, 0 };
+        };
+        const Corner tri[3] = { corner(256, 0), corner(0, 0), corner(256, 1024) };
+        const modelfin::ScreenCorner c[3] = { screen(ahead, tri[0]), screen(ahead, tri[1]), screen(ahead, tri[2]) };
+        double origin[3], along[3], down[3];
+        const bool ok = modelfin::cardAxes(c, ahead.camera, origin, along, down);
+        expect(ok, "cardAxes: a corn card's triangle tells its plane");
+        const V3 far = ahead.toView(base + runWay * 4.0);
+        double worst = 0.0;
+        for (int k = 0; k < 3; ++k)
+        {
+            const double at[3] = { far.x, far.y, far.z };
+            worst = std::max(worst, std::fabs(origin[k] + 256.0 * along[k] + 1024.0 * down[k] - at[k]));
+        }
+        expect(ok && worst < 0.02, "cardAxes: P(256, 1024) at the card's far ground corner (2 cm)");
+        const double perUnit = std::sqrt(down[0] * down[0] + down[1] * down[1] + down[2] * down[2]);
+        expect(std::fabs(perUnit * 256.0 - 4.0) < 0.01, "cardAxes: a picture along t is its 4 m");
+        long long first = 0;
+        const int slots = modelfin::rowSlots(0.0, 1024.0, 2.0 / perUnit, 64, first);
+        expect(slots == 8 && first == 0, "rowSlots: 16 m of card is 8 patches of 2 m");
+        const int half = modelfin::rowSlots(0.0, 512.0, 2.0 / perUnit, 64, first);
+        long long second = 0;
+        const int rest = modelfin::rowSlots(512.0, 1024.0, 2.0 / perUnit, 64, second);
+        expect(half == 4 && rest == 4 && second == 4, "rowSlots: two halves of the card share no patch");
+        std::printf("corn card: P(256, 1024) off by %.4f m; %d patches\n", worst, slots);
+    }
+
     std::printf("%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

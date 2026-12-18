@@ -2555,11 +2555,20 @@ Hometown, each picture of the road and its slopes with leaves (its .qfs index
 and the leaves' share in 8 bands across it, along the polygon's first edge) and
 each lane polygon (the FRD's chunk 6) that lies on half leaves or more. Then:
 
- - **The lanes under the leaves** (`NFS_LANES_UNDER_LEAVES`, on). The lines are
-   their own polygons, drawn over the road; on #131, #136 and #137 (and the
-   kerbs of #132 to #134) the edge line lay over the leaf piles. Such a lane
-   polygon is made a polygon of no size every frame (its four vertex numbers
-   its first's), only when its picture is the one the file names: 523 of them.
+ - **The lines under the leaves** (`NFS_LANES_UNDER_LEAVES`, on; a number:
+   the leaves' thickness in metres, 0.05; 0 or off). The lines are their own
+   polygons (the FRD's chunk 6), 2.5 cm over the road and drawn after it, so
+   they lay over the leaf piles (white and yellow alike). The pack's
+   `leaves.txt` (written by `ground`, and by `all` and `asphalt`) names the
+   road's pictures with leaves; each batch of one is drawn again at once in
+   depth alone (`g_leafFragmentShader`), on its leaf texels only (red over
+   green by 15%, saturation 0.33 or more: the pack's asphalt is under both),
+   its depth that of the plane 5 cm over the road along the pixel's own ray
+   (the world's up in the view and the projection give the ray's slope; the
+   depth buffer's from 1/w by how the two change across the screen). A line
+   drawn after it fails the depth test where the leaves are and shows on the
+   asphalt: it goes under each patch, following its shape. (A first try left
+   out whole lane polygons on leaves; the lines still showed, 2026-12-18.)
  - **Leaves thrown up by the wheels** (`NFS_LEAVES_KICKED`, on; up to 3 for
    more; 0 or off). As grass throws blades: each wheel on the ground of each
    car over 3 m/s within 90 m of the camera throws 0.9 leaves a second for each
@@ -2569,6 +2578,28 @@ each lane polygon (the FRD's chunk 6) that lies on half leaves or more. Then:
    thrown up and out faster and higher the faster the car, at most 500 at once.
    The renderer draws them with the grains and blades (`kSharpAlpha`), so the
    motion blur never smears them (their dryness is sent 2 over, the mark).
+
+**The tunnel's posts and frames** (planks, the same day): the way the wood runs
+is read texel by texel (which way it steps more, 1.5 texels round it), so a
+post or a frame across the planks keeps its own grain instead of being blurred
+flat across (#38, #39); posts and frames of 50 square units or more
+(`PLANK_LEAST_AREA`; #38, #40, #121 too), a brick wall (#63) left out by its
+grain both ways.
+
+**Hometown's corn in 3D** (`tools/make_corn.py`, "row" in
+`assets/trees/models.txt`). The corn field's flat cards (tr000.qfs #74: the
+plants on the picture's last 38% along s, their ground at s 256; a card 5.3 m
+up that way and 4 to 24 m along, the picture repeated) are drawn as rows of
+plants instead. The patch: 2 m of field, three rows 0.33 m apart front to back
+(about the card's plane), six plants a row, staggered; each plant a stalk and
+seven leaves (486 triangles the patch), near only two more leaves, the tassel
+and an ear (972). Its picture and mesh are made by the script, nothing
+downloaded. thrashmodels.cpp (`drawModelRow`): from each triangle of a card,
+its plane (`modelfin::cardAxes`), the ground edge, up (the world's), the run
+along the card; a patch every 2 m of the run the triangle reaches
+(`modelfin::rowSlots`), each drawn once a view by where it stands in the world,
+half turned end for end. The card's height share gives the plants' height
+(1.9 m on a 5.3 m card); the card's light colours them.
 
 ### Texture packs: grass
 
