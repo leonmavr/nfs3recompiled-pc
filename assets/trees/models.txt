@@ -25,7 +25,7 @@
 64_af6eb671.png trk005_224.mesh trk005_224.png   # Lost Canyons' big desert tree (trk005 #224)
 128_380f0098.png trk007_53.mesh trk007_53.png   # The Summit's snowy pine (trk007 #53)
 128_4541bdc0.png trk007_54.mesh trk007_54.png   # The Summit's pine (trk007 #54)
-64_390c8004.png corn_row.mesh corn.png row s1 1.0 2.0 1.9 3.0 keep   # Hometown's corn field (trk000 #73, its wall): rows of corn, tools/make_corn.py
+64_390c8004.png corn_row.mesh corn.png row s1 1.0 2.0 1.9 3.0 keep   # Hometown's corn field (trk000 #73, its wall): rows of corn (tools/make_corn.py), the card grass (make_corn_wall.py)
 64_4bb4eeac.png - - hide   # and the tops over that wall (trk000 #74): not drawn
 64_74c28399.png forest_pass.mesh trk003_191.png row t1 0.95 8.0 17.0 22.0   # Rocky Pass's forest strips (trk003 #153): rows of firs, tools/make_forest.py
 128_ba0c3571.png forest_pass.mesh trk003_191.png row t1 0.95 8.0 17.0 22.0   # Rocky Pass's row of thin pines (trk003 #154): rows of firs

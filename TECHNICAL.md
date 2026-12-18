@@ -2614,11 +2614,11 @@ camera is within 220 m (forgotten past 450 m): the view's known patches are
 drawn at its first triangle of the world (`drawWorldExtras`, from
 `finishTriangle`). And the wall's cards are drawn too ("keep" in models.txt),
 behind the rows (stood out 0.45 of a patch's half length in front of the card,
-on the side the camera sees): their picture is the field seen deep
-(`tools/make_corn_wall.py`, in Blender: rows of the port's corn going back 40 m
-up an orthographic view tilted 14 degrees, two patches wide so it repeats
-along the card, laid over the field's dark green, turned as the card's picture
-lies), so no sky shows where the game's wall stood taller than the plants.
+on the side the camera sees): their picture is Hometown's grass
+(`tools/make_corn_wall.py`: the pack's #83, turned as the card's picture lies),
+so no sky shows where the game's wall stood and no flat picture of corn either
+(a first try drew the field seen deep, rendered from the corn's rows: it read
+as a cheap flat picture).
 
 **The world's own animated objects** (`NFS_WORLD_OBJECTS`, on).
 `assets/objects/objects.txt` names their models (`<name> <mesh> <picture>`), a
