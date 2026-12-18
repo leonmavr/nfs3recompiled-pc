@@ -2496,6 +2496,37 @@ takes the rest, so dark decks, kerbs and snow banks stay the game's. Four more
 pictures: Hometown's #137 and three of Redrock Ridge's sandy road. 53 in all
 with the grass.
 
+**Fallen leaves on Hometown's road** (`leaves_on_road`, 2026-12-18). The
+leaves were still the game's 64 x 64 texels made bigger: a blurred, blocky
+band along the road's edges and blots on the asphalt. Now, on the tracks of
+`LEAF_TRACKS` (Hometown only: on Redrock Ridge the same brown-orange is sand),
+a road picture with leaves takes a photograph of fallen leaves where its
+texels are not asphalt (`asphalt_texels`) and not paint (bright and grey):
+Poly Haven's `forest_leaves_03` (CC0, shipped in `assets/textures/`).
+
+- **Seamless.** The photograph is laid as the asphalt's is: whole tiles of
+  2 m (`LEAF_METRES`) each way, wrapping round. Each picture's edges are then
+  the edges of tiles, so a picture meets itself where it repeats and meets the
+  next picture along the edge (#131, #136, #137 side by side) without a seam.
+- **The outline.** The game's leaf texels, made bigger smoothly, then moved in
+  and out by the photograph's own leaves (its brightness against round it, an
+  eighth of a 2 m tile, times `LEAF_SHAPE`) and made sharp. The edge of a pile
+  and each scattered blot is a line of whole leaves, not a blur.
+- **The colour.** The game's leaf texels' colour (warm ones; grey asphalt
+  between them left out), a texel and a half wide: the red and orange patches
+  stay where the game put them. On it, the photograph's light and shade, with
+  `LEAF_HUE` (0.4) of its own hue.
+- **The asphalt under them** is the pack's asphalt, as on every road picture
+  (the asphalt layer first, then the leaves over it), with a soft shadow
+  (`LEAF_SHADOW`, 0.3 at most) round the leaves.
+- **Which pictures.** As before, and also a picture deep in leaves (25% or more
+  of its texels, `LEAVES_HEAVY`) whose few asphalt texels' rows spread up to
+  0.035 and whose fine contrast is 0.03 or less (a leafy dirt path has more):
+  Hometown's #131 and #136, the leaf piles at the road's edges, which the
+  25%-asphalt rule left as the game's. Hometown has 6 road pictures with
+  leaves made this way: the piles #131, #136 and #137, and #132, #133 and #134
+  (a thin band at the kerbs and scattered blots).
+
 ### Texture packs: grass
 
 `tools/texture_pack.py grass` (and `all`, what `just texturepack` runs: asphalt

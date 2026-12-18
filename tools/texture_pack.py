@@ -44,7 +44,11 @@ its edges).  Each picture is then made again at --side (1024):
     coloured from that asphalt alone: everything else -- lane lines and arrows
     painted on it, grass and dirt at its edges, leaves and their shadows -- the
     game's, made bigger (Lanczos, wrapping round as the game tiles it), lying
-    on the photograph's asphalt, not the game's.
+    on the photograph's asphalt, not the game's;
+  - on Hometown (LEAF_TRACKS), the fallen leaves too: Poly Haven's
+    forest_leaves_03 (CC0) where the picture is not asphalt and not paint,
+    in whole 2 m tiles (seamless), in the game's leaves' colour, its outline
+    the game's shaped by the photograph's own leaves (leaves_on_road).
 
 **grass.** The ground's grass, kept as the game drew it but sharp: the game's
 pictures on the ground (chunk 4, 500 square units or more, 30% of it or more
@@ -205,6 +209,16 @@ DARKEST, LIGHTEST = 0.10, 0.62
 EVEN_ROWS = 0.01             # its rows' means' spread: even along the road
 LEAVES_LEAST = 0.08          # leaves on asphalt: of its texels leaves, at least
 FINE_MOST = 0.04             # its fine contrast at most (planks, cobbles, grates have more)
+LEAVES_HEAVY = 0.25          # leaves on asphalt, a road edge deep in leaves: of its texels leaves, at least --
+LEAVES_HEAVY_ROWS = 0.035    # then its few asphalt texels' rows may spread this much (they are few),
+LEAVES_HEAVY_FINE = 0.03     # its fine contrast at most this (a leafy dirt path has more)
+LEAF_PHOTO = "forest_leaves_03"   # the leaves on the road: Poly Haven's (CC0) photograph of fallen leaves,
+LEAF_METRES = 2.0            # a tile of it this many metres across, as the asphalt's (whole tiles: no seam)
+LEAF_SHAPE = 0.32            # the leaves' outline: the photograph's own leaves shape it this strongly
+LEAF_HUE = 0.4               # the photograph's own hue kept this much (the rest its brightness only)
+LEAF_SHADOW = 0.3            # the asphalt beside the leaves this much darker at most (their soft shadow)
+LEAF_TRACKS = {0}            # leaves on the road only on these tracks (Hometown): elsewhere brown-orange is sand
+TRACK = [None]               # the track being made (main), for LEAF_TRACKS
 ASPHALT_HUE_NEAR, ASPHALT_HUE_FAR = 8.0, 13.0    # asphalt: hue off the picture's asphalt's (% of brightness)
 ASPHALT_LUM_NEAR, ASPHALT_LUM_FAR = 30.0, 55.0   # asphalt: brightness off it (0-255)
 GRASS_SHARE = 0.25           # of its texels grass-coloured
@@ -417,7 +431,8 @@ def is_asphalt(rgba):
     # Asphalt as it was taken first, or a road the leaves lie on (the test on
     # its asphalt alone): not a dark deck, a kerb or a snow bank.
     ok = is_asphalt_whole(rgba) or (leaves >= LEAVES_LEAST and share >= ASPHALT_SHARE
-                                    and rows <= EVEN_ROWS and fine <= FINE_MOST)
+                                    and rows <= EVEN_ROWS and fine <= FINE_MOST) \
+        or (TRACK[0] in LEAF_TRACKS and leaves >= LEAVES_HEAVY and rows <= LEAVES_HEAVY_ROWS and fine <= LEAVES_HEAVY_FINE)
     return ok, "asphalt %.2f, rows %.3f, fine %.3f, leaves %.2f" % (share, rows, fine, leaves)
 
 
@@ -1414,7 +1429,64 @@ def remake(rgba, side, layers, span, takes=(), flat=1.0):
             layer = near * fine
         out = out * (1 - mask) + layer * mask
         covered += mask
+    if "asphalt" in takes and TRACK[0] in LEAF_TRACKS and leaf_share(rgba[..., :3]) >= LEAVES_LEAST:
+        out = leaves_on_road(out, rgba, side, span, bigger)
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB"), tiles
+
+
+def leaves_on_road(out, rgba, side, span, bigger):
+    """Fallen leaves on the road (Hometown's road edges and its scattered
+    leaves): where the game's picture is not asphalt (asphalt_texels) and not
+    paint, a photograph of fallen leaves (LEAF_PHOTO), at LEAF_METRES a tile
+    in whole tiles as the asphalt is -- so the pictures side by side along an
+    edge, and each picture repeated, meet without a seam.  Their colour the
+    game's leaves' there, place by place; their outline the game's (made
+    bigger smoothly) shaped by the photograph's own leaves, so the edge is
+    leaves, not a blur; a soft shadow on the asphalt beside them."""
+    if LEAF_PHOTO not in PHOTOS_LOADED:
+        PHOTOS_LOADED[LEAF_PHOTO] = photo(LEAF_PHOTO)
+    real, _ = photo_tile(PHOTOS_LOADED[LEAF_PHOTO], side, span, LEAF_METRES)
+    game = rgba[..., :3].astype(np.float32)
+    road, _ = asphalt_texels(rgba[..., :3])
+    blurred = wrap_blur(game, 0.6)
+    sat = (blurred.max(axis=2) - blurred.min(axis=2)) / (blurred.max(axis=2) + 1)
+    paint = np.clip((blurred.min(axis=2) - 125) / 25, 0, 1) * np.clip((0.25 - sat) / 0.1, 0, 1)
+    texels = np.clip(1 - road - paint, 0, 1)
+    if float(texels.max()) <= 0:
+        return out
+    weights = np.array([0.299, 0.587, 0.114], np.float32)
+    # The outline: the game's leaves made bigger smoothly, pushed in and out by
+    # the photograph's leaves (their brightness against round them), then made
+    # sharp.
+    soft = bigger(texels)[..., 0]
+    lum = real @ weights
+    detail = lum - wrap_blur(lum, side / 128)
+    detail = detail / (float(detail.std()) + 1e-3)
+    shape = np.clip((soft - 0.5) * 2.0 + 0.5 + LEAF_SHAPE * detail, 0, 1)
+    mask = np.clip((shape - 0.4) / 0.2, 0, 1)
+    mask = mask * mask * (3 - 2 * mask)
+    # The colour: the game's leaf texels' (paint and asphalt left out), a
+    # texel and a half wide, wrapping round; the photograph's light and shade
+    # on it, with a little of its own hue.
+    r, g, b = blurred[..., 0], blurred[..., 1], blurred[..., 2]
+    warm = np.clip((r - g * 1.04) / 12, 0, 1) * np.clip((sat - 0.15) / 0.1, 0, 1)
+    w = (texels * np.maximum(warm, 0.05))[..., None]
+    weight = wrap_blur(w, 1.5)
+    mean = wrap_blur(game * w, 1.5) / np.maximum(weight, 1e-3)
+    whole = (game * w).sum(axis=(0, 1)) / max(float(w.sum()), 1e-3)
+    trust = np.clip(weight / 0.15, 0, 1)
+    mean = mean * trust + whole * (1 - trust)
+    colour = np.asarray(wrapped(Image.fromarray(np.clip(mean, 0, 255).astype(np.uint8)),
+                                lambda i: i.resize((i.width * side // rgba.shape[1], i.height * side // rgba.shape[0]),
+                                                   Image.BICUBIC)), np.float32)
+    ratio_lum = (lum / max(float(lum.mean()), 1))[..., None]
+    ratio_rgb = real / np.maximum(real.reshape(-1, 3).mean(axis=0), 1)
+    layer = colour * np.clip(ratio_lum * (1 - LEAF_HUE) + ratio_rgb * LEAF_HUE, 0.15, 2.5)
+    # A soft shadow round the leaves, on the asphalt only.
+    near = wrap_blur(mask, side / 300)
+    out = out * (1 - LEAF_SHADOW * np.clip(near - mask, 0, 1) * 2)[..., None].clip(1 - LEAF_SHADOW, 1)
+    m = mask[..., None]
+    return out * (1 - m) + layer * m
 
 
 def photo(name):
@@ -1516,6 +1588,7 @@ def main():
     made = set()
     glass_files = set()
     for number in (int(t) for t in args.tracks.split(",")):
+        TRACK[0] = number
         frd, qfss = track_files(number)
         if not frd.exists() or not qfss:
             print("trk%03d: no road or pictures, left out" % number)
