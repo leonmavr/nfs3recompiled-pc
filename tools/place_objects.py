@@ -15,6 +15,7 @@ page (no saving: copy its lines by hand).  On it:
   - the track from above: its high-detail polygons (the FRD's chunk 4; the road
     darker, flat ground lighter, what stands up darkest), its road's nodes (the
     .col's road vectors, the ones native_world_objects.cpp places by) as a line,
+    its collision walls (each node's left and right wall, the .col's) in red,
     every tenth numbered, node 0 (the start and finish) marked, and the objects
     already in placements.txt for this track;
   - drag to move, the wheel to zoom;
@@ -25,6 +26,7 @@ page (no saving: copy its lines by hand).  On it:
     height); at a random yaw, or hold Shift and drag from where it stands to
     point its nose (its yaw from the road's right towards the road's way on);
   - a right click deletes the object under the mouse (placed before or now);
+    Clear all deletes every one on the track (it asks first);
   - the list on the right is the track's whole list of placements.txt lines --
     the ones there before, less those deleted, and the new ones -- saved at once
     (and Copy copies it); Undo takes the last new one back.  The
@@ -55,7 +57,8 @@ COL_ROAD_BLOCK, COL_RECORD, FIXED = 15, 36, 65536.0
 
 
 def nodes(folder, number):
-    """The .col's road vectors: [x, y, z, right x, right z]."""
+    """The .col's road vectors: [x, y, z, right x, right z, left wall, right wall] (the
+    walls' distances, m, to the left and right of the middle: where a car is stopped)."""
     data = (folder / ("tr%02x.col" % number)).read_bytes()
     tag, version, size, blocks = struct.unpack_from("<4sIII", data, 0)
     if tag != b"COLL":
@@ -70,7 +73,9 @@ def nodes(folder, number):
             x, y, z = (v / FIXED for v in struct.unpack_from("<iii", data, r))
             right = struct.unpack_from("<4b", data, r + 24)
             length = (right[0] ** 2 + right[2] ** 2) ** 0.5 or 1.0
-            out.append([round(x, 2), round(y, 2), round(z, 2), round(right[0] / length, 4), round(right[2] / length, 4)])
+            left_wall, right_wall = (v / FIXED for v in struct.unpack_from("<ii", data, r + 28))
+            out.append([round(x, 2), round(y, 2), round(z, 2), round(right[0] / length, 4), round(right[2] / length, 4),
+                        round(left_wall, 2), round(right_wall, 2)])
         return out
     sys.exit("%s: no road vectors in the .col" % folder.name)
 
@@ -127,7 +132,7 @@ canvas { position: fixed; top: 36px; left: 0; }
 </style></head><body>
 <div id="bar"><b>trk__TRK__</b> &nbsp; name <input id="name" value="__NAME__"> scale <input id="scale" value="1.0">
 <label><input type="checkbox" id="ground" checked> stand on the ground</label>
-<button id="undo">Undo</button><button id="copy">Copy</button>
+<button id="undo">Undo</button><button id="clear">Clear all</button><button id="copy">Copy</button>
 <span style="color:#889">drag: move &middot; wheel: zoom &middot; click: place &middot; Shift + drag: place, pointing its nose &middot; right click: delete</span></div>
 <canvas id="c"></canvas>
 <div id="out"><div id="info">-</div><div id="saved" style="font: 12px monospace; color: #8c8">-</div><textarea id="lines" spellcheck="false"></textarea></div>
@@ -214,6 +219,16 @@ function draw() {
     }
     cx.fill();
   }
+  // The collision walls (the .col's: each node's left and right wall), red.
+  cx.strokeStyle = '#e04040'; cx.lineWidth = 1.5;
+  for (const side of [-1, 1]) {
+    cx.beginPath();
+    NODES.forEach((n, i) => {
+      const d = side < 0 ? -n[5] : n[6], s = toScreen(n[0] + n[3] * d, n[2] + n[4] * d);
+      i ? cx.lineTo(s[0], s[1]) : cx.moveTo(s[0], s[1]);
+    });
+    cx.closePath(); cx.stroke();
+  }
   // The road's nodes.
   cx.strokeStyle = '#d8c060'; cx.lineWidth = 1; cx.beginPath();
   NODES.forEach((n, i) => { const s = toScreen(n[0], n[2]); i ? cx.lineTo(s[0], s[1]) : cx.moveTo(s[0], s[1]); });
@@ -298,6 +313,10 @@ cv.addEventListener('wheel', e => {
   const [x, z] = toWorld(e.offsetX, e.offsetY), k = Math.exp(-e.deltaY * 0.0015);
   scale *= k; ox = x - (e.offsetX - W / 2) / scale; oy = z + (e.offsetY - H / 2) / scale; draw();
 }, { passive: false });
+document.getElementById('clear').onclick = () => {
+  if (!mine.length || !confirm('Delete all ' + mine.length + ' objects on this track?')) return;
+  mine.length = 0; before = 0; text(); save(); draw();
+};
 document.getElementById('undo').onclick = () => { if (mine.length > before) { mine.pop(); text(); save(); } draw(); };
 document.getElementById('copy').onclick = () => { lines.select(); navigator.clipboard && navigator.clipboard.writeText(lines.value); };
 addEventListener('resize', size);
