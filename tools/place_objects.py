@@ -18,9 +18,12 @@ opens it in the default browser (--no-open: only writes it).  On it:
     polygon under the point: the object stands on the ground, not at the road's
     height); at a random yaw, or hold Shift and drag from where it stands to
     point its nose (its yaw from the road's right towards the road's way on);
-  - each placement is shown and added to a list of placements.txt lines, ready to
-    copy (Copy); Undo takes the last one back.  The model's name and its scale
-    are set at the top (--name, 1).
+  - a right click deletes the object under the mouse (placed before or now);
+  - the list on the right is the track's whole list of placements.txt lines --
+    the ones there before, less those deleted, and the new ones -- ready to copy
+    (Copy) in place of the track's lines; Undo takes the last new one back.  The
+    model's name and its scale are set at the top (--name, 1).
+  - each node has a short tick the way the road runs on (its "along").
 
 The line: <track> <node> <across> <along> <up> <yaw> <scale> <name>.
 """
@@ -114,7 +117,7 @@ canvas { position: fixed; top: 36px; left: 0; }
 <div id="bar"><b>trk__TRK__</b> &nbsp; name <input id="name" value="__NAME__"> scale <input id="scale" value="1.0">
 <label><input type="checkbox" id="ground" checked> stand on the ground</label>
 <button id="undo">Undo</button><button id="copy">Copy</button>
-<span style="color:#889">drag: move &middot; wheel: zoom &middot; click: place &middot; Shift + drag: place, pointing its nose</span></div>
+<span style="color:#889">drag: move &middot; wheel: zoom &middot; click: place &middot; Shift + drag: place, pointing its nose &middot; right click: delete</span></div>
 <canvas id="c"></canvas>
 <div id="out"><div id="info">-</div><textarea id="lines" spellcheck="false"></textarea></div>
 <script>
@@ -122,8 +125,9 @@ const TRACK = __TRACK__, NODES = __NODES__, POLYS = __POLYS__, PLACED = __PLACED
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 let W, H, scale = 1, ox = 0, oy = 0;
 const lines = document.getElementById('lines'), info = document.getElementById('info');
-const mine = [];
+const mine = PLACED.map(p => p.slice());   // the track's placements: there before, then new
 let lastGround = null;
+let before = PLACED.length;   // the first `before` of mine were there before (blue)
 function size() { W = cv.width = innerWidth - 420; H = cv.height = innerHeight - 36; draw(); }
 // The view: world x right, world z up the screen.
 function toScreen(x, z) { return [(x - ox) * scale + W / 2, H / 2 - (z - oy) * scale]; }
@@ -172,7 +176,8 @@ function where(p) {
   return [n.x + n.rx * p[1] + n.ox * p[2], n.z + n.rz * p[1] + n.oz * p[2], n, p[4] * Math.PI / 180];
 }
 function text() {
-  lines.value = mine.map(p => [TRACK, ...p].join(' ')).join('\n') + (mine.length ? '\n' : '');
+  lines.value = '# trk' + String(TRACK).padStart(3, '0') + ': the whole list -- in place of its lines in placements.txt\n'
+    + mine.map(p => [TRACK, ...p].join(' ')).join('\n') + (mine.length ? '\n' : '');
 }
 function draw() {
   cx.fillStyle = '#20262a'; cx.fillRect(0, 0, W, H);
@@ -196,6 +201,15 @@ function draw() {
   cx.stroke();
   cx.fillStyle = '#e8d890'; cx.font = '11px monospace';
   const every = scale > 3 ? 1 : scale > 1 ? 5 : 10;
+  // Each node's tick: the way the road runs on from it (its "along"), 4 m or 8 pixels.
+  cx.strokeStyle = '#f0a040'; cx.lineWidth = 1; cx.beginPath();
+  NODES.forEach((n, i) => {
+    if (scale < 1 && i % every) return;
+    const s = toScreen(n[0], n[2]), len = Math.max(4, 8 / scale);
+    const e = toScreen(n[0] - n[4] * len, n[2] + n[3] * len);
+    cx.moveTo(s[0], s[1]); cx.lineTo(e[0], e[1]);
+  });
+  cx.stroke();
   NODES.forEach((n, i) => {
     if (i % every) return;
     const s = toScreen(n[0], n[2]);
@@ -213,12 +227,20 @@ function draw() {
     cx.fillStyle = colour; cx.beginPath(); cx.arc(s[0], s[1], r, 0, 7); cx.fill();
     cx.strokeStyle = colour; cx.lineWidth = 2; cx.beginPath(); cx.moveTo(s[0], s[1]); cx.lineTo(e[0], e[1]); cx.stroke();
   };
-  for (const p of PLACED) mark(p, '#7aa7ff');
-  for (const p of mine) mark(p, '#ff7a5c');
+  mine.forEach((p, k) => mark(p, k < before ? '#7aa7ff' : '#ff7a5c'));
   if (press && press.aiming) { const s = toScreen(press.x, press.z); cx.strokeStyle = '#ff7a5c'; cx.beginPath(); cx.moveTo(s[0], s[1]); cx.lineTo(press.mx, press.my); cx.stroke(); }
 }
 let press = null;
+cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('mousedown', e => {
+  if (e.button === 2) {
+    // A right click: the object under the mouse (within 10 pixels) deleted.
+    let best = -1, d = 100;
+    mine.forEach((p, k) => { const [x, z] = where(p), s = toScreen(x, z), e2 = (s[0] - e.offsetX) ** 2 + (s[1] - e.offsetY) ** 2; if (e2 < d) { d = e2; best = k; } });
+    if (best >= 0) { mine.splice(best, 1); if (best < before) before--; text(); draw(); }
+    return;
+  }
+  if (e.button !== 0) return;
   const [x, z] = toWorld(e.offsetX, e.offsetY);
   press = { sx: e.offsetX, sy: e.offsetY, x, z, aiming: e.shiftKey, moved: false, mx: e.offsetX, my: e.offsetY };
 });
@@ -256,10 +278,11 @@ cv.addEventListener('wheel', e => {
   const [x, z] = toWorld(e.offsetX, e.offsetY), k = Math.exp(-e.deltaY * 0.0015);
   scale *= k; ox = x - (e.offsetX - W / 2) / scale; oy = z + (e.offsetY - H / 2) / scale; draw();
 }, { passive: false });
-document.getElementById('undo').onclick = () => { mine.pop(); text(); draw(); };
+document.getElementById('undo').onclick = () => { if (mine.length > before) mine.pop(); text(); draw(); };
 document.getElementById('copy').onclick = () => { lines.select(); navigator.clipboard && navigator.clipboard.writeText(lines.value); };
 addEventListener('resize', size);
 size();
+text();
 </script>
 </body></html>
 """
