@@ -4,3 +4,17 @@
 #   across: metres to the road's right; yaw: its nose from the road's right towards
 #   the road's way on (90: facing along the road); phase: where its animation starts (left out: at
 #   random, its own). Place them with tools/place_objects.py (a map of the track).
+0 4 -83.74 -1.01 0 84 1 cow
+0 13 -76.28 3.08 0 123 1 cow
+0 17 61.34 -1.76 0 78 1 cow
+0 31 100.23 -1.98 0 195 1 cow
+0 18 99.37 0.2 0 317 1 cow
+0 18 -133.72 3.9 0 259 1 cow
+0 10 -139.31 -0.03 0 11 1 cow
+0 28 -143.84 -2.01 0 271 1 cow
+0 933 -73.83 -2.08 0 212 1 cow
+0 947 -53.37 -0.55 0 302 1 cow
+0 16 -70.49 7.09 0 332 1 cow
+0 42 -52.63 -1.31 0 191 1 cow
+0 52 -84.89 0.48 0 239 1 cow
+0 51 -50.58 2.78 0 152 1 cow

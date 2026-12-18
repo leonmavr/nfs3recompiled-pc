@@ -12,7 +12,8 @@ opens nothing: open it in a browser.  On it:
     every tenth numbered, node 0 (the start and finish) marked, and the objects
     already in placements.txt for this track;
   - drag to move, the wheel to zoom;
-  - click to place an object: the nearest node, metres across (to the road's
+  - click to place an object (only on the track's polygons, the green: past
+    them there is no ground, and it asks first): the nearest node, metres across (to the road's
     right) and along it, and the ground's height there over the node's (from the
     polygon under the point: the object stands on the ground, not at the road's
     height); at a random yaw, or hold Shift and drag from where it stands to
@@ -121,6 +122,7 @@ const cv = document.getElementById('c'), cx = cv.getContext('2d');
 let W, H, scale = 1, ox = 0, oy = 0;
 const lines = document.getElementById('lines'), info = document.getElementById('info');
 const mine = [];
+let lastGround = null;
 function size() { W = cv.width = innerWidth - 420; H = cv.height = innerHeight - 36; draw(); }
 // The view: world x right, world z up the screen.
 function toScreen(x, z) { return [(x - ox) * scale + W / 2, H / 2 - (z - oy) * scale]; }
@@ -159,7 +161,8 @@ function placement(x, z, yawDeg) {
   const i = nearest(x, z), n = node(i), dx = x - n.x, dz = z - n.z;
   const across = dx * n.rx + dz * n.rz, along = dx * n.ox + dz * n.oz;
   let up = 0;
-  if (document.getElementById('ground').checked) { const g = groundAt(x, z, n.y); if (g !== null) up = g - n.y; }
+  lastGround = null;
+  if (document.getElementById('ground').checked) { const g = groundAt(x, z, n.y); lastGround = g; if (g !== null) up = g - n.y; }
   return [i, +across.toFixed(2), +along.toFixed(2), +up.toFixed(2), +yawDeg.toFixed(0),
           +(parseFloat(document.getElementById('scale').value) || 1).toFixed(2), document.getElementById('name').value || 'cow'];
 }
@@ -221,7 +224,8 @@ cv.addEventListener('mousedown', e => {
 cv.addEventListener('mousemove', e => {
   const [x, z] = toWorld(e.offsetX, e.offsetY), i = nearest(x, z);
   const p = placement(x, z, 0);
-  info.textContent = 'x ' + x.toFixed(1) + '  z ' + z.toFixed(1) + '\nnode ' + i + '  across ' + p[1] + '  along ' + p[2] + '  up ' + p[3];
+  info.textContent = 'x ' + x.toFixed(1) + '  z ' + z.toFixed(1) + '\nnode ' + i + '  across ' + p[1] + '  along ' + p[2] + '  up ' + p[3]
+    + (lastGround === null ? '\nNO GROUND HERE: the track has no polygons -- it would stand in the air at the road\'s height' : '');
   if (!press) return;
   if (!press.moved && Math.hypot(e.offsetX - press.sx, e.offsetY - press.sy) > 4) press.moved = true;
   if (press.moved && !press.aiming) { ox -= (e.offsetX - press.mx) / scale; oy += (e.offsetY - press.my) / scale; }
@@ -238,7 +242,10 @@ cv.addEventListener('mouseup', e => {
       yaw = Math.atan2(dx * n.ox + dz * n.oz, dx * n.rx + dz * n.rz) * 180 / Math.PI;
       if (yaw < 0) yaw += 360;
     }
-    mine.push(placement(press.x, press.z, yaw));
+    const placedNow = placement(press.x, press.z, yaw);
+    if (lastGround === null && !confirm('No ground here (the track has no polygons this far out): place it anyway, at the road\'s height?'))
+      { press = null; draw(); return; }
+    mine.push(placedNow);
     text();
   }
   press = null; draw();
