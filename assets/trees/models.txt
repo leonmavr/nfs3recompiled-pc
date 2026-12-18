@@ -16,6 +16,7 @@
 128_b9fa1edf.png trk003_152.mesh trk003_152.png   # Rocky Pass's dark pine (trk003 #152)
 64_fc02485d.png trk003_155.mesh trk003_155.png   # Rocky Pass's thin pine (trk003 #155)
 64_180c3da5.png trk003_191.mesh trk003_191.png   # Rocky Pass's small pine (trk003 #191)
+32_7dd3b4d9.png trk003_107.mesh trk003_107.png   # Rocky Pass's bush (trk003 #107)
 64_63043f15.png trk004_142.mesh trk004_142.png   # Country Woods' snowy pine (trk004 #142)
 128_50d5995d.png trk004_143.mesh trk004_143.png   # Country Woods' pine (trk004 #143)
 128_cf3d933a.png trk004_145.mesh trk004_145.png   # Country Woods' frosted tree (trk004 #145)
@@ -26,3 +27,5 @@
 128_4541bdc0.png trk007_54.mesh trk007_54.png   # The Summit's pine (trk007 #54)
 64_390c8004.png corn_row.mesh corn.png row s1 1.0 2.0 1.9 3.0   # Hometown's corn field (trk000 #73, its wall): rows of corn, tools/make_corn.py
 64_4bb4eeac.png - - hide   # and the tops over that wall (trk000 #74): not drawn
+64_74c28399.png forest_pass.mesh trk003_191.png row t1 0.95 8.0 17.0 22.0   # Rocky Pass's forest strips (trk003 #153): rows of firs, tools/make_forest.py
+128_ba0c3571.png forest_pass.mesh trk003_191.png row t1 0.95 8.0 17.0 22.0   # Rocky Pass's row of thin pines (trk003 #154): rows of firs

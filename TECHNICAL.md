@@ -2587,19 +2587,35 @@ flat across (#38, #39); posts and frames of 50 square units or more
 grain both ways.
 
 **Hometown's corn in 3D** (`tools/make_corn.py`, "row" in
-`assets/trees/models.txt`). The corn field's flat cards (tr000.qfs #74: the
-plants on the picture's last 38% along s, their ground at s 256; a card 5.3 m
-up that way and 4 to 24 m along, the picture repeated) are drawn as rows of
-plants instead. The patch: 2 m of field, three rows 0.33 m apart front to back
-(about the card's plane), six plants a row, staggered; each plant a stalk and
-seven leaves (486 triangles the patch), near only two more leaves, the tassel
-and an ear (972). Its picture and mesh are made by the script, nothing
-downloaded. thrashmodels.cpp (`drawModelRow`): from each triangle of a card,
-its plane (`modelfin::cardAxes`), the ground edge, up (the world's), the run
-along the card; a patch every 2 m of the run the triangle reaches
-(`modelfin::rowSlots`), each drawn once a view by where it stands in the world,
-half turned end for end. The card's height share gives the plants' height
-(1.9 m on a 5.3 m card); the card's light colours them.
+`assets/trees/models.txt`). The corn field is two cards one over the other: a
+wall of stalks (tr000.qfs #73, 5.5 m up from the ground) and the tops over it
+(#74, 4 m, the plants on its last 38%). The wall's cards are drawn as rows of
+plants (`drawModelRow`), the tops' as nothing ("hide"). The patch: 2 m of
+field, three rows 0.33 m apart front to back (about the card's plane), six
+plants a row, staggered; each plant a stalk and seven leaves (486 triangles the
+patch), near only two more leaves, the tassel and an ear (972); made for
+plants 1.9 m tall and grown every way with them (at most 3 m: the wall's 5.5 m
+would be a giant's corn). Picture and mesh are made by the script.
+
+**Rows along a card** (`drawModelRow`, thrashmodels.cpp). From each triangle
+of a card, its plane (`modelfin::cardAxes`); the picture's axis nearer the
+world's up is the plants' way up, its lower end their ground (models.txt's
+axis where the world's up is not known); the run along the card across that;
+a patch every rowLength (grown with the plants) along the run the triangle
+reaches (`modelfin::rowSlots`), each drawn once a view by where it stands in
+the world, half turned end for end. A card wholly farther than 300 m
+(`kRowFar`) is drawn as the game's, and so is a hidden one.
+
+**Rocky Pass's trees** (2026-12-18). The bush (tr030.qfs #107) is grown as the
+other trees (`coast_live_oak`, 2.6 m). The pine #151 grown again: Decimate's
+collapse had joined a branch's tip to the trunk's foot and top in one sheet of
+bark (`BRANCH_MOST` in make_tree3d.py now leaves such faces out). The forest
+strips (#153, cards 16 to 19 m tall, 2125 of them) and the row of thin pines
+(#154) are rows of firs (`tools/make_forest.py`, `forest_pass.mesh`): an 8 m
+patch, two rows, three firs a row, 65% to 100% of 17 m, each a trunk and
+eleven tiers of five sprays of needles from the small pine's picture (720
+triangles the patch; 1380 near). Rocky Pass's small rock faces (#22) are
+greyrock too (`GREYROCK_LEAST_AREA`, 50 square units).
 
 ### Texture packs: grass
 

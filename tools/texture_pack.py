@@ -286,6 +286,7 @@ DIRT_LEAST_AREA = 300.0      # dirt: square units covered, at least (the desert'
 DIRT_BRIGHT = 150.0          # dirt: its mean's brightest channel (0-255), at least
 ROCK_FLAT_MOST = 0.45        # rock: of its area lying flat, at most (cliffs stand up)
 ROCK_LEAST_AREA = 300.0      # rock: square units covered, at least
+GREYROCK_LEAST_AREA = 50.0   # greyrock: Rocky Pass's small faces too (#17, #22: their neighbours are greyrock)
 ROCK_LINES_MOST = 0.15       # rock: its rows' or columns' sharpest step (0-1), at most (planks, bricks, buildings have more)
 ROCK_FINE_LEAST = 0.02       # rock: fine contrast, at least (smooth ground and concrete have less)
 ROCK_BLACK_MOST = 0.1        # rock: of its texels near black (a tunnel's mouth), at most
@@ -1874,7 +1875,7 @@ def main():
         for qfs in qfss:
             data, recs = fsh(qfs.read_bytes())
             for q, (area, flat, span) in sorted(road.items()):
-                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA, ROCK_LEAST_AREA, PLANK_LEAST_AREA):
+                if q >= len(recs) or area < min(LEAST_AREA, GRASS_LEAST_AREA, DIRT_LEAST_AREA, ROCK_LEAST_AREA, PLANK_LEAST_AREA, GREYROCK_LEAST_AREA):
                     continue
                 name, code, w, h, off = recs[q]
                 if code != 0x7e or w != h or w < 16:
@@ -1888,7 +1889,7 @@ def main():
                     if m == "grass" and "foliage" in takes:
                         continue
                     least = {"asphalt": LEAST_AREA, "dirt": DIRT_LEAST_AREA, "rock": ROCK_LEAST_AREA,
-                             "greyrock": ROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
+                             "greyrock": GREYROCK_LEAST_AREA, "mossrock": ROCK_LEAST_AREA,
                              "plaster": ROCK_LEAST_AREA, "windows": ROCK_LEAST_AREA, "flowers": ROCK_LEAST_AREA,
                              "stonewall": ROCK_LEAST_AREA, "snow": SNOW_LEAST_AREA, "leafrock": ROCK_LEAST_AREA,
                              "leaflitter": ROCK_LEAST_AREA, "planks": PLANK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)

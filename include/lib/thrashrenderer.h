@@ -337,7 +337,7 @@ private:
     void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
                    double height, x86::reg32 rgb);
     void emitModelTriangle(const ModelCorner (&corners)[3]);
-    void drawModelRow(int model, const void* corners, x86::reg32 rgb);   // a field's rows (thrashmodels.cpp)
+    bool drawModelRow(int model, const void* corners, x86::reg32 rgb);   // a field's rows (thrashmodels.cpp)
     x86::reg32 modelTexture(int model);
     void modelFrameDone();
     std::shared_ptr<ModelSet> m_models;   // made when first asked (thrashmodels.cpp)

@@ -39,6 +39,9 @@ TWIG = 0.004            # of the tree's height squared: a branch face smaller th
 FAR_LEAVES = 2          # every this-many-th leaf card is near only
 BRANCH_KEEP = 0.35      # of the branches' faces kept (Blender's Decimate, collapse): their shape, fewer rings
 BARK_SHADE = 0.85
+BRANCH_MOST = 0.06      # a branch face this big or more (in the mesh's units: x, z over the reach, y over the
+                        # height) is left out: Decimate's collapse can join a branch's tip to the trunk's foot and
+                        # top in one sheet of bark (Rocky Pass's pine, 2026-12-18)
 
 
 def sapling_preset(name):
@@ -119,6 +122,12 @@ def export(path, title):
 
     for corners, _, polygon, area in branches:
         lod = 1 if area < TWIG * top * top * 0.01 else 0
+        n = [(p.x / reach, p.z / top, -p.y / reach) for p in corners]
+        e1 = [n[1][k] - n[0][k] for k in range(3)]
+        e2 = [n[2][k] - n[0][k] for k in range(3)]
+        cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        if 0.5 * math.sqrt(sum(c * c for c in cross)) >= BRANCH_MOST:
+            continue
         ids = []
         for p in corners:
             u = 0.5 + 0.45 * math.sin(math.atan2(p.y, p.x) * 2.0 + p.z)

@@ -40,6 +40,7 @@ TREES = [
     (3, 152, "balsam_fir", {"seed": 2}, "needles", 25.4, 4.7, "Rocky Pass's dark pine"),
     (3, 155, "balsam_fir", {"seed": 3}, "needles", 18.2, 3.0, "Rocky Pass's thin pine"),
     (3, 191, "balsam_fir", {"seed": 4}, "needles", 9.1, 2.3, "Rocky Pass's small pine"),
+    (3, 107, "coast_live_oak", {"seed": 5}, "leaves", 2.6, 1.6, "Rocky Pass's bush"),
     # Country Woods
     (4, 142, "balsam_fir", {"seed": 5}, "needles", 13.1, 5.6, "Country Woods' snowy pine"),
     (4, 143, "balsam_fir", {"seed": 6}, "needles", 18.0, 4.7, "Country Woods' pine"),
