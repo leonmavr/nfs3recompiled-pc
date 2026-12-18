@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """A top-down map of a track, to place the world's objects on (assets/objects/placements.txt).
 
-    python3 tools/place_objects.py [--track 0] [--name cow] [--out FILE.html] [--no-open]
+    python3 tools/place_objects.py [--track 0] [--name cow] [--out FILE.html] [--no-open] [--no-serve]
 
-Writes one self-contained HTML page (default: Claude outputs/place_trkNNN.html) and
-opens it in the default browser (--no-open: only writes it).  On it:
+Writes one self-contained HTML page (default: Claude outputs/place_trkNNN.html),
+serves it on this machine (127.0.0.1, a free port) and opens it in the default
+browser; the script runs until Ctrl+C.  Every change made on the page -- an object
+placed, deleted or taken back -- is saved at once: the track's lines of
+assets/objects/placements.txt written again (the other tracks' and the comments kept
+as they are), and the file copied beside the built game (build/assets/objects/), so
+the next race has them.  --no-open: serve, open nothing; --no-serve: only write the
+page (no saving: copy its lines by hand).  On it:
 
   - the track from above: its high-detail polygons (the FRD's chunk 4; the road
     darker, flat ground lighter, what stands up darkest), its road's nodes (the
@@ -20,15 +26,18 @@ opens it in the default browser (--no-open: only writes it).  On it:
     point its nose (its yaw from the road's right towards the road's way on);
   - a right click deletes the object under the mouse (placed before or now);
   - the list on the right is the track's whole list of placements.txt lines --
-    the ones there before, less those deleted, and the new ones -- ready to copy
-    (Copy) in place of the track's lines; Undo takes the last new one back.  The
+    the ones there before, less those deleted, and the new ones -- saved at once
+    (and Copy copies it); Undo takes the last new one back.  The
     model's name and its scale are set at the top (--name, 1).
   - each node has a short tick the way the road runs on (its "along").
 
 The line: <track> <node> <across> <along> <up> <yaw> <scale> <name>.
 """
 import argparse
+import http.server
 import json
+import re
+import shutil
 import webbrowser
 import struct
 import sys
@@ -40,6 +49,8 @@ import port_track                       # noqa: E402  (the FRD reader)
 ROOT = Path(__file__).resolve().parent.parent
 TRACKS = ROOT / "gamedata" / "tracks"
 PLACEMENTS = ROOT / "assets" / "objects" / "placements.txt"
+BUILT = ROOT / "build" / "assets" / "objects" / "placements.txt"   # beside the built game, when there
+LINE = re.compile(r"^\d+ \d+ -?[\d.]+ -?[\d.]+ -?[\d.]+ -?[\d.]+ [\d.]+ [A-Za-z0-9_\-]+$")
 COL_ROAD_BLOCK, COL_RECORD, FIXED = 15, 36, 65536.0
 
 
@@ -119,7 +130,7 @@ canvas { position: fixed; top: 36px; left: 0; }
 <button id="undo">Undo</button><button id="copy">Copy</button>
 <span style="color:#889">drag: move &middot; wheel: zoom &middot; click: place &middot; Shift + drag: place, pointing its nose &middot; right click: delete</span></div>
 <canvas id="c"></canvas>
-<div id="out"><div id="info">-</div><textarea id="lines" spellcheck="false"></textarea></div>
+<div id="out"><div id="info">-</div><div id="saved" style="font: 12px monospace; color: #8c8">-</div><textarea id="lines" spellcheck="false"></textarea></div>
 <script>
 const TRACK = __TRACK__, NODES = __NODES__, POLYS = __POLYS__, PLACED = __PLACED__;
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
@@ -174,6 +185,14 @@ function placement(x, z, yawDeg) {
 function where(p) {
   const n = node(p[0]);
   return [n.x + n.rx * p[1] + n.ox * p[2], n.z + n.rz * p[1] + n.oz * p[2], n, p[4] * Math.PI / 180];
+}
+// Saved at once to placements.txt by the script serving the page (none when opened as a file).
+function save() {
+  const saved = document.getElementById('saved');
+  if (location.protocol === 'file:') { saved.textContent = 'opened as a file: not saved (copy the lines)'; return; }
+  fetch('/save', { method: 'POST', body: JSON.stringify({ track: TRACK, lines: mine.map(p => [TRACK, ...p].join(' ')) }) })
+    .then(r => r.json()).then(j => { saved.textContent = j.ok ? 'saved ' + new Date().toLocaleTimeString() + ': ' + j.count + ' on this track' : 'NOT SAVED: ' + j.error; })
+    .catch(e => { saved.textContent = 'NOT SAVED: ' + e + ' (is the script still running?)'; });
 }
 function text() {
   lines.value = '# trk' + String(TRACK).padStart(3, '0') + ': the whole list -- in place of its lines in placements.txt\n'
@@ -237,7 +256,7 @@ cv.addEventListener('mousedown', e => {
     // A right click: the object under the mouse (within 10 pixels) deleted.
     let best = -1, d = 100;
     mine.forEach((p, k) => { const [x, z] = where(p), s = toScreen(x, z), e2 = (s[0] - e.offsetX) ** 2 + (s[1] - e.offsetY) ** 2; if (e2 < d) { d = e2; best = k; } });
-    if (best >= 0) { mine.splice(best, 1); if (best < before) before--; text(); draw(); }
+    if (best >= 0) { mine.splice(best, 1); if (best < before) before--; text(); save(); draw(); }
     return;
   }
   if (e.button !== 0) return;
@@ -270,6 +289,7 @@ cv.addEventListener('mouseup', e => {
       { press = null; draw(); return; }
     mine.push(placedNow);
     text();
+    save();
   }
   press = null; draw();
 });
@@ -278,7 +298,7 @@ cv.addEventListener('wheel', e => {
   const [x, z] = toWorld(e.offsetX, e.offsetY), k = Math.exp(-e.deltaY * 0.0015);
   scale *= k; ox = x - (e.offsetX - W / 2) / scale; oy = z + (e.offsetY - H / 2) / scale; draw();
 }, { passive: false });
-document.getElementById('undo').onclick = () => { if (mine.length > before) mine.pop(); text(); draw(); };
+document.getElementById('undo').onclick = () => { if (mine.length > before) { mine.pop(); text(); save(); } draw(); };
 document.getElementById('copy').onclick = () => { lines.select(); navigator.clipboard && navigator.clipboard.writeText(lines.value); };
 addEventListener('resize', size);
 size();
@@ -288,12 +308,73 @@ text();
 """
 
 
+def save(track, lines):
+    """The track's lines of placements.txt replaced by `lines` (where its first one
+    stood, or at the end), the rest kept; copied beside the built game."""
+    for line in lines:
+        if not LINE.match(line) or line.split()[0] != str(track):
+            raise ValueError("not a placement of track %d: %r" % (track, line))
+    old = PLACEMENTS.read_text().splitlines() if PLACEMENTS.exists() else []
+    out, done = [], False
+    for line in old:
+        w = line.split("#")[0].split()
+        if len(w) >= 8 and w[0] == str(track):
+            if not done:
+                out += lines
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        out += lines
+    PLACEMENTS.write_text("\n".join(out) + "\n")
+    if BUILT.parent.exists():
+        shutil.copyfile(PLACEMENTS, BUILT)
+
+
+def serve(page, track, open_it):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def reply(self, code, kind, body):
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self.reply(200, "text/html; charset=utf-8", page.encode())
+
+        def do_POST(self):
+            if self.path != "/save":
+                return self.reply(404, "text/plain", b"no")
+            try:
+                data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                save(track, [str(l) for l in data["lines"]])
+                print("saved %d placements of track %d to %s" % (len(data["lines"]), track, PLACEMENTS))
+                self.reply(200, "application/json", json.dumps({"ok": True, "count": len(data["lines"])}).encode())
+            except Exception as e:   # a bad line: nothing written
+                self.reply(200, "application/json", json.dumps({"ok": False, "error": str(e)}).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    url = "http://127.0.0.1:%d/" % server.server_address[1]
+    print("serving %s -- every change saved to %s; Ctrl+C to stop" % (url, PLACEMENTS))
+    if open_it:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--track", type=int, default=0, help="the game's track number (0 Hometown)")
     parser.add_argument("--name", default="cow", help="the object's name in objects.txt")
     parser.add_argument("--out", help="the page (default: Claude outputs/place_trkNNN.html)")
-    parser.add_argument("--no-open", action="store_true", help="write the page, do not open it")
+    parser.add_argument("--no-open", action="store_true", help="serve the page, do not open it")
+    parser.add_argument("--no-serve", action="store_true", help="only write the page (its changes not saved)")
     args = parser.parse_args()
     folder = TRACKS / ("trk%03d" % args.track)
     frd = folder / ("tr%02x.frd" % args.track)
@@ -309,8 +390,11 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page)
     print("written %s (%d nodes, %d polygons)" % (out, len(nodes(folder, args.track)), len(polygons(frd))))
-    if not args.no_open:
-        webbrowser.open(out.resolve().as_uri())
+    if args.no_serve:
+        if not args.no_open:
+            webbrowser.open(out.resolve().as_uri())
+        return
+    serve(page, args.track, not args.no_open)
 
 
 if __name__ == "__main__":
