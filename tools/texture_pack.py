@@ -181,8 +181,10 @@ grass layer, the leaves on them Poly Haven's forest_leaves_03 as on the road
 same photographs at the same size, so neighbours read as one slope.  The leaf
 litter (leaflitter: 90% or more of its texels leaves, not dark, even) is
 forest_leaves_03 all over, in the game's leaves' colour.  The tunnel's wood
-(planks: dark -- brightest channel 85 or less --, warm, its steps across the
-planks 1.7 times or more those along them) keeps the game's planks and seams,
+(planks: warm, its steps across the planks 1.7 times or more those along them,
+very dark -- brightest channel 60 or less -- or coloured -- saturation 0.4,
+red over blue 22 --, 2000 square units or less; a window's frame keeps its
+window see-through) keeps the game's planks and seams,
 its colour blurred along the planks only (3 texels) and made bigger sharp, a
 soft shadow in the seams, with the grain of Poly Haven's wood_planks (2 m a
 tile, turned to run along the planks, each row's mean taken out and smoothed
@@ -253,11 +255,14 @@ EVEN_MOST = 1.3              # leafrock, leaflitter: its steps one way over the 
 LITTER_LEAVES = 0.9          # leaflitter: of its texels leaves, at least
 LITTER_BRIGHT = 80.0         # leaflitter: its mean's brightest channel, at least (the planks are darker)
 PLANK_LEAST_AREA = 50.0      # planks: square units covered, at least (the tunnel's posts and frames are small)
-PLANK_DARK_MOST = 85.0       # planks: their mean's brightest channel, at most
+PLANK_DARK_MOST = 110.0      # planks: their mean's brightest channel, at most
 PLANK_WARM = 10.0            # planks: red over blue (0-255), at least
 PLANK_GRAIN = 1.7            # planks: steps across the planks over steps along them, at least --
-PLANK_GRAIN_SURE = 2.0       # this much, or the picture very dark (brightest channel PLANK_VERY_DARK or less):
-PLANK_VERY_DARK = 60.0       # a brick wall's joints step both ways (Hometown's #63: 1.74)
+PLANK_VERY_DARK = 60.0       # planks: very dark (brightest channel this or less), or else coloured:
+PLANK_SAT = 0.4              # saturation this or more (a brick wall 0.32, the grey buildings 0.21)
+PLANK_RICH = 22.0            # and red over blue this or more
+PLANK_MOST_AREA = 2000.0     # planks: square units covered, at most (Hometown's fields' rows step one way too)
+AREA = [0.0]                 # the picture being tested's area (main), for PLANK_MOST_AREA
 PLANK_JOINT = 96             # planks: the grain smoothed along them side/this wide (the photograph's planks' ends gone)
 PLANK_SEAM_SHADOW = 0.25     # planks: the seams this much darker at most (a soft baked shadow)
 PLANK_GRAIN_MOST = (0.55, 1.6)   # planks: the photograph's grain, its light and shade kept within this
@@ -1148,15 +1153,20 @@ def is_leaflitter(rgba, flat):
 
 
 def is_planks(rgba, flat):
-    """Hometown's tunnel: dark, warm wooden planks, their seams one way."""
-    if (rgba[..., 3] < 128).any():
-        return False, "see-through"
-    m = rgba[..., :3].astype(np.float32).reshape(-1, 3).mean(axis=0)
-    gx, gy = steps(rgba[..., :3])
+    """Hometown's tunnel: warm wooden planks, their seams one way -- very
+    dark, or coloured (saturation PLANK_SAT and red over blue PLANK_RICH: not
+    the brick walls, the grey buildings), and small (PLANK_MOST_AREA: not the
+    fields' rows).  A frame round a window (see-through inside) too: its
+    window is kept see-through (main)."""
+    rgb = rgba[..., :3]
+    m = rgb.astype(np.float32).reshape(-1, 3).mean(axis=0)
+    mx = rgb.max(axis=2).astype(np.float32)
+    sat = float(((mx - rgb.min(axis=2)) / (mx + 1)).mean())
+    gx, gy = steps(rgb)
     grain = max(gx, gy) / max(min(gx, gy), 1e-4)
-    ok = m.max() <= PLANK_DARK_MOST and m[0] - m[2] >= PLANK_WARM and grain >= PLANK_GRAIN \
-        and (grain >= PLANK_GRAIN_SURE or m.max() <= PLANK_VERY_DARK)   # bricks' joints step both ways
-    return ok, "bright %d, warm %d, grain %.2f" % (m.max(), m[0] - m[2], grain)
+    ok = AREA[0] <= PLANK_MOST_AREA and m[0] - m[2] >= PLANK_WARM and grain >= PLANK_GRAIN \
+        and (m.max() <= PLANK_VERY_DARK or (sat >= PLANK_SAT and m[0] - m[2] >= PLANK_RICH and m.max() <= PLANK_DARK_MOST))
+    return ok, "bright %d, warm %d, sat %.2f, grain %.2f, area %.0f" % (m.max(), m[0] - m[2], sat, grain, AREA[0])
 
 
 def leaf_texels(rgb):
@@ -1884,6 +1894,7 @@ def main():
                              "leaflitter": ROCK_LEAST_AREA, "planks": PLANK_LEAST_AREA, "palms": 0.0, "foliage": 0.0, "palmtree": 0.0}.get(m, GRASS_LEAST_AREA)
                     if number not in ROCK_TRACKS.get(m, {number}):
                         continue
+                    AREA[0] = area
                     ok, why = MATERIALS[m][1](rgba, flat) if area >= least else (False, "too little")
                     if q in offroad:
                         ok, why = {"windows": is_glass, "palms": is_palm, "palmtree": is_palm_tree}[m](rgba, flat)
@@ -1911,6 +1922,11 @@ def main():
                     image, tiles = remake(rgba, args.side, layers, span, takes, flat)
                     if "snow" in takes:
                         image = unwrapped_edges(image, rgba)
+                    if "planks" in takes and (rgba[..., 3] < 128).any():
+                        # A frame round a window: the window kept see-through, its edge sharp.
+                        cut = Image.fromarray(rgba[..., 3]).resize((args.side, args.side), Image.NEAREST)
+                        image = image.convert("RGBA")
+                        image.putalpha(cut)
                 image.save(out / file)
                 written += 1
         print("trk%03d: %s" % (number, ", ".join("%d %s" % (len(chosen[m]), m) for m in names)))

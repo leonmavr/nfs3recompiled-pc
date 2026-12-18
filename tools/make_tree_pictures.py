@@ -180,12 +180,23 @@ def main():
         Image.fromarray(picture).save(OUT / (name + ".png"))
         lines.append((track, number, name, title, pack))
         print("%s: %s, %s" % (name, title, foliage))
+    # Lines of others' (tools/make_corn.py's rows, "hide"): kept as they are.
+    kept = []
+    if (OUT / "models.txt").exists():
+        for line in (OUT / "models.txt").read_text().splitlines():
+            w = line.split()
+            if len(w) >= 2 and not line.startswith("#") and not (w[1].startswith("trk") and w[1].endswith(".mesh")):
+                kept.append(line)
     with open(OUT / "models.txt", "w") as f:
         f.write("# The game's pictures drawn as 3D models (src/lib/thrashmodels.cpp, NFS_TREES_3D),\n"
                 "# written by tools/make_tree_pictures.py (tools/trees3d.py):\n"
-                "# <the game's picture, as texture packs name it: side_hash.png>  <mesh>  <its picture>\n")
+                "# <the game's picture, as texture packs name it: side_hash.png>  <mesh>  <its picture>\n"
+                "#   then \"row <s|t><0|1> <height share> <metres> <made for, m> <tallest, m>\": a field's rows along the card\n"
+                "#   (its ground at the picture's s or t of 0 or 256); \"<picture> - - hide\": drawn as nothing\n")
         for track, number, name, title, pack in lines:
             f.write("%s %s.mesh %s.png   # %s (trk%03d #%d)\n" % (pack, name, name, title, track, number))
+        for line in kept:
+            f.write(line + "\n")
 
 
 if __name__ == "__main__":

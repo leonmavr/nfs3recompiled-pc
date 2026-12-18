@@ -94,6 +94,11 @@ struct ModelMesh
     bool row = false;
     int rowAxis = 0;
     double rowBase = 0.0, rowHeight = 0.0, rowLength = 2.0;
+    /* The plant height the mesh is made for, and the most it is drawn at: a
+     * taller card's field is drawn at most rowMost tall, and the patch grows
+     * with its plants every way (rowLength too), so they keep their shape. */
+    double rowDesign = 0.0, rowMost = 0.0;
+    bool hidden = false;   // "-  -  hide": the game's picture drawn as nothing (its field's other cards stand for it)
 };
 }  // namespace
 
@@ -333,6 +338,17 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     continue;
                 ModelSet::Model model;
                 model.picture = w[0];
+                for (char& c : model.picture)
+                    c = char(SDL_tolower((unsigned char)c));
+                if (w.size() >= 4 && w[1] == "-" && w[3] == "hide")
+                {
+                    model.hidden = true;
+                    model.address = kModelAddress + x86::reg32(set.models.size());
+                    set.byPicture[model.picture] = int(set.models.size());
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[MODEL] the game's %s: not drawn", model.picture.c_str());
+                    set.models.push_back(std::move(model));
+                    continue;
+                }
                 /* "row <s|t><0|1> <height share> <metres>": a field's rows along the
                  * card, its ground at the picture's s or t of 0 or 256 (drawModelRow). */
                 if (w.size() >= 7 && w[3] == "row" && w[4].size() == 2)
@@ -342,6 +358,8 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     model.rowBase = w[4][1] == '1' ? kGlideSpan : 0.0;
                     model.rowHeight = SDL_atof(w[5].c_str());
                     model.rowLength = SDL_atof(w[6].c_str());
+                    model.rowDesign = w.size() >= 9 && w[7][0] != '#' ? SDL_atof(w[7].c_str()) : 0.0;
+                    model.rowMost = w.size() >= 9 && w[8][0] != '#' ? SDL_atof(w[8].c_str()) : 0.0;
                     if (!(model.rowHeight > 0.0 && model.rowLength > 0.1))
                         model.row = false;
                 }
@@ -492,6 +510,8 @@ x86::reg32 ThrashRenderer::modelTexture(int model)
 bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
 {
     ModelSet& set = *m_models;
+    if (set.models[std::size_t(m_textureModel)].hidden)
+        return true;   // drawn as nothing: another card of its field stands for it
     if (set.trace)
     {
         ++set.tracedCards;
@@ -628,9 +648,14 @@ void ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
     const double* grow = m.rowAxis == 0 ? along : down;
     const double* run = m.rowAxis == 0 ? down : along;
     const double growPerUnit = std::sqrt(dot3(grow, grow));
-    const double height = m.rowHeight * growPerUnit * kGlideSpan;
-    if (!(height > 0.2 && height < 20.0))
+    double height = m.rowHeight * growPerUnit * kGlideSpan;
+    if (!(height > 0.2 && height < 40.0))
         return;
+    if (m.rowMost > 0.0)
+        height = std::min(height, m.rowMost);
+    // The patch grows with its plants every way (rowDesign: the height its mesh is made for).
+    const double grown = m.rowDesign > 0.0 ? height / m.rowDesign : 1.0;
+    const double length = m.rowLength * grown;
     // Up: the world's, or the card's from its ground edge.
     double up[3] = { set.matrix[3], set.matrix[4], set.matrix[5] };
     double cardUp[3];
@@ -653,7 +678,7 @@ void ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         from = std::min(from, r);
         to = std::max(to, r);
     }
-    const double slot = m.rowLength / runPerUnit;
+    const double slot = length / runPerUnit;
     long long first = 0;
     const int count = modelfin::rowSlots(from, to, slot, kMostSlots, first);
     for (int k = 0; k < count; ++k)
@@ -669,7 +694,7 @@ void ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         for (int j = 0; j < 3; ++j)
             world[j] = (foot[0] - set.move[0]) * set.matrix[j * 3 + 0] + (foot[1] - set.move[1]) * set.matrix[j * 3 + 1]
                      + (foot[2] - set.move[2]) * set.matrix[j * 3 + 2];
-        const double cell = 0.5 * m.rowLength;
+        const double cell = 0.5 * length;
         const long long gx = std::llround(world[0] / cell), gy = std::llround(world[1] / cell),
                         gz = std::llround(world[2] / cell);
         const long long key = (gx & 0x1fffff) | (gy & 0x1fffff) << 21 | (gz & 0x1fffff) << 42;
@@ -679,7 +704,7 @@ void ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         double way[3];
         for (int c = 0; c < 3; ++c)
             way[c] = turned ? -right[c] : right[c];
-        drawModel(model, foot, up, way, 0.5 * m.rowLength, height, rgb);
+        drawModel(model, foot, up, way, 0.5 * length, height, rgb);
     }
 }
 
