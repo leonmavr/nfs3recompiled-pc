@@ -517,6 +517,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   is, the same size and place, keeping the game's own collisions and knock-downs
   (TECHNICAL.md, "Trees and lamp posts knocked down", "Objects hit by their
   own walls").
+  Begun (TECHNICAL.md, "3D trees"): Hometown's orange autumn tree (#165) is a
+  mesh, the way in made for any picture (assets/trees/models.txt). Next: its
+  other trees (#160, #162 the pine, #164, #167), the other tracks' trees and
+  palms, lamp posts, signs.
 - [ ] Alpha-to-coverage for the trees and fences (needs multisampling): the
   picture is copied mid-frame three times (the sky for the haze, the wet road's
   reflection, the post passes) and drawn into from seven places, each of which

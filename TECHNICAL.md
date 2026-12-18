@@ -434,6 +434,78 @@ against a wall's foot falling to nothing 0.9 m out, a box on the road dark
 round its foot. `NFS_PERF_TRACE=2` times the frames without it ("ambient
 occlusion").
 
+### 3D trees (`NFS_TREES_3D`)
+
+The game's trees are cards: Hometown's orange autumn tree (`tr000.qfs` #165,
+about 200 of them, a dozen track objects and the rest the blocks' scenery) is
+three of them standing out from its trunk at about 120 degrees, each half of
+the picture -- its trunk on the picture's right edge, its foot on the bottom
+one -- 12 m tall and 5.5 m from the trunk to the crown's edge. Seen along a
+card, the tree was a line. Now it is a mesh (`src/lib/thrashmodels.cpp`): a
+trunk, nine branches and some 290 cards of leaf clusters round the crown, 820
+triangles (`assets/trees/autumn_tree.mesh`, made by `tools/make_tree3d.py` in
+Blender; its picture, leaf clusters and bark, by `tools/generate_tree_atlas.py`,
+in the game's tree's own colours), as tall as the game's tree and as wide
+across every way as the game's is across its cards.
+
+The game knows nothing of it. `assets/trees/models.txt` names a picture of the
+game's by its texture-pack name; such a picture's triangles reaching the
+renderer (`finishTriangle`) are never drawn, each one -- a whole card, or a
+piece the game subdivided or cut at the near plane or the screen's edge --
+telling the tree instead. Its corners come back into the view from the screen
+and 1/w through the view's projection, read when the renderer meets the
+view's first tree card (`modelcamera`, `native_render.cpp`, through
+`glide2x::modelCameraSource`): the view each view pass (`sub_41b9b0`) is
+entered with -- the main one and the mirror's -- its matrix and move, and the
+projection the card was just put on the screen through. Read there because
+the game draws a view through its own code whenever the FPU is not at single
+precision, and a camera handed over from inside the port's view pass never
+came (2026-12-18: the trace's views 0, every card drawn flat). And with their s and t the card's plane is P(s, t) = O + sA + tB:
+256|B| tall up -B, reaching 256|A|, its upright edges' feet P(256, 256) --
+where the picture's trunk is -- and P(0, 256) (`include/lib/modelfin.h`). The
+trunk is not always the first: the game lays the picture the other way round
+on a third of Hometown's cards (191 of 557: the polygon's corners in the other
+order, its flags the same), the trunk at the card's far edge, the crown's edge
+at the trunk. So the trunk is the edge a card shares with another card of the
+tree in the same view, or the one a tree of an earlier frame stands on (within
+1.5 m in the world, followed as it moves); a card that says neither waits for
+the next of its tree, and the first that says draws the tree, once a view --
+the rest of its cards and pieces have an edge at it and are left out
+(`modelfin::Trees`). A tree never seen before whose one card alone is on the
+screen waits until another shows. Each tree is turned by a yaw of its own
+about the trunk, kept from frame to frame. `tools/model_fin_checks.cpp` holds
+this to made-up trees in made-up views, in floats as the renderer has them:
+whole cards, subdivided, cut at the near plane, upside down, a mirror's
+projection (the foot within 0.03 mm); four trees -- two 5.4 m apart, their
+cards crossing, as close as Hometown's come -- with cards laid either way,
+dealt in six orders, each drawn once at its trunk, and the next frame from one
+reversed card alone; the yaw kept over 30 frames of a moving camera.
+
+So the rest comes as it is: a tree knocked down (Trees and lamp posts knocked
+down) falls with its cards, and the collisions are the game's own, unchanged.
+The mesh's triangles go into the picture as the game's do, through the depth
+buffer -- leaves, branches and trunk in front of and behind each other and
+everything else, the shadows of what stands by the road and the ambient
+occlusion read from it, the fog, the headlights -- with a state of their own:
+depth tested and written, blended, cut out at alpha 0.5, both faces, a batch
+that casts a shadow (its RGBA picture would have made it a car's or an
+effect's, which cast none). Its colour is the game's light on the card (its
+corners' colours: the night, the track's shade) times the mesh's own shade,
+the crown darker inside and below. Its depth is the game's from 1/w
+(polygonDepth's offset + scale (1 - 1/w), times voodoo2a's z to ooz); should
+most of the cards' own corners say otherwise over the first 300, each tree
+takes its card's (the line through its corners), and says so (`[MODEL]`).
+No halo round the leaves: every see-through texel of the picture holds its
+nearest leaf's colour, so no filtered or smaller level brings in black or the
+key's pink, and each smaller level keeps as much of the leaves above the alpha
+test as the whole picture does (its alpha scaled to it), so a far tree does not
+thin to its twigs. A tree shorter than 70 pixels on the screen leaves out its
+smaller cards and every other branch (a third of its triangles). A tree whose
+cards are all off the screen is not drawn either, so one standing at the very
+edge may show a little late. `NFS_TREES_3D` (on; `0`/`off` the game's cards),
+`NFS_MODEL_TRACE=1` logs once a second the trees and triangles drawn a frame
+and which depth they take.
+
 ### The sun on the cars' paint
 
 `NFS_CAR_SUN` (1; up to 3, `0`/`off` none): a smeared sheen of sunlight on
@@ -5479,6 +5551,8 @@ the next time the game starts.
 | `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
 | `NFS_FSR` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE` under 1), its picture blitted up bilinear, as before; on, taken up by FSR 1's upscaling (EASU), the whole-picture pass at the world's size for it. Nothing at the whole size (Drawing the world smaller). |
 | `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
+| `NFS_TREES_3D` | on | `0`/`off`: the game's flat trees, cards, where a 3D model stands in for them (3D trees: Hometown's autumn tree). |
+| `NFS_MODEL_TRACE` | unset | `1`: once a second, the 3D trees and their triangles drawn a frame, and which depth they take. |
 | `NFS_SSAO` | on (`0.6`) | `0`/`off`: no ambient occlusion. A number up to 1.5: how dark where things meet (Ambient occlusion). |
 | `NFS_SHARPEN` | on (`0.5`) | `0`/`off`: no sharpening of the race's picture on its way to the window. A number up to 1: how much. |
 | `NFS_HEIGHT_FOG` | on (`0.7`) | `0`/`off`: the game's fog by distance alone. A number up to 1: how far low ground fogs more and high ground less. `NFS_HEIGHT_FOG_SCALE` (50): metres the air thins by e over. |

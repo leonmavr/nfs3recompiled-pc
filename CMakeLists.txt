@@ -288,6 +288,14 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/nitro"
         COMMENT "Copying the nitro bottle beside nfs3hp"
         VERBATIM)
+    set(TREE_MODEL "${NFS_ROOT_DIR}/assets/trees/autumn_tree.mesh")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${TREE_MODEL}")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/trees"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/trees"
+        COMMENT "Copying the 3D trees beside nfs3hp"
+        VERBATIM)
     set(ACTION_ATLAS "${NFS_ROOT_DIR}/assets/actions/action-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${ACTION_ATLAS}")
     add_custom_command(TARGET nfs3hp POST_BUILD
@@ -318,6 +326,13 @@ if(NFS_BUILD_OBJECT_TESTS AND NOT ANDROID)
     add_executable(object_shape_checks tools/object_shape_checks.cpp)
     target_include_directories(object_shape_checks PRIVATE "${NFS_ROOT_DIR}/src/nfs3hp")
     target_compile_options(object_shape_checks PRIVATE ${NFS_STRICT_FLAGS})
+endif()
+
+option(NFS_BUILD_MODEL_TESTS "Build the 3D trees' geometry checks" OFF)
+if(NFS_BUILD_MODEL_TESTS AND NOT ANDROID)
+    add_executable(model_fin_checks tools/model_fin_checks.cpp)
+    target_include_directories(model_fin_checks PRIVATE "${NFS_ROOT_DIR}/include")
+    target_compile_options(model_fin_checks PRIVATE ${NFS_STRICT_FLAGS})
 endif()
 
 option(NFS_BUILD_MEMORY_TESTS "Build guest memory allocator checks" OFF)

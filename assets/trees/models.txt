@@ -1,0 +1,4 @@
+# The game's pictures drawn as 3D models (src/lib/thrashmodels.cpp, NFS_TREES_3D):
+# <the game's picture, as texture packs name it: side_hash.png>  <mesh>  <its picture>
+# Hometown's autumn tree, orange (trk000, tr000.qfs #165): tools/make_tree3d.py, tools/generate_tree_atlas.py
+128_b7982639.png autumn_tree.mesh autumn_tree.png

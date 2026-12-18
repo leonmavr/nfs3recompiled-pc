@@ -2,6 +2,7 @@
 #include "native_track_imports.h"
 #include <lib/profiler.h>
 #include <SDL3/SDL.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -42,7 +43,11 @@
  * no collisions with it, race on their own.  With NFS_AUTORACE_THROTTLE on it
  * is given full throttle from the start instead, straight ahead: a race's
  * opening as a player drives it, for timing the frames (tools/race_bench.py,
- * with NFS_AUTORACE_LIMIT the seconds to drive).  "[AUTORACE] go" is logged
+ * with NFS_AUTORACE_LIMIT the seconds to drive).  NFS_AUTORACE_STEER=1 steers
+ * it along the road as well (autoSteer: towards the track's node kAhead nodes
+ * on, no faster than kCruise), and NFS_AUTORACE_STOP=<node> brakes it to a
+ * stop once it reaches that node, to look at what stands there (the 3D
+ * trees: tools/race_bench.py's pictures).  "[AUTORACE] go" is logged
  * as the race's clock starts.  Once every opponent has done its
  * laps, or NFS_AUTORACE_LIMIT seconds of the race have gone by (600), the
  * result goes to NFS_AUTORACE_RESULT (JSON): the race as it was set up, and for
@@ -82,6 +87,16 @@ constexpr x86::reg32 kLapsDone = 0x234;
 constexpr x86::reg32 kLapTimes = 0x240;           // 1/64 s each
 constexpr x86::reg32 kLapsMost = 16;
 constexpr double kTicksPerSecond = 64.0;
+// Steering along the road (NFS_AUTORACE_STEER): the track's nodes ([0x5dd948], 0x24
+// bytes each, the middle in 16.16 at +0), a car's place, velocity and axes.
+constexpr x86::reg32 kNodes = 0x5dd948, kNodeCount = 0x5dd940, kNodeSize = 0x24;
+constexpr x86::reg32 kCarPosition = 0x98, kCarVelocity = 0xa4, kCarRight = 0xc0, kCarForward = 0xd8;
+constexpr x86::reg32 kAhead = 4;                  // nodes (about 6 m each) to steer at
+constexpr float kSteerGain = 2.5f;                // full lock at this much of the way sideways
+constexpr float kCruise = 25.0f;                  // m/s, throttle off above
+constexpr float kNearStop = 12.0f;                // m/s, within kSlowNodes of the stop
+constexpr long kSlowNodes = 15;
+constexpr x86::reg32 kFullBrake = 0xffu << 16;
 // The standings table, for the drivers' names.
 constexpr x86::reg32 kRows = 0x7254f8, kTable = 0x7254fc, kRowStride = 24;
 constexpr x86::reg32 kRowName = 0x00, kRowCar = 0x14;
@@ -255,6 +270,9 @@ struct AutoRace
     bool started = false;     // its first step seen
     bool going = false;       // its clock started ("[AUTORACE] go" logged)
     bool throttle = false;    // NFS_AUTORACE_THROTTLE: the player's car driven
+    bool steer = false;       // NFS_AUTORACE_STEER: and steered along the road
+    long stopAt = -1;         // NFS_AUTORACE_STOP: the node it stops at
+    bool stopped = false;
 };
 
 AutoRace& autoRace()
@@ -263,9 +281,61 @@ AutoRace& autoRace()
         AutoRace* made = new AutoRace;
         made->on = switchOn("NFS_AUTORACE", false);
         made->throttle = switchOn("NFS_AUTORACE_THROTTLE", false);
+        made->steer = switchOn("NFS_AUTORACE_STEER", false);
+        if (const char* stop = setting("NFS_AUTORACE_STOP"))
+            made->stopAt = SDL_atoi(stop);
         return made;
     }();
     return *a;
+}
+
+/* The player's car's inputs steered along the road: at the node kAhead past
+ * the nearest, the throttle off above kCruise, braked once past `stopAt`. */
+x86::reg32 autoSteer(win32::WinApplication* app, AutoRace& a)
+{
+    const x86::reg32 car = word(app, auto_::kPlayerCars + 4 * word(app, auto_::kThisPlayer));
+    const x86::reg32 nodes = word(app, auto_::kNodes), count = word(app, auto_::kNodeCount);
+    if (!car || !nodes || count < 2 || count > 50000)
+        return auto_::kFullThrottle;
+    auto f = [app](x86::reg32 at) { return app->getMemory<float>(at); };
+    auto fixed = [app](x86::reg32 at) { return float(x86::sreg32(app->getMemory<x86::reg32>(at))) / 65536.0f; };
+    const float x = f(car + auto_::kCarPosition), z = f(car + auto_::kCarPosition + 8);
+    x86::reg32 nearest = 0;
+    float best = 1e30f;
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const float dx = fixed(nodes + k * auto_::kNodeSize) - x, dz = fixed(nodes + k * auto_::kNodeSize + 8) - z;
+        if (dx * dx + dz * dz < best)
+        {
+            best = dx * dx + dz * dz;
+            nearest = k;
+        }
+    }
+    if (a.stopAt >= 0 && long(nearest) >= a.stopAt && !a.stopped)
+    {
+        a.stopped = true;
+        SDL_Log("[AUTORACE] stopped at node %u", unsigned(nearest));
+    }
+    const x86::reg32 at = nodes + ((nearest + auto_::kAhead) % count) * auto_::kNodeSize;
+    float tx = fixed(at) - x, tz = fixed(at + 8) - z;
+    const float length = std::sqrt(tx * tx + tz * tz);
+    if (length > 0.0f)
+    {
+        tx /= length;
+        tz /= length;
+    }
+    const float side = tx * f(car + auto_::kCarRight) + tz * f(car + auto_::kCarRight + 8);
+    const float ahead = tx * f(car + auto_::kCarForward) + tz * f(car + auto_::kCarForward + 8);
+    float turn = ahead < 0.0f ? (side < 0.0f ? -1.0f : 1.0f) : side * auto_::kSteerGain;
+    turn = SDL_clamp(turn, -1.0f, 1.0f);
+    const float vx = f(car + auto_::kCarVelocity), vz = f(car + auto_::kCarVelocity + 8);
+    const float cruise = a.stopAt >= 0 && long(nearest) + auto_::kSlowNodes >= a.stopAt ? auto_::kNearStop : auto_::kCruise;
+    const bool fast = vx * vx + vz * vz > cruise * cruise;
+    const x86::reg32 steering = x86::reg32(x86::reg8(x86::sreg8(std::lround(turn * 127.0f))));
+    // Stopped: braked, still steered along the road, so it does not spin off it.
+    if (a.stopped)
+        return steering | auto_::kFullBrake;
+    return steering | (fast ? 0u : auto_::kFullThrottle);
 }
 
 [[noreturn]] void finish(win32::WinApplication* app, const char* why)
@@ -421,7 +491,7 @@ void autoRaceStep(win32::WinApplication* app, x86::CPU&)
     const x86::reg32 clock = word(app, auto_::kClock);
     const bool going = clock > auto_::kGo;
     app->getMemory<x86::reg32>(auto_::kGivenInputs + 4 * word(app, auto_::kThisPlayer)) =
-        going && a.throttle ? auto_::kFullThrottle : 0;
+        going && a.throttle ? (a.steer || a.stopAt >= 0 ? autoSteer(app, a) : auto_::kFullThrottle) : 0;
     if (!going)
         return;
     if (!a.going)

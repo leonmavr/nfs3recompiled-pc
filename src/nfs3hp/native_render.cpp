@@ -5895,6 +5895,57 @@ void nightColourNative(win32::WinApplication* app, x86::CPU& cpu)
     cpu.esp = entry + 4;
 }
 
+/* Port: the view's camera for the 3D trees that stand in for some of the
+ * game's flat ones (src/lib/thrashmodels.cpp, NFS_TREES_3D), read when the
+ * renderer meets the first of a view's tree cards (modelCamera) -- then the
+ * projection is the one the card was put on the screen through, whichever of
+ * the port's and the game's own code drew the view (the game's ran the view
+ * pass whenever the FPU was not at single precision, and the camera handed
+ * over inside the port's never came: 2026-12-18).  The view is the one each
+ * view pass (sub_41b9b0, viewPass, below) is entered with: the main one and
+ * the mirror's.  Its matrix at +0x44 and move at +0x38 (sub_41a970 hands them
+ * to sub_4bf4c0: a point p is p M + T in the view), the projection's scale
+ * and centre, and how a vertex's Glide depth comes from its 1/w
+ * (polygonDepth: offset + scale (1 - 1/w), times voodoo2a's z to ooz). */
+namespace modelcamera
+{
+constexpr x86::reg32 kViewMove = 0x38, kViewMatrix = 0x44;
+constexpr x86::reg32 kProjection = 0x56009c;           // scale x, y; centre x, y
+constexpr x86::reg32 kDepthScale = 0x560094, kDepthOffset = 0x560098;
+constexpr x86::reg32 kGlideDepth = 0xa9235c;           // voodoo2a's z to ooz
+
+win32::WinApplication* s_app = nullptr;
+x86::reg32 s_view = 0;
+
+bool read(float matrix[9], float move[3], float projection[4], float depth[2])
+{
+    if (!s_app || !s_view)
+        return false;
+    const Memory m{s_app};
+    auto f = [&](x86::reg32 address) { return float(m.load(address)); };
+    for (int k = 0; k < 9; ++k)
+        matrix[k] = f(s_view + kViewMatrix + 4 * x86::reg32(k));
+    for (int k = 0; k < 3; ++k)
+        move[k] = f(s_view + kViewMove + 4 * x86::reg32(k));
+    for (int k = 0; k < 4; ++k)
+        projection[k] = f(kProjection + 4 * x86::reg32(k));
+    const float glide = f(kGlideDepth);
+    depth[0] = f(kDepthScale) * glide;
+    depth[1] = f(kDepthOffset) * glide;
+    return true;
+}
+
+// A view pass begins: its view, the camera the renderer reads again at its first tree card.
+void begin(win32::WinApplication* app, x86::reg32 view)
+{
+    s_app = app;
+    s_view = view;
+    static const bool registered = (win32::glide2x::modelCameraSource(read), true);
+    (void)registered;
+    win32::glide2x::modelViewBegun();
+}
+}
+
 /* sub_41b9b0: a view's pass (view in eax): the glare colour at 0x552e1c --
  * grey, darkened by the sun's glare [0x6fbc38] when that is below 1 (on
  * every driver, a port) -- then sub_41aaf0 for the view, the cars' sub_42d160
@@ -16504,6 +16555,7 @@ bool nightColour(win32::WinApplication* app, x86::CPU& cpu)
 
 bool viewPass(win32::WinApplication* app, x86::CPU& cpu)
 {
+    render::modelcamera::begin(app, cpu.eax);   // the 3D trees' camera, whichever code draws the view
     if (nativeOriginalRunning() || !singlePrecision(cpu) || !renderNativeOn(0x41b9b0))
         return false;
     if (nativeChecking())

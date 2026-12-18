@@ -190,6 +190,19 @@ public:
         m_overlays[std::size_t(layer)] = std::move(overlay);
         m_overlayOneFrame[std::size_t(layer)] = oneFrame;
     }
+    /* Port: the camera of the view drawn now, for the 3D models that stand in
+     * for some of the game's flat trees (thrashmodels.cpp): the view's 3x3
+     * matrix and move (a world point p is p M + T in the view, M row-major),
+     * the projection's scale and centre (what sub_4bf4c0 uses), and a
+     * vertex's depth for Glide from its 1/w, offset + scale (1 - 1/w)
+     * (polygonDepth's, times voodoo2a's z to ooz).  Read from `source`
+     * (glide2x::modelCameraSource) at the first tree card of each view
+     * (modelViewBegun); a view with none known draws the game's trees. */
+    typedef bool (*ModelCameraSource)(float matrix[9], float move[3], float projection[4], float depth[2]);
+    static void setModelCameraSource(ModelCameraSource source);
+    void modelViewBegun();
+    void setModelView(const float matrix[9], const float move[3], float scaleX, float scaleY, float centreX,
+                      float centreY, float depthScale, float depthOffset);
     void setColourGrade(float red, float green, float blue, float saturation, float contrast)
     {
         m_grade[0] = red; m_grade[1] = green; m_grade[2] = blue; m_grade[3] = saturation; m_grade[4] = contrast;
@@ -297,6 +310,7 @@ private:
         bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
+        int model = -1;         // a 3D model drawn for it (thrashmodels.cpp), -1 for none
     };
 
     void initGl();
@@ -308,6 +322,24 @@ private:
     void drawPending(const ThrashDraw& draw);
     void upload(x86::reg32 index, x86::reg32 size, x86::reg32 levels, TextureFormat format,
                 std::vector<x86::reg8>& texels);
+
+    /* The 3D models drawn in place of some of the game's flat trees
+     * (thrashmodels.cpp; NFS_TREES_3D).  The model for a picture of the game's
+     * by its pack name (<side>_<hash>.png), -1 for none; a triangle of such a
+     * picture taken as the tree it is part of and the model drawn there instead
+     * (true: the triangle is not drawn); the frame's end. */
+    struct ModelSet;
+    struct ModelCorner;
+    int modelFor(const std::string& picture);
+    bool drawModelFin(const ThrashVertex* fin);
+    void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
+                   double height, x86::reg32 rgb);
+    void emitModelTriangle(const ModelCorner (&corners)[3]);
+    x86::reg32 modelTexture(int model);
+    void modelFrameDone();
+    std::shared_ptr<ModelSet> m_models;   // made when first asked (thrashmodels.cpp)
+    int                     m_textureModel = -1;    // the selected picture's model
+    bool                    m_drawingModel = false; // a model's triangles are being added: its batch's own state
 
 private:
     Renderer*               m_renderer;

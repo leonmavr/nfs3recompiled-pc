@@ -77,6 +77,16 @@ void headlights(bool on, const float origin[3], const float direction[3], const 
 void sunShadows(float strength, const float sun[3], const float up[3], float scaleX, float scaleY, float centreX,
                 float centreY, float glare);
 
+/* The 3D trees' camera (ThrashRenderer::setModelCameraSource): a function the
+ * renderer calls at the first tree card of each view, which reads that view's
+ * matrix and move (a world point p is p M + T in it), the projection's scale
+ * and centre, and Glide's depth at 1/w, offset + scale (1 - 1/w), as depth[0]
+ * the scale and depth[1] the offset; false for none known. */
+typedef bool (*ModelCameraSource)(float matrix[9], float move[3], float projection[4], float depth[2]);
+void modelCameraSource(ModelCameraSource source);
+/* A view's drawing begins: its camera is read again at its first tree card. */
+void modelViewBegun();
+
 /* The camera's motion over the race's last tick, for the motion blur: a point
  * p in this view was at p R + T in the last tick's (R row-major); on false,
  * none known. */

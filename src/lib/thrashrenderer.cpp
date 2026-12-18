@@ -1229,6 +1229,19 @@ void ThrashRenderer::flush()
     batch.light = m_textureLight;
     batch.wetLight = m_textureWetStreak;
     batch.skipDraw = (batch.decal && !carShadowSetting()) || (m_textureWetStreak && !m_wetLightsLit);
+    /* A 3D model's triangles (thrashmodels.cpp): a cut-out of the world that
+     * stands in the sun's way -- its picture is RGBA, which would mark it as
+     * the cars' and the effects' (casting no shadow) -- lit by the headlights,
+     * not magnified bicubic (its leaves' edges would ring). */
+    if (m_drawingModel)
+    {
+        batch.car = batch.carBody = batch.carShine = false;
+        batch.paint = -1;
+        batch.decal = batch.light = batch.wetLight = batch.sign = batch.glass = batch.skipDraw = false;
+        batch.detail = false;
+        batch.sharpen = false;
+        batch.headlit = true;
+    }
     m_batches.push_back(batch);
     /* The batch's own screen box, for the trace: which of a frame's draws a
      * thing on the screen is. */
@@ -5728,6 +5741,7 @@ void ThrashRenderer::adaptScale()
 
 void ThrashRenderer::swap()
 {
+    modelFrameDone();
     /* NFS_PERF_TRACE: a frame slower than kSlowFrameMs on the game thread, said
      * at once with what the game uploaded in it. */
     if (perfTraced())
@@ -6116,6 +6130,7 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_textureSign = found->second.sign;
         m_textureGlass = found->second.glass;
     }
+    m_textureModel = found->second.model;
     found->second.useStamp = m_renderStamp;
 }
 
@@ -6658,14 +6673,19 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     texturepack::Pack& pack = texturepack::pack();
     std::shared_ptr<texturepack::Picture> packed;
     bool glass = false;
-    if (!pack.folder.empty() || !pack.dump.empty())
+    int model = -1;
     {
         const std::string name = texturepack::nameOf(
             size, texelHash(static_cast<const x86::reg8*>(data),
                             std::size_t(size) * size * (format == TF_ARGB_8888 ? 4 : 2)));
-        texturepack::dump(pack, static_cast<const x86::reg8*>(data), size, format, name);
-        packed = texturepack::find(pack, name);
-        glass = packed && pack.glass.count(name) > 0;
+        if (!pack.folder.empty() || !pack.dump.empty())
+        {
+            texturepack::dump(pack, static_cast<const x86::reg8*>(data), size, format, name);
+            packed = texturepack::find(pack, name);
+            glass = packed && pack.glass.count(name) > 0;
+        }
+        // A tree drawn as a 3D model instead (thrashmodels.cpp): its picture is never seen.
+        model = modelFor(name);
     }
     /* The lamps' glow comes in 16 bits too (4444, the race's own copy of
      * gamedata/render/pc's pictures): widened to 32 here, so that its softened
@@ -6775,10 +6795,12 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     // A road sign (recogniseSign): the texels as upload() keeps them, 1555 turned round.
     texture.sign = recogniseSign(copied, size, format);
     texture.glass = glass;
+    texture.model = model;
     if (texture.index == m_texture)
     {
         m_textureSign = texture.sign;
         m_textureGlass = texture.glass;
+        m_textureModel = texture.model;
     }
     const x86::reg32 index = texture.index;
     if (packed)
@@ -7056,6 +7078,9 @@ void ThrashRenderer::drawCorners(const Corner& a, const Corner& b, const Corner&
 
 void ThrashRenderer::finishTriangle(ThrashVertex* out)
 {
+    // A piece of one of the game's flat trees: its 3D model drawn there instead (thrashmodels.cpp).
+    if (m_textureModel >= 0 && !m_drawingModel && drawModelFin(out))
+        return;
     const bool fogged = (m_fogMode & 0x3) == 0x2;
     const x86::reg8 combine[4] = { x86::reg8(m_colorFactor != 0.f && !m_textureSkid),
                                    x86::reg8(m_alphaFactor != 0.f), 0, x86::reg8(fogged) };
