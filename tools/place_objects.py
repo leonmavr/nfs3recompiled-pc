@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """A top-down map of a track, to place the world's objects on (assets/objects/placements.txt).
 
-    python3 tools/place_objects.py [--track 0] [--name cow] [--out FILE.html]
+    python3 tools/place_objects.py [--track 0] [--name cow] [--out FILE.html] [--no-open]
 
 Writes one self-contained HTML page (default: Claude outputs/place_trkNNN.html) and
-opens nothing: open it in a browser.  On it:
+opens it in the default browser (--no-open: only writes it).  On it:
 
   - the track from above: its high-detail polygons (the FRD's chunk 4; the road
     darker, flat ground lighter, what stands up darkest), its road's nodes (the
@@ -26,6 +26,7 @@ The line: <track> <node> <across> <along> <up> <yaw> <scale> <name>.
 """
 import argparse
 import json
+import webbrowser
 import struct
 import sys
 from pathlib import Path
@@ -269,6 +270,7 @@ def main():
     parser.add_argument("--track", type=int, default=0, help="the game's track number (0 Hometown)")
     parser.add_argument("--name", default="cow", help="the object's name in objects.txt")
     parser.add_argument("--out", help="the page (default: Claude outputs/place_trkNNN.html)")
+    parser.add_argument("--no-open", action="store_true", help="write the page, do not open it")
     args = parser.parse_args()
     folder = TRACKS / ("trk%03d" % args.track)
     frd = folder / ("tr%02x.frd" % args.track)
@@ -284,6 +286,8 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page)
     print("written %s (%d nodes, %d polygons)" % (out, len(nodes(folder, args.track)), len(polygons(frd))))
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
 
 
 if __name__ == "__main__":
