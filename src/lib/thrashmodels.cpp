@@ -346,14 +346,19 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPicture(const std::
                 q[3] = (unsigned char)std::lround(sum[3] / 4.0);
             }
         // The scale whose share above the test is the whole picture's (by halves).
-        double low = 0.5, high = 4.0;
-        for (int step = 0; step < 14; ++step)
+        // Only for cut-out textures: an all-opaque picture (wanted == 1.0) would
+        // otherwise shrink alpha from 255 down to 128 on every smaller level.
+        if (wanted < 1.0)
         {
-            const double mid = 0.5 * (low + high);
-            (coverage(next, mid) < wanted ? low : high) = mid;
+            double low = 0.5, high = 4.0;
+            for (int step = 0; step < 14; ++step)
+            {
+                const double mid = 0.5 * (low + high);
+                (coverage(next, mid) < wanted ? low : high) = mid;
+            }
+            for (std::size_t i = 0; i < next.size() / 4; ++i)
+                next[i * 4 + 3] = (unsigned char)std::min(255.0, std::round(next[i * 4 + 3] * high));
         }
-        for (std::size_t i = 0; i < next.size() / 4; ++i)
-            next[i * 4 + 3] = (unsigned char)std::min(255.0, std::round(next[i * 4 + 3] * high));
         levels->push_back(std::move(next));
     }
     return levels;

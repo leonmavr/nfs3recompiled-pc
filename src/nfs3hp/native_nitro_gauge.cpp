@@ -79,7 +79,7 @@ namespace gauge
 {
 constexpr const char* kAtlasFile = "assets/nitro/nitro-atlas.png";   // beside the executable
 constexpr const char* kAssetPath = "nitro/nitro-atlas.png";          // in an Android build's assets
-constexpr int kTileW = 150, kTileH = 246;   // the atlas's three tiles, texels (generate_hud_icon_art.py)
+constexpr int kTileW = 132, kTileH = 254;   // the atlas's three tiles, texels (generate_hud_icon_art.py)
 constexpr int kGutter = 8;                  // clear texels round them
 constexpr int kAtlasW = kTileW * 3 + kGutter * 4, kAtlasH = kTileH + kGutter * 2;
 constexpr float kMaskU0 = float(kGutter) / float(kAtlasW);
@@ -89,8 +89,8 @@ constexpr float kDayU1 = float(kGutter * 2 + kTileW * 2) / float(kAtlasW);
 constexpr float kNightU0 = float(kGutter * 3 + kTileW * 2) / float(kAtlasW);
 constexpr float kNightU1 = float(kGutter * 3 + kTileW * 3) / float(kAtlasW);
 constexpr float kV0 = float(kGutter) / float(kAtlasH), kV1 = float(kGutter + kTileH) / float(kAtlasH);
-constexpr float kInsideTop = 0.3089f;       // the body's top, a share of the tile down (the script prints it)
-constexpr float kInsideBottom = 0.9268f;    // and its bottom
+constexpr float kInsideTop = 0.4803f;       // the body's top, a share of the tile down (the script prints it)
+constexpr float kInsideBottom = 0.8780f;    // and its bottom
 constexpr x86::reg32 kNight = 0x6fd4c8;     // nonzero at night
 // How big it is, HUD units: as tall as the slipstream's icon (84 there, 40
 // wide).  Where it stands comes from the HUD's layout; with none to read, right
@@ -101,13 +101,13 @@ constexpr float kBottom = 14.0f;
 constexpr int kBands = 24;                               // the gradient's bands, bottom to top
 constexpr float kLow[3] = { 184.0f / 255.0f, 82.0f / 255.0f, 59.0f / 255.0f };    // #b8523b, nearly empty
 constexpr float kHigh[3] = { 71.0f / 255.0f, 224.0f / 255.0f, 0.0f / 255.0f };    // #47e000, full
-constexpr float kFillAlpha = 0.75f;                      // a quarter see-through: the road shows faintly through the liquid
+constexpr float kFillAlpha = 0.85f;                      // mostly opaque: vivid inside the sight glass
 constexpr float kLeastLevel = 0.004f;                    // below this nothing is drawn
 // Dark lines across the liquid, as the EMP's charger has between its bars
 // (native_emp_gauge.cpp): kSegments cells, a line of kSegmentGap HUD units
 // between each two, drawn only where the liquid is.
 constexpr int kSegments = 10;
-constexpr float kSegmentGap = 1.5f;
+constexpr float kSegmentGap = 1.2f;
 constexpr float kSegmentLine[4] = { 0.0f, 0.0f, 0.0f, 0.7f };   // black, mostly opaque
 }  // namespace gauge
 
