@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -132,6 +134,9 @@ constexpr x86::reg32 kPictures = 0x552df4, kPictureCount = 0x552df8, kPictureSiz
 constexpr x86::reg32 kPolygonPicture = 8, kPictureMask = 0x7ff;
 constexpr x86::reg32 kDetailLevel = 4;              // a block's most detailed polygons
 constexpr x86::reg8 kSeeThrough = 4 | 2;
+constexpr x86::reg8 kCutOut = 4, kBlended = 2;
+constexpr x86::reg32 kPictureCorners = 8, kPictureQfs = 45;   // a record's four corners' s, t (floats); its .qfs index
+constexpr x86::reg32 kTrack = 0x6fd4ac;
 
 // The port's.
 struct Heavy
@@ -396,6 +401,119 @@ std::vector<SceneBlock> s_scenery;   // by block number, for this race
  * flat -- grass and rock, which a slope too steep to climb is still only
  * the side of).  Worked out once a race (notWalls). */
 std::vector<bool> s_notWall;
+/* A cut-out picture's solid texels (assets/collision/cutouts.txt,
+ * tools/collision_cutouts.py): kCutGrid x kCutGrid cells, each solid or not, a
+ * row at a time from the picture's top.  By the track's picture (record), for
+ * this race; a cut-out picture with none is never a wall. */
+constexpr int kCutGrid = 16;
+struct CutOut
+{
+    std::uint8_t solid[kCutGrid][kCutGrid];
+    float corner[4][2];   // the record's corners' s, t (the polygon's four corners in order)
+};
+std::unordered_map<x86::reg32, CutOut> s_cutOuts;
+constexpr float kCutBand = 1.6f;   // m over a cut-out polygon's foot: the height whose solid part is the wall
+
+/* cutouts.txt's grids for a track, by .qfs index. */
+std::unordered_map<x86::reg32, std::array<std::uint8_t, kCutGrid * kCutGrid>> cutGrids(x86::reg32 track)
+{
+    std::unordered_map<x86::reg32, std::array<std::uint8_t, kCutGrid * kCutGrid>> out;
+    const char* base = SDL_GetBasePath();
+    const std::string path = std::string(base ? base : "") + "assets/collision/cutouts.txt";
+    std::size_t length = 0;
+    char* text = static_cast<char*>(SDL_LoadFile(path.c_str(), &length));
+    if (!text)
+    {
+        SDL_Log("[OBJECT] no %s: the cut-out pictures (fences, railings) are never walls", path.c_str());
+        return out;
+    }
+    const std::string all(text, length);
+    SDL_free(text);
+    bool ours = false;
+    std::size_t at = 0;
+    while (at < all.size())
+    {
+        std::size_t end = all.find('\n', at);
+        if (end == std::string::npos)
+            end = all.size();
+        const std::string line = all.substr(at, end - at);
+        at = end + 1;
+        unsigned number = 0;
+        char bits[kCutGrid * kCutGrid / 4 + 2] = {};
+        if (SDL_sscanf(line.c_str(), "track %u", &number) == 1)
+            ours = number == track;
+        else if (ours && SDL_sscanf(line.c_str(), "picture %u %65s", &number, bits) == 2
+                 && SDL_strlen(bits) == kCutGrid * kCutGrid / 4)
+        {
+            std::array<std::uint8_t, kCutGrid * kCutGrid> grid{};
+            for (int k = 0; k < kCutGrid * kCutGrid / 4; ++k)
+            {
+                const char c = bits[k];
+                const int nibble = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0;
+                for (int b = 0; b < 4; ++b)
+                    grid[std::size_t(k * 4 + b)] = std::uint8_t(nibble >> (3 - b) & 1);
+            }
+            out[number] = grid;
+        }
+    }
+    return out;
+}
+
+/* A cut-out polygon cut down to its solid part (s_cutOuts): over the polygon --
+ * its corners as the record's corners -- the samples within kCutBand of its foot
+ * whose picture is solid there; the polygon kept only across their span along
+ * its level way (the other way whole).  False when none is solid: no wall. */
+bool solidPart(const CutOut& cut, std::vector<std::array<float, 3>>& corners)
+{
+    if (corners.size() != 4)
+        return true;   // a triangle of it: kept whole
+    auto at = [&](float a, float b) {
+        std::array<float, 3> p{};
+        for (int k = 0; k < 3; ++k)
+            p[k] = (1 - a) * (1 - b) * corners[0][k] + a * (1 - b) * corners[1][k] + a * b * corners[2][k]
+                   + (1 - a) * b * corners[3][k];
+        return p;
+    };
+    // The level way: the edge (0-1, a; or 1-2, b) that rises least for its length.
+    auto rise = [&](int i, int j) {
+        const float dx = corners[j][0] - corners[i][0], dy = corners[j][1] - corners[i][1], dz = corners[j][2] - corners[i][2];
+        return std::fabs(dy) / (std::sqrt(dx * dx + dy * dy + dz * dz) + 1e-6f);
+    };
+    const bool alongA = rise(0, 1) <= rise(1, 2);
+    float foot = 1e9f;
+    for (const auto& c : corners)
+        foot = SDL_min(foot, c[1]);
+    constexpr int kSamples = 24;
+    float lo = 2.0f, hi = -1.0f;
+    for (int i = 0; i <= kSamples; ++i)
+        for (int j = 0; j <= kSamples; ++j)
+        {
+            const float a = float(i) / kSamples, b = float(j) / kSamples;
+            const float y = at(a, b)[1];
+            if (y < foot - 0.01f || y > foot + kCutBand)
+                continue;
+            float st[2];
+            for (int k = 0; k < 2; ++k)
+                st[k] = (1 - a) * (1 - b) * cut.corner[0][k] + a * (1 - b) * cut.corner[1][k] + a * b * cut.corner[2][k]
+                        + (1 - a) * b * cut.corner[3][k];
+            const float u = st[0] - std::floor(st[0]), v = st[1] - std::floor(st[1]);
+            const int col = SDL_min(kCutGrid - 1, int(u * kCutGrid)), row = SDL_min(kCutGrid - 1, int(v * kCutGrid));
+            if (!cut.solid[row][col])
+                continue;
+            const float level = alongA ? a : b;
+            lo = SDL_min(lo, level);
+            hi = SDL_max(hi, level);
+        }
+    if (hi < lo)
+        return false;
+    lo = SDL_max(0.0f, lo - 0.5f / kSamples);
+    hi = SDL_min(1.0f, hi + 0.5f / kSamples);
+    if (alongA)
+        corners = { at(lo, 0), at(hi, 0), at(hi, 1), at(lo, 1) };
+    else
+        corners = { at(0, lo), at(1, lo), at(1, hi), at(0, hi) };
+    return true;
+}
 
 // The node nearest (x, z), by the track's nodes; -1 for none.
 x86::sreg32 nearestNode(win32::WinApplication* app, float x, float z)
@@ -430,6 +548,8 @@ void notWalls(win32::WinApplication* app)
     if (!pictures)
         return;
     std::vector<float> area(s_notWall.size(), 0.0f), flat(s_notWall.size(), 0.0f);
+    s_cutOuts.clear();
+    const auto grids = cutGrids(word(kTrack));
     const x86::reg32 blocks = word(kBlockCount) + 1;
     for (x86::reg32 number = 0; number < blocks && number < 0x400; ++number)
     {
@@ -473,8 +593,30 @@ void notWalls(win32::WinApplication* app)
         }
     }
     for (std::size_t k = 0; k < s_notWall.size(); ++k)
-        s_notWall[k] = (app->getMemory<x86::reg8>(pictures + x86::reg32(k) * kPictureSize + kPictureFlags) & kSeeThrough) != 0
-                       || (area[k] > 0.0f && flat[k] > kScenery.groundShare * area[k]);
+    {
+        const x86::reg32 record = pictures + x86::reg32(k) * kPictureSize;
+        const x86::reg8 flags = app->getMemory<x86::reg8>(record + kPictureFlags);
+        bool not_wall = (flags & kBlended) != 0 || (area[k] > 0.0f && flat[k] > kScenery.groundShare * area[k]);
+        if (!not_wall && (flags & kCutOut))
+        {
+            // A cut-out picture: a wall where it is solid (solidPart), if its shape is known.
+            const auto grid = grids.find(app->getMemory<uint16_t>(record + kPictureQfs));
+            if (grid == grids.end())
+                not_wall = true;
+            else
+            {
+                CutOut cut{};
+                for (int r = 0; r < kCutGrid; ++r)
+                    for (int c = 0; c < kCutGrid; ++c)
+                        cut.solid[r][c] = grid->second[std::size_t(r * kCutGrid + c)];
+                for (int i = 0; i < 4; ++i)
+                    for (int j = 0; j < 2; ++j)
+                        cut.corner[i][j] = app->getMemory<float>(record + kPictureCorners + x86::reg32(i * 8 + j * 4));
+                s_cutOuts[x86::reg32(k)] = cut;
+            }
+        }
+        s_notWall[k] = not_wall;
+    }
 }
 
 /* The block's scenery walls: its polygons at the scenery's four levels and at
@@ -533,6 +675,9 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
                 piece.corners.push_back({ app->getMemory<float>(v), app->getMemory<float>(v + 4), app->getMemory<float>(v + 8) });
             }
             if (piece.corners.size() < 3)
+                continue;
+            // A cut-out picture's polygon: only its solid part a wall (fences, railings), or none.
+            if (const auto cut = s_cutOuts.find(picture); cut != s_cutOuts.end() && !solidPart(cut->second, piece.corners))
                 continue;
             float normal[3] = {};
             piece.low = 1e9f;

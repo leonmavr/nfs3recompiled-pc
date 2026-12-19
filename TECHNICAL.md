@@ -4155,7 +4155,21 @@ verges, took in every tree's three cards out to 5.5 m from its trunk, the
 hedges, a dark fade plane standing in the road (blocks 21 to 27) and the grass
 banks: walls standing where nothing is seen, all over what is driven on. Hometown
 keeps 41 of its 288 (buildings, a wooden wall, a grate, a pole, a rocky
-bank), the rock tracks about half, the rest nearly all. Each tick the
+bank), the rock tracks about half, the rest nearly all. But that left out
+the fences and railings too (cut out by their key as the trees' cards are): a
+fence in the middle of a lane, or a railed wall met square on, was driven
+through again (2026-12-19). So a cut-out picture is a wall where it is solid:
+`tools/collision_cutouts.py` writes each track's cut-out pictures' solid texels
+(alpha 128 or more), 16 x 16 cells, a cell solid when 30% of its texels are
+(`assets/collision/cutouts.txt`); a cut-out polygon in the road (its corners
+being its record's corners, s and t at `+8`, its .qfs index at `+45`) is
+sampled 24 x 24 within 1.6 m of its foot, and kept a wall only across the span
+of its solid samples along its level way (the other way whole) -- none, no
+wall: a fence or a railing whole, a tree's card its trunk, its empty sides
+driven through. Blended pictures and the ground's are never walls, as before;
+a cut-out picture with no shape in the file is never one either. Hometown has
+38 cut-out pictures in the file; of its mesh's polygons in the road, its two
+fences' (#145, #140, 33 polygons) are walls again. Each tick the
 car's box is tried against those of its own block and the two either side,
 cut to the car's height, by the same separating axes; the one it is deepest
 in is hit as `sub_430da0` hits an object it bounces off: the jolt (`0x471440`),

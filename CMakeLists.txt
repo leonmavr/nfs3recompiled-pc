@@ -297,6 +297,13 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/objects"
         COMMENT "Copying the world's objects beside nfs3hp"
         VERBATIM)
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/collision/cutouts.txt")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/collision"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/collision"
+        COMMENT "Copying the cut-out pictures' shapes beside nfs3hp"
+        VERBATIM)
     set(TREE_MODEL "${NFS_ROOT_DIR}/assets/trees/models.txt")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${TREE_MODEL}")
     add_custom_command(TARGET nfs3hp POST_BUILD
