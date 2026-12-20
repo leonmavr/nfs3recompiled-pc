@@ -1,0 +1,1975 @@
+#!/usr/bin/env python3
+"""Build a custom Need For Speed III: Hot Pursuit track (v2.1) from a JSON specification.
+
+    python3 tools/build_track.py tools/tracks/alpine_circuit.json --slot trk012 --preview /tmp/preview.png
+    python3 tools/build_track.py tools/tracks/alpine_circuit.json --name "My Circuit" --no-texturepack
+    python3 tools/build_track.py tools/tracks/alpine_circuit.json --dry-run
+
+Features:
+  - Reserves trNN0.qfs slots 0..7 (HOR1..HOR8) for the real 360-degree horizon panorama
+    extracted from a retail track (or sliced from a custom wide horizon PNG).
+  - Correct FRD object polygon corner ordering (sub_41b640 reads p1, p0, p3, p2).
+  - Multi-segment terrain & surface themes per control point (alpine, snow, dirt, desert, city).
+  - Per-control-point cross-section style (canyon, vista, bridge) + clamped inner terrain skirts.
+  - Shaped jump ramps with raised simhts.dat ceiling.
+  - Skybox/base-track selection (0..8) and HRZ atmosphere presets + overrides.
+  - Properly proportioned built-in props (arch, lamp with arm & head, 1:1 pine tree, sign,
+    barrier, pillar, crate, building, billboard) plus UV-textured .mesh/.obj prop baking
+    (haystack, cow, corn, or arbitrary files) with shared textures and UV quantization.
+  - Clean library API: build_track_from_spec(...) for tools/edit_track.py.
+"""
+
+import argparse
+import configparser
+import hashlib
+import json
+import math
+import re
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import port_track  # noqa: E402
+from export_textures import fsh as read_fsh  # noqa: E402
+from texture_pack import fnv as fnv1a, decode1555  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+TRACKS_DIR = ROOT / "gamedata" / "tracks"
+ASSETS_TEX_DIR = ROOT / "assets" / "textures"
+IMPORT_TEX_DIR = ROOT / "import" / "textures"
+TEXPACK_DIR = ROOT / "gamedata" / "texturepack"
+
+GAME_TRACKS = 9
+MOST_IMPORTED = 32
+NAME_MOST = 24
+MAX_TEXBLOCKS = 2047  # FRD tex_id is 11-bit (0..2047)
+HORIZON_SLOTS = 8    # trNN0.qfs entries 0..7 are HOR1..HOR8
+
+# 11-column (10-quad) cross-section per slice (left -> right).
+COLS = 11
+QUADS_PER_SLICE = COLS - 1
+SLICES_PER_BLOCK = 8
+ROW_ORDER = [0, 4, 8, 2, 6, 1, 3, 5, 7]
+ROW_INDEX = {r: i for i, r in enumerate(ROW_ORDER)}
+
+C_OUTER_L = 0
+C_WALL_L = 1
+C_VERGE_L = 2
+C_ROAD_L = 3
+C_ROAD_CL = 4
+C_ROAD_CR = 5
+C_ROAD_R = 6
+C_VERGE_R = 7
+C_WALL_R = 8
+C_OUTER_R = 9
+
+COL_TEX_SIZE = 128
+TEXPACK_SIZE = 512
+
+SKYBOX_NAMES = [
+    "Hometown",
+    "Redrock Ridge",
+    "Atlantica",
+    "Rocky Pass",
+    "Country Woods",
+    "Lost Canyons",
+    "Aquatica",
+    "The Summit",
+    "Empire City",
+]
+SKYBOX_ALIASES = {
+    "hometown": 0, "home": 0,
+    "redrock": 1, "redrock_ridge": 1, "redr": 1,
+    "atlantica": 2, "atla": 2,
+    "rocky_pass": 3, "rocky": 3, "rock": 3,
+    "country_woods": 4, "country": 4, "coun": 4,
+    "lost_canyons": 5, "lost": 5,
+    "aquatica": 6, "aqua": 6,
+    "summit": 7, "the_summit": 7, "summ": 7,
+    "empire_city": 8, "empire": 8, "empi": 8,
+}
+
+DEFAULT_MATERIALS = {
+    "asphalt": "asphalt_pit_lane_diff_2k.jpg",
+    "grass": "leafy_grass_diff_2k.jpg",
+    "rock": "rock_06_diff_2k.jpg",
+    "wall": "stone_wall_diff_2k.jpg",
+    "wood": "wood_planks_diff_2k.jpg",
+    "concrete": "white_plaster_02_diff_2k.jpg",
+    "snow": "snow_02_diff_2k.jpg",
+    "dirt": "dry_ground_rocks_diff_2k.jpg",
+    "desert_rock": "rock_boulder_dry_diff_2k.jpg",
+}
+
+CROSS_STYLES = ("canyon", "vista", "bridge")
+
+THEMES = {
+    "alpine": {
+        "road_l": "road_l", "road_cl": "road_cl", "road_cr": "road_cr", "road_r": "road_r",
+        "verge": "grass", "wall": "wall_guard", "outer": "rock",
+        "road_surf": 0x0A, "verge_surf": 0x83, "outer_surf": 0x0E,
+        "preview_road": (68, 138, 86), "preview_verge": (72, 168, 72),
+    },
+    "snow": {
+        "road_l": "snow_road_l", "road_cl": "snow_road_cl", "road_cr": "snow_road_cr", "road_r": "snow_road_r",
+        "verge": "snow", "wall": "snow_wall", "outer": "snow_rock",
+        "road_surf": 0x0A, "verge_surf": 0x8F, "outer_surf": 0x8F,
+        "preview_road": (140, 178, 212), "preview_verge": (215, 232, 248),
+    },
+    "dirt": {
+        "road_l": "dirt_road_l", "road_cl": "dirt_road_c", "road_cr": "dirt_road_c", "road_r": "dirt_road_r",
+        "verge": "dirt", "wall": "desert_wall", "outer": "desert_rock",
+        "road_surf": 0x8D, "verge_surf": 0x8D, "outer_surf": 0x8D,
+        "preview_road": (168, 126, 78), "preview_verge": (192, 148, 92),
+    },
+    "desert": {
+        "road_l": "desert_road_l", "road_cl": "road_cl", "road_cr": "road_cr", "road_r": "desert_road_r",
+        "verge": "dirt", "wall": "desert_wall", "outer": "desert_rock",
+        "road_surf": 0x0A, "verge_surf": 0x8D, "outer_surf": 0x8D,
+        "preview_road": (188, 142, 76), "preview_verge": (216, 176, 108),
+    },
+    "city": {
+        "road_l": "city_road_l", "road_cl": "city_road_cl", "road_cr": "city_road_cr", "road_r": "city_road_r",
+        "verge": "city_verge", "wall": "city_wall", "outer": "city_outer",
+        "road_surf": 0x0A, "verge_surf": 0x0C, "outer_surf": 0x0C,
+        "preview_road": (108, 114, 128), "preview_verge": (164, 168, 178),
+    },
+}
+
+ATMOSPHERE_PRESETS = {
+    "clear_alpine": {
+        "fog_rgb": (150, 165, 182), "fog_density": 4, "fog_effect": 60,
+        "sky_top": (78, 148, 224), "sky_sun": (235, 225, 192), "sky_opp": (122, 174, 218),
+        "earth_top": (102, 118, 62), "earth_base": (146, 152, 118),
+        "cloud_bright": (235, 208, 80), "ambient_rgb": (100, 100, 100),
+        "weather_type": 0, "lightning": (0, 0),
+    },
+    "golden_sunset": {
+        "fog_rgb": (196, 150, 118), "fog_density": 7, "fog_effect": 68,
+        "sky_top": (84, 96, 158), "sky_sun": (255, 172, 86), "sky_opp": (132, 108, 148),
+        "earth_top": (124, 96, 62), "earth_base": (168, 120, 82),
+        "cloud_bright": (245, 195, 82), "ambient_rgb": (100, 92, 84),
+        "weather_type": 0, "lightning": (0, 0),
+    },
+    "snowy_peaks": {
+        "fog_rgb": (198, 210, 224), "fog_density": 14, "fog_effect": 75,
+        "sky_top": (132, 162, 196), "sky_sun": (222, 228, 236), "sky_opp": (158, 176, 198),
+        "earth_top": (176, 188, 204), "earth_base": (210, 220, 232),
+        "cloud_bright": (220, 200, 65), "ambient_rgb": (96, 98, 100),
+        "weather_type": 2, "lightning": (0, 0),
+    },
+    "desert_haze": {
+        "fog_rgb": (208, 176, 134), "fog_density": 9, "fog_effect": 70,
+        "sky_top": (104, 152, 208), "sky_sun": (252, 212, 138), "sky_opp": (168, 166, 152),
+        "earth_top": (168, 122, 74), "earth_base": (212, 164, 102),
+        "cloud_bright": (235, 202, 72), "ambient_rgb": (100, 96, 86),
+        "weather_type": 0, "lightning": (0, 0),
+    },
+    "coastal_breeze": {
+        "fog_rgb": (158, 186, 208), "fog_density": 5, "fog_effect": 58,
+        "sky_top": (62, 146, 228), "sky_sun": (244, 238, 202), "sky_opp": (108, 178, 224),
+        "earth_top": (76, 132, 164), "earth_base": (146, 178, 192),
+        "cloud_bright": (242, 218, 76), "ambient_rgb": (100, 100, 100),
+        "weather_type": 0, "lightning": (0, 0),
+    },
+    "storm_rain": {
+        "fog_rgb": (102, 110, 120), "fog_density": 22, "fog_effect": 78,
+        "sky_top": (56, 64, 78), "sky_sun": (128, 134, 144), "sky_opp": (68, 76, 90),
+        "earth_top": (64, 68, 72), "earth_base": (88, 94, 100),
+        "cloud_bright": (148, 120, 88), "ambient_rgb": (78, 82, 88),
+        "weather_type": 1, "lightning": (1, 140),
+    },
+    "night_neon": {
+        "fog_rgb": (14, 18, 30), "fog_density": 38, "fog_effect": 82,
+        "sky_top": (8, 12, 26), "sky_sun": (42, 52, 88), "sky_opp": (18, 24, 46),
+        "earth_top": (12, 14, 22), "earth_base": (22, 26, 38),
+        "cloud_bright": (78, 60, 72), "ambient_rgb": (48, 52, 68),
+        "weather_type": 0, "lightning": (0, 0),
+    },
+}
+
+BUILTIN_MODELS = {
+    "haystack": {
+        "kind": "mesh",
+        "file": "assets/objects/haystack.mesh",
+        "texture": "assets/objects/haystack.png",
+        "xobj_kind": 1, "b16": 4, "cutout": False, "double_sided": False, "default_scale": 1.0,
+    },
+    "cow": {
+        "kind": "mesh",
+        "file": "assets/objects/cow.mesh",
+        "texture": "assets/objects/cow.png",
+        "xobj_kind": 1, "b16": 4, "cutout": False, "double_sided": False, "default_scale": 1.0,
+    },
+    "corn": {
+        "kind": "mesh",
+        "file": "assets/trees/corn_row.mesh",
+        "texture": "assets/trees/corn.png",
+        "xobj_kind": 1, "b16": 9, "cutout": True, "double_sided": True, "default_scale": 1.0,
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Math helpers (left-handed Y-up: +X right, +Y up, +Z forward)
+# ---------------------------------------------------------------------------
+
+def v_sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def v_mul(a, s):
+    return (a[0] * s, a[1] * s, a[2] * s)
+
+
+def v_dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def v_cross(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def v_len(a):
+    return math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+
+
+def v_norm(a, fallback=(0.0, 1.0, 0.0)):
+    ln = v_len(a)
+    return fallback if ln < 1e-8 else (a[0] / ln, a[1] / ln, a[2] / ln)
+
+
+def clamp_int(v, lo, hi):
+    return max(lo, min(hi, int(round(v))))
+
+
+def clamp_i16(v):
+    return clamp_int(v * 32767.0, -32767, 32767)
+
+
+def clamp_i8(v):
+    return clamp_int(v * 127.0, -127, 127)
+
+
+def to_fixed16(v):
+    return int(round(v * 65536.0))
+
+
+def resolve_base_slot(val) -> int:
+    if val is None:
+        return 0
+    if isinstance(val, int):
+        slot = val
+    else:
+        s = str(val).strip().lower()
+        if s.isdigit():
+            slot = int(s)
+        elif s.startswith("trk") and s[3:].isdigit():
+            slot = int(s[3:])
+        elif s in SKYBOX_ALIASES:
+            slot = SKYBOX_ALIASES[s]
+        else:
+            raise ValueError(f"Unknown base/skybox: {val!r} (use 0..8 or name alias)")
+    if not 0 <= slot < GAME_TRACKS:
+        raise ValueError(f"base slot must be 0..8, got {slot}")
+    return slot
+
+
+def resolve_repo_path(path_str: str) -> Path:
+    p = Path(path_str)
+    return p if p.is_absolute() else (ROOT / p)
+
+
+# ---------------------------------------------------------------------------
+# RefPack (0x10fb) + SHPI (ARGB1555 0x7e) QFS encoder
+# ---------------------------------------------------------------------------
+
+def encode_refpack(raw: bytes) -> bytes:
+    n = len(raw)
+    if n >= (1 << 24):
+        raise ValueError(f"SHPI too large for 24-bit RefPack header: {n} bytes")
+    out = bytearray(b"\x10\xfb" + n.to_bytes(3, "big"))
+    pos = 0
+    while pos + 4 <= n:
+        dwords = min(28, (n - pos) // 4)
+        out.append(0xE0 | (dwords - 1))
+        chunk_len = dwords * 4
+        out.extend(raw[pos:pos + chunk_len])
+        pos += chunk_len
+    rem = n - pos
+    out.append(0xFC | rem)
+    if rem:
+        out.extend(raw[pos:])
+    return bytes(out)
+
+
+def rgba_to_argb1555_bytes(img: Image.Image) -> bytes:
+    arr = np.asarray(img.convert("RGBA"), dtype=np.uint16)
+    r = (arr[..., 0] >> 3) & 0x1F
+    g = (arr[..., 1] >> 3) & 0x1F
+    b = (arr[..., 2] >> 3) & 0x1F
+    a = np.where(arr[..., 3] >= 128, 0x8000, 0x0000).astype(np.uint16)
+    return (a | (r << 10) | (g << 5) | b).astype("<u2").tobytes()
+
+
+def load_horizon_panels(horizon_slot: int, horizon_image: str | None = None) -> list[tuple[str, int, int, bytes]]:
+    """Return 8 entries [(name, w, h, argb1555_bytes), ...] for trNN0.qfs slots 0..7."""
+    if horizon_image:
+        p = resolve_repo_path(horizon_image)
+        if p.exists():
+            src = Image.open(p).convert("RGBA").resize((128 * HORIZON_SLOTS, 128), Image.Resampling.LANCZOS)
+            panels = []
+            for k in range(HORIZON_SLOTS):
+                crop = src.crop((k * 128, 0, (k + 1) * 128, 128))
+                panels.append((f"HOR{k + 1}", 128, 128, rgba_to_argb1555_bytes(crop)))
+            return panels
+
+    qfs_path = TRACKS_DIR / f"trk{horizon_slot:03d}" / f"tr{horizon_slot:02x}0.qfs"
+    if qfs_path.exists():
+        data, recs = read_fsh(qfs_path.read_bytes())
+        if len(recs) >= HORIZON_SLOTS:
+            panels = []
+            for k in range(HORIZON_SLOTS):
+                _, code, w, h, off = recs[k]
+                if code == 0x7E and w > 0 and h > 0 and (w == h) and (w & (w - 1)) == 0:
+                    raw_px = data[off + 16:off + 16 + w * h * 2]
+                    panels.append((f"HOR{k + 1}", w, h, raw_px))
+                else:
+                    # Safe transparent fallback if a source slot is unusual.
+                    blank = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+                    panels.append((f"HOR{k + 1}", 64, 64, rgba_to_argb1555_bytes(blank)))
+            return panels
+
+    blank = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    bpx = rgba_to_argb1555_bytes(blank)
+    return [(f"HOR{k + 1}", 64, 64, bpx) for k in range(HORIZON_SLOTS)]
+
+
+def build_qfs(
+    horizon_panels: list[tuple[str, int, int, bytes]],
+    images: list[Image.Image],
+    names: list[str] | None = None,
+) -> tuple[bytes, list[tuple[int, int]]]:
+    """Pack HOR1..HOR8 at indices 0..7 followed by track/object textures at indices 8.."""
+    assert len(horizon_panels) == HORIZON_SLOTS
+    count = HORIZON_SLOTS + len(images)
+    dir_end = 16 + count * 8
+    pad = (16 - (dir_end % 16)) % 16
+    offset = dir_end + pad
+
+    payloads = []
+    offsets = []
+    dir_names = []
+    tex_hashes = []
+
+    # Entries 0..7: horizon panorama (never emitted into texturepack!).
+    for label, w, h, raw_px in horizon_panels:
+        hdr = struct.pack("<B3sHHHH4s", 0x7E, b"\x00\x00\x00", w, h, 0, 0, b"\x00\x00\x00\x00")
+        entry = hdr + raw_px
+        offsets.append(offset)
+        payloads.append(entry)
+        dir_names.append(label)
+        offset += len(entry)
+
+    # Entries 8..: track, terrain, and baked prop textures.
+    for idx, img in enumerate(images):
+        w, h = img.size
+        if w != h or (w & (w - 1)) != 0:
+            raise ValueError(f"Texture {idx} must be square power-of-two, got {w}x{h}")
+        px_bytes = rgba_to_argb1555_bytes(img)
+        tex_hashes.append((w, fnv1a(px_bytes)))
+        hdr = struct.pack("<B3sHHHH4s", 0x7E, b"\x00\x00\x00", w, h, 0, 0, b"\x00\x00\x00\x00")
+        entry = hdr + px_bytes
+        offsets.append(offset)
+        payloads.append(entry)
+        dir_names.append((names[idx] if names and idx < len(names) else f"{HORIZON_SLOTS + idx:04d}")[:4].ljust(4))
+        offset += len(entry)
+
+    total_len = offset
+    out = bytearray(b"SHPI" + struct.pack("<II", total_len, count) + b"GIMX")
+    for idx in range(count):
+        out.extend(dir_names[idx][:4].ljust(4).encode("ascii", errors="replace")[:4])
+        out.extend(struct.pack("<I", offsets[idx]))
+    if pad:
+        out.extend(b"\x00" * pad)
+    for entry in payloads:
+        out.extend(entry)
+
+    qfs = encode_refpack(bytes(out))
+    unpacked, recs = read_fsh(qfs)
+    if len(recs) != count or len(unpacked) != total_len:
+        raise RuntimeError(f"QFS round-trip failed: {len(recs)}/{count}, {len(unpacked)}/{total_len}")
+    return qfs, tex_hashes
+
+
+# ---------------------------------------------------------------------------
+# Procedural & PNG/JPG texture synthesis
+# ---------------------------------------------------------------------------
+
+def load_tile_image(path: Path, size: int) -> Image.Image:
+    img = Image.open(path).convert("RGBA")
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.Resampling.LANCZOS)
+    return img
+
+
+def make_fallback_noise(rgb: tuple[int, int, int], spread: int, size: int, seed: int) -> Image.Image:
+    rng = np.random.default_rng(seed)
+    base = np.array(rgb, dtype=np.int16)[None, None, :]
+    noise = rng.integers(-spread, spread + 1, size=(size, size, 3), dtype=np.int16)
+    arr = np.clip(base + noise, 0, 255).astype(np.uint8)
+    alpha = np.full((size, size, 1), 255, dtype=np.uint8)
+    return Image.fromarray(np.concatenate([arr, alpha], axis=2), mode="RGBA")
+
+
+def resolve_material_image(spec_mats: dict, key: str, size: int, fallback_rgb, seed: int) -> Image.Image:
+    val = spec_mats.get(key)
+    if val:
+        p = resolve_repo_path(val)
+        if p.exists():
+            return load_tile_image(p, size)
+    default_name = DEFAULT_MATERIALS.get(key)
+    if default_name:
+        for base in (ASSETS_TEX_DIR, IMPORT_TEX_DIR):
+            p = base / default_name
+            if p.exists():
+                return load_tile_image(p, size)
+    return make_fallback_noise(fallback_rgb, 18, size, seed)
+
+
+def tint_image(img: Image.Image, mult: tuple[float, float, float]) -> Image.Image:
+    arr = np.asarray(img, dtype=np.float32)
+    arr[..., 0] = np.clip(arr[..., 0] * mult[0], 0, 255)
+    arr[..., 1] = np.clip(arr[..., 1] * mult[1], 0, 255)
+    arr[..., 2] = np.clip(arr[..., 2] * mult[2], 0, 255)
+    return Image.fromarray(arr.astype(np.uint8), mode="RGBA")
+
+
+def add_snow_dust(img: Image.Image, side: str | None = None, amount: float = 0.25) -> Image.Image:
+    arr = np.asarray(img, dtype=np.float32).copy()
+    w = arr.shape[1]
+    if side == "left":
+        xs = np.linspace(1.0, 0.0, w, dtype=np.float32)[None, :]
+        mask = np.clip((xs - 0.35) * 1.9, 0.0, 1.0) * (amount * 1.8)
+    elif side == "right":
+        xs = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+        mask = np.clip((xs - 0.35) * 1.9, 0.0, 1.0) * (amount * 1.8)
+    else:
+        mask = amount * 0.45
+    snow = np.array([228.0, 238.0, 248.0], dtype=np.float32)[None, None, :]
+    m = mask[..., None] if np.ndim(mask) == 2 else mask
+    arr[..., :3] = arr[..., :3] * (1.0 - m) + snow * m
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode="RGBA")
+
+
+def add_edge_kerb_and_line(base: Image.Image, side: str, kerb_a=(205, 36, 36, 255), kerb_b=(238, 238, 232, 255)) -> Image.Image:
+    img = base.copy()
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    kw = max(6, w // 10)
+    lw = max(2, w // 28)
+    seg = h // 4
+    for i in range(4):
+        color = kerb_a if i % 2 == 0 else kerb_b
+        y0, y1 = i * seg, (i + 1) * seg if i < 3 else h
+        draw.rectangle([0, y0, kw, y1] if side == "left" else [w - kw, y0, w, y1], fill=color)
+    lx = kw + max(4, w // 20) if side == "left" else w - kw - max(4, w // 20) - lw
+    draw.rectangle([lx, 0, lx + lw, h], fill=(238, 240, 235, 255))
+    return img
+
+
+def add_center_dash(base: Image.Image, side: str, color=(242, 204, 62, 255)) -> Image.Image:
+    img = base.copy()
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    lw = max(2, w // 32)
+    y0, y1 = h // 5, int(h * 0.72)
+    draw.rectangle([w - lw, y0, w, y1] if side == "left" else [0, y0, lw, y1], fill=color)
+    return img
+
+
+def make_start_finish_road(asphalt: Image.Image, edge_side: str | None = None) -> Image.Image:
+    img = asphalt.copy()
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    cells_x, rows = 8, 2
+    cw, ch = w / cells_x, h * 0.22
+    y_start = (h - ch * rows) * 0.5
+    for ry in range(rows):
+        for cx in range(cells_x):
+            col = (242, 242, 238, 255) if (cx + ry) % 2 == 0 else (28, 30, 32, 255)
+            draw.rectangle([cx * cw, y_start + ry * ch, (cx + 1) * cw, y_start + (ry + 1) * ch], fill=col)
+    if edge_side == "left":
+        draw.rectangle([0, 0, max(6, w // 10), h], fill=(220, 42, 42, 255))
+    elif edge_side == "right":
+        draw.rectangle([w - max(6, w // 10), 0, w, h], fill=(220, 42, 42, 255))
+    return img
+
+
+def make_guardrail_wall(wall_base: Image.Image, rail_tint=(195, 202, 208, 255)) -> Image.Image:
+    img = tint_image(wall_base, (0.95, 0.95, 0.95))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, int(h * 0.26), w, int(h * 0.31)], fill=(45, 50, 56, 255))
+    draw.rectangle([0, int(h * 0.31), w, int(h * 0.56)], fill=rail_tint)
+    draw.rectangle([0, int(h * 0.41), w, int(h * 0.46)], fill=(140, 148, 156, 255))
+    draw.rectangle([0, int(h * 0.56), w, int(h * 0.61)], fill=(40, 45, 50, 255))
+    draw.rectangle([0, 0, w, int(h * 0.08)], fill=(210, 212, 210, 255))
+    for x in (w // 4, 3 * w // 4):
+        draw.rectangle([x - max(2, w // 48), int(h * 0.56), x + max(2, w // 48), h], fill=(80, 84, 88, 255))
+    return img
+
+
+def make_collision_marker_wall(wall_base: Image.Image) -> Image.Image:
+    img = tint_image(wall_base, (0.85, 0.85, 0.88))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    band_y0, band_y1 = int(h * 0.22), int(h * 0.64)
+    draw.rectangle([0, band_y0, w, band_y1], fill=(242, 240, 236, 255))
+    stripe_w = max(8, w // 4)
+    skew = (band_y1 - band_y0) // 2
+    for x in range(-w, w * 2, stripe_w * 2):
+        draw.polygon([
+            (x, band_y0), (x + stripe_w, band_y0),
+            (x + stripe_w - skew, band_y1), (x - skew, band_y1),
+        ], fill=(215, 32, 32, 255))
+    draw.rectangle([0, band_y0 - 3, w, band_y0], fill=(24, 24, 26, 255))
+    draw.rectangle([0, band_y1, w, band_y1 + 3], fill=(24, 24, 26, 255))
+    draw.rectangle([0, 0, w, max(4, h // 16)], fill=(230, 178, 36, 255))
+    return img
+
+
+def make_start_banner(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (24, 34, 52, 255))
+    draw = ImageDraw.Draw(img)
+    sq = max(4, size // 16)
+    for x in range(0, size, sq):
+        c1 = (245, 245, 242, 255) if (x // sq) % 2 == 0 else (20, 20, 22, 255)
+        c2 = (20, 20, 22, 255) if (x // sq) % 2 == 0 else (245, 245, 242, 255)
+        draw.rectangle([x, 0, x + sq, sq], fill=c1)
+        draw.rectangle([x, sq, x + sq, sq * 2], fill=c2)
+        draw.rectangle([x, size - sq * 2, x + sq, size - sq], fill=c2)
+        draw.rectangle([x, size - sq, x + sq, size], fill=c1)
+    draw.rectangle([0, int(size * 0.36), size, int(size * 0.64)], fill=(208, 38, 38, 255))
+    draw.rectangle([0, int(size * 0.42), size, int(size * 0.58)], fill=(245, 245, 240, 255))
+    for cx in (0.25, 0.50, 0.75):
+        px = int(size * cx)
+        draw.polygon([
+            (px - sq, int(size * 0.56)), (px, int(size * 0.44)), (px + sq, int(size * 0.56)),
+            (px + sq // 2, int(size * 0.56)), (px, int(size * 0.49)), (px - sq // 2, int(size * 0.56)),
+        ], fill=(24, 34, 52, 255))
+    return img
+
+
+def make_hazard_crate(wood: Image.Image) -> Image.Image:
+    img = tint_image(wood, (0.95, 0.88, 0.72))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    bw = max(4, w // 12)
+    draw.rectangle([0, 0, w - 1, h - 1], outline=(210, 152, 28, 255), width=bw)
+    draw.line([(bw, bw), (w - bw, h - bw)], fill=(65, 42, 20, 255), width=max(3, w // 24))
+    draw.line([(w - bw, bw), (bw, h - bw)], fill=(65, 42, 20, 255), width=max(3, w // 24))
+    return img
+
+
+def make_metal_texture(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (68, 74, 82, 255))
+    draw = ImageDraw.Draw(img)
+    for y in range(0, size, max(4, size // 16)):
+        draw.line([(0, y), (size, y)], fill=(78, 84, 92, 255), width=1)
+    return img
+
+
+def make_building_facade(concrete: Image.Image) -> Image.Image:
+    img = tint_image(concrete, (0.72, 0.75, 0.80))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    rows, cols = 5, 4
+    pad_x, pad_y = w // 24, h // 24
+    cw, ch = w // cols, h // rows
+    for ry in range(rows):
+        for cx in range(cols):
+            lit = (ry * 7 + cx * 13) % 5 == 0
+            col = (242, 224, 148, 255) if lit else (42, 58, 78, 255)
+            x0, y0 = cx * cw + pad_x, ry * ch + pad_y
+            x1, y1 = (cx + 1) * cw - pad_x, (ry + 1) * ch - pad_y
+            draw.rectangle([x0, y0, x1, y1], fill=col, outline=(32, 36, 42, 255))
+    return img
+
+
+def make_billboard_face(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (24, 48, 84, 255))
+    draw = ImageDraw.Draw(img)
+    m = max(4, size // 18)
+    draw.rectangle([0, 0, size - 1, size - 1], outline=(235, 238, 244, 255), width=m)
+    draw.rectangle([m * 2, int(size * 0.25), size - m * 2, int(size * 0.75)], fill=(214, 44, 42, 255))
+    draw.rectangle([m * 3, int(size * 0.36), size - m * 3, int(size * 0.64)], fill=(246, 206, 54, 255))
+    return img
+
+
+def make_chevron_sign_cutout(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pw = max(4, size // 18)
+    draw.rectangle([size // 2 - pw // 2, int(size * 0.56), size // 2 + pw // 2, size - 1], fill=(135, 140, 145, 255))
+    x0, y0, x1, y1 = int(size * 0.08), int(size * 0.14), int(size * 0.92), int(size * 0.58)
+    draw.rectangle([x0, y0, x1, y1], fill=(24, 24, 26, 255))
+    m = max(3, size // 32)
+    draw.rectangle([x0 + m, y0 + m, x1 - m, y1 - m], fill=(242, 198, 26, 255))
+    cy = (y0 + y1) // 2
+    cw = int(size * 0.22)
+    for ox in (int(size * 0.22), int(size * 0.50)):
+        draw.polygon([
+            (ox, y0 + m * 2), (ox + cw // 2, y0 + m * 2), (ox + cw, cy),
+            (ox + cw // 2, y1 - m * 2), (ox, y1 - m * 2), (ox + cw // 2, cy),
+        ], fill=(20, 20, 22, 255))
+    return img
+
+
+def make_pine_tree_cutout(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    rng = np.random.default_rng(7)
+    cx = size // 2
+    tw = max(4, int(size * 0.07))
+    draw.rectangle([cx - tw, int(size * 0.72), cx + tw, size - 1], fill=(82, 54, 34, 255))
+    layers = [
+        (0.05, 0.28, 0.14, (38, 92, 46, 255)),
+        (0.18, 0.44, 0.24, (32, 82, 40, 255)),
+        (0.32, 0.60, 0.34, (28, 74, 36, 255)),
+        (0.46, 0.76, 0.42, (24, 66, 33, 255)),
+        (0.58, 0.80, 0.36, (30, 76, 38, 255)),
+    ]
+    for yt, yb, half_w, base_col in layers:
+        y0, y1 = int(size * yt), int(size * yb)
+        hw = int(size * half_w)
+        draw.polygon([
+            (cx, y0), (cx + hw, y1), (cx + hw // 2, y1 - int(size * 0.03)),
+            (cx, y1), (cx - hw // 2, y1 - int(size * 0.03)), (cx - hw, y1),
+        ], fill=base_col)
+    arr = np.asarray(img).copy()
+    mask = (arr[..., 3] > 128) & (arr[..., 1] > arr[..., 0])
+    ys, xs = np.where(mask)
+    if len(ys):
+        delta = rng.integers(-16, 24, size=len(ys))
+        arr[ys, xs, 0] = np.clip(arr[ys, xs, 0].astype(int) + delta // 2, 0, 255)
+        arr[ys, xs, 1] = np.clip(arr[ys, xs, 1].astype(int) + delta, 0, 255)
+        arr[ys, xs, 2] = np.clip(arr[ys, xs, 2].astype(int) + delta // 3, 0, 255)
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def build_material_library(
+    spec_mats: dict,
+    used_themes: set[str],
+    extra_tex_paths: list[tuple[str, str, bool]],
+    size: int,
+) -> tuple[list[Image.Image], dict[str, tuple[int, bool]]]:
+    """Return (images, mapping) where mapping values are (HORIZON_SLOTS + idx, is_cutout)."""
+    asphalt = tint_image(resolve_material_image(spec_mats, "asphalt", size, (76, 78, 82), 1), (0.95, 0.95, 0.98))
+    grass = tint_image(resolve_material_image(spec_mats, "grass", size, (68, 108, 52), 2), (0.86, 1.04, 0.78))
+    rock = tint_image(resolve_material_image(spec_mats, "rock", size, (108, 104, 96), 3), (0.96, 0.94, 0.90))
+    wall = resolve_material_image(spec_mats, "wall", size, (132, 130, 126), 4)
+    wood = resolve_material_image(spec_mats, "wood", size, (140, 102, 66), 5)
+    concrete = tint_image(resolve_material_image(spec_mats, "concrete", size, (186, 188, 190), 6), (0.88, 0.90, 0.92))
+
+    entries: list[tuple[str, Image.Image, bool]] = [
+        ("start_l", make_start_finish_road(asphalt, "left"), False),
+        ("start_c", make_start_finish_road(asphalt, None), False),
+        ("start_r", make_start_finish_road(asphalt, "right"), False),
+        ("wall_marker", make_collision_marker_wall(concrete), False),
+        ("banner", make_start_banner(size), False),
+        ("pillar", concrete, False),
+        ("metal", make_metal_texture(size), False),
+        ("lamp_head", Image.new("RGBA", (size, size), (255, 248, 210, 255)), False),
+        ("building", make_building_facade(concrete), False),
+        ("billboard", make_billboard_face(size), False),
+        ("crate", make_hazard_crate(wood), False),
+        ("tree", load_tile_image(resolve_repo_path(spec_mats["tree"]), size)
+         if spec_mats.get("tree") and resolve_repo_path(spec_mats["tree"]).exists()
+         else make_pine_tree_cutout(size), True),
+        ("sign", load_tile_image(resolve_repo_path(spec_mats["sign"]), size)
+         if spec_mats.get("sign") and resolve_repo_path(spec_mats["sign"]).exists()
+         else make_chevron_sign_cutout(size), True),
+    ]
+    seen = {e[0] for e in entries}
+
+    def add_mat(key: str, img: Image.Image, cutout: bool = False):
+        if key not in seen:
+            seen.add(key)
+            entries.append((key, img, cutout))
+
+    if "alpine" in used_themes or "desert" in used_themes:
+        add_mat("road_cl", add_center_dash(asphalt, "left"))
+        add_mat("road_cr", add_center_dash(asphalt, "right"))
+    if "alpine" in used_themes:
+        add_mat("road_l", add_edge_kerb_and_line(asphalt, "left"))
+        add_mat("road_r", add_edge_kerb_and_line(asphalt, "right"))
+        add_mat("grass", grass)
+        add_mat("rock", rock)
+        add_mat("wall_guard", make_guardrail_wall(wall))
+
+    if "snow" in used_themes:
+        snow = resolve_material_image(spec_mats, "snow", size, (218, 228, 240), 11)
+        s_asph = add_snow_dust(asphalt, None, 0.22)
+        add_mat("snow_road_l", add_edge_kerb_and_line(add_snow_dust(asphalt, "left", 0.45), "left",
+                                                      (64, 128, 208, 255), (242, 246, 252, 255)))
+        add_mat("snow_road_cl", add_center_dash(s_asph, "left", (236, 242, 248, 255)))
+        add_mat("snow_road_cr", add_center_dash(s_asph, "right", (236, 242, 248, 255)))
+        add_mat("snow_road_r", add_edge_kerb_and_line(add_snow_dust(asphalt, "right", 0.45), "right",
+                                                      (64, 128, 208, 255), (242, 246, 252, 255)))
+        add_mat("snow", snow)
+        add_mat("snow_wall", make_guardrail_wall(tint_image(concrete, (0.94, 0.98, 1.06)), (210, 224, 240, 255)))
+        add_mat("snow_rock", add_snow_dust(rock, None, 0.58))
+
+    if "dirt" in used_themes or "desert" in used_themes:
+        dirt = resolve_material_image(spec_mats, "dirt", size, (156, 122, 82), 12)
+        d_rock = resolve_material_image(spec_mats, "desert_rock", size, (162, 118, 78), 13)
+        add_mat("dirt", dirt)
+        add_mat("desert_rock", d_rock)
+        add_mat("desert_wall", make_guardrail_wall(tint_image(d_rock, (1.05, 0.95, 0.85)), (212, 184, 140, 255)))
+    if "dirt" in used_themes:
+        dirt_road = tint_image(dirt, (0.86, 0.82, 0.78))
+        add_mat("dirt_road_l", add_edge_kerb_and_line(dirt_road, "left", (186, 142, 86, 255), (124, 92, 58, 255)))
+        add_mat("dirt_road_c", dirt_road)
+        add_mat("dirt_road_r", add_edge_kerb_and_line(dirt_road, "right", (186, 142, 86, 255), (124, 92, 58, 255)))
+    if "desert" in used_themes:
+        warm_a = tint_image(asphalt, (1.06, 0.99, 0.90))
+        add_mat("desert_road_l", add_edge_kerb_and_line(warm_a, "left", (214, 134, 42, 255), (242, 234, 212, 255)))
+        add_mat("desert_road_r", add_edge_kerb_and_line(warm_a, "right", (214, 134, 42, 255), (242, 234, 212, 255)))
+
+    if "city" in used_themes:
+        dark_a = tint_image(asphalt, (0.76, 0.78, 0.84))
+        add_mat("city_road_l", add_edge_kerb_and_line(dark_a, "left", (222, 182, 34, 255), (228, 232, 238, 255)))
+        add_mat("city_road_cl", add_center_dash(dark_a, "left", (245, 245, 248, 255)))
+        add_mat("city_road_cr", add_center_dash(dark_a, "right", (245, 245, 248, 255)))
+        add_mat("city_road_r", add_edge_kerb_and_line(dark_a, "right", (222, 182, 34, 255), (228, 232, 238, 255)))
+        add_mat("city_verge", tint_image(concrete, (0.74, 0.76, 0.80)))
+        add_mat("city_wall", make_guardrail_wall(concrete, (215, 218, 224, 255)))
+        add_mat("city_outer", tint_image(concrete, (0.54, 0.56, 0.62)))
+
+    for key, path_str, cutout in extra_tex_paths:
+        if key in seen:
+            continue
+        p = resolve_repo_path(path_str)
+        add_mat(key, load_tile_image(p, size) if p.exists() else make_fallback_noise((168, 160, 148), 24, size, 99), cutout)
+
+    images = [e[1] for e in entries]
+    # IMPORTANT: offset every material's QFS index past HOR1..HOR8 (slots 0..7).
+    mapping = {name: (HORIZON_SLOTS + idx, cutout) for idx, (name, _, cutout) in enumerate(entries)}
+    return images, mapping
+
+
+# ---------------------------------------------------------------------------
+# Closed 3D Catmull-Rom spline + jumps + arc-length resampling + frames
+# ---------------------------------------------------------------------------
+
+def catmull_rom(p0, p1, p2, p3, t):
+    t2 = t * t
+    t3 = t2 * t
+    return 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+    )
+
+
+def sample_closed_spline(
+    control_points: list[dict],
+    blocks: int,
+    jumps: list[dict] | None = None,
+    paint: list[dict] | None = None,
+    sculpt: list[dict] | None = None,
+) -> list[dict]:
+    n_cp = len(control_points)
+    if n_cp < 4:
+        raise ValueError("Track needs at least 4 control points")
+
+    keys = ("x", "z", "y", "bank_deg", "road_half", "verge_left", "verge_right", "wall_height")
+    defaults = {
+        "y": 0.0, "bank_deg": 0.0, "road_half": 9.0,
+        "verge_left": 3.5, "verge_right": 3.5, "wall_height": 2.4,
+    }
+    cps = []
+    for cp in control_points:
+        row = {k: float(cp.get(k, defaults.get(k, 0.0))) for k in keys}
+        row["marker"] = bool(cp.get("marker", False))
+        theme = str(cp.get("theme", "alpine")).strip().lower()
+        row["theme"] = theme if theme in THEMES else "alpine"
+        style = str(cp.get("style", "canyon")).strip().lower()
+        row["style"] = style if style in CROSS_STYLES else "canyon"
+        cps.append(row)
+
+    sub = 64
+    dense = []
+    for i in range(n_cp):
+        c0, c1, c2, c3 = cps[(i - 1) % n_cp], cps[i], cps[(i + 1) % n_cp], cps[(i + 2) % n_cp]
+        for j in range(sub):
+            t = j / sub
+            sample = {k: catmull_rom(c0[k], c1[k], c2[k], c3[k], t) for k in keys}
+            sample["marker"] = c1["marker"] if t < 0.5 else c2["marker"]
+            sample["theme"] = c1["theme"] if t < 0.5 else c2["theme"]
+            sample["style"] = c1["style"] if t < 0.5 else c2["style"]
+            dense.append(sample)
+
+    arc = [0.0]
+    for i in range(len(dense)):
+        a, b = dense[i], dense[(i + 1) % len(dense)]
+        arc.append(arc[-1] + math.sqrt((b["x"] - a["x"]) ** 2 + (b["y"] - a["y"]) ** 2 + (b["z"] - a["z"]) ** 2))
+    total_len = arc[-1]
+
+    n_slices = blocks * SLICES_PER_BLOCK
+    slices = []
+    di = 0
+    for s in range(n_slices):
+        target = (s / n_slices) * total_len
+        while di + 1 < len(dense) and arc[di + 1] < target:
+            di += 1
+        s0, s1 = dense[di], dense[(di + 1) % len(dense)]
+        f = max(0.0, min(1.0, (target - arc[di]) / max(1e-8, arc[di + 1] - arc[di])))
+        rec = {k: s0[k] + (s1[k] - s0[k]) * f for k in keys}
+        rec["marker_hint"] = s0["marker"] or s1["marker"]
+        rec["theme"] = s0["theme"] if f < 0.5 else s1["theme"]
+        rec["style"] = s0["style"] if f < 0.5 else s1["style"]
+        rec["arc"] = target
+        rec["total_len"] = total_len
+        rec["spacing"] = total_len / n_slices
+        rec["jump_marker"] = False
+        rec["marker_override"] = None
+        rec["road_tex"] = None
+        rec["verge_tex"] = None
+        rec["wall_tex"] = None
+        rec["outer_tex"] = None
+        slices.append(rec)
+
+    # Apply slice-level paint strokes (theme, style, marker, or custom PNG textures).
+    for stroke in (paint or []):
+        s0 = int(stroke.get("start", 0)) % n_slices
+        s1 = int(stroke.get("end", s0)) % n_slices
+        if s0 <= s1:
+            indices = range(s0, s1 + 1)
+        else:
+            indices = list(range(s0, n_slices)) + list(range(0, s1 + 1))
+        for idx in indices:
+            sl = slices[idx]
+            if stroke.get("theme") in THEMES:
+                sl["theme"] = str(stroke["theme"]).strip().lower()
+            if stroke.get("style") in CROSS_STYLES:
+                sl["style"] = str(stroke["style"]).strip().lower()
+            if "marker" in stroke and stroke["marker"] is not None:
+                sl["marker_override"] = bool(stroke["marker"])
+            for tkey in ("road_tex", "verge_tex", "wall_tex", "outer_tex"):
+                if tkey in stroke:
+                    sl[tkey] = str(stroke[tkey]).strip() or None
+
+    # Apply slice-level sculpt deltas (elevation, banking, road width, wall height).
+    for sc in (sculpt or []):
+        idx = int(sc.get("s", 0)) % n_slices
+        sl = slices[idx]
+        if "dy" in sc:
+            sl["y"] += float(sc["dy"])
+        if "dbank" in sc:
+            sl["bank_deg"] = max(-18.0, min(18.0, sl["bank_deg"] + float(sc["dbank"])))
+        if "droad" in sc:
+            sl["road_half"] = max(5.0, min(16.0, sl["road_half"] + float(sc["droad"])))
+        if "dwall" in sc:
+            sl["wall_height"] = max(1.1, min(6.0, sl["wall_height"] + float(sc["dwall"])))
+
+    # Apply shaped jump ramps BEFORE computing normals/forwards/curvature.
+    for jmp in (jumps or []):
+        j_start = int(jmp.get("slice", 0)) % n_slices
+        j_len = max(6, int(jmp.get("length", 16)))
+        j_height = float(jmp.get("height", 4.0))
+        ratio = max(0.25, min(0.85, float(jmp.get("launch_ratio", 0.65))))
+        j_mark = bool(jmp.get("marker", True))
+        for k in range(j_len + 1):
+            u = k / j_len
+            dy = (j_height * (math.sin(0.5 * math.pi * (u / ratio)) ** 2)
+                  if u <= ratio
+                  else j_height * (math.cos(0.5 * math.pi * ((u - ratio) / (1.0 - ratio))) ** 2))
+            idx = (j_start + k) % n_slices
+            slices[idx]["y"] += dy
+            if j_mark:
+                slices[idx]["jump_marker"] = True
+
+    for s in range(n_slices):
+        pm, pp = slices[(s - 1) % n_slices], slices[(s + 1) % n_slices]
+        fwd = v_norm(v_sub((pp["x"], pp["y"], pp["z"]), (pm["x"], pm["y"], pm["z"])), (0.0, 0.0, 1.0))
+        flat_right = v_norm(v_cross((0.0, 1.0, 0.0), fwd), (1.0, 0.0, 0.0))
+        up0 = v_norm(v_cross(fwd, flat_right), (0.0, 1.0, 0.0))
+        bank = math.radians(slices[s]["bank_deg"])
+        cb, sb = math.cos(bank), math.sin(bank)
+        right = v_norm((cb * flat_right[0] + sb * up0[0], cb * flat_right[1] + sb * up0[1], cb * flat_right[2] + sb * up0[2]), flat_right)
+        normal = v_norm((-sb * flat_right[0] + cb * up0[0], -sb * flat_right[1] + cb * up0[1], -sb * flat_right[2] + cb * up0[2]), up0)
+
+        road_half = max(5.0, slices[s]["road_half"])
+        left_wall = road_half + max(1.0, slices[s]["verge_left"])
+        right_wall = road_half + max(1.0, slices[s]["verge_right"])
+        style = slices[s]["style"]
+        wh = slices[s]["wall_height"]
+        if style == "vista":
+            wh = min(wh, 1.25)
+        elif style == "bridge":
+            wh = min(wh, 1.35)
+
+        slices[s]["pos"] = (slices[s]["x"], slices[s]["y"], slices[s]["z"])
+        slices[s]["forward"] = fwd
+        slices[s]["right"] = right
+        slices[s]["normal"] = normal
+        slices[s]["road_half"] = road_half
+        slices[s]["left_wall"] = left_wall
+        slices[s]["right_wall"] = right_wall
+        slices[s]["wall_height"] = max(1.1, wh)
+
+    for s in range(n_slices):
+        f0 = slices[(s - 2) % n_slices]["forward"]
+        f1 = slices[(s + 2) % n_slices]["forward"]
+        a0, a1 = math.atan2(f0[0], f0[2]), math.atan2(f1[0], f1[2])
+        da = (a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi
+        curv = da / max(4.0 * slices[s]["spacing"], 1e-6)
+        slices[s]["curvature"] = curv
+        mo = slices[s].get("marker_override")
+        if mo is not None:
+            slices[s]["marker_left"] = bool(mo)
+            slices[s]["marker_right"] = bool(mo)
+        else:
+            slices[s]["marker_left"] = slices[s]["marker_hint"] or slices[s]["jump_marker"] or curv > 0.008
+            slices[s]["marker_right"] = slices[s]["marker_hint"] or slices[s]["jump_marker"] or curv < -0.008
+
+        # Clamp inner terrain skirt width so tight curves never fold over themselves.
+        base_skirt = 35.0
+        skirt_l = skirt_r = base_skirt
+        if abs(curv) > 1e-4:
+            rad = 1.0 / abs(curv)
+            if curv > 0:  # turning right -> right side is inside
+                skirt_r = min(base_skirt, max(4.5, 0.78 * rad - slices[s]["right_wall"]))
+            else:         # turning left -> left side is inside
+                skirt_l = min(base_skirt, max(4.5, 0.78 * rad - slices[s]["left_wall"]))
+        slices[s]["skirt_left"] = skirt_l
+        slices[s]["skirt_right"] = skirt_r
+
+    return slices
+
+
+def skirt_height_delta(style: str, wall_h: float) -> float:
+    if style == "vista":
+        return -8.0
+    if style == "bridge":
+        return -12.0
+    return wall_h + 2.5
+
+
+def cross_section_points(sl: dict) -> list[tuple[float, float, float]]:
+    p, r, n = sl["pos"], sl["right"], sl["normal"]
+    rh, lw, rw, wh = sl["road_half"], sl["left_wall"], sl["right_wall"], sl["wall_height"]
+    skirt_l, skirt_r = sl.get("skirt_left", 35.0), sl.get("skirt_right", 35.0)
+    outer_y = skirt_height_delta(sl.get("style", "canyon"), wh)
+    profile = [
+        (-lw - skirt_l, outer_y),
+        (-lw - 0.15, wh),
+        (-lw, 0.0),
+        (-rh, 0.0),
+        (-rh * 0.5, 0.0),
+        (0.0, 0.0),
+        (rh * 0.5, 0.0),
+        (rh, 0.0),
+        (rw, 0.0),
+        (rw + 0.15, wh),
+        (rw + skirt_r, outer_y),
+    ]
+    return [
+        (p[0] + lat * r[0] + h * n[0], p[1] + lat * r[1] + h * n[1], p[2] + lat * r[2] + h * n[2])
+        for lat, h in profile
+    ]
+
+
+# ---------------------------------------------------------------------------
+# FRD texture-block table (with 2048-entry safety guard)
+# ---------------------------------------------------------------------------
+
+class TexBlockTable:
+    def __init__(self, mat_map: dict[str, tuple[int, bool]], base_side: int = COL_TEX_SIZE):
+        self.mat_map = mat_map
+        self.base_side = base_side
+        self.blocks: list[bytes] = []
+        self.cache: dict[tuple, int] = {}
+
+    def get(self, name: str, uvs=None, flags: int | None = None, quant: int = 0) -> int:
+        qfs_idx, is_cutout = self.mat_map[name]
+        if flags is None:
+            flags = 0x04 if is_cutout else 0x00
+        if uvs is None:
+            uvs = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+        if quant > 0:
+            uvs = tuple(round(float(x) * quant) / quant for x in uvs)
+        else:
+            uvs = tuple(round(float(x), 4) for x in uvs)
+        key = (qfs_idx, flags, uvs)
+        if key in self.cache:
+            return self.cache[key]
+        if len(self.blocks) >= MAX_TEXBLOCKS:
+            for (k_qfs, k_flg, _), k_idx in self.cache.items():
+                if k_qfs == qfs_idx and k_flg == flags:
+                    return k_idx
+            return 0
+        # Offset +44 (0x2c) MUST be 0 so native_loading.cpp resolves qfs_idx inside trNN0.qfs.
+        tb = struct.pack(
+            "<HH4s8f5BH",
+            self.base_side, self.base_side,
+            b"\x00\x00\x00\x00",
+            *uvs,
+            flags, 0, 0, 0, 0,
+            qfs_idx,
+        )
+        idx = len(self.blocks)
+        self.blocks.append(tb)
+        self.cache[key] = idx
+        return idx
+
+
+# ---------------------------------------------------------------------------
+# 3D Baked Object Builders (with sub_41b640 corner-order fix: p1, p0, p3, p2)
+# ---------------------------------------------------------------------------
+
+def pack_obj_poly(v0: int, v1: int, v2: int, v3: int, tex_id: int, double_sided: bool = False) -> bytes:
+    """Pack an FRD object polygon so sub_41b640 reconstructs (v0, v1, v2, v3) cleanly.
+
+    src/nfs3hp/native_vertices.cpp:5056-5059 reads object corners as (p1, p0, p3, p2).
+    """
+    poly_flags = 0x10 if double_sided else 0x00
+    return struct.pack("<4HHBBH", v1, v0, v3, v2, tex_id, 0, poly_flags, 0)
+
+
+def _obj_quad(verts, polys, p0, p1, p2, p3, tex_id, double_sided: bool = False):
+    base = len(verts)
+    verts.extend([p0, p1, p2, p3])
+    polys.append(pack_obj_poly(base, base + 1, base + 2, base + 3, tex_id, double_sided))
+
+
+def _box_mesh(cx, cy, cz, sx, sy, sz, right, up, fwd, tex_id):
+    hx, hz = sx * 0.5, sz * 0.5
+
+    def pt(lx, ly, lz):
+        return (
+            cx + lx * right[0] + ly * up[0] + lz * fwd[0],
+            cy + lx * right[1] + ly * up[1] + lz * fwd[1],
+            cz + lx * right[2] + ly * up[2] + lz * fwd[2],
+        )
+
+    c000, c100 = pt(-hx, 0.0, -hz), pt(+hx, 0.0, -hz)
+    c101, c001 = pt(+hx, 0.0, +hz), pt(-hx, 0.0, +hz)
+    c010, c110 = pt(-hx, sy, -hz), pt(+hx, sy, -hz)
+    c111, c011 = pt(+hx, sy, +hz), pt(-hx, sy, +hz)
+
+    verts, polys = [], []
+    # Outward-facing CW winding when viewed from outside (left-handed Y-up: +Y up, +Z fwd, +X right).
+    for a, b, c, d in (
+        (c010, c110, c100, c000),  # back (-Z)
+        (c111, c011, c001, c101),  # front (+Z)
+        (c011, c010, c000, c001),  # left (-X)
+        (c110, c111, c101, c100),  # right (+X)
+        (c011, c111, c110, c010),  # top (+Y)
+        (c000, c100, c101, c001),  # bottom (-Y)
+    ):
+        _obj_quad(verts, polys, a, b, c, d, tex_id)
+    return verts, polys
+
+
+def _append_submesh(v_all, p_all, vv, pp):
+    off = len(v_all)
+    v_all.extend(vv)
+    for poly in pp:
+        a, b, c, d, t, f0, f1, an = struct.unpack("<4HHBBH", poly)
+        p_all.append(struct.pack("<4HHBBH", a + off, b + off, c + off, d + off, t, f0, f1, an))
+
+
+def _rotate_local_vec(x, y, z, right, up, fwd):
+    return (
+        x * right[0] + y * up[0] + z * fwd[0],
+        x * right[1] + y * up[1] + z * fwd[1],
+        x * right[2] + y * up[2] + z * fwd[2],
+    )
+
+
+def _uv_quant_for_tris(tri_count: int) -> int:
+    if tri_count > 600:
+        return 8
+    if tri_count > 120:
+        return 16
+    return 32
+
+
+def load_nfs3_mesh(path: Path, scale: float, right, up, fwd, tex_table: TexBlockTable, tex_key: str,
+                   cutout: bool = False, double_sided: bool = False):
+    raw_v, raw_t = [], []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0].split()[:2] != ["nfs3-model", "1"]:
+        raise ValueError(f"{path}: not an nfs3-model 1 .mesh file")
+    for line in lines[1:]:
+        w = line.split()
+        if not w:
+            continue
+        if w[0] == "v" and len(w) >= 7:
+            raw_v.append((float(w[1]) * scale, float(w[2]) * scale, float(w[3]) * scale,
+                          float(w[4]), float(w[5]), float(w[6])))
+        elif w[0] == "t" and len(w) >= 5:
+            raw_t.append((int(w[1]), int(w[2]), int(w[3]), int(w[4])))
+
+    lod0 = [t for t in raw_t if t[3] == 0]
+    tris = lod0 if lod0 else raw_t
+    if not tris:
+        return [], [], []
+
+    quant = _uv_quant_for_tris(len(tris))
+    flags = 0x04 if cutout else 0x00
+
+    used_map: dict[int, int] = {}
+    verts, shades, polys = [], [], []
+
+    def emit_vert(idx: int) -> int:
+        if idx in used_map:
+            return used_map[idx]
+        x, y, z, _, _, sh = raw_v[idx]
+        verts.append(_rotate_local_vec(x, y, z, right, up, fwd))
+        lum = clamp_int(sh * 235.0, 95, 250)
+        shades.append((lum, lum, lum, 255))
+        ni = len(verts) - 1
+        used_map[idx] = ni
+        return ni
+
+    for a, b, c, _ in tris:
+        if max(a, b, c) >= len(raw_v):
+            continue
+        va, vb, vc = emit_vert(a), emit_vert(b), emit_vert(c)
+        ua, va_t = raw_v[a][3], raw_v[a][4]
+        ub, vb_t = raw_v[b][3], raw_v[b][4]
+        uc, vc_t = raw_v[c][3], raw_v[c][4]
+        tex_id = tex_table.get(tex_key, uvs=(ua, va_t, ub, vb_t, uc, vc_t, uc, vc_t), flags=flags, quant=quant)
+        # sub_41b640 reads (p1, p0, p3, p2) -> reconstructs (va, vb, vc, vc) with matching UVs.
+        polys.append(pack_obj_poly(va, vb, vc, vc, tex_id, double_sided=double_sided))
+
+    return verts, shades, polys
+
+
+def load_obj_mesh(path: Path, scale: float, right, up, fwd, tex_table: TexBlockTable, tex_key: str,
+                  cutout: bool = False, double_sided: bool = False):
+    raw_v, raw_vt, faces = [], [], []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.strip().split()
+        if not parts:
+            continue
+        if parts[0] == "v" and len(parts) >= 4:
+            raw_v.append(_rotate_local_vec(float(parts[1]) * scale, float(parts[2]) * scale,
+                                           float(parts[3]) * scale, right, up, fwd))
+        elif parts[0] == "vt" and len(parts) >= 3:
+            raw_vt.append((float(parts[1]), 1.0 - float(parts[2])))
+        elif parts[0] == "f" and len(parts) >= 4:
+            corners = []
+            for tok in parts[1:]:
+                sp = tok.split("/")
+                vi = int(sp[0])
+                vi = vi - 1 if vi > 0 else len(raw_v) + vi
+                ti = None
+                if len(sp) >= 2 and sp[1]:
+                    ti = int(sp[1])
+                    ti = ti - 1 if ti > 0 else len(raw_vt) + ti
+                corners.append((vi, ti))
+            if len(corners) == 4:
+                faces.append(corners)
+            else:
+                for k in range(1, len(corners) - 1):
+                    faces.append([corners[0], corners[k], corners[k + 1], corners[k + 1]])
+
+    quant = _uv_quant_for_tris(len(faces))
+    flags = 0x04 if cutout else 0x00
+    shades = [(225, 225, 225, 255) for _ in raw_v]
+    polys = []
+    for fc in faces:
+        idxs = [c[0] for c in fc]
+        uvs = []
+        for _, ti in fc:
+            uvs.extend(raw_vt[ti] if (ti is not None and 0 <= ti < len(raw_vt)) else (0.0, 0.0))
+        tex_id = tex_table.get(tex_key, uvs=tuple(uvs), flags=flags, quant=quant)
+        polys.append(pack_obj_poly(idxs[0], idxs[1], idxs[2], idxs[3], tex_id, double_sided=double_sided))
+    return raw_v, shades, polys
+
+
+def _prop_tex_key(path_str: str) -> str:
+    return f"prop_{hashlib.sha1(path_str.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _paint_tex_key(path_str: str) -> str:
+    return f"paint_{hashlib.sha1(path_str.encode('utf-8')).hexdigest()[:8]}"
+
+
+def collect_painted_textures(slices: list[dict]) -> list[tuple[str, str, bool]]:
+    found = {}
+    for sl in slices:
+        for tkey in ("road_tex", "verge_tex", "wall_tex", "outer_tex"):
+            p = sl.get(tkey)
+            if p:
+                key = _paint_tex_key(p)
+                if key not in found:
+                    found[key] = (key, p, False)
+    return list(found.values())
+
+
+def collect_custom_prop_textures(objects_spec: list[dict]) -> list[tuple[str, str, bool]]:
+    found = {}
+    for obj in objects_spec:
+        t = str(obj.get("type", "")).lower()
+        tex_path = None
+        cutout = bool(obj.get("cutout", False))
+        if t in BUILTIN_MODELS:
+            meta = BUILTIN_MODELS[t]
+            tex_path = obj.get("texture") or meta["texture"]
+            cutout = bool(obj.get("cutout", meta["cutout"]))
+        elif t in ("mesh", "obj") and obj.get("texture"):
+            tex_path = obj["texture"]
+        if tex_path:
+            key = _prop_tex_key(tex_path)
+            if key not in found:
+                found[key] = (key, tex_path, cutout)
+    return list(found.values())
+
+
+def build_object_geometry(obj_spec: dict, sl: dict, tex_table: TexBlockTable):
+    kind_name = str(obj_spec.get("type", "crate")).lower()
+    across = float(obj_spec.get("across", 0.0))
+    up_off = float(obj_spec.get("up", 0.0))
+    default_scale = BUILTIN_MODELS[kind_name]["default_scale"] if kind_name in BUILTIN_MODELS else 1.0
+    scale = float(obj_spec.get("scale", default_scale))
+    yaw_deg = float(obj_spec.get("yaw", 0.0))
+
+    p, r, n, f = sl["pos"], sl["right"], sl["normal"], sl["forward"]
+    ox = p[0] + across * r[0] + up_off * n[0]
+    oy = p[1] + across * r[1] + up_off * n[1]
+    oz = p[2] + across * r[2] + up_off * n[2]
+
+    # Optional vertical altitude along world +Y (supports aerial props like zeppelins).
+    alt_mode = str(obj_spec.get("alt_mode", "rel")).strip().lower()
+    if "altitude" in obj_spec and obj_spec["altitude"] is not None:
+        alt_val = float(obj_spec["altitude"])
+        if alt_mode == "abs":
+            oy = alt_val
+        else:
+            oy += alt_val
+
+    yaw = math.radians(yaw_deg)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    oright = v_norm((r[0] * cy + f[0] * sy, 0.0, r[2] * cy + f[2] * sy), r)
+    ofwd = v_norm((-r[0] * sy + f[0] * cy, 0.0, -r[2] * sy + f[2] * cy), f)
+    oup = (0.0, 1.0, 0.0)
+
+    verts, shades, polys = [], [], []
+    xobj_kind, b16 = 1, 4
+    uv_upright = (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0)
+
+    if kind_name == "tree":
+        # 1:1 natural pine aspect ratio (matches make_pine_tree_cutout), double-sided flag 0x10.
+        tex_id = tex_table.get("tree", uvs=uv_upright, flags=0x04)
+        hw, ht = 4.4 * scale, 8.8 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, -hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, -hw, oright, oup, ofwd),
+        ]
+        polys = [
+            pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True),
+            pack_obj_poly(4, 5, 6, 7, tex_id, double_sided=True),
+        ]
+        xobj_kind, b16 = 1, 9
+    elif kind_name == "sign":
+        tex_id = tex_table.get("sign", uvs=uv_upright, flags=0x04)
+        hw, ht = 1.8 * scale, 3.4 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+        ]
+        polys = [pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True)]
+        xobj_kind, b16 = 2, 9
+    elif kind_name == "lamp":
+        # Real street lamp: slim metal pole + overhang arm reaching toward the road + lamp head.
+        arm_dir = 1.0 if across < 0 else -1.0
+        v_all, p_all = [], []
+        vv, pp = _box_mesh(0.0, 0.0, 0.0, 0.22 * scale, 6.2 * scale, 0.22 * scale, oright, oup, ofwd, tex_table.get("metal"))
+        _append_submesh(v_all, p_all, vv, pp)
+        vv, pp = _box_mesh(arm_dir * 0.85 * scale * oright[0], 5.95 * scale, arm_dir * 0.85 * scale * oright[2],
+                           1.7 * scale, 0.16 * scale, 0.16 * scale, oright, oup, ofwd, tex_table.get("metal"))
+        _append_submesh(v_all, p_all, vv, pp)
+        vv, pp = _box_mesh(arm_dir * 1.55 * scale * oright[0], 5.75 * scale, arm_dir * 1.55 * scale * oright[2],
+                           0.75 * scale, 0.22 * scale, 0.42 * scale, oright, oup, ofwd, tex_table.get("lamp_head"))
+        _append_submesh(v_all, p_all, vv, pp)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = 1, 9
+    elif kind_name == "pillar":
+        verts, polys = _box_mesh(0.0, 0.0, 0.0, 1.8 * scale, 5.0 * scale, 1.8 * scale, oright, oup, ofwd, tex_table.get("pillar"))
+        xobj_kind, b16 = 1, 4
+    elif kind_name == "barrier":
+        verts, polys = _box_mesh(0.0, 0.0, 0.0, 4.2 * scale, 1.35 * scale, 0.9 * scale, oright, oup, ofwd, tex_table.get("wall_marker"))
+        xobj_kind, b16 = 1, 4
+    elif kind_name == "crate":
+        verts, polys = _box_mesh(0.0, 0.0, 0.0, 1.8 * scale, 1.8 * scale, 1.8 * scale, oright, oup, ofwd, tex_table.get("crate"))
+        xobj_kind, b16 = 1, 4
+    elif kind_name == "building":
+        verts, polys = _box_mesh(0.0, 0.0, 0.0, 8.5 * scale, 11.0 * scale, 6.5 * scale, oright, oup, ofwd, tex_table.get("building"))
+        xobj_kind, b16 = 1, 4
+    elif kind_name == "billboard":
+        v_all, p_all = [], []
+        for lx in (-2.4 * scale, 2.4 * scale):
+            vv, pp = _box_mesh(lx * oright[0], 0.0, lx * oright[2], 0.35 * scale, 4.5 * scale, 0.35 * scale,
+                               oright, oup, ofwd, tex_table.get("metal"))
+            _append_submesh(v_all, p_all, vv, pp)
+        vv, pp = _box_mesh(0.0, 3.6 * scale, 0.0, 6.4 * scale, 2.6 * scale, 0.35 * scale,
+                           oright, oup, ofwd, tex_table.get("billboard"))
+        _append_submesh(v_all, p_all, vv, pp)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = 1, 4
+    elif kind_name == "zeppelin":
+        # Procedural tapered airship (~22 m long) for instant aerial/skybox placement.
+        hull_tex = tex_table.get("billboard")
+        cap_tex = tex_table.get("pillar")
+        fin_tex = tex_table.get("wall_marker")
+        gon_tex = tex_table.get("metal")
+        v_all, p_all = [], []
+        def _zseg(lz, cy, sx, sy, sz, tid):
+            vv, pp = _box_mesh(lz * ofwd[0], cy, lz * ofwd[2], sx, sy, sz, oright, oup, ofwd, tid)
+            _append_submesh(v_all, p_all, vv, pp)
+        # Main hull + tapered nose/tail rings
+        _zseg(0.0,         -3.2 * scale, 6.4 * scale, 6.4 * scale, 10.0 * scale, hull_tex)
+        _zseg(6.8 * scale, -2.5 * scale, 5.0 * scale, 5.0 * scale,  3.8 * scale, cap_tex)
+        _zseg(-6.8 * scale,-2.5 * scale, 5.0 * scale, 5.0 * scale,  3.8 * scale, cap_tex)
+        _zseg(9.8 * scale, -1.4 * scale, 2.8 * scale, 2.8 * scale,  2.4 * scale, cap_tex)
+        _zseg(-9.8 * scale,-1.4 * scale, 2.8 * scale, 2.8 * scale,  2.4 * scale, cap_tex)
+        # 4 tail fins
+        _zseg(-8.4 * scale,  2.2 * scale, 0.35 * scale, 2.6 * scale, 3.4 * scale, fin_tex)
+        _zseg(-8.4 * scale, -4.8 * scale, 0.35 * scale, 2.6 * scale, 3.4 * scale, fin_tex)
+        for sx_fin in (-3.6 * scale, 3.6 * scale):
+            vv, pp = _box_mesh(sx_fin * oright[0] - 8.4 * scale * ofwd[0], -0.2 * scale,
+                               sx_fin * oright[2] - 8.4 * scale * ofwd[2],
+                               2.6 * scale, 0.35 * scale, 3.4 * scale, oright, oup, ofwd, fin_tex)
+            _append_submesh(v_all, p_all, vv, pp)
+        # Underside gondola
+        _zseg(0.5 * scale, -4.9 * scale, 2.2 * scale, 1.7 * scale, 5.2 * scale, gon_tex)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = int(obj_spec.get("kind", 1)), 4
+    elif kind_name == "arch":
+        # Properly aligned along slice right vector `r` with tiled banner UV (4:1 repeat).
+        lw, rw = sl["left_wall"], sl["right_wall"]
+        span = lw + rw + 2.0
+        mid_shift = (rw - lw) * 0.5
+        pillar_tex = tex_table.get("metal")
+        banner_tex = tex_table.get("banner", uvs=(0.0, 0.0, 4.0, 0.0, 4.0, 1.0, 0.0, 1.0))
+        leg_h, beam_h = 7.4 * scale, 1.8 * scale
+        v_all, p_all = [], []
+        for lx in (-lw - 0.8, rw + 0.8):
+            vv, pp = _box_mesh(lx * r[0], lx * r[1], lx * r[2], 1.1, leg_h + beam_h, 1.1, r, oup, f, pillar_tex)
+            _append_submesh(v_all, p_all, vv, pp)
+        vv, pp = _box_mesh(mid_shift * r[0], leg_h + mid_shift * r[1], mid_shift * r[2],
+                           span, beam_h, 1.0, r, oup, f, banner_tex)
+        _append_submesh(v_all, p_all, vv, pp)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = 1, 4
+    elif kind_name in BUILTIN_MODELS:
+        meta = BUILTIN_MODELS[kind_name]
+        mesh_path = resolve_repo_path(obj_spec.get("file") or meta["file"])
+        tex_key = _prop_tex_key(obj_spec.get("texture") or meta["texture"])
+        cutout = bool(obj_spec.get("cutout", meta["cutout"]))
+        double_sided = bool(obj_spec.get("double_sided", meta["double_sided"]))
+        verts, shades, polys = load_nfs3_mesh(mesh_path, scale, oright, oup, ofwd, tex_table, tex_key, cutout, double_sided)
+        xobj_kind, b16 = int(obj_spec.get("kind", meta["xobj_kind"])), int(meta["b16"])
+    elif kind_name == "mesh" and obj_spec.get("file"):
+        mesh_path = resolve_repo_path(obj_spec["file"])
+        tex_key = _prop_tex_key(obj_spec["texture"]) if obj_spec.get("texture") else "pillar"
+        verts, shades, polys = load_nfs3_mesh(mesh_path, scale, oright, oup, ofwd, tex_table, tex_key,
+                                              bool(obj_spec.get("cutout", False)), bool(obj_spec.get("double_sided", False)))
+        xobj_kind, b16 = int(obj_spec.get("kind", 1)), 4
+    elif kind_name == "obj" and obj_spec.get("file"):
+        obj_path = resolve_repo_path(obj_spec["file"])
+        tex_key = _prop_tex_key(obj_spec["texture"]) if obj_spec.get("texture") else obj_spec.get("material", "pillar")
+        if tex_key not in tex_table.mat_map:
+            tex_key = "pillar"
+        verts, shades, polys = load_obj_mesh(obj_path, scale, oright, oup, ofwd, tex_table, tex_key,
+                                             bool(obj_spec.get("cutout", False)), bool(obj_spec.get("double_sided", False)))
+        xobj_kind, b16 = int(obj_spec.get("kind", 1)), 4
+    else:
+        raise ValueError(f"Unknown object type: {kind_name!r}")
+
+    if not shades:
+        shades = [(225, 225, 225, 255) for _ in verts]
+    rad_m = max((math.hypot(vx, vz) for vx, _, vz in verts), default=1.0)
+    return (ox, oy, oz), xobj_kind, b16, verts, shades, polys, rad_m
+
+
+# ---------------------------------------------------------------------------
+# Unified FRD + COL + simhts + AI speeds + HRZ builders
+# ---------------------------------------------------------------------------
+
+def sun_shade(normal: tuple[float, float, float]) -> tuple[int, int, int, int]:
+    sun = v_norm((0.38, 0.78, 0.49))
+    dot = max(0.0, v_dot(v_norm(normal), sun))
+    lum = clamp_int(138 + 104 * dot, 128, 245)
+    return (lum, lum, min(255, lum + 3), 255)
+
+
+def quad_tex_and_surface(col_idx: int, sl: dict, sl_idx: int, tex_table: TexBlockTable, v_scale: float,
+                         collision_markers: bool) -> tuple[int, int]:
+    theme = THEMES.get(sl.get("theme", "alpine"), THEMES["alpine"])
+    is_start = (sl_idx == 0)
+    road_tex = sl.get("road_tex")
+    verge_tex = sl.get("verge_tex")
+    wall_tex = sl.get("wall_tex")
+    outer_tex = sl.get("outer_tex")
+    uv_flat = (0.0, v_scale, 1.0, v_scale, 1.0, 0.0, 0.0, 0.0)
+    if col_idx == C_ROAD_L:
+        name = "start_l" if is_start else (_paint_tex_key(road_tex) if road_tex else theme["road_l"])
+        return tex_table.get(name, uvs=uv_flat), theme["road_surf"]
+    if col_idx == C_ROAD_CL:
+        name = "start_c" if is_start else (_paint_tex_key(road_tex) if road_tex else theme["road_cl"])
+        return tex_table.get(name, uvs=uv_flat), theme["road_surf"]
+    if col_idx == C_ROAD_CR:
+        name = "start_c" if is_start else (_paint_tex_key(road_tex) if road_tex else theme["road_cr"])
+        return tex_table.get(name, uvs=uv_flat), theme["road_surf"]
+    if col_idx == C_ROAD_R:
+        name = "start_r" if is_start else (_paint_tex_key(road_tex) if road_tex else theme["road_r"])
+        return tex_table.get(name, uvs=uv_flat), theme["road_surf"]
+    if col_idx in (C_VERGE_L, C_VERGE_R):
+        name = _paint_tex_key(verge_tex) if verge_tex else theme["verge"]
+        return tex_table.get(name, uvs=uv_flat), theme["verge_surf"]
+    if col_idx == C_WALL_L:
+        name = "wall_marker" if (collision_markers and sl["marker_left"]) else (_paint_tex_key(wall_tex) if wall_tex else theme["wall"])
+        return tex_table.get(name, uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+    if col_idx == C_WALL_R:
+        name = "wall_marker" if (collision_markers and sl["marker_right"]) else (_paint_tex_key(wall_tex) if wall_tex else theme["wall"])
+        return tex_table.get(name, uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
+    name = _paint_tex_key(outer_tex) if outer_tex else theme["outer"]
+    return tex_table.get(name, uvs=(0.0, v_scale, 3.0, v_scale, 3.0, 0.0, 0.0, 0.0)), theme["outer_surf"]
+
+
+def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, bool]],
+              objects_spec: list[dict], collision_markers: bool) -> tuple[bytes, dict]:
+    n_slices = len(slices)
+    assert n_slices == blocks * SLICES_PER_BLOCK
+    tex_table = TexBlockTable(mat_map, COL_TEX_SIZE)
+
+    objs_by_block: list[list[dict]] = [[] for _ in range(blocks)]
+    for obj in objects_spec:
+        sl_idx = int(obj["slice"]) % n_slices
+        objs_by_block[sl_idx // SLICES_PER_BLOCK].append({**obj, "slice": sl_idx})
+
+    slice_pts = [cross_section_points(sl) for sl in slices]
+    track = {"header": port_track.NFS3_HEADER_OPENING + b"\x00" * 24, "blocks": [], "objects": [[]], "lights": []}
+
+    global_obj_no = 0
+    vis_count = min(blocks, 45)
+    placed_summary = []
+
+    for b in range(blocks):
+        base_s = b * SLICES_PER_BLOCK
+        verts_3d, shades = [], []
+        xs_all, ys_all, zs_all = [], [], []
+        for r in ROW_ORDER:
+            s_idx = (base_s + r) % n_slices
+            pts, sl = slice_pts[s_idx], slices[s_idx]
+            for c_idx, pt in enumerate(pts):
+                verts_3d.append(pt)
+                xs_all.append(pt[0]); ys_all.append(pt[1]); zs_all.append(pt[2])
+                nrm = sl["right"] if c_idx == C_WALL_L else (v_mul(sl["right"], -1.0) if c_idx == C_WALL_R else sl["normal"])
+                shades.append(sun_shade(nrm))
+
+        vertex_data = b"".join(struct.pack("<3f", *p) for p in verts_3d)
+        shading_data = b"".join(struct.pack("<4B", *sh) for sh in shades)
+
+        centre = tuple(sum(slices[(base_s + r) % n_slices]["pos"][k] for r in range(SLICES_PER_BLOCK)) / SLICES_PER_BLOCK for k in range(3))
+        min_x, max_x = min(xs_all), max(xs_all)
+        min_y, max_y = min(ys_all), max(ys_all)
+        min_z, max_z = min(zs_all), max(zs_all)
+        mid_y = 0.5 * (min_y + max_y)
+        bounding = [(min_x, mid_y, max_z), (max_x, mid_y, max_z), (max_x, mid_y, min_z), (min_x, mid_y, min_z)]
+
+        nb = [(b, -1)]
+        seen_nb = {b}
+        step = 1
+        while len(nb) < vis_count and step < blocks:
+            for cand in ((b + step) % blocks, (b - step) % blocks):
+                if cand not in seen_nb and len(nb) < vis_count:
+                    nb.append((cand, -1)); seen_nb.add(cand)
+            step += 1
+        while len(nb) < 300:
+            nb.append((-1, -1))
+        neighbours = b"".join(struct.pack("<hh", a, c) for a, c in nb)
+
+        def build_strip_chunk(row_pairs, v_scale):
+            polys, meta = bytearray(), []
+            for r0, r1 in row_pairs:
+                s_idx = (base_s + r0) % n_slices
+                ri0, ri1 = ROW_INDEX[r0], ROW_INDEX[r1]
+                for c in range(QUADS_PER_SLICE):
+                    v0, v1, v2, v3 = ri1 * COLS + c, ri1 * COLS + c + 1, ri0 * COLS + c + 1, ri0 * COLS + c
+                    tex_id, surf = quad_tex_and_surface(c, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
+                    polys += struct.pack("<4HHBBH", v0, v1, v2, v3, tex_id, 0, 0, 0)
+                    meta.append((s_idx, c, surf, v0, v1, v2, v3))
+            return {"room": len(polys) // 14, "data": bytes(polys)}, meta
+
+        c_lo, _ = build_strip_chunk([(0, 4), (4, 8)], 4.0)
+        c_med, _ = build_strip_chunk([(0, 2), (2, 4), (4, 6), (6, 8)], 2.0)
+        c_hi, hi_meta = build_strip_chunk([(r, r + 1) for r in range(SLICES_PER_BLOCK)], 1.0)
+
+        road_vectors, rvec_index = [], {}
+        polygon_road = bytearray()
+        for s_idx, c, surf, v0, v1, v2, v3 in hi_meta:
+            p0, p1, p2 = verts_3d[v0], verts_3d[v1], verts_3d[v2]
+            nrm = slices[s_idx]["normal"] if (C_VERGE_L <= c <= C_VERGE_R) else v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)), slices[s_idx]["normal"])
+            fwd = slices[s_idx]["forward"]
+            vec6 = (clamp_i16(nrm[0]), clamp_i16(nrm[1]), clamp_i16(nrm[2]),
+                    clamp_i16(fwd[0]), clamp_i16(fwd[1]), clamp_i16(fwd[2]))
+            if vec6 not in rvec_index:
+                rvec_index[vec6] = len(road_vectors); road_vectors.append(vec6)
+            polygon_road += bytes([rvec_index[vec6] & 0xFF, surf, 0, 0, 0, 0, 0, 0])
+
+        road_data = b"".join(struct.pack("<6h", *v) for v in road_vectors)
+        position_data = b"".join(struct.pack("<4H", s * QUADS_PER_SLICE, QUADS_PER_SLICE, 0xFFFF, 0xFFFF) for s in range(SLICES_PER_BLOCK))
+
+        xobj_bytes, obj_chunk = bytearray(), []
+        for local_idx, obj in enumerate(objs_by_block[b]):
+            sl = slices[obj["slice"]]
+            origin, xobj_kind, b16, o_verts, o_shades, o_polys, rad_m = build_object_geometry(obj, sl, tex_table)
+            rad_word = max(16, min(65535, int(round(rad_m * 16.0))))
+            xobj_bytes += struct.pack(
+                "<3iHH4B",
+                to_fixed16(origin[0]), to_fixed16(origin[1]), to_fixed16(origin[2]),
+                rad_word, global_obj_no, b16, 0, 0, xobj_kind,
+            )
+            obj_chunk.append({
+                "cross_type": 4, "cross_no": local_idx, "unknown": 0,
+                "head": struct.pack("<3f", *origin), "extra": b"",
+                "vertices": len(o_verts), "vertex_data": b"".join(struct.pack("<3f", *p) for p in o_verts),
+                "shading": b"".join(struct.pack("<4B", *sh) for sh in o_shades),
+                "polygons": len(o_polys), "poly_data": b"".join(o_polys),
+            })
+            placed_summary.append({"type": obj.get("type"), "slice": obj["slice"], "x": origin[0], "y": origin[1], "z": origin[2], "kind": xobj_kind})
+            global_obj_no += 1
+
+        track["blocks"].append({
+            "centre": centre, "bounding": bounding,
+            "vertices": len(verts_3d), "hires": len(verts_3d),
+            "lores": 3 * COLS, "medres": 5 * COLS, "dup": len(verts_3d), "object_vertices": 0,
+            "vertex_data": vertex_data, "shading": shading_data, "neighbours": neighbours,
+            "start_positions": b * SLICES_PER_BLOCK, "positions": SLICES_PER_BLOCK,
+            "polygons": len(hi_meta), "road_vectors": len(road_vectors),
+            "xobj": len(obj_chunk), "polyobj": 0, "sounds": 0, "lights": 0,
+            "position_data": position_data, "polygon_road": bytes(polygon_road), "road_data": road_data,
+            "xobj_data": bytes(xobj_bytes), "polyobj_data": b"", "sound_data": b"", "light_data": b"",
+            "chunks": [c_lo, None, c_med, None, c_hi, None, None],
+            "polyobj_chunks": [None, None, None, None],
+            "object_chunks": [obj_chunk, [], [], []],
+        })
+
+    if len(tex_table.blocks) > MAX_TEXBLOCKS:
+        raise RuntimeError(f"Too many texblocks: {len(tex_table.blocks)} > {MAX_TEXBLOCKS}")
+    track["lights"] = tex_table.blocks
+    port_track.check(track)
+    frd_bytes = port_track.write_nfs3(track)
+
+    stopped = port_track.loader_reads(frd_bytes)
+    if stopped != len(frd_bytes):
+        raise RuntimeError(f"FRD loader_reads stopped at {stopped:#x} of {len(frd_bytes):#x}")
+    arena_used = port_track.arena(track)
+    if arena_used > int(port_track.ARENA * 0.85):
+        raise RuntimeError(f"FRD exceeds 85% arena budget: {arena_used} / {port_track.ARENA}")
+    port_track.read_nfs3(frd_bytes)
+
+    return frd_bytes, {
+        "blocks": blocks, "slices": n_slices, "objects": global_obj_no,
+        "texblocks": len(tex_table.blocks), "arena_used": arena_used,
+        "arena_share": arena_used / port_track.ARENA, "placed": placed_summary,
+    }
+
+
+def build_col(slices: list[dict]) -> bytes:
+    n = len(slices)
+    blk0_size, blk1_size = 16, 8 + 36 * n
+    total_size = 16 + 8 + blk0_size + blk1_size
+    out = bytearray(b"COLL" + struct.pack("<III", 11, total_size, 2) + struct.pack("<2I", 8, 24))
+    out += struct.pack("<IHH", blk0_size, 2, 1) + b"\x00" * 8
+    out += struct.pack("<IHH", blk1_size, 15, n)
+    for sl in slices:
+        px, py, pz = sl["pos"]
+        nx, ny, nz = sl["normal"]
+        fx, fy, fz = sl["forward"]
+        rx, ry, rz = sl["right"]
+        lw, rw = sl["left_wall"], sl["right_wall"]
+        out += struct.pack("<3i", to_fixed16(px), to_fixed16(py), to_fixed16(pz))
+        out += struct.pack("<HBB", 0x1FC0, 0x11, 0)
+        out += struct.pack("<4b", clamp_i8(nx), clamp_i8(ny), clamp_i8(nz), min(127, int(round(lw + rw))))
+        out += struct.pack("<4b", clamp_i8(fx), clamp_i8(fy), clamp_i8(fz), min(127, int(round(lw))))
+        out += struct.pack("<4b", clamp_i8(rx), clamp_i8(ry), clamp_i8(rz), min(127, int(round(rw))))
+        out += struct.pack("<2i", to_fixed16(lw), to_fixed16(rw))
+    assert len(out) == total_size
+    return bytes(out)
+
+
+def build_speeds(slices: list[dict], reverse: bool = False) -> bytes:
+    n = len(slices)
+    ordered = list(reversed(slices)) if reverse else slices
+    lat_grip, brake_dec, accel_acc, v_max, v_min = 17.5, 12.0, 8.5, 88.0, 20.0
+    limits = [v_max if abs(sl["curvature"]) < 1e-4 else max(v_min, min(v_max, math.sqrt(lat_grip / abs(sl["curvature"])))) for sl in ordered]
+    speeds = limits[:]
+    for _ in range(2):
+        for i in range(n - 1, -1, -1):
+            nxt = (i + 1) % n
+            speeds[i] = min(speeds[i], math.sqrt(speeds[nxt] ** 2 + 2.0 * brake_dec * ordered[i]["spacing"]))
+    for _ in range(2):
+        for i in range(n):
+            prv = (i - 1) % n
+            speeds[i] = min(speeds[i], math.sqrt(speeds[prv] ** 2 + 2.0 * accel_acc * ordered[prv]["spacing"]))
+    out = bytearray()
+    for p in range((n + 1) // 2):
+        s0 = speeds[2 * p]
+        s1 = speeds[2 * p + 1] if (2 * p + 1) < n else s0
+        out.append(clamp_int(min(s0, s1), 1, 255))
+    out.extend(b"\x70" * n)
+    return bytes(out)
+
+
+def _replace_hrz_section(text: str, marker_regex: str, replacement: str) -> str:
+    pat = re.compile(rf"({marker_regex}\s*)([^\r\n/]+)", re.IGNORECASE)
+    return pat.sub(rf"\g<1>{replacement}", text, count=1) if pat.search(text) else text
+
+
+def apply_hrz_preset(src_path: Path, preset: dict | None, variant: str) -> str:
+    text = src_path.read_text(encoding="latin-1")
+    fog_pat = re.compile(r"(/\*Number of Dynamic Fog Regions\*/\s*)(.*?)(/\*Cloud Type)", re.DOTALL)
+    if fog_pat.search(text):
+        text = fog_pat.sub(r"\g<1>0,\r\n\r\n\g<3>", text, count=1)
+    if not preset:
+        return text
+    is_night, is_wet = ("n" in variant), ("w" in variant)
+    scale_rgb = lambda rgb, f: tuple(clamp_int(c * f, 0, 255) for c in rgb)
+    sky_f = 0.22 if is_night else (0.72 if is_wet else 1.0)
+    amb_f = 0.45 if is_night else (0.82 if is_wet else 1.0)
+
+    if "fog_rgb" in preset:
+        r, g, b = scale_rgb(preset["fog_rgb"], 0.28 if is_night else (0.90 if is_wet else 1.0))
+        dens = clamp_int(preset.get("fog_density", 5) + (14 if is_wet else 0), 0, 95)
+        text = _replace_hrz_section(text, r"/\*Fog Color.*?\*/", f"{r},{g},{b},\t{dens},\t{clamp_int(preset.get('fog_effect', 65), 0, 100)},")
+    if "lightning" in preset and is_wet:
+        text = _replace_hrz_section(text, r"/\*Has Lightning\?.*?\*/", f"{int(preset['lightning'][0])},{int(preset['lightning'][1])},")
+    if "cloud_bright" in preset:
+        cb, cv, nm = preset["cloud_bright"]
+        cb = clamp_int(cb * (0.35 if is_night else 1.0), 0, 255)
+        cv = clamp_int(cv * (0.35 if is_night else 1.0), 0, max(0, cb - 1))
+        text = _replace_hrz_section(text, r"/\*Cloud bright.*?\*/", f"{cb},{cv},{int(nm)},")
+    if "earth_top" in preset:
+        r, g, b = scale_rgb(preset["earth_top"], sky_f)
+        text = _replace_hrz_section(text, r"/\* r,g,b value at top of Gourad shaded EARTH area \*/", f"{r},{g},{b},")
+    if "earth_base" in preset:
+        r, g, b = scale_rgb(preset["earth_base"], sky_f)
+        text = _replace_hrz_section(text, r"/\* r,g,b value at base of Gourad shaded EARTH area \*/", f"{r},{g},{b},")
+    if "sky_top" in preset:
+        r, g, b = scale_rgb(preset["sky_top"], sky_f)
+        text = _replace_hrz_section(text, r"/\* r,g,b value at top of Gourad shaded SKY area \*/", f"{r},{g},{b},")
+    if "sky_sun" in preset and "sky_opp" in preset:
+        sr, sg, sb = scale_rgb(preset["sky_sun"], sky_f)
+        opr, opg, opb = scale_rgb(preset["sky_opp"], sky_f)
+        sky_base_pat = re.compile(r"(/\* r,g,b values for base of Gourad shaded SKY area \*/\s*)([^\r\n/]+)([^\r\n]*\r?\n)([^\r\n/]+)", re.IGNORECASE)
+        if sky_base_pat.search(text):
+            text = sky_base_pat.sub(rf"\g<1>{sr},{sg},{sb},\t\t\t\g<3>{opr},{opg},{opb},\t\t\t", text, count=1)
+    if "weather_type" in preset:
+        wt = int(preset["weather_type"]) if is_wet or int(preset.get("always_weather", 0)) else 0
+        text = _replace_hrz_section(text, r"/\* type \*/", f"{wt},")
+    if "ambient_rgb" in preset:
+        ar, ag, ab = scale_rgb(preset["ambient_rgb"], amb_f)
+        text = _replace_hrz_section(text, r"/\* Ambient Light Percentages.*?\*/", f"{ar},{ag},{ab},")
+    return text
+
+
+def render_preview(slices: list[dict], placed: list[dict], speeds_bytes: bytes, title: str, out_path: Path):
+    w, h = 1280, 860
+    img = Image.new("RGB", (w, h), (18, 22, 28))
+    draw = ImageDraw.Draw(img)
+    mx0, my0, mx1, my1 = 36, 52, w - 36, 610
+    draw.rectangle([mx0, my0, mx1, my1], fill=(24, 30, 38), outline=(65, 76, 92), width=2)
+    themes_used = ", ".join(sorted({s.get("theme", "alpine") for s in slices}))
+    draw.text((38, 18), f"{title}  |  {len(slices)} slices ({len(slices)//8} blocks)  |  {slices[0]['total_len']:.0f} m  |  themes: {themes_used}  |  {len(placed)} objects", fill=(235, 240, 248))
+
+    all_x, all_z = [sl["pos"][0] for sl in slices], [sl["pos"][2] for sl in slices]
+    min_x, max_x, min_z, max_z = min(all_x) - 35, max(all_x) + 35, min(all_z) - 35, max(all_z) + 35
+    scale = min((mx1 - mx0 - 40) / max(1.0, max_x - min_x), (my1 - my0 - 40) / max(1.0, max_z - min_z))
+    cx, cy, mid_x, mid_z = 0.5 * (mx0 + mx1), 0.5 * (my0 + my1), 0.5 * (min_x + max_x), 0.5 * (min_z + max_z)
+    to_px = lambda x, z: (cx + (x - mid_x) * scale, cy - (z - mid_z) * scale)
+
+    n = len(slices)
+    for i in range(n):
+        s0, s1 = slices[i], slices[(i + 1) % n]
+        road_col = (248, 198, 62) if s0.get("jump_marker") else THEMES.get(s0.get("theme", "alpine"), THEMES["alpine"])["preview_road"]
+        draw.polygon([
+            to_px(s0["pos"][0] - s0["right"][0] * s0["road_half"], s0["pos"][2] - s0["right"][2] * s0["road_half"]),
+            to_px(s0["pos"][0] + s0["right"][0] * s0["road_half"], s0["pos"][2] + s0["right"][2] * s0["road_half"]),
+            to_px(s1["pos"][0] + s1["right"][0] * s1["road_half"], s1["pos"][2] + s1["right"][2] * s1["road_half"]),
+            to_px(s1["pos"][0] - s1["right"][0] * s1["road_half"], s1["pos"][2] - s1["right"][2] * s1["road_half"]),
+        ], fill=road_col)
+        for m0, m1, marked in ((-s0["left_wall"], -s1["left_wall"], s0["marker_left"]), (s0["right_wall"], s1["right_wall"], s0["marker_right"])):
+            draw.line([to_px(s0["pos"][0] + s0["right"][0] * m0, s0["pos"][2] + s0["right"][2] * m0),
+                       to_px(s1["pos"][0] + s1["right"][0] * m1, s1["pos"][2] + s1["right"][2] * m1)],
+                      fill=(255, 82, 82) if marked else (175, 185, 200), width=2 if marked else 1)
+
+    obj_cols = {"tree": (72, 210, 96), "sign": (248, 208, 48), "lamp": (240, 240, 160), "pillar": (150, 190, 255),
+                "barrier": (255, 128, 64), "crate": (214, 152, 82), "arch": (255, 255, 255), "haystack": (242, 196, 68),
+                "cow": (235, 235, 245), "corn": (176, 214, 72), "building": (165, 185, 225), "billboard": (248, 128, 168),
+                "zeppelin": (130, 210, 255)}
+    for o in placed:
+        ox, oy = to_px(o["x"], o["z"])
+        rr = 5 if o["type"] in ("arch", "cow", "haystack", "building") else 3
+        draw.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=obj_cols.get(o["type"], (220, 220, 220)))
+
+    for i in range(0, n, 40):
+        px, py = to_px(slices[i]["pos"][0], slices[i]["pos"][2])
+        draw.text((px + 4, py - 6), str(i), fill=(255, 255, 255) if i == 0 else (200, 212, 226))
+    sx, sy = to_px(slices[0]["pos"][0], slices[0]["pos"][2])
+    draw.ellipse([sx - 6, sy - 6, sx + 6, sy + 6], outline=(255, 255, 255), width=2)
+
+    ex0, ey0, ex1, ey1 = 36, 636, w - 36, h - 32
+    draw.rectangle([ex0, ey0, ex1, ey1], fill=(24, 30, 38), outline=(65, 76, 92), width=2)
+    ys = [sl["pos"][1] for sl in slices]
+    ymin, ymax = min(ys) - 2.0, max(ys) + 4.0
+    draw.text((ex0 + 12, ey0 + 8), f"Elevation profile: {min(ys):.1f} m .. {max(ys):.1f} m  (gold = bank angle)", fill=(220, 228, 240))
+    pts_elev, pts_bank = [], []
+    for i, sl in enumerate(slices):
+        x = ex0 + 18 + (i / max(1, n - 1)) * (ex1 - ex0 - 36)
+        pts_elev.append((x, ey1 - 22 - ((sl["pos"][1] - ymin) / max(1.0, ymax - ymin)) * (ey1 - ey0 - 54)))
+        pts_bank.append((x, (ey0 + ey1) * 0.52 - (sl["bank_deg"] / 20.0) * 48.0))
+    draw.polygon([(pts_elev[0][0], ey1 - 22)] + pts_elev + [(pts_elev[-1][0], ey1 - 22)], fill=(44, 72, 92))
+    draw.line(pts_elev, fill=(112, 206, 255), width=2)
+    draw.line(pts_bank, fill=(244, 198, 72), width=2)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_path)
+
+
+def pick_slot(requested: str | None) -> Path:
+    if requested:
+        num = int(requested[3:]) if requested.startswith("trk") else int(requested)
+        if num < GAME_TRACKS:
+            raise SystemExit(f"Refusing to overwrite retail track slot trk{num:03d} (must be >= {GAME_TRACKS})")
+        return TRACKS_DIR / f"trk{num:03d}"
+    taken = {p.name for p in TRACKS_DIR.iterdir()} if TRACKS_DIR.is_dir() else set()
+    for num in range(GAME_TRACKS, GAME_TRACKS + MOST_IMPORTED):
+        if f"trk{num:03d}" not in taken:
+            return TRACKS_DIR / f"trk{num:03d}"
+    raise SystemExit("No free imported track slot available")
+
+
+def expand_object_rules(spec: dict, slices: list[dict]) -> tuple[list[dict], list[str]]:
+    """Keep ALL explicit user objects first, then fill auto-objects up to 220."""
+    n = len(slices)
+    explicit = list(spec.get("objects", []))
+    warnings = []
+    auto_list = []
+    auto = spec.get("auto_objects", {})
+    if auto.get("trees"):
+        step = max(2, int(auto.get("tree_step", 14)))
+        extra = float(auto.get("tree_offset", 4.5))
+        for s in range(0, n, step):
+            if s < 6 or s > n - 6:
+                continue
+            for idx_s, sign in ((s, -1.0), ((s + step // 2) % n, 1.0)):
+                sl = slices[idx_s]
+                wall = sl["left_wall"] if sign < 0 else sl["right_wall"]
+                skirt_w = sl.get("skirt_left" if sign < 0 else "skirt_right", 35.0)
+                outer_y = skirt_height_delta(sl.get("style", "canyon"), sl["wall_height"])
+                t_skirt = max(0.0, min(1.0, extra / max(1.0, skirt_w)))
+                up_y = sl["wall_height"] + (outer_y - sl["wall_height"]) * t_skirt
+                sc = 0.9 + 0.30 * (((s * (7 if sign < 0 else 11)) % 5) / 4.0)
+                auto_list.append({"type": "tree", "slice": idx_s, "across": sign * (wall + extra), "up": round(up_y, 2), "scale": round(sc, 2)})
+    if auto.get("corner_signs"):
+        step = max(2, int(auto.get("sign_step", 8)))
+        thresh = float(auto.get("sign_curvature", 0.011))
+        for s in range(0, n, step):
+            sl = slices[s]
+            k = sl["curvature"]
+            if k > thresh:
+                auto_list.append({"type": "sign", "slice": s, "across": -(sl["left_wall"] - 1.2), "yaw": 12.0, "scale": 1.0})
+            elif k < -thresh:
+                auto_list.append({"type": "sign", "slice": s, "across": (sl["right_wall"] - 1.2), "yaw": 168.0, "scale": 1.0})
+    if auto.get("lamps"):
+        step = max(2, int(auto.get("lamp_step", 10)))
+        span = auto.get("lamp_slices", [n - 30, n + 40])
+        for s in range(int(span[0]), int(span[1]), step):
+            sl = slices[s % n]
+            auto_list.append({"type": "lamp", "slice": s % n, "across": -(sl["road_half"] + 1.4), "scale": 1.0})
+            auto_list.append({"type": "lamp", "slice": s % n, "across": (sl["road_half"] + 1.4), "scale": 1.0})
+
+    cap = 220
+    if len(explicit) >= cap:
+        warnings.append(f"{len(explicit)} explicit objects reached the {cap} cap; auto-objects skipped.")
+        return explicit, warnings
+    room = cap - len(explicit)
+    if len(auto_list) > room:
+        warnings.append(f"Trimmed auto-objects from {len(auto_list)} to {room} to keep all {len(explicit)} user objects.")
+        auto_list = auto_list[:room]
+    return explicit + auto_list, warnings
+
+
+def build_track_from_spec(
+    spec: dict,
+    out_dir: Path | None = None,
+    slot: str | None = None,
+    name_override: str | None = None,
+    preview_path: Path | None = None,
+    write_texturepack: bool = True,
+    overwrite_texturepack: bool = False,
+    collision_markers_override: bool | None = None,
+    dry_run: bool = False,
+    source_label: str = "build_track.py",
+) -> dict:
+    name = (name_override or spec.get("name") or "Custom Track")[:NAME_MOST]
+    blocks = max(8, int(spec.get("blocks", 68)))
+    base = resolve_base_slot(spec.get("base", 0))
+    horizon_slot = resolve_base_slot(spec.get("horizon", base))
+    horizon_image = spec.get("horizon_image")
+    bn = f"{base:02x}"
+    base_dir = TRACKS_DIR / f"trk{base:03d}"
+    collision_markers = (
+        bool(collision_markers_override)
+        if collision_markers_override is not None
+        else bool(spec.get("collision_markers", True))
+    )
+
+    slices = sample_closed_spline(spec["control_points"], blocks, spec.get("jumps", []), spec.get("paint", []), spec.get("sculpt", []))
+    used_themes = {s.get("theme", "alpine") for s in slices}
+    objects_spec, warnings = expand_object_rules(spec, slices)
+    extra_tex = collect_custom_prop_textures(objects_spec) + collect_painted_textures(slices)
+    spec_mats = spec.get("materials", {})
+
+    horizon_panels = load_horizon_panels(horizon_slot, horizon_image)
+    imgs_128, mat_map = build_material_library(spec_mats, used_themes, extra_tex, COL_TEX_SIZE)
+    qfs_bytes, qfs_hashes = build_qfs(horizon_panels, imgs_128)
+    frd_bytes, stats = build_frd(slices, blocks, mat_map, objects_spec, collision_markers)
+    col_bytes = build_col(slices)
+
+    max_jump = max((float(j.get("height", 0.0)) for j in spec.get("jumps", [])), default=0.0)
+    sim_ceiling = max(24.0, max_jump * 3.0) if max_jump > 0 else 10.0
+    simhts_bytes = struct.pack(f"<{len(slices)}f", *([sim_ceiling] * len(slices)))
+    speedsf_bytes = build_speeds(slices, reverse=False)
+    speedsr_bytes = build_speeds(slices, reverse=True)
+
+    preset_name = spec.get("atmosphere")
+    preset = dict(ATMOSPHERE_PRESETS[preset_name]) if preset_name in ATMOSPHERE_PRESETS else {}
+    if isinstance(spec.get("hrz"), dict):
+        preset.update(spec["hrz"])
+    if spec.get("weather") in ("dry", "rain", "snow"):
+        wmap = {"dry": 0, "rain": 1, "snow": 2}
+        preset["weather_type"] = wmap[spec["weather"]]
+        if wmap[spec["weather"]] > 0:
+            preset["always_weather"] = 1
+    hrz_payload = preset if preset else None
+
+    if preview_path:
+        render_preview(slices, stats["placed"], speedsf_bytes, name, preview_path)
+
+    target_dir = None
+    if not dry_run:
+        target_dir = out_dir if out_dir else pick_slot(slot)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for old_pat in ("tr??.frd", "tr??.col", "tr???*.qfs", "3tr??*.hrz", "tr????*.can"):
+            for old_f in target_dir.glob(old_pat):
+                old_f.unlink()
+
+        (target_dir / f"tr{bn}.frd").write_bytes(frd_bytes)
+        (target_dir / f"tr{bn}.col").write_bytes(col_bytes)
+        (target_dir / "simhts.dat").write_bytes(simhts_bytes)
+        (target_dir / "speedsf.bin").write_bytes(speedsf_bytes)
+        (target_dir / "speedsr.bin").write_bytes(speedsr_bytes)
+        for suffix in ("0.qfs", "1.qfs", "0_8.qfs", "1_8.qfs"):
+            (target_dir / f"tr{bn}{suffix}").write_bytes(qfs_bytes)
+        for variant in ("", "n", "w", "nw"):
+            hname = f"3tr{bn}{variant}.hrz"
+            src_h = base_dir / hname
+            if src_h.exists():
+                (target_dir / hname).write_text(apply_hrz_preset(src_h, hrz_payload, variant), encoding="latin-1")
+        if (base_dir / "sky.fsh").exists():
+            shutil.copy2(base_dir / "sky.fsh", target_dir / "sky.fsh")
+        for can_src in base_dir.glob(f"tr{bn}*.can"):
+            shutil.copy2(can_src, target_dir / can_src.name)
+
+        ini = configparser.ConfigParser(interpolation=None)
+        ini["track"] = {"name": name, "base": str(base), "source": source_label, "road": hashlib.sha1(frd_bytes).hexdigest()}
+        with open(target_dir / "track.ini", "w", encoding="utf-8") as handle:
+            ini.write(handle)
+
+        if write_texturepack:
+            imgs_hi, _ = build_material_library(spec_mats, used_themes, extra_tex, TEXPACK_SIZE)
+            TEXPACK_DIR.mkdir(parents=True, exist_ok=True)
+            # qfs_hashes excludes HOR1..HOR8 (slots 0..7) so retail horizons are never overridden.
+            for (side, digest), img_hi in zip(qfs_hashes, imgs_hi):
+                tp_path = TEXPACK_DIR / f"{side}_{digest:08x}.png"
+                if overwrite_texturepack or not tp_path.exists():
+                    img_hi.save(tp_path)
+
+    ys = [s["pos"][1] for s in slices]
+    return {
+        "name": name, "base": base, "base_name": SKYBOX_NAMES[base],
+        "horizon": horizon_slot, "horizon_name": SKYBOX_NAMES[horizon_slot],
+        "out_dir": str(target_dir) if target_dir else None,
+        "blocks": blocks, "slices": len(slices),
+        "loop_m": slices[0]["total_len"], "spacing_m": slices[0]["spacing"],
+        "min_y": min(ys), "max_y": max(ys), "max_bank": max(abs(s["bank_deg"]) for s in slices),
+        "themes": sorted(used_themes),
+        "textures": HORIZON_SLOTS + len(imgs_128), "qfs_bytes": len(qfs_bytes),
+        "frd_bytes": len(frd_bytes), "col_bytes": len(col_bytes),
+        "texblocks": stats["texblocks"], "objects": stats["objects"],
+        "arena_used": stats["arena_used"], "arena_total": port_track.ARENA,
+        "arena_share": stats["arena_share"], "placed": stats["placed"],
+        "warnings": warnings,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build a custom NFS3 track (v2.1) from a JSON specification.")
+    parser.add_argument("spec", type=Path, help="Track JSON spec file")
+    parser.add_argument("--slot", help="Target track folder (e.g. trk012 or 12; must be >= 9)")
+    parser.add_argument("--name", help="Override display name in track.ini")
+    parser.add_argument("--out", type=Path, help="Explicit output directory (overrides --slot)")
+    parser.add_argument("--preview", type=Path, help="Write top-down + elevation preview PNG")
+    parser.add_argument("--no-texturepack", action="store_true", help="Skip 512px PNG overrides in gamedata/texturepack/")
+    parser.add_argument("--overwrite-texturepack", action="store_true", help="Overwrite existing texturepack PNGs")
+    parser.add_argument("--no-collision-markers", action="store_true", help="Disable chevron collision marker walls")
+    parser.add_argument("--dry-run", action="store_true", help="Validate in memory without writing files")
+    args = parser.parse_args()
+
+    spec = json.loads(args.spec.read_text(encoding="utf-8"))
+    res = build_track_from_spec(
+        spec, out_dir=args.out, slot=args.slot, name_override=args.name, preview_path=args.preview,
+        write_texturepack=not args.no_texturepack, overwrite_texturepack=args.overwrite_texturepack,
+        collision_markers_override=False if args.no_collision_markers else None,
+        dry_run=args.dry_run, source_label=f"build_track.py:{args.spec.name}",
+    )
+    print(f"[BUILD] {res['name']}: {res['blocks']} blocks ({res['slices']} slices), base={res['base']} ({res['base_name']}), horizon={res['horizon']} ({res['horizon_name']})")
+    print(f"[BUILD] loop={res['loop_m']:.1f} m, slice={res['spacing_m']:.2f} m, altitude={res['min_y']:.1f}..{res['max_y']:.1f} m, max_bank={res['max_bank']:.1f} deg, themes={','.join(res['themes'])}")
+    print(f"[BUILD] QFS={res['textures']} textures (8 HOR + {res['textures']-8} track, {res['qfs_bytes']} B), FRD={res['frd_bytes']} B (arena {res['arena_used']}/{res['arena_total']} = {res['arena_share']:.1%}, texblocks {res['texblocks']}/{MAX_TEXBLOCKS}, {res['objects']} objects), COL={res['col_bytes']} B")
+    for w in res["warnings"]:
+        print(f"[WARN] {w}")
+    if args.preview:
+        print(f"[BUILD] preview written: {args.preview}")
+    print(f"[BUILD] track written to {res['out_dir']}" if res["out_dir"] else "[BUILD] dry run complete — nothing written")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

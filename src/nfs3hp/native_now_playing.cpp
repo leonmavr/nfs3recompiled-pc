@@ -1,12 +1,11 @@
 #include <nfs3hp.h>
 #include "native_guest.h"
-#include "native_hud_font.h"
 #include "native_radio.h"
 #include "native_settings.h"
-#include <lib/file.h>
 #include <lib/overlay.h>
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -15,10 +14,13 @@
 
 /* Port: the song a race plays, shown as it starts (NFS_NOW_PLAYING).
  *
- * A second into the race, a small panel slides in at the bottom left of the
- * picture -- the HUD's own navy, a yellow glow round its edge, the NFS emblem
- * of the game's HUD at its left -- with the artist in yellow and the song in
- * white, in the HUD's own font; it stays a few seconds and slides back out.
+ * A second into the race, a 1998 Single-DIN car stereo faceplate slides in at
+ * the bottom left of the picture (assets/radio/deck-atlas.png, built from
+ * Concept 1 by tools/generate_radio_art.py) with a glowing 5x7 VFD dot-matrix
+ * font (assets/radio/vfd-font.png): song title in cyan-white on the upper row,
+ * artist in amber-gold on the lower row, scrolling horizontally when longer
+ * than the display, and a separate diagonal glass reflection tile drawn over
+ * the live text.  It stays a few seconds and slides back out.
  *
  * Which song.  A race streams one file of gamedata/audio/pc,
  * <track><rock|tech>.mus (tools/apply_music_stream.py), named by the game
@@ -78,21 +80,40 @@ constexpr float kHoldMost = 30.0f;
 constexpr float kSlideOut = 0.45f;
 constexpr Uint64 kPausedNs = 150 * SDL_NS_PER_MS;   // the clock standing this long: a pause
 // Layout, HUD units (kOverlayUnits high).
-constexpr float kLeft = 12.0f;         // the panel's left edge from the picture's
+constexpr float kLeft = 12.0f;         // the stereo's left edge from the picture's
 constexpr float kBottom = 14.0f;       // its bottom edge from the picture's
-constexpr float kHeight = 22.0f;
-constexpr float kRadius = 5.0f;        // its corners
-constexpr float kGlow = 5.0f;          // how far its glow reaches out
-constexpr float kIcon = 38.0f;         // the emblem's diameter
-constexpr float kIconInto = 0.30f;     // its centre this much of its diameter into the panel
-constexpr float kTextGap = 5.0f;       // between the emblem and the text
-constexpr float kRightPad = 12.0f;     // after the text
-constexpr float kCapHeight = 9.5f;     // a capital's height
+constexpr float kDeckHeight = 46.0f;
+constexpr int kTileW = 512, kTileH = 144, kGutter = 8;
+constexpr int kAtlasW = kTileW + kGutter * 2;
+constexpr int kAtlasH = kTileH * 2 + kGutter * 3;
+constexpr float kDeckU0 = float(kGutter) / float(kAtlasW);
+constexpr float kDeckU1 = float(kGutter + kTileW) / float(kAtlasW);
+constexpr float kFaceV0 = float(kGutter) / float(kAtlasH);
+constexpr float kFaceV1 = float(kGutter + kTileH) / float(kAtlasH);
+constexpr float kReflV0 = float(kGutter * 2 + kTileH) / float(kAtlasH);
+constexpr float kReflV1 = float(kGutter * 2 + kTileH * 2) / float(kAtlasH);
+constexpr float kScreenX0 = 0.2095f;   // printed by tools/generate_radio_art.py
+constexpr float kScreenX1 = 0.7842f;
+constexpr float kScreenY0 = 0.2243f;
+constexpr float kScreenY1 = 0.7794f;
+// VFD 5x7 dot-matrix font grid (assets/radio/vfd-font.png: 16x6 cells of 48x56).
+constexpr int kFontCols = 16, kFontRows = 6;
+constexpr int kFontCellW = 48, kFontCellH = 56;
+constexpr float kFontAdvanceRatio = 33.0f / 56.0f;   // tight dot-matrix tracking
+constexpr float kTitleCellH = 13.0f;   // upper row: song title (cyan-white)
+constexpr float kArtistCellH = 10.6f;  // lower row: artist (amber-gold)
+constexpr float kScrollPause = 1.0f;   // seconds to hold at start before marquee scrolls
+constexpr float kScrollSpeed = 28.0f;  // HUD units per second
+constexpr float kScrollGap = 28.0f;    // gap between wrapped copies
 // Colours, 0 to 1.
-constexpr float kYellow[3] = { 1.0f, 0.80f, 0.12f };   // the artist, and the glow
-constexpr float kWhite[3] = { 1.0f, 1.0f, 1.0f };      // the song
-constexpr float kFill[3] = { 0.16f, 0.13f, 0.30f };    // the panel at its top (the HUD's navy)
-constexpr float kOpacity = 0.7f;   // all of it -- panel, glow, emblem, text -- over the race
+constexpr float kCyan[3] = { 0.76f, 0.96f, 1.00f };    // the song title (upper VFD row)
+constexpr float kAmber[3] = { 1.00f, 0.76f, 0.28f };   // the artist (lower VFD row)
+constexpr float kOpacity = 0.96f;      // crisp hardware deck over the race
+// The pictures.
+constexpr const char* kDeckFile = "assets/radio/deck-atlas.png";
+constexpr const char* kDeckAsset = "radio/deck-atlas.png";
+constexpr const char* kVfdFontFile = "assets/radio/vfd-font.png";
+constexpr const char* kVfdFontAsset = "radio/vfd-font.png";
 // The race.
 constexpr x86::reg32 kRaceClock = 0x7d3684;
 constexpr float kTicksPerSecond = 64.0f;
@@ -111,10 +132,6 @@ constexpr Uint64 kFadeMostNs = 3 * SDL_NS_PER_SECOND;   // a fade not done by th
 constexpr x86::reg32 kKeyboard = 4;             // a binding's low byte: the keyboard's
 constexpr x86::reg32 kDefaultKey = 0x5d001b04;  // ']': its character, its scan code, the keyboard
 constexpr const char* kKeySetting = "NFS_NEXT_SONG_KEY";
-// The pictures.
-constexpr const char* kHudFile = "gamedata/dashhud/hud98.fsh";
-constexpr int kEmblemX = 130, kEmblemY = 65, kEmblemSize = 64;   // in hud98.fsh's "4444"
-constexpr float kEmblemRadius = 31.5f;   // texels; its edge eased over one
 }  // namespace nowplaying
 
 struct Song
@@ -157,7 +174,6 @@ float holdSeconds()
 struct Art
 {
     std::shared_ptr<OverlayArt> pictures;
-    HudFont font;
 };
 
 const Song* s_song = nullptr;     // the race's, from its stream's name
@@ -178,76 +194,146 @@ bool s_overlaySet = false;
 std::unique_ptr<Art> s_art;
 bool s_artFailed = false;
 
-std::uint16_t le16(const std::uint8_t* p) { return std::uint16_t(p[0] | p[1] << 8); }
-std::uint32_t le32(const std::uint8_t* p) { return std::uint32_t(p[0] | p[1] << 8 | p[2] << 16 | std::uint32_t(p[3]) << 24); }
-
-std::vector<std::uint8_t> loadFile(const char* name)
+bool readPngPremul(const char* file, const char* asset, int expectedW, int expectedH,
+                     std::vector<std::uint8_t>& out, int& outW, int& outH)
 {
-    const std::string path = win32::File::dataDirectory() + name;
-    std::size_t size = 0;
-    void* data = SDL_LoadFile(path.c_str(), &size);
-    std::vector<std::uint8_t> bytes;
-    if (data)
+    const char* base = SDL_GetBasePath();
+    const std::string beside = std::string(base ? base : "") + file;
+    const char* tries[] = { beside.c_str(), asset };
+    SDL_Surface* loaded = nullptr;
+    for (const char* path : tries)
+        if ((loaded = SDL_LoadPNG(path)) != nullptr)
+            break;
+    if (!loaded)
     {
-        bytes.assign(static_cast<std::uint8_t*>(data), static_cast<std::uint8_t*>(data) + size);
-        SDL_free(data);
+        SDL_Log("[MUSIC] now playing: %s not read (%s)", beside.c_str(), SDL_GetError());
+        return false;
     }
-    else
-        SDL_Log("[MUSIC] now playing: %s not read (%s)", path.c_str(), SDL_GetError());
-    return bytes;
-}
-
-/* An .fsh ("SHPI"): its pictures' count (+8), from +16 a name and an offset
- * each 8 bytes; a picture's header 16 bytes -- 0x7d for 32-bit BGRA, its width
- * +4 and height +6.  The emblem cut out of "4444", round, premultiplied. */
-bool readEmblem(OverlayArt& out)
-{
-    using namespace nowplaying;
-    const std::vector<std::uint8_t> d = loadFile(kHudFile);
-    if (d.size() < 16 || SDL_memcmp(d.data(), "SHPI", 4) != 0)
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba || rgba->w != expectedW || rgba->h != expectedH)
+    {
+        SDL_Log("[MUSIC] now playing: %s is not %dx%d (%s)", beside.c_str(), expectedW, expectedH, SDL_GetError());
+        if (rgba)
+            SDL_DestroySurface(rgba);
         return false;
-    const int count = int(le32(&d[8]));
-    std::size_t at = 0;
-    for (int k = 0; k < count && 16 + std::size_t(k + 1) * 8 <= d.size(); ++k)
-        if (SDL_memcmp(&d[16 + std::size_t(k) * 8], "4444", 4) == 0)
-            at = le32(&d[20 + std::size_t(k) * 8]);
-    if (!at || at + 16 > d.size() || (d[at] & 0x7f) != 0x7d)
-        return false;
-    const int w = le16(&d[at + 4]), h = le16(&d[at + 6]);
-    if (at + 16 + std::size_t(w) * h * 4 > d.size() || kEmblemX + kEmblemSize > w || kEmblemY + kEmblemSize > h)
-        return false;
-    out.iconW = out.iconH = kEmblemSize;
-    out.icon.assign(std::size_t(kEmblemSize) * kEmblemSize * 4, 0);
-    const float centre = kEmblemSize * 0.5f;
-    for (int y = 0; y < kEmblemSize; ++y)
-        for (int x = 0; x < kEmblemSize; ++x)
+    }
+    outW = expectedW;
+    outH = expectedH;
+    out.assign(std::size_t(expectedW) * expectedH * 4, 0);
+    const std::uint8_t* pixels = static_cast<const std::uint8_t*>(rgba->pixels);
+    for (int y = 0; y < expectedH; ++y)
+        for (int x = 0; x < expectedW; ++x)
         {
-            const std::uint8_t* s = &d[at + 16 + (std::size_t(kEmblemY + y) * w + kEmblemX + x) * 4];
-            const float r = std::hypot(x + 0.5f - centre, y + 0.5f - centre);
-            const float a = float(s[3]) / 255.0f * SDL_clamp(kEmblemRadius - r + 0.5f, 0.0f, 1.0f);
-            std::uint8_t* o = &out.icon[(std::size_t(y) * kEmblemSize + x) * 4];
-            o[0] = std::uint8_t(s[2] * a + 0.5f);
-            o[1] = std::uint8_t(s[1] * a + 0.5f);
-            o[2] = std::uint8_t(s[0] * a + 0.5f);
-            o[3] = std::uint8_t(a * 255.0f + 0.5f);
+            const std::uint8_t* s = pixels + std::size_t(y) * rgba->pitch + std::size_t(x) * 4;
+            std::uint8_t* o = &out[(std::size_t(y) * expectedW + std::size_t(x)) * 4];
+            const float a = float(s[3]) / 255.0f;
+            o[0] = std::uint8_t(float(s[0]) * a + 0.5f);
+            o[1] = std::uint8_t(float(s[1]) * a + 0.5f);
+            o[2] = std::uint8_t(float(s[2]) * a + 0.5f);
+            o[3] = s[3];
         }
+    SDL_DestroySurface(rgba);
     return true;
 }
 
 const Art* art()
 {
+    using namespace nowplaying;
     if (s_art || s_artFailed)
         return s_art.get();
     auto made = std::make_unique<Art>();
     made->pictures = std::make_shared<OverlayArt>();
-    if (!readHudFont(*made->pictures, made->font) || !readEmblem(*made->pictures))
+    if (!readPngPremul(kDeckFile, kDeckAsset, kAtlasW, kAtlasH, made->pictures->icon, made->pictures->iconW,
+                       made->pictures->iconH)
+        || !readPngPremul(kVfdFontFile, kVfdFontAsset, kFontCols * kFontCellW, kFontRows * kFontCellH,
+                          made->pictures->font, made->pictures->fontW, made->pictures->fontH))
     {
-        SDL_Log("[MUSIC] now playing: the HUD's font or emblem could not be read; no panel");
+        SDL_Log("[MUSIC] now playing: radio deck or VFD font could not be read; no panel");
         s_artFailed = true;
         return nullptr;
     }
     s_art = std::move(made);
     return s_art.get();
+}
+
+/* Draw one glowing VFD dot-matrix row clipped cleanly to [clipLeft, clipRight],
+ * centered if it fits, or scrolling continuously as a marquee if longer. */
+void addVfdRow(std::vector<OverlayQuad>& quads, const char* text, const float colour[3], float rowCenterY,
+               float cellH, float clipLeft, float clipRight, float elapsed, float opacity)
+{
+    using namespace nowplaying;
+    if (!text || !*text)
+        return;
+    const float cellW = cellH * (float(kFontCellW) / float(kFontCellH));
+    const float advance = cellH * kFontAdvanceRatio;
+    const float spaceAdv = advance * 0.85f;
+    std::size_t len = 0;
+    float textW = 0.0f;
+    for (const char* p = text; *p; ++p, ++len)
+        textW += (*p == ' ') ? spaceAdv : advance;
+    // Remove trailing half-gap so centered strings sit visually centered.
+    const float visualW = textW > 0.0f ? textW - (advance - cellW * (28.0f / float(kFontCellW))) : 0.0f;
+    const float screenW = clipRight - clipLeft;
+    const float gy0 = rowCenterY - cellH * 0.5f;
+    const float gy1 = gy0 + cellH;
+    const float pad = (cellW - advance) * 0.5f;
+
+    auto emitCopy = [&](float startX) {
+        float pen = startX;
+        for (const char* p = text; *p; ++p)
+        {
+            unsigned char ch = static_cast<unsigned char>(*p);
+            if (ch == ' ')
+            {
+                pen += spaceAdv;
+                continue;
+            }
+            if (ch >= 'a' && ch <= 'z')
+                ch = static_cast<unsigned char>(ch - 'a' + 'A');
+            if (ch < 0x20 || ch > 0x7e)
+                ch = '?';
+            const int idx = int(ch) - 0x20;
+            const int col = idx % kFontCols;
+            const int row = idx / kFontCols;
+            float gx0 = pen - pad;
+            float gx1 = gx0 + cellW;
+            pen += advance;
+            if (gx1 <= clipLeft || gx0 >= clipRight)
+                continue;
+            float u0 = float(col) / float(kFontCols);
+            float u1 = float(col + 1) / float(kFontCols);
+            const float v0 = float(row) / float(kFontRows);
+            const float v1 = float(row + 1) / float(kFontRows);
+            const float spanX = gx1 - gx0;
+            const float spanU = u1 - u0;
+            if (gx0 < clipLeft)
+            {
+                u0 += ((clipLeft - gx0) / spanX) * spanU;
+                gx0 = clipLeft;
+            }
+            if (gx1 > clipRight)
+            {
+                u1 -= ((gx1 - clipRight) / spanX) * spanU;
+                gx1 = clipRight;
+            }
+            quads.push_back({ gx0, gy0, gx1, gy1, u0, v0, u1, v1, colour[0], colour[1], colour[2], opacity,
+                              OverlayQuad::Glyph });
+        }
+    };
+
+    if (visualW <= screenW)
+    {
+        emitCopy(clipLeft + (screenW - visualW) * 0.5f);
+        return;
+    }
+    const float cycle = textW + kScrollGap;
+    const float scrollTime = std::max(0.0f, elapsed - kSlideIn - kScrollPause);
+    const float offset = std::fmod(scrollTime * kScrollSpeed, cycle);
+    const float firstX = clipLeft - offset;
+    emitCopy(firstX);
+    if (firstX + textW < clipRight)
+        emitCopy(firstX + cycle);
 }
 
 float easeOut(float t) { t = 1.0f - SDL_clamp(t, 0.0f, 1.0f); return 1.0f - t * t * t; }
@@ -259,55 +345,40 @@ void hide()
     s_overlaySet = false;
 }
 
-/* The panel, its emblem and its text; shown 0 to 1: from past the picture's
- * left edge to where it rests. */
-void show(const Art& a, const char* artist, const char* title, float shown)
+/* The Single-DIN stereo faceplate, two scrolling glowing VFD rows, and the
+ * diagonal glass reflection overlay drawn on top; shown 0 to 1 slides it in. */
+void show(const Art& a, const char* artist, const char* title, float shown, float elapsed)
 {
     using namespace nowplaying;
     auto overlay = std::make_shared<Overlay>();
     overlay->art = a.pictures;
-    const float scale = kCapHeight / a.font.capTexels;   // HUD units a texel
-    const OverlayArt& pics = *a.pictures;
-    struct Run { const char* text; const float* colour; };
-    std::vector<Run> runs;
-    if (artist && *artist)
-    {
-        runs.push_back({ artist, kYellow });
-        runs.push_back({ " - ", kWhite });
-    }
-    runs.push_back({ title ? title : "", kWhite });
-    float textW = 0.0f;
-    for (const Run& run : runs)
-        textW += hudTextAdvance(a.font, run.text) * scale;
-    const float textAt = kIcon * kIconInto + kIcon * 0.5f + kTextGap;   // from the panel's left edge
-    const float width = textAt + textW + kRightPad;
-    const float away = kLeft + width + kGlow * 2.0f;   // all of it past the edge, glow and all
+    const float width = kDeckHeight * float(kTileW) / float(kTileH);
+    const float away = kLeft + width + 4.0f;
     const float left = kLeft - (1.0f - shown) * away;
-    const float textX = left + textAt;
-    const float top = kOverlayUnits - kBottom - kHeight;
-    const float cx = left + width * 0.5f, cy = top + kHeight * 0.5f;
-    overlay->panelHalfW = width * 0.5f;
-    overlay->panelHalfH = kHeight * 0.5f;
-    overlay->panelRadius = kRadius;
-    overlay->panelGlow = kGlow;
-    overlay->glowR = kYellow[0];
-    overlay->glowG = kYellow[1];
-    overlay->glowB = kYellow[2];
-    const float reach = kGlow * 2.0f;
-    overlay->quads.push_back({ left - reach, top - reach, left + width + reach, top + kHeight + reach,
-                               left - reach - cx, top - reach - cy, left + width + reach - cx, top + kHeight + reach - cy,
-                               kFill[0], kFill[1], kFill[2], kOpacity, OverlayQuad::Panel });
-    const float ix = left + kIcon * kIconInto;
-    overlay->quads.push_back({ ix - kIcon * 0.5f, cy - kIcon * 0.5f, ix + kIcon * 0.5f, cy + kIcon * 0.5f,
-                               0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, kOpacity, OverlayQuad::Icon });
-    // The line's top such that a capital sits in the panel's middle.
-    const float lineTop = cy - kCapHeight * 0.5f - a.font.capTop * scale;
-    float pen = textX;
-    for (const Run& run : runs)
+    const float top = kOverlayUnits - kBottom - kDeckHeight;
+    const float clipLeft = left + width * kScreenX0;
+    const float clipRight = left + width * kScreenX1;
+    const float scrTop = top + kDeckHeight * kScreenY0;
+    const float scrBottom = top + kDeckHeight * kScreenY1;
+    const float scrMidY = 0.5f * (scrTop + scrBottom);
+
+    // 1. Clean blank-screen stereo faceplate.
+    overlay->quads.push_back({ left, top, left + width, top + kDeckHeight, kDeckU0, kFaceV0, kDeckU1, kFaceV1,
+                               1.0f, 1.0f, 1.0f, kOpacity, OverlayQuad::Icon });
+    // 2-3. Glowing VFD dot-matrix rows: cyan-white song title over amber-gold artist.
+    const bool hasArtist = artist && *artist;
+    if (hasArtist)
     {
-        addHudText(overlay->quads, pics, a.font, pen, lineTop, scale, run.text, run.colour, kOpacity);
-        pen += hudTextAdvance(a.font, run.text) * scale;
+        addVfdRow(overlay->quads, title, kCyan, scrMidY - 5.9f, kTitleCellH, clipLeft, clipRight, elapsed, kOpacity);
+        addVfdRow(overlay->quads, artist, kAmber, scrMidY + 6.5f, kArtistCellH, clipLeft, clipRight, elapsed, kOpacity);
     }
+    else
+    {
+        addVfdRow(overlay->quads, title, kCyan, scrMidY, kTitleCellH, clipLeft, clipRight, elapsed, kOpacity);
+    }
+    // 4. Translucent diagonal glass reflection over the glowing text.
+    overlay->quads.push_back({ left, top, left + width, top + kDeckHeight, kDeckU0, kReflV0, kDeckU1, kReflV1,
+                               1.0f, 1.0f, 1.0f, kOpacity, OverlayQuad::Icon });
     win32::glide2x::overlay(std::move(overlay));
     s_overlaySet = true;
 }
@@ -560,7 +631,7 @@ void nowPlayingTick(win32::WinApplication* app)
     const float in = easeOut(t / kSlideIn);
     const float out = 1.0f - easeOut(1.0f - (t - kSlideIn - hold) / kSlideOut);
     const float shown = t < kSlideIn + hold ? in : 1.0f - out;
-    show(*a, s_artist.c_str(), s_title.c_str(), shown);
+    show(*a, s_artist.c_str(), s_title.c_str(), shown, t);
 }
 
 }  // namespace nfs3hp

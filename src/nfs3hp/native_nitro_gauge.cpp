@@ -109,6 +109,12 @@ constexpr float kLeastLevel = 0.004f;                    // below this nothing i
 constexpr int kSegments = 10;
 constexpr float kSegmentGap = 1.2f;
 constexpr float kSegmentLine[4] = { 0.0f, 0.0f, 0.0f, 0.7f };   // black, mostly opaque
+// Live pressure-gauge needle drawn over the tick-only dial face (Overlay::vertices).
+constexpr float kDialX = 0.7078f;          // dial centre in the tile (x share of kTileW)
+constexpr float kDialY = 0.1652f;          // and y share of kTileH
+constexpr float kDialR = 0.0381f;          // inner dial face radius (share of kTileH)
+constexpr float kDialStartDeg = 140.0f;    // 0% empty (bottom-left tick)
+constexpr float kDialSweepDeg = 260.0f;    // clockwise sweep to 100% full (400 deg, bottom-right tick)
 }  // namespace gauge
 
 struct Art
@@ -317,6 +323,38 @@ void draw(const Art& a, float charge, bool night)
     const float u0 = night ? kNightU0 : kDayU0, u1 = night ? kNightU1 : kDayU1;
     overlay->quads.push_back({ left, top, left + width, bottom, u0, kV0, u1, kV1, 1.0f, 1.0f, 1.0f, 1.0f,
                                OverlayQuad::Icon });
+    // Live smooth pressure-gauge needle + center pivot hub over the dial face.
+    const float dcx = left + width * kDialX;
+    const float dcy = top + kHeight * kDialY;
+    const float dr = kHeight * kDialR;
+    const float rad = (kDialStartDeg + kDialSweepDeg * SDL_clamp(charge, 0.0f, 1.0f)) * (3.14159265f / 180.0f);
+    const float dx = std::cos(rad), dy = std::sin(rad);
+    const float px = -dy, py = dx;
+    const float nr = night ? 0.04f : 0.88f, ng = night ? 0.13f : 0.15f, nb = night ? 0.06f : 0.13f;
+    const float tailL = -0.20f * dr, tipL = 0.78f * dr;
+    const float tailW = 0.15f * dr, tipW = 0.06f * dr;
+    const OverlayVertex bl = { dcx + dx * tailL - px * tailW, dcy + dy * tailL - py * tailW, -1.0f, 0.0f, nr, ng, nb, 1.0f, OverlayQuad::Flat };
+    const OverlayVertex br = { dcx + dx * tailL + px * tailW, dcy + dy * tailL + py * tailW,  1.0f, 0.0f, nr, ng, nb, 1.0f, OverlayQuad::Flat };
+    const OverlayVertex tr = { dcx + dx * tipL + px * tipW,   dcy + dy * tipL + py * tipW,    1.0f, 0.0f, nr, ng, nb, 1.0f, OverlayQuad::Flat };
+    const OverlayVertex tl = { dcx + dx * tipL - px * tipW,   dcy + dy * tipL - py * tipW,   -1.0f, 0.0f, nr, ng, nb, 1.0f, OverlayQuad::Flat };
+    overlay->vertices.push_back(bl);
+    overlay->vertices.push_back(br);
+    overlay->vertices.push_back(tr);
+    overlay->vertices.push_back(bl);
+    overlay->vertices.push_back(tr);
+    overlay->vertices.push_back(tl);
+    const float hr = night ? 0.05f : 0.10f, hg = night ? 0.16f : 0.13f, hb = night ? 0.07f : 0.18f;
+    const float capR = 0.22f * dr;
+    constexpr int kCapSides = 10;
+    const OverlayVertex hub = { dcx, dcy, 0.0f, 0.0f, hr, hg, hb, 1.0f, OverlayQuad::Flat };
+    for (int i = 0; i < kCapSides; ++i)
+    {
+        const float a0 = 2.0f * 3.14159265f * float(i) / float(kCapSides);
+        const float a1 = 2.0f * 3.14159265f * float(i + 1) / float(kCapSides);
+        overlay->vertices.push_back(hub);
+        overlay->vertices.push_back({ dcx + std::cos(a0) * capR, dcy + std::sin(a0) * capR, 1.0f, 0.0f, hr, hg, hb, 1.0f, OverlayQuad::Flat });
+        overlay->vertices.push_back({ dcx + std::cos(a1) * capR, dcy + std::sin(a1) * capR, 1.0f, 0.0f, hr, hg, hb, 1.0f, OverlayQuad::Flat });
+    }
     win32::glide2x::overlayFrame(OverlayNitro, std::move(overlay));
 }
 

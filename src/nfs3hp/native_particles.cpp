@@ -368,6 +368,67 @@ void throwDirt(const float at[3], const float velocity[3], bool grass, int most 
     }
 }
 
+/* Golden straw blades and warm dust thrown up when a car smashes a haystack
+ * (native_world_objects.cpp). */
+void throwHayBurstImpl(const float at[3], const float velocity[3])
+{
+    const float scale = setting();
+    if (scale <= 0.0f)
+        return;
+    const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]);
+    const float pace = SDL_min(speed / 28.0f, 1.5f);
+    const int blades = SDL_min(int(36.0f * scale + 0.5f), 64);
+    for (int k = 0; k < blades; ++k)
+    {
+        Particle g{};
+        const float turn = randomRange(0.0f, 6.2832f);
+        const float spread = randomRange(0.15f, 1.1f);
+        g.p[0] = at[0] + std::cos(turn) * spread;
+        g.p[1] = at[1] + randomRange(0.15f, 1.45f);
+        g.p[2] = at[2] + std::sin(turn) * spread;
+        for (int i = 0; i < 3; ++i)
+            g.origin[i] = g.p[i];
+        const float out = randomRange(1.2f, 3.8f) * (0.5f + pace);
+        g.v[0] = velocity[0] * randomRange(0.35f, 0.85f) + std::cos(turn) * out;
+        g.v[2] = velocity[2] * randomRange(0.35f, 0.85f) + std::sin(turn) * out;
+        g.v[1] = randomRange(2.0f, 5.5f) * (0.55f + 0.65f * pace);
+        g.floor = at[1] - 0.05f;
+        g.life = randomRange(1.0f, 2.2f);
+        g.size = randomRange(0.04f, 0.085f);
+        g.seed = random01();
+        g.alpha = 1.0f;
+        const float tint = randomRange(0.84f, 1.12f);
+        g.colour[0] = SDL_min(1.0f, 0.84f * tint);
+        g.colour[1] = SDL_min(1.0f, 0.69f * tint);
+        g.colour[2] = SDL_min(1.0f, 0.34f * tint);
+        g.type = EffectParticle::Blade;
+        add(g);
+    }
+    const int puffs = SDL_min(int(4.0f * scale + 0.5f), 8);
+    for (int k = 0; k < puffs; ++k)
+    {
+        Particle d{};
+        for (int i = 0; i < 3; ++i)
+        {
+            d.p[i] = at[i] + randomRange(-0.7f, 0.7f);
+            d.origin[i] = at[i];
+        }
+        d.p[1] = at[1] + randomRange(0.35f, 1.05f);
+        d.v[0] = velocity[0] * randomRange(0.18f, 0.42f) + randomRange(-0.9f, 0.9f);
+        d.v[2] = velocity[2] * randomRange(0.18f, 0.42f) + randomRange(-0.9f, 0.9f);
+        d.v[1] = randomRange(0.35f, 1.2f) * (0.5f + pace);
+        d.floor = at[1] - 0.05f;
+        d.life = randomRange(1.4f, 2.4f);
+        d.size = randomRange(0.65f, 1.15f);
+        d.grow = randomRange(1.2f, 2.0f) * (0.6f + pace);
+        d.seed = random01();
+        d.alpha = randomRange(0.35f, 0.55f);
+        d.colour[0] = 0.82f; d.colour[1] = 0.72f; d.colour[2] = 0.48f;
+        d.type = EffectParticle::Puff;
+        add(d);
+    }
+}
+
 /* Frost off a tyre on snow (throwFrost): a handful of small, sharp chips of
  * ice -- a few sizes, a few more and reaching further the faster the wheel --
  * and a lot of fine snow spray after them: light grains that drift and spread
@@ -3175,6 +3236,11 @@ void particlesMirrorFrame(win32::WinApplication* app, x86::reg32 view)
     handOver();
     if (perfTracing())
         s_cost.mirrorMs += double(SDL_GetTicksNS() - began) * 1e-6;
+}
+
+void throwHayBurst(const float at[3], const float velocity[3])
+{
+    throwHayBurstImpl(at, velocity);
 }
 
 }  // namespace nfs3hp

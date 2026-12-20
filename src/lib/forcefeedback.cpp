@@ -39,6 +39,8 @@ public:
 };
 namespace {
 std::vector<Effect*> effects;
+float pulsePeak = 0.0f;
+Uint64 pulseStart = 0, pulseDuration = 0;
 }  // namespace
 
 Effect::~Effect(){
@@ -161,12 +163,18 @@ float quantize(float value,float step) { return std::round(value/step)*step; }
  * vibrate gently, so GameHaptics plays those textures as taps. */
 void mix() {
     Uint64 now=SDL_GetTicksNS()/1000;
+    const bool pulseActive = pulseDuration > 0 && now >= pulseStart && now < pulseStart + pulseDuration;
+    const float pulseLevel = pulseActive
+                                 ? pulsePeak * (1.0f - float(now - pulseStart) / float(pulseDuration))
+                                 : 0.0f;
+    if (pulseDuration > 0 && now >= pulseStart + pulseDuration)
+        pulseDuration = 0;
     for(auto& pair:devices) {
         float level=0,roadPeak=0,enginePeak=0;
         Gamepad::RumbleDetail detail;
         // A silenced or paused device cannot contribute, so do not evaluate its
         // waveforms only to throw the result away.
-        if(pair.second.enabled&&!pair.second.paused)
+        if(pair.second.enabled&&!pair.second.paused) {
             for(auto* e:effects) {
                 if(e->pad!=pair.first)continue;
                 const float s=strength(*e,now);
@@ -177,6 +185,11 @@ void mix() {
                 else if(e->kind==3){detail.engine+=s/texture;if(s>enginePeak){enginePeak=s;detail.engineHz=hertz(*e);}}
                 else {detail.road+=s/texture;if(s>roadPeak){roadPeak=s;detail.roadHz=hertz(*e);}}
             }
+            if (pulseLevel > 0.0f) {
+                level += pulseLevel;
+                detail.impact += pulseLevel;
+            }
+        }
         const float gain=pair.second.gain/10000.f;
         level*=gain;
         detail.impact*=gain;detail.road*=gain;detail.engine*=gain;
@@ -275,6 +288,21 @@ void update(){
     std::lock_guard<std::recursive_mutex> lock(mutex);
     static Uint64 last=0;auto now=SDL_GetTicks();if(now-last<16)return;last=now;
     pollTriggers(SDL_GetTicksNS()/1000);
+    mix();
+}
+void pulse(float strength,unsigned int durationMs){
+    const float clamped=std::clamp(strength,0.0f,1.0f);
+    if(!(clamped>0.0f)||durationMs==0)return;
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    const Uint64 now=SDL_GetTicksNS()/1000;
+    const Uint64 dur=Uint64(durationMs)*1000u;
+    const float current=(pulseDuration>0&&now>=pulseStart&&now<pulseStart+pulseDuration)
+        ? pulsePeak*(1.0f-float(now-pulseStart)/float(pulseDuration)) : 0.0f;
+    if(clamped>=current){
+        pulsePeak=clamped;
+        pulseStart=now;
+        pulseDuration=dur;
+    }
     mix();
 }
 void command(Gamepad* pad,DWORD flags){

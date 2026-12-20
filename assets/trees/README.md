@@ -1,12 +1,23 @@
-The 3D trees drawn in place of the game's flat ones (src/lib/thrashmodels.cpp,
-TECHNICAL.md "3D trees"), made for the port.
+The 3D trees, palms, cacti, bushes, hedges, and forest rows drawn in place of the game's
+flat billboards (`src/lib/thrashmodels.cpp`, TECHNICAL.md "3D trees"), made for the port.
 
-- models.txt: which of the game's pictures each model stands in for (by its texture-pack name).
-- trkNNN_P.mesh: the tree for trkNNN's picture P, grown in Blender by Sapling Tree Gen
-  (extensions.blender.org) with tools/make_tree3d.py; the trees and their presets are in
-  tools/trees3d.py.
-- trkNNN_P.png: its leaf (or needle) clusters and bark, drawn from the game's picture's own
-  colours by tools/make_tree_pictures.py, which also writes models.txt. No outside picture
-  is used.
-- corn_row.mesh, corn.png: Hometown's corn field (trk000 #74), a patch of three rows drawn along
-  the game's corn cards ("row" in models.txt); made by tools/make_corn.py, no outside picture or model.
+- `models.txt`: which of the game's pictures each model stands in for (by its texture-pack
+  name), across all nine stock tracks (`trk000`-`trk008`) plus Alpine Circuit (`trk012`).
+  Supports radial half-tree cards (default), whole-card / crossed-card trees (`centre`,
+  trunk at `s=128`), repeating field/hedge/forest strips (`row`), and `hide`.
+- `trkNNN_P.mesh`: the tree for `trkNNN`'s picture `P`, grown in Blender by Sapling Tree Gen
+  (extensions.blender.org) with `tools/make_tree3d.py` (`cambridge_oak`, `coast_live_oak`,
+  `silver_birch`, `balsam_fir`, `douglas_fir`, `weeping_willow`, `palm`, `coyote_brush`,
+  `california_sagebrush`), plus procedural ribbed saguaro cacti (`trk001_186`, `trk005_220`,
+  shared with their secondary arm-card aliases) and Aquatica's fan-palm rosette (`trk006_69`).
+  The list and presets are in `tools/trees3d.py`.
+- `trkNNN_P.png`: its leaf, needle, palm-frond, flowering-shrub, or cactus skin texture and
+  bark, drawn from the game's picture's own colours by `tools/make_tree_pictures.py`, which
+  also writes `models.txt`. No outside picture is used.
+- `corn_row.mesh`, `corn.png`, `corn_frost.png`: Hometown's corn field (`trk000` #73/#74) and
+  Country Woods' frosted corn (`trk004` #82/#83), drawn along the game's corn cards (`row` in
+  `models.txt`); made by `tools/make_corn.py` and `tools/make_forest.py`.
+- `forest_pass.mesh`, `forest_conifer.mesh`, `forest_hometown.mesh`, `forest_palm.mesh`,
+  `hedge_row.mesh` and their track-tinted PNGs: repeating 3D patches for Rocky Pass, Country
+  Woods, The Summit, Hometown, Atlantica, and Aquatica forest strips, palm treelines, and
+  roadside hedges (`row` in `models.txt`), made by `tools/make_forest.py`.

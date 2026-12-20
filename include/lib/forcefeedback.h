@@ -62,6 +62,8 @@ HRESULT unload(Effect* effect);
 
 /* Every frame: the effects a button fires, and the motors' levels. */
 void update();
+/* A brief port-driven impact pulse (e.g. smashing a haystack), faded linearly. */
+void pulse(float strength, unsigned int durationMs);
 /* DirectInput's SendForceFeedbackCommand, its DISFFC_ flags. */
 void command(Gamepad* pad, DWORD flags);
 /* GetForceFeedbackState's DIGFFS_ flags. */

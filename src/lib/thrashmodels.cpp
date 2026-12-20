@@ -73,7 +73,7 @@ constexpr unsigned kDepthTrial = 300;     // corners held to the formula before 
 constexpr float kNearPixels = 70.0f;      // a tree this tall on the screen gets its near-only triangles
 constexpr float kAlphaRef = 0.5f;         // the leaves cut out where their alpha is below
 constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
-constexpr double kRowFar = 300.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
+constexpr double kRowFar = 200.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
 constexpr x86::reg32 kModelAddress = 0xfff00000u;   // the textures' addresses: past any of the game's
 constexpr int kMostSide = 4096;
 
@@ -102,6 +102,7 @@ struct ModelMesh
     double rowDesign = 0.0, rowMost = 0.0;
     bool rowKeep = false;  // "keep": the card drawn too, behind its rows (the field's depth)
     bool hidden = false;   // "-  -  hide": the game's picture drawn as nothing (its field's other cards stand for it)
+    bool centred = false;  // "centre": a whole-card or crossed-card tree whose trunk is at s=128
     /* An animated mesh ("anim N seconds", then "frame k" and a "p x y z" for
      * each vertex): its corners' places in each of N frames, a cycle of
      * `period` seconds, drawn between the two frames either side. */
@@ -414,6 +415,8 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     if (!(model.rowHeight > 0.0 && model.rowLength > 0.1))
                         model.row = false;
                 }
+                if (w.size() >= 4 && w[3] == "centre")
+                    model.centred = true;
                 for (char& c : model.picture)
                     c = char(SDL_tolower((unsigned char)c));
                 if (!readMesh(where + w[1], model))
@@ -618,9 +621,10 @@ bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
     // The world's up (y) in the view: a card whose picture runs the other way is turned over.
     double worldUp[3] = { set.matrix[3], set.matrix[4], set.matrix[5] };
     const bool upKnown = normalise3(worldUp);
+    const ModelSet::Model& m = set.models[std::size_t(m_textureModel)];
     modelfin::Frame frame;
     if (!modelfin::cardFrame(corners, { set.scaleX, set.scaleY, set.centreX, set.centreY }, upKnown ? worldUp : nullptr,
-                             frame))
+                             frame, m.centred))
         return true;   // a piece that tells no tree: its tree's other pieces do
     /* Its depth: setModelView's (polygonDepth's) -- unless the cards' own
      * corners have said otherwise, then the line through them, depth against
@@ -668,7 +672,7 @@ bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
     }
     // Which edge is the trunk, and whether its tree is drawn already in this view.
     modelfin::Trees::Placed tree;
-    if (!set.trees.card(frame, tree))
+    if (!(m.centred ? set.trees.centredCard(frame, tree) : set.trees.card(frame, tree)))
         return true;
     const double* foot = tree.foot;
     const double* up = tree.up;
@@ -749,7 +753,7 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
     const double* run = axis == 0 ? down : along;
     const double growPerUnit = std::sqrt(dot3(grow, grow));
     double height = m.rowHeight * growPerUnit * kGlideSpan;
-    if (!(height > 0.2 && height < 40.0))
+    if (!(height > 0.2 && height < 80.0))
         return true;
     if (m.rowMost > 0.0)
         height = std::min(height, m.rowMost);
@@ -866,7 +870,7 @@ void ThrashRenderer::setWorldObjects(const WorldObject* objects, int count, doub
  * the world's objects, each at its frame of its animation. */
 void ThrashRenderer::drawWorldExtras()
 {
-    constexpr double kRowNear = 220.0;     // m: known patches drawn this near
+    constexpr double kRowNear = 160.0;     // m: known patches drawn this near
     constexpr double kRowForget = 450.0;   // m: and forgotten this far
     ModelSet& set = *m_models;
     if (!set.known && set.stale && s_cameraSource)
@@ -899,7 +903,9 @@ void ThrashRenderer::drawWorldExtras()
             intoView(set.matrix, set.move, p.world, foot, true);
             intoView(set.matrix, set.move, p.up, up, false);
             intoView(set.matrix, set.move, p.right, right, false);
-            if (foot[2] > -(p.height + 2.0 * p.reach) && set.rowsDrawn.insert(it->first).second)
+            const double z = std::max(1.0, foot[2]);
+            const double halfSpan = std::fabs(set.centreX / set.scaleX) * z + p.reach * 2.5 + p.height * 0.5;
+            if (foot[2] > -(p.height + 2.0 * p.reach) && std::fabs(foot[0]) <= halfSpan && set.rowsDrawn.insert(it->first).second)
                 drawModel(p.model, foot, up, right, p.reach, p.height, p.rgb);
         }
         ++it;
@@ -923,15 +929,31 @@ void ThrashRenderer::drawWorldExtras()
         const float* positions = nullptr;
         if (!m.frames.empty())
         {
-            // Its own place in the cycle (phase), so that a herd is not in step.
-            const double cycle = std::fmod(std::max(0.0, set.seconds) / m.period + double(o.phase), 1.0)
-                               * double(m.frames.size());
-            const std::size_t a = std::size_t(cycle) % m.frames.size(), b = (a + 1) % m.frames.size();
-            const float f = float(cycle - std::floor(cycle));
-            set.animated.resize(m.frames[a].size());
-            for (std::size_t i = 0; i < set.animated.size(); ++i)
-                set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
-            positions = set.animated.data();
+            if (o.phase < 0.0f)
+            {
+                // One-shot clamped animation: phase = -(1.0 + t), t in [0, 1].
+                const double t = std::clamp(-double(o.phase) - 1.0, 0.0, 1.0);
+                const double pos = t * double(m.frames.size() - 1);
+                const std::size_t a = std::min(std::size_t(pos), m.frames.size() - 1);
+                const std::size_t b = std::min(a + 1, m.frames.size() - 1);
+                const float f = float(pos - std::floor(pos));
+                set.animated.resize(m.frames[a].size());
+                for (std::size_t i = 0; i < set.animated.size(); ++i)
+                    set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
+                positions = set.animated.data();
+            }
+            else
+            {
+                // Its own place in the cycle (phase), so that a herd is not in step.
+                const double cycle = std::fmod(std::max(0.0, set.seconds) / m.period + double(o.phase), 1.0)
+                                   * double(m.frames.size());
+                const std::size_t a = std::size_t(cycle) % m.frames.size(), b = (a + 1) % m.frames.size();
+                const float f = float(cycle - std::floor(cycle));
+                set.animated.resize(m.frames[a].size());
+                for (std::size_t i = 0; i < set.animated.size(); ++i)
+                    set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
+                positions = set.animated.data();
+            }
         }
         // The mesh is made in metres (x, z over its reach, y over its height): 1.5 and 1.6 at scale 1 (objects.txt).
         drawModel(found->second, foot, up, right, 1.5 * o.scale, 1.6 * o.scale, 0xffffffu, positions);
@@ -993,7 +1015,8 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
     const x86::reg32 texture = m_texture, levels = m_textureLevels;
     const int format = m_textureFormat, textureModel = m_textureModel;
     const bool shadow = m_textureShadow, light = m_textureLight, wetStreak = m_textureWetStreak,
-               sign = m_textureSign, glass = m_textureGlass, skid = m_textureSkid;
+               pool = m_texturePool, sign = m_textureSign, glass = m_textureGlass,
+               leaves = m_textureLeaves, skid = m_textureSkid;
     const bool zTest = m_zTest, zBuffer = m_zBuffer, always = m_depthAlways, blend = m_alphaBlend, cull = m_cull,
                key = m_chromaKey, wrapS = m_wrapS, wrapT = m_wrapT, carSurface = m_carSurface;
     const x86::reg32 cullMode = m_cullMode;
@@ -1004,7 +1027,8 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
     m_textureLevels = own.levels;
     m_textureFormat = 0;
     m_textureModel = -1;
-    m_textureShadow = m_textureLight = m_textureWetStreak = m_textureSign = m_textureGlass = m_textureSkid = false;
+    m_textureShadow = m_textureLight = m_textureWetStreak = m_texturePool = m_textureSign = m_textureGlass
+        = m_textureLeaves = m_textureSkid = false;
     m_zTest = m_zBuffer = true;
     m_depthAlways = false;
     m_alphaBlend = true;
@@ -1090,8 +1114,10 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
     m_textureShadow = shadow;
     m_textureLight = light;
     m_textureWetStreak = wetStreak;
+    m_texturePool = pool;
     m_textureSign = sign;
     m_textureGlass = glass;
+    m_textureLeaves = leaves;
     m_textureSkid = skid;
     m_zTest = zTest;
     m_zBuffer = zBuffer;

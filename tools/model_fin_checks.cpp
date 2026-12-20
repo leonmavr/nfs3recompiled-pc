@@ -342,6 +342,120 @@ int main()
         std::printf("corn card: P(256, 1024) off by %.4f m; %d patches\n", worst, slots);
     }
 
+    // Centred cards: a whole tree on one card or two crossed quads, trunk at s=128.
+    {
+        auto centredCardTris = [&](const View& v, V3 foot, V3 side, V3 up, double halfWidth, double height, int n,
+                                   bool upsideDown) {
+            auto at = [&](double s, double t) {
+                const double across = (s - 128.0) / 128.0 * halfWidth;
+                const double rise = (upsideDown ? t : 256.0 - t) / 256.0 * height;
+                const V3 p = v.toView(foot + side * across + up * rise);
+                return Corner{ p.x, p.y, p.z, s, t, 0xffffffffu };
+            };
+            std::vector<std::array<Corner, 3>> tris;
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j)
+                {
+                    const double s0 = 256.0 * i / n, s1 = 256.0 * (i + 1) / n, t0 = 256.0 * j / n,
+                                 t1 = 256.0 * (j + 1) / n;
+                    const Corner a = at(s0, t0), b = at(s1, t0), c = at(s1, t1), d = at(s0, t1);
+                    const std::array<Corner, 3> halves[2] = { { a, b, c }, { a, c, d } };
+                    for (const auto& h : halves)
+                    {
+                        const Corner in[3] = { h[0], h[1], h[2] };
+                        Corner clipped[4];
+                        const int count = modelfin::clipNear(in, 1.0, clipped);
+                        for (int f = 1; f + 1 < count; ++f)
+                            tris.push_back({ clipped[0], clipped[f], clipped[f + 1] });
+                    }
+                }
+            return tris;
+        };
+        const V3 footWorld = { 4.0, 0.2, 24.0 };
+        const V3 upAxis = { 0.0, 1.0, 0.0 };
+        for (const auto& caseInfo : std::vector<std::tuple<const char*, View, int, bool>>{
+                 { "centred whole card", ahead, 1, false },
+                 { "centred 3x3 subdivided", ahead, 3, false },
+                 { "centred upside down", ahead, 2, true },
+                 { "centred near-plane clip", view({ 4.0, 2.0, 20.0 }, 0.0, 0.0, -400.0), 2, false },
+                 { "centred mirror view", view({ 0.0, 1.5, 0.0 }, 0.1, -0.05, 400.0), 1, false } })
+        {
+            const char* label = std::get<0>(caseInfo);
+            const View& v = std::get<1>(caseInfo);
+            const int n = std::get<2>(caseInfo);
+            const bool flip = std::get<3>(caseInfo);
+            const V3 upView = v.toView(V3{ 0, 1, 0 }) - v.toView(V3{ 0, 0, 0 });
+            const double worldUp[3] = { upView.x, upView.y, upView.z };
+            const V3 footView = v.toView(footWorld);
+            auto tris = centredCardTris(v, footWorld, { 1, 0, 0 }, upAxis, 3.6, 17.8, n, flip);
+            expect(!tris.empty(), label);
+            double worstFoot = 0.0, worstReach = 0.0, worstHeight = 0.0;
+            for (const auto& tri : tris)
+            {
+                const modelfin::ScreenCorner c[3] = { screen(v, tri[0]), screen(v, tri[1]), screen(v, tri[2]) };
+                modelfin::Frame f;
+                const bool ok = modelfin::cardFrame(c, v.camera, worldUp, f, true);
+                expect(ok, label);
+                if (ok)
+                {
+                    const V3 got = { f.foot[0], f.foot[1], f.foot[2] };
+                    worstFoot = std::max(worstFoot, length(got - footView));
+                    worstReach = std::max(worstReach, std::fabs(f.reach - 3.6));
+                    worstHeight = std::max(worstHeight, std::fabs(f.height - 17.8));
+                }
+            }
+            expect(worstFoot < 0.05 && worstReach < 0.05 && worstHeight < 0.05, label);
+            std::printf("%s: foot off %.4f m, reach off %.4f m, height off %.4f m\n", label, worstFoot, worstReach,
+                        worstHeight);
+        }
+        // Two crossed cards at 90 degrees -> deduplicated to exactly 1 draw.
+        const View v = view({ 0, 1.2, 0 }, 0.15, -0.02, -400.0);
+        const V3 upView = v.toView(V3{ 0, 1, 0 }) - v.toView(V3{ 0, 0, 0 });
+        const double worldUp[3] = { upView.x, upView.y, upView.z };
+        double vm[9], vt[3] = { v.t.x, v.t.y, v.t.z };
+        std::copy(v.m, v.m + 9, vm);
+        modelfin::Trees trees;
+        trees.beginView(vm, vt);
+        auto t1 = centredCardTris(v, footWorld, { 1, 0, 0 }, upAxis, 1.6, 2.0, 2, false);
+        auto t2 = centredCardTris(v, footWorld, { 0, 0, 1 }, upAxis, 1.6, 2.0, 2, false);
+        t1.insert(t1.end(), t2.begin(), t2.end());
+        int draws = 0;
+        for (const auto& tri : t1)
+        {
+            const modelfin::ScreenCorner c[3] = { screen(v, tri[0]), screen(v, tri[1]), screen(v, tri[2]) };
+            modelfin::Frame f;
+            modelfin::Trees::Placed p;
+            if (modelfin::cardFrame(c, v.camera, worldUp, f, true) && trees.centredCard(f, p))
+                ++draws;
+        }
+        trees.endFrame();
+        expect(draws == 1 && trees.known() == 1, "crossed centred cards drawn once");
+        // Single moving (knocked-down) centred card keeps its yaw across 30 frames.
+        modelfin::Trees moving;
+        double yaw0 = 0.0, yawEnd = -1.0;
+        for (int frame = 0; frame < 30; ++frame)
+        {
+            const View w = view({ 0, 1.2, double(frame) * 0.6 }, 0.1 + 0.01 * frame, -0.02, -400.0);
+            const V3 wup = w.toView(V3{ 0, 1, 0 }) - w.toView(V3{ 0, 0, 0 });
+            const double upArr[3] = { wup.x, wup.y, wup.z };
+            double wm[9], wt[3] = { w.t.x, w.t.y, w.t.z };
+            std::copy(w.m, w.m + 9, wm);
+            moving.beginView(wm, wt);
+            const V3 movedFoot = { footWorld.x, footWorld.y, footWorld.z + double(frame) * 0.3 };
+            for (const auto& tri : centredCardTris(w, movedFoot, { 1, 0, 0 }, upAxis, 3.6, 17.8, 1, false))
+            {
+                const modelfin::ScreenCorner c[3] = { screen(w, tri[0]), screen(w, tri[1]), screen(w, tri[2]) };
+                modelfin::Frame f;
+                modelfin::Trees::Placed p;
+                if (modelfin::cardFrame(c, w.camera, upArr, f, true) && moving.centredCard(f, p))
+                    (frame == 0 ? yaw0 : yawEnd) = p.yaw;
+            }
+            moving.endFrame();
+        }
+        expect(yawEnd == yaw0 && moving.known() == 1, "single centred card keeps yaw while moving");
+        std::printf("centred yaw over 30 frames moving: %.4f then %.4f, %zu known\n", yaw0, yawEnd, moving.known());
+    }
+
     std::printf("%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

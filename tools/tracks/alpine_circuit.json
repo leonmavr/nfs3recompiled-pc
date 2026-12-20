@@ -1,0 +1,501 @@
+{
+  "name": "Alpine Circuit",
+  "blocks": 68,
+  "base": 0,
+  "atmosphere": "golden_sunset",
+  "collision_markers": true,
+  "materials": {
+    "asphalt": "assets/textures/asphalt_pit_lane_diff_2k.jpg",
+    "grass": "assets/textures/leafy_grass_diff_2k.jpg",
+    "rock": "assets/textures/rock_06_diff_2k.jpg",
+    "wall": "assets/textures/stone_wall_diff_2k.jpg",
+    "wood": "assets/textures/wood_planks_diff_2k.jpg",
+    "concrete": "assets/textures/white_plaster_02_diff_2k.jpg",
+    "snow": "assets/textures/snow_02_diff_2k.jpg",
+    "dirt": "assets/textures/dry_ground_rocks_diff_2k.jpg",
+    "desert_rock": "assets/textures/rock_boulder_dry_diff_2k.jpg"
+  },
+  "control_points": [
+    {
+      "x": 0,
+      "z": 0,
+      "y": 15,
+      "bank_deg": 0,
+      "road_half": 11.5,
+      "verge_left": 5,
+      "verge_right": 5,
+      "wall_height": 2.4,
+      "theme": "alpine"
+    },
+    {
+      "x": 0,
+      "z": 220,
+      "y": 0,
+      "bank_deg": 0,
+      "road_half": 9.5,
+      "verge_left": 5,
+      "verge_right": 5,
+      "wall_height": 2.4,
+      "theme": "alpine"
+    },
+    {
+      "x": 20,
+      "z": 410,
+      "y": 6,
+      "bank_deg": 2,
+      "road_half": 9,
+      "verge_left": 3.5,
+      "verge_right": 3.5,
+      "wall_height": 2.6,
+      "marker": true,
+      "theme": "alpine"
+    },
+    {
+      "x": 110,
+      "z": 530,
+      "y": 15,
+      "bank_deg": 6,
+      "road_half": 9,
+      "verge_left": 2.5,
+      "verge_right": 3.5,
+      "wall_height": 2.8,
+      "marker": true,
+      "theme": "snow"
+    },
+    {
+      "x": 260,
+      "z": 570,
+      "y": 24,
+      "bank_deg": 5,
+      "road_half": 9,
+      "verge_left": 3,
+      "verge_right": 3,
+      "wall_height": 1.2,
+      "theme": "snow",
+      "style": "vista"
+    },
+    {
+      "x": 420,
+      "z": 540,
+      "y": 31,
+      "bank_deg": 2,
+      "road_half": 8.8,
+      "verge_left": 4,
+      "verge_right": 4,
+      "wall_height": 1.2,
+      "theme": "snow",
+      "style": "vista"
+    },
+    {
+      "x": 540,
+      "z": 450,
+      "y": 32,
+      "bank_deg": -5,
+      "road_half": 8.8,
+      "verge_left": 2.8,
+      "verge_right": 2.8,
+      "wall_height": 1.2,
+      "marker": true,
+      "theme": "snow",
+      "style": "vista"
+    },
+    {
+      "x": 560,
+      "z": 310,
+      "y": 25,
+      "bank_deg": -8,
+      "road_half": 8.8,
+      "verge_left": 2.5,
+      "verge_right": 2.5,
+      "wall_height": 2.8,
+      "marker": true,
+      "theme": "dirt"
+    },
+    {
+      "x": 470,
+      "z": 210,
+      "y": 17,
+      "bank_deg": 6,
+      "road_half": 9,
+      "verge_left": 3.2,
+      "verge_right": 3.2,
+      "wall_height": 2.6,
+      "theme": "dirt"
+    },
+    {
+      "x": 510,
+      "z": 70,
+      "y": 10,
+      "bank_deg": 4,
+      "road_half": 9,
+      "verge_left": 3.5,
+      "verge_right": 3.5,
+      "wall_height": 2.5,
+      "theme": "dirt"
+    },
+    {
+      "x": 460,
+      "z": -110,
+      "y": 4,
+      "bank_deg": 10,
+      "road_half": 9.5,
+      "verge_left": 2.8,
+      "verge_right": 2.2,
+      "wall_height": 2.8,
+      "marker": true,
+      "theme": "city"
+    },
+    {
+      "x": 320,
+      "z": -230,
+      "y": 2,
+      "bank_deg": 10,
+      "road_half": 9.5,
+      "verge_left": 2.8,
+      "verge_right": 2.2,
+      "wall_height": 2.8,
+      "marker": true,
+      "theme": "city"
+    },
+    {
+      "x": 160,
+      "z": -240,
+      "y": 1,
+      "bank_deg": 5,
+      "road_half": 9.5,
+      "verge_left": 4,
+      "verge_right": 4,
+      "wall_height": 2.4,
+      "theme": "city"
+    },
+    {
+      "x": 40,
+      "z": -160,
+      "y": 0,
+      "bank_deg": 0,
+      "road_half": 9.5,
+      "verge_left": 5,
+      "verge_right": 5,
+      "wall_height": 2.4,
+      "theme": "alpine"
+    }
+  ],
+  "jumps": [
+    {
+      "slice": 18,
+      "length": 20,
+      "height": 4.5,
+      "launch_ratio": 0.65,
+      "marker": true
+    }
+  ],
+  "auto_objects": {
+    "trees": true,
+    "tree_step": 14,
+    "tree_offset": 4.5,
+    "corner_signs": true,
+    "sign_step": 8,
+    "sign_curvature": 0.011,
+    "lamps": true,
+    "lamp_step": 10,
+    "lamp_slices": [
+      514,
+      584
+    ]
+  },
+  "objects": [
+    {
+      "type": "arch",
+      "slice": 0,
+      "across": 0,
+      "scale": 1
+    },
+    {
+      "type": "haystack",
+      "slice": 10,
+      "across": -12,
+      "scale": 1
+    },
+    {
+      "type": "haystack",
+      "slice": 12,
+      "across": -12.2,
+      "scale": 0.9
+    },
+    {
+      "type": "cow",
+      "slice": 14,
+      "across": 12.2,
+      "yaw": 120,
+      "scale": 1
+    },
+    {
+      "type": "cow",
+      "slice": 54,
+      "across": -12.2,
+      "yaw": -60,
+      "scale": 1
+    },
+    {
+      "type": "pillar",
+      "slice": 42,
+      "across": -11.5,
+      "scale": 1
+    },
+    {
+      "type": "pillar",
+      "slice": 42,
+      "across": 11.5,
+      "scale": 1
+    },
+    {
+      "type": "barrier",
+      "slice": 170,
+      "across": -7.8,
+      "yaw": 12,
+      "scale": 1
+    },
+    {
+      "type": "barrier",
+      "slice": 182,
+      "across": 7.8,
+      "yaw": -12,
+      "scale": 1
+    },
+    {
+      "type": "crate",
+      "slice": 280,
+      "across": 10.2,
+      "yaw": 25,
+      "scale": 1
+    },
+    {
+      "type": "crate",
+      "slice": 282,
+      "across": 10.4,
+      "yaw": -10,
+      "scale": 0.9
+    },
+    {
+      "type": "barrier",
+      "slice": 370,
+      "across": -9.2,
+      "yaw": 0,
+      "scale": 1
+    },
+    {
+      "type": "pillar",
+      "slice": 470,
+      "across": 11,
+      "scale": 1
+    },
+    {
+      "type": "billboard",
+      "slice": 430,
+      "across": -16.5,
+      "up": 2.5,
+      "yaw": 10,
+      "scale": 1
+    },
+    {
+      "type": "building",
+      "slice": 452,
+      "across": 20.5,
+      "up": 2.8,
+      "yaw": 90,
+      "scale": 1
+    }
+  ],
+  "horizon": 0,
+  "paint": [
+    {
+      "start": 533,
+      "end": 5,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 8,
+      "end": 24,
+      "verge_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 4,
+      "end": 20,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 525,
+      "end": 541,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 17,
+      "end": 33,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 34,
+      "end": 50,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 54,
+      "end": 70,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 45,
+      "end": 61,
+      "road_tex": "import/textures/sparse_grass_diff_2k.jpg"
+    },
+    {
+      "start": 14,
+      "end": 30,
+      "outer_tex": "assets/textures/forest_leaves_03_diff_2k.jpg"
+    },
+    {
+      "start": 29,
+      "end": 45,
+      "outer_tex": "assets/textures/forest_leaves_03_diff_2k.jpg"
+    },
+    {
+      "start": 40,
+      "end": 56,
+      "outer_tex": "assets/textures/forest_leaves_03_diff_2k.jpg"
+    }
+  ],
+  "sculpt": [
+    {
+      "s": 13,
+      "dy": 0.48
+    },
+    {
+      "s": 14,
+      "dy": 0.96
+    },
+    {
+      "s": 15,
+      "dy": 1.6
+    },
+    {
+      "s": 16,
+      "dy": 2.4
+    },
+    {
+      "s": 17,
+      "dy": 3.36
+    },
+    {
+      "s": 18,
+      "dy": 4.48
+    },
+    {
+      "s": 19,
+      "dy": 5.6
+    },
+    {
+      "s": 20,
+      "dy": 6.87
+    },
+    {
+      "s": 21,
+      "dy": 8
+    },
+    {
+      "s": 22,
+      "dy": 9.12
+    },
+    {
+      "s": 23,
+      "dy": 10.24
+    },
+    {
+      "s": 24,
+      "dy": 11.2
+    },
+    {
+      "s": 25,
+      "dy": 12
+    },
+    {
+      "s": 26,
+      "dy": 12.64
+    },
+    {
+      "s": 27,
+      "dy": 13.12
+    },
+    {
+      "s": 28,
+      "dy": 13.44
+    },
+    {
+      "s": 29,
+      "dy": 13.6
+    },
+    {
+      "s": 30,
+      "dy": 13.44
+    },
+    {
+      "s": 31,
+      "dy": 13.12
+    },
+    {
+      "s": 32,
+      "dy": 12.64
+    },
+    {
+      "s": 33,
+      "dy": 12
+    },
+    {
+      "s": 34,
+      "dy": 11.2
+    },
+    {
+      "s": 35,
+      "dy": 10.24
+    },
+    {
+      "s": 36,
+      "dy": 9.12
+    },
+    {
+      "s": 37,
+      "dy": 8
+    },
+    {
+      "s": 38,
+      "dy": 6.87
+    },
+    {
+      "s": 39,
+      "dy": 5.6
+    },
+    {
+      "s": 40,
+      "dy": 4.48
+    },
+    {
+      "s": 41,
+      "dy": 3.36
+    },
+    {
+      "s": 42,
+      "dy": 2.4
+    },
+    {
+      "s": 43,
+      "dy": 1.6
+    },
+    {
+      "s": 44,
+      "dy": 0.96
+    },
+    {
+      "s": 45,
+      "dy": 0.48
+    }
+  ]
+}

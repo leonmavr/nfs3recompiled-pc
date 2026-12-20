@@ -219,6 +219,16 @@ bool crashHit(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
     return true;
 }
 
+/* A toned-down impact jolt for soft props (e.g. haystacks): ~35% of a full
+ * wall hit, scaled gently by speed and respecting NFS_CRASH_SHAKE. */
+void crashSoftJolt(win32::WinApplication* app, x86::reg32 car, float speed, float side)
+{
+    if (car != app->getMemory<x86::reg32>(kPlayerCar) || app->getMemory<x86::reg32>(kSplitScreen) == 1)
+        return;
+    const float scale = SDL_clamp((speed - 3.0f) / 35.0f, 0.2f, 1.0f);
+    jolt(kShake.jolt * scale * 0.35f, side, 0.45f);
+}
+
 /* Each frame: the shake dies away; a hard landing jolts it. */
 void crashFrame(win32::WinApplication* app)
 {

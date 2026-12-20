@@ -27,7 +27,7 @@ namespace modelfin
 
 constexpr double kGlideSpan = 256.0;
 constexpr double kLeastDet = 1e-3;     // three corners whose s, t span no area tell nothing
-constexpr double kLeastSize = 0.5;     // m: a card smaller is no tree
+constexpr double kLeastSize = 0.3;     // m: a card smaller is no tree
 constexpr double kMostSize = 80.0;     // m: nor one larger
 constexpr double kUpsideDown = -0.5;   // the card's up this much against the world's: its picture runs the other way
 
@@ -56,7 +56,8 @@ inline double dot(const double a[3], const double b[3]) { return a[0] * b[0] + a
  * the eye, spanning none of the picture, or a size no tree has).  worldUp, the
  * world's up in the view (unit), turns a card whose picture runs upside down;
  * null for none known. */
-inline bool cardFrame(const ScreenCorner (&c)[3], const Camera& camera, const double* worldUp, Frame& out)
+inline bool cardFrame(const ScreenCorner (&c)[3], const Camera& camera, const double* worldUp, Frame& out,
+                      bool centred = false)
 {
     double p[3][3];
     for (int i = 0; i < 3; ++i)
@@ -90,7 +91,7 @@ inline bool cardFrame(const ScreenCorner (&c)[3], const Camera& camera, const do
         along[k] = inv[1][0] * p[0][k] + inv[1][1] * p[1][k] + inv[1][2] * p[2][k];
         down[k] = inv[2][0] * p[0][k] + inv[2][1] * p[1][k] + inv[2][2] * p[2][k];
     }
-    out.reach = std::sqrt(dot(along, along)) * kGlideSpan;
+    out.reach = std::sqrt(dot(along, along)) * (centred ? 0.5 * kGlideSpan : kGlideSpan);
     out.height = std::sqrt(dot(down, down)) * kGlideSpan;
     if (!(out.reach > kLeastSize && out.reach < kMostSize && out.height > kLeastSize && out.height < kMostSize))
         return false;
@@ -105,10 +106,18 @@ inline bool cardFrame(const ScreenCorner (&c)[3], const Camera& camera, const do
         for (int k = 0; k < 3; ++k)
             out.up[k] = -out.up[k];
     }
-    for (int k = 0; k < 3; ++k)
+    if (centred)
     {
-        out.foot[k] = origin[k] + kGlideSpan * along[k] + bottom * down[k];
-        out.other[k] = origin[k] + bottom * down[k];
+        for (int k = 0; k < 3; ++k)
+            out.foot[k] = out.other[k] = origin[k] + 0.5 * kGlideSpan * along[k] + bottom * down[k];
+    }
+    else
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            out.foot[k] = origin[k] + kGlideSpan * along[k] + bottom * down[k];
+            out.other[k] = origin[k] + bottom * down[k];
+        }
     }
     return true;
 }
@@ -316,6 +325,43 @@ public:
         std::copy(world, world + 3, known->world);
         known->seen = m_frame;
         std::copy(edges[trunk], edges[trunk] + 3, placed.foot);
+        std::copy(f.up, f.up + 3, placed.up);
+        placed.reach = f.reach;
+        placed.height = f.height;
+        placed.yaw = known->yaw;
+        m_drawn.push_back({ { placed.foot[0], placed.foot[1], placed.foot[2] }, f.reach });
+        return true;
+    }
+
+    /* A whole-card or crossed-card tree (its trunk at the picture's middle,
+     * cardFrame's centred mode): drawn at once from its first card, with later
+     * triangles or crossed quads at the same foot skipped. */
+    bool centredCard(const Frame& f, Placed& placed)
+    {
+        for (const Drawn& d : m_drawn)
+            if (near(f.foot, d.foot, kSameTree * d.reach))
+                return false;
+        double world[3];
+        toWorld(f.foot, world);
+        Known* known = nullptr;
+        double best = kFollow * kFollow;
+        for (Known& i : m_known)
+        {
+            const double d[3] = { world[0] - i.world[0], world[1] - i.world[1], world[2] - i.world[2] };
+            if (dot(d, d) < best)
+            {
+                best = dot(d, d);
+                known = &i;
+            }
+        }
+        if (!known)
+        {
+            m_known.push_back({ { world[0], world[1], world[2] }, yawOf(world), m_frame });
+            known = &m_known.back();
+        }
+        std::copy(world, world + 3, known->world);
+        known->seen = m_frame;
+        std::copy(f.foot, f.foot + 3, placed.foot);
         std::copy(f.up, f.up + 3, placed.up);
         placed.reach = f.reach;
         placed.height = f.height;

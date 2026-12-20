@@ -209,7 +209,7 @@ public:
         char name[24];
         float at[3], nose[3], up[3];
         float scale;
-        float phase;   // where in its animation's cycle it starts, 0 to 1 (each its own: not in step)
+        float phase;   // >= 0: looping cycle offset 0..1; < 0: one-shot progress -(1 + t), t in 0..1
     };
     void setWorldObjects(const WorldObject* objects, int count, double seconds);
     void modelViewBegun();
@@ -291,6 +291,8 @@ private:
         bool decal;             // a car's shadow on the road: no depth, the road's alpha kept
         bool light;             // a lamp's glow: drawn into the light layer too (initPost)
         bool wetLight = false;  // a light on a wet road (glw4, the 4444 strip): never the HUD's start
+        bool pool = false;      // the projected headlights' pool (glw2): never masked by leaves
+        bool skid = false;      // one of the four tyre-mark shapes (skidPicture): never masked by leaves
         bool sign = false;      // a road sign's (recogniseSign): u_retro
         bool glass = false;     // a window's glass (the texture pack's glass.txt): u_glass
         bool leaves = false;    // a road picture with fallen leaves (the pack's leaves.txt): its leaves over the lines
@@ -319,6 +321,7 @@ private:
         bool shadow;            // a car's shadow (the port's softening, thrashrenderer.cpp)
         bool light;             // a lamp's glow, glw0 or glw3 (the light layer, thrashrenderer.cpp)
         bool wetStreak = false; // glw4, a lamp's streak on a wet road
+        bool pool = false;      // glw2, the projected headlights' pool on the road
         bool sign = false;      // a road sign: it shines back under the headlights (recogniseSign)
         bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
         bool leaves = false;    // a road picture with fallen leaves (leaves.txt): its leaves over the lines
@@ -372,13 +375,14 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass;
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn;
     } m_locations;
     unsigned int            m_detailTexture = 0;
     bool                    m_carSurface = false;   // the game thread's
     int                     m_carPaint = -1;        // the game thread's (setCarPaint)
     bool                    m_textureShadow = false;
     bool                    m_textureWetStreak = false;
+    bool                    m_texturePool = false;
     bool                    m_textureLight = false;
     bool                    m_textureSign = false;
     bool                    m_textureGlass = false;
@@ -422,12 +426,20 @@ private:
     float                   m_retroStrength = 0.0f; // NFS_SIGN_REFLECT: the road signs' shine back
     float                   m_glassStrength = 0.0f; // NFS_GLASS: the windows' shine by the angle they are seen at
     bool                    m_glassProjected = false;   // the GL thread's: this draw's projection set (u_projScale)
-    /* The leaves over the road's lines (NFS_LANES_UNDER_LEAVES): their depth
-     * written again, as if they lay m_leafLift metres thick (g_leafShader). */
+    /* The leaves over the road's lines (NFS_LANES_UNDER_LEAVES): their lifted
+     * 16-bit depth written into an offscreen GL_RG8 mask (m_leafMask,
+     * g_leafFragmentShader) instead of the shared depth buffer, so headlights,
+     * wet-road lights, car shadows, tyre marks and SSAO still see the true
+     * road depth. */
     float                   m_leafLift = 0.0f;
     unsigned int            m_leafProgram = 0;
     int                     m_leafTransform = -1, m_leafProjScale = -1, m_leafProjCentre = -1, m_leafLevel = -1,
                             m_leafLiftAt = -1;
+    unsigned int            m_leafMask = 0, m_leafMaskFbo = 0, m_leafMaskDepth = 0;
+    int                     m_leafMaskW = 0, m_leafMaskH = 0;
+    bool                    m_leafMaskHasData = false;
+    bool                    m_leafMaskBroken = false;
+    bool ensureLeafMask(int width, int height, unsigned int depthBuffer);
     float                   m_sun[12] = {};         // the game thread's: strength, sun, projection, up, glare
     float                   m_camera[13] = {};      // the game thread's: R, T, known (setCameraMotion)
     int                     m_compositeCamR[3] = { -1, -1, -1 };   // u_camR0..2

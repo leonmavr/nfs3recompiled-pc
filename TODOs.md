@@ -543,10 +543,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   is, the same size and place, keeping the game's own collisions and knock-downs
   (TECHNICAL.md, "Trees and lamp posts knocked down", "Objects hit by their
   own walls").
-  Trees done (TECHNICAL.md, "3D trees"): 21 pictures on seven tracks, grown by
-  Sapling Tree Gen. Next: Atlantica's and Aquatica's palms (Sapling's palm and
-  fan_palm presets), the forest strips (whole rows of trees on one card), bushes,
-  cacti, lamp posts, signs -- the how-to is in TECHNICAL.md.
+  Trees, palms, cacti, bushes, hedges, and forest strips done across all nine
+  stock tracks plus Alpine Circuit (`TECHNICAL.md`, "3D trees"; 74 model entries
+  + 2 hidden top cards in `assets/trees/models.txt`, including `centre` mode
+  for whole/crossed cards, procedural saguaros & fan-palm rosettes, and
+  frustum-culled row patches). Next: lamp posts, signs -- the how-to is in
+  `TECHNICAL.md`.
 - [ ] Alpha-to-coverage for the trees and fences (needs multisampling): the
   picture is copied mid-frame three times (the sky for the haze, the wet road's
   reflection, the post passes) and drawn into from seven places, each of which

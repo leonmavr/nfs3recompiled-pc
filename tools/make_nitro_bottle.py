@@ -536,13 +536,7 @@ def draw_dial_markings(img, is_night):
              cx + r1 * math.cos(ang), cy + r1 * math.sin(ang)),
             fill=tick_col, width=2 if i % 2 == 0 else 1,
         )
-    # Needle pointing toward ~70% high pressure
-    nang = math.radians(140 + 0.72 * 260)
-    nx, ny = cx + r_px * 0.70 * math.cos(nang), cy + r_px * 0.70 * math.sin(nang)
-    bx, by = cx - r_px * 0.16 * math.cos(nang), cy - r_px * 0.16 * math.sin(nang)
-    needle_col = (10, 32, 14, 255) if is_night else (215, 38, 32, 255)
-    d.line((bx, by, nx, ny), fill=needle_col, width=3)
-    d.ellipse((cx - 3.2, cy - 3.2, cx + 3.2, cy + 3.2), fill=tick_col)
+    # The needle and center pivot cap are drawn live in native_nitro_gauge.cpp.
     img.alpha_composite(overlay)
 
 

@@ -320,6 +320,15 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/actions"
         COMMENT "Copying the action icons beside nfs3hp"
         VERBATIM)
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS
+                 "${NFS_ROOT_DIR}/assets/radio/deck-atlas.png"
+                 "${NFS_ROOT_DIR}/assets/radio/vfd-font.png")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/radio"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/radio"
+        COMMENT "Copying the radio deck faceplate and VFD font beside nfs3hp"
+        VERBATIM)
 endif()
 option(NFS_BUILD_FF_TESTS "Build guest COM force-feedback regression checks" OFF)
 if(NFS_BUILD_FF_TESTS AND NOT ANDROID)

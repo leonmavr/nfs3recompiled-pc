@@ -7,3 +7,10 @@ src/nfs3hp/native_world_objects.cpp).
   tail in a six-second cycle of forty-eight frames, with an organic UV-baked
   512 x 512 picture (black and white patches, hooves, horns,
   muzzle) by tools/make_cow.py in Blender.
+
+- haystack.mesh, haystack.png: procedural breakable cylindrical hay bale
+  (1.20 m radius, 1.75 m tall, 296 triangles) by tools/make_haystack.py in
+  Blender, with a 512 x 512 procedural straw-and-twine atlas (horizontal
+  barrel fibres with two dark sisal twine bands, coiled spiral end cap, and
+  loose fibrous interior) and a 36-frame, 1.4 s directional break-apart
+  animation aligned with the hitting car's velocity on impact.
