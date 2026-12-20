@@ -51,6 +51,9 @@ void hudTablePanel(win32::WinApplication* app, x86::reg32 player, bool otherLayo
 // native_minimap.cpp: the port's own map in place of the game's (false: the game's
 // wanted), and NFS_MINIMAP_TRACE.
 bool minimapDraw(win32::WinApplication* app, x86::reg32 player);
+// native_minimap.cpp: the port's map is drawn for this player, so the map
+// element's own frame and fill are not (hudPanelNative).
+bool minimapHidesPanel(win32::WinApplication* app, x86::reg32 player);
 void minimapTrace(win32::WinApplication* app, x86::reg32 player);
 // nfs3hp_main.cpp: the cabin's rectangle fitted to 4:3 (x, y, width, height).
 x86::reg32 cabinRect(win32::WinApplication* app, x86::reg32 field);
@@ -9298,6 +9301,39 @@ void hudDialNative(win32::WinApplication* app, x86::CPU& cpu)
     cpu.esp = entry + 4;
 }
 
+// A HUD frame (sub_47f650): 8 quads (a 9-slice less its middle), each of
+// 4 corners 0x20 bytes apart, x and y at +0 and +4.
+constexpr x86::reg32 kHudFrameQuads = 8, kQuadCorners = 4, kQuadCornerBytes = 0x20;
+constexpr x86::reg32 kMapFrames = 0x791b40;     // the map element's frame quads: 0x400 bytes a player
+constexpr x86::reg32 kMapFills = 0x791b58;      // its fill quad: 0x80 bytes a player
+constexpr x86::reg32 kMapFrameStride = 0x400, kMapFillStride = 0x80;
+
+/* port: the map element's metal frame and navy fill (sub_481aa0 lays them
+ * out) made to cover nothing -- every corner put on the fill's first corner --
+ * while the port's own minimap is drawn (minimapHidesPanel).  Called where
+ * they are laid out and from the map step each frame, so a layout made by the
+ * game's own sub_481aa0 (as at the HUD's setup, not in single precision) is
+ * hidden too. */
+void hideMapPanel(win32::WinApplication* app, x86::reg32 player)
+{
+    const Memory m{app};
+    const x86::reg32 frames = m.word(kMapFrames), fills = m.word(kMapFills);
+    if (!frames || !fills || !minimapHidesPanel(app, player))
+        return;
+    const x86::reg32 frame = frames + player * kMapFrameStride, fill = fills + player * kMapFillStride;
+    const double px = m.load(fill), py = m.load(fill + 4);
+    for (x86::reg32 k = 0; k < kHudFrameQuads * kQuadCorners; ++k)
+    {
+        m.store(frame + k * kQuadCornerBytes, px);
+        m.store(frame + k * kQuadCornerBytes + 4, py);
+    }
+    for (x86::reg32 c = 0; c < kQuadCorners; ++c)
+    {
+        m.store(fill + c * kQuadCornerBytes, px);
+        m.store(fill + c * kQuadCornerBytes + 4, py);
+    }
+}
+
 /* sub_481aa0: HUD element 17 for player eax (22 where bit 0x20 of the
  * player's view, sub_422bd0, is set): its frame (sub_47f650 into 0x791b40's
  * 0x400 bytes a player) a border inside its rectangle, the quad at 0x791b58
@@ -9351,6 +9387,7 @@ void hudPanelNative(win32::WinApplication* app, x86::CPU& cpu)
     m.store(quad + 0x64, double(x86::sreg32(last)));
     m.word(0x700230, 0);
     m.store(quad + 0x44, double(x86::sreg32(last)));
+    hideMapPanel(app, player);   // port: no frame or fill under the port's minimap
     flags.store(cpu);
     cpu.eax = 0;
     cpu.ebx = saved[0];
@@ -17192,6 +17229,8 @@ bool minimap(win32::WinApplication* app, x86::CPU& cpu)
         return false;
     const x86::reg32 player = cpu.eax;
     const bool drawn = minimapDraw(app, player);
+    if (drawn)
+        render::hideMapPanel(app, player);   // port: every frame, whoever laid the panel out
     minimapTrace(app, player);
     if (!drawn)
         return false;

@@ -24,15 +24,19 @@
  * HUD's layout and size options move and scale it as they do the game's.  The
  * game's own (sub_48d4c0) is then not called (hudNative's map step).
  *
- * What.  A translucent panel of the HUD's navy with faint lighter grid lines,
- * fixed to the world so they scroll with it; the road, from the track's nodes
+ * What.  A panel of the HUD's navy with lighter grid lines, fixed to the world
+ * so they scroll with it, both fading out toward the edges (kFade*: a
+ * rounded-square distance from the middle, the alpha eased from its centre
+ * value to its edge value; the panel and the lines cut into small pieces so
+ * the fade is smooth); the road, from the track's nodes
  * ([0x5dd948], 0x24 bytes each, 16.16 places), light grey between two darker
  * outlines, lighter where the track is higher (each node's height against the
  * track's lowest and highest); the cars, each a prism (the sprite atlas,
  * tools/generate_minimap_art.py) pointing the way it faces, in its driver's
  * colour -- the colour the game gives its dot ([0x793098 + 4 x car[+0x1f0]],
- * 0x..RRGGBB) -- the player's 1.25 times the others' and drawn last; and a
- * metal corner piece at each of the four corners.
+ * 0x..RRGGBB) -- the player's 1.25 times the others' and drawn last.  The
+ * road, the finish line and the cars do not fade: one alpha everywhere.  No
+ * frame (the corner pieces are only panelFurniture's, for other panels).
  *
  * Which cars, as the game's map has them: the cops of 0x5efa88 ([0x5efd88]
  * of them) chasing someone ([+0x624]), flashing red and blue by the race's
@@ -132,18 +136,44 @@ constexpr float kRoadHigh[3] = { 0xcc / 255.0f, 0xca / 255.0f, 0xca / 255.0f }; 
 constexpr bool kRoadBySlope = true;       // its colour by the road's slope (else by the node's height)
 constexpr float kSlopeMostDeg = 30.0f;    // downhill this steep or more darkest, uphill lightest
 constexpr float kOutlineGrey = 0.30f;
-constexpr float kRoadAlpha = 0.95f;
+constexpr float kOutlineRgb[3] = { kOutlineGrey, kOutlineGrey, kOutlineGrey };
+// The road's width by its height on the map, a cheap perspective: at the
+// player's (the middle) as kRoadWidth, eased linearly to kFarWidth times at
+// the top edge (farther) and kNearWidth times at the bottom (nearer).  The
+// outlines and the finish line go with it.
+constexpr float kFarWidth = 0.50f;
+constexpr float kNearWidth = 1.25f;
+// At night ([kNight] nonzero) the road glows green: its middle kNightRoad
+// (lightened by the slope as the grey is, from kNightShadeLeast), its
+// outlines kNightOutline, and a soft halo kNightGlow outside them, kGlowWidth
+// (of the map's side) wide, from kGlowAlpha to nothing.
+constexpr x86::reg32 kNight = 0x6fd4c8;
+constexpr float kNightRoad[3] = { 0.30f, 1.00f, 0.45f };
+constexpr float kNightOutline[3] = { 0.05f, 0.45f, 0.16f };
+constexpr float kNightGlow[3] = { 0.20f, 1.00f, 0.40f };
+constexpr float kNightShadeLeast = 0.70f;
+constexpr float kGlowWidth = 0.035f;
+constexpr float kGlowAlpha = 0.35f;
+constexpr float kMarkAlpha = 0.90f;       // the road, its outline, the finish line and the cars: everywhere
+constexpr float kRoadAlpha = kMarkAlpha;
 constexpr float kPanel[3] = { 0.16f, 0.13f, 0.30f };   // the HUD's navy (native_now_playing's kFill)
-constexpr float kPanelAlpha = 0.62f;
+constexpr float kPanelAlphaCentre = 0.40f;   // the minimap's panel: mostly see-through...
+constexpr float kPanelAlphaEdge = 0.0f;      // ...and gone at the edges
 constexpr float kGridMetres = 50.0f;      // the grid's spacing, world metres
 constexpr float kGridLine = 0.006f;       // its lines' width
 constexpr float kGrid[3] = { 0.55f, 0.55f, 0.80f };
-constexpr float kGridAlpha = 0.35f;
+constexpr float kGridAlpha = 0.35f;       // panelFurniture's grid (other panels)
+constexpr float kGridAlphaCentre = 0.90f; // the minimap's grid: 10% transparent in the middle...
+constexpr float kGridAlphaEdge = 0.05f;   // ...95% at the edges
+constexpr float kFadeInner = 0.15f;       // the fade starts this far out (0 middle, 1 edge)
+constexpr float kFadeRoundness = 4.0f;    // the distance's norm: 2 a circle, larger a squarer ring
+constexpr int kFadeCells = 12;            // the panel: cells a side
+constexpr int kFadeSegments = 24;         // a grid line: pieces along it
 constexpr float kPrism = 0.15f;           // a car's sprite, its tile's side
 constexpr float kPlayerScale = 1.35f;
 constexpr float kCorner = 0.17f;          // a corner piece's side
 constexpr float kCornerGrey = 0.5f;       // drawn as baked
-constexpr float kCarAlpha = 1.0f;
+constexpr float kCarAlpha = kMarkAlpha;
 constexpr float kReachMargin = 1.5f;      // nodes this far past the edge, in ranges, still laid
 constexpr float kMiterMost = 2.0f;        // a joint's widening, at most
 constexpr float kLoopGap = 4.0f;          // a track closes when its ends are this many steps apart
@@ -155,7 +185,7 @@ constexpr int kFinishRows = 4;            // along the road
 constexpr int kFinishColumns = 6;         // across it
 constexpr float kFinishDark[3] = { 0x30 / 255.0f, 0x30 / 255.0f, 0x30 / 255.0f };    // #303030
 constexpr float kFinishLight[3] = { 1.0f, 1.0f, 1.0f };                             // #ffffff
-constexpr float kFinishAlpha = 1.0f;
+constexpr float kFinishAlpha = kMarkAlpha;
 const float kNoClip[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 bool tracing()
@@ -383,6 +413,22 @@ const Track& track(win32::WinApplication* app)
     return t;
 }
 
+/* How opaque the panel and the grid are at a point of the map: 1 in the middle
+ * (out to kFadeInner), easing to 0 at the edges and past them; the distance a
+ * rounded square's (kFadeRoundness) of the map's half sides. */
+struct Fade
+{
+    float cx, cy, hx, hy;
+    float at(float x, float y) const
+    {
+        const float dx = std::fabs(x - cx) / hx, dy = std::fabs(y - cy) / hy;
+        const float r = std::pow(std::pow(dx, kFadeRoundness) + std::pow(dy, kFadeRoundness), 1.0f / kFadeRoundness);
+        const float t = SDL_clamp((r - kFadeInner) / (1.0f - kFadeInner), 0.0f, 1.0f);
+        return 1.0f - t * t * (3.0f - 2.0f * t);   // smoothstep
+    }
+    float alpha(float x, float y, float centre, float edge) const { return edge + (centre - edge) * at(x, y); }
+};
+
 /* The overlay being made: triangles, and helpers for quads. */
 struct Builder
 {
@@ -423,6 +469,43 @@ struct Builder
         const float uv[4][2] = { { -1, 0 }, { -1, 0 }, { 1, 0 }, { 1, 0 } };
         quad(p, uv, rgb, a, OverlayQuad::Flat);
     }
+    /* A rectangle cut into kFadeCells x kFadeCells, its alpha by `fade` at each corner. */
+    void fadedRect(float x0, float y0, float x1, float y1, const float rgb[3], float centre, float edge, const Fade& fade)
+    {
+        static const int order[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int j = 0; j < kFadeCells; ++j)
+            for (int i = 0; i < kFadeCells; ++i)
+            {
+                const float ax = x0 + (x1 - x0) * float(i) / kFadeCells, bx = x0 + (x1 - x0) * float(i + 1) / kFadeCells;
+                const float ay = y0 + (y1 - y0) * float(j) / kFadeCells, by = y0 + (y1 - y0) * float(j + 1) / kFadeCells;
+                const float p[4][2] = { { ax, ay }, { bx, ay }, { bx, by }, { ax, by } };
+                for (int k : order)
+                    vertex(p[k][0], p[k][1], 0.0f, 0.0f, rgb, fade.alpha(p[k][0], p[k][1], centre, edge), OverlayQuad::Flat);
+            }
+    }
+    /* A line as `line`, in kFadeSegments pieces, its alpha by `fade` along its middle. */
+    void fadedLine(float ax, float ay, float bx, float by, float width, const float rgb[3], float centre, float edge,
+                   const Fade& fade)
+    {
+        const float dx = bx - ax, dy = by - ay, length = std::hypot(dx, dy);
+        if (!(length > 0.0f))
+            return;
+        const float nx = -dy / length * width * 0.5f, ny = dx / length * width * 0.5f;
+        static const int order[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int k = 0; k < kFadeSegments; ++k)
+        {
+            const float t0 = float(k) / kFadeSegments, t1 = float(k + 1) / kFadeSegments;
+            const float sx = ax + dx * t0, sy = ay + dy * t0, ex = ax + dx * t1, ey = ay + dy * t1;
+            const float a0 = fade.alpha(sx, sy, centre, edge), a1 = fade.alpha(ex, ey, centre, edge);
+            if (a0 <= 0.0f && a1 <= 0.0f)
+                continue;
+            const float p[4][2] = { { sx + nx, sy + ny }, { ex + nx, ey + ny }, { ex - nx, ey - ny }, { sx - nx, sy - ny } };
+            const float u[4] = { -1, -1, 1, 1 };
+            const float a[4] = { a0, a1, a1, a0 };
+            for (int q : order)
+                vertex(p[q][0], p[q][1], u[q], 0.0f, rgb, a[q], OverlayQuad::Flat);
+        }
+    }
     void batch(const float (&clip)[4])
     {
         OverlayBatch b{ out.vertices.size(), { clip[0], clip[1], clip[2], clip[3] } };
@@ -436,7 +519,8 @@ struct Builder
  * outline, wider, then the road over it shaded by slope (Track::shade).  Buffers kept from
  * frame to frame. */
 template <typename ToMap>
-void road(win32::WinApplication* app, Builder& b, float metres, float meX, float meZ, float side, const ToMap& toMap)
+void road(win32::WinApplication* app, Builder& b, float metres, float meX, float meZ, float side, float midY,
+          float halfH, bool night, const ToMap& toMap)
 {
     const Track& t = track(app);
     if (t.count <= 1)
@@ -539,47 +623,76 @@ void road(win32::WinApplication* app, Builder& b, float metres, float meX, float
             ny *= m;
         }
     };
-    static std::vector<float> corners;   // per segment: both ends' place and normal
-    corners.resize(segments.size() * 8);
+    // the perspective's width at a height on the map (see kFarWidth)
+    auto widthAt = [&](float y) {
+        const float t = SDL_clamp((y - midY) / halfH, -1.0f, 1.0f);
+        return t < 0.0f ? 1.0f - t * (kFarWidth - 1.0f) : 1.0f + t * (kNearWidth - 1.0f);
+    };
+    constexpr int kStride = 10;          // per segment: both ends' place, normal and width
+    static std::vector<float> corners;
+    corners.resize(segments.size() * kStride);
     for (std::size_t s = 0; s < segments.size(); ++s)
     {
-        float* c = &corners[s * 8];
+        float* c = &corners[s * kStride];
         const std::size_t i = segments[s].first, k = segments[s].second;
         across(i, c[2], c[3]);
         across(k, c[6], c[7]);
         c[0] = sx[i]; c[1] = sy[i];
         c[4] = sx[k]; c[5] = sy[k];
+        c[8] = widthAt(sy[i]);
+        c[9] = widthAt(sy[k]);
     }
-    auto grey = [&](std::size_t i, float (&rgb)[3]) {
-        rgb[0] = t.shade[i * 3];
-        rgb[1] = t.shade[i * 3 + 1];
-        rgb[2] = t.shade[i * 3 + 2];
-    };
-    b.out.vertices.reserve(b.out.vertices.size() + segments.size() * 12);
-    static const float uv[4][2] = { { -1, 0 }, { -1, 0 }, { 1, 0 }, { 1, 0 } };
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        const float half = side * (kRoadWidth * 0.5f + (pass == 0 ? kRoadOutline : 0.0f));
-        for (std::size_t s = 0; s < segments.size(); ++s)
+    // the road's colour at node i: its slope's grey, or by night the green lightened alike
+    auto shadeOf = [&](std::size_t i, float (&rgb)[3]) {
+        if (!night)
         {
-            const float* c = &corners[s * 8];
-            const float p[4][2] = { { c[0] + c[2] * half, c[1] + c[3] * half },
-                                    { c[4] + c[6] * half, c[5] + c[7] * half },
-                                    { c[4] - c[6] * half, c[5] - c[7] * half },
-                                    { c[0] - c[2] * half, c[1] - c[3] * half } };
-            float rgb[4][3];
-            if (pass == 0)
-                for (auto& one : rgb)
-                    one[0] = one[1] = one[2] = kOutlineGrey;
-            else
-            {
-                grey(segments[s].first, rgb[0]);
-                grey(segments[s].second, rgb[1]);
-                grey(segments[s].second, rgb[2]);
-                grey(segments[s].first, rgb[3]);
-            }
-            b.quad(p, uv, rgb, kRoadAlpha, OverlayQuad::Flat);
+            rgb[0] = t.shade[i * 3];
+            rgb[1] = t.shade[i * 3 + 1];
+            rgb[2] = t.shade[i * 3 + 2];
+            return;
         }
+        const float lit = SDL_clamp((t.shade[i * 3] - kRoadLow[0]) / (kRoadHigh[0] - kRoadLow[0]), 0.0f, 1.0f);
+        const float k = kNightShadeLeast + (1.0f - kNightShadeLeast) * lit;
+        rgb[0] = kNightRoad[0] * k;
+        rgb[1] = kNightRoad[1] * k;
+        rgb[2] = kNightRoad[2] * k;
+    };
+    // A strip along a segment's side `sign` from `inner` to `outer` (offsets
+    // across, before the perspective), each edge its own alpha and Flat u (1:
+    // smoothed over a pixel, 0: not).  The strips do not overlap one another or
+    // the road, so each pixel is drawn once, at its alpha.
+    auto strip = [&](const float* c, float sign, float inner, float outer, const float rgb[3], float aIn, float aOut,
+                     float uOut) {
+        static const int order[6] = { 0, 1, 2, 0, 2, 3 };
+        const float i0 = sign * inner * c[8], i1 = sign * inner * c[9], o0 = sign * outer * c[8], o1 = sign * outer * c[9];
+        const float p[4][2] = { { c[0] + c[2] * i0, c[1] + c[3] * i0 }, { c[4] + c[6] * i1, c[5] + c[7] * i1 },
+                                { c[4] + c[6] * o1, c[5] + c[7] * o1 }, { c[0] + c[2] * o0, c[1] + c[3] * o0 } };
+        const float a[4] = { aIn, aIn, aOut, aOut }, u[4] = { 0.0f, 0.0f, uOut, uOut };
+        for (int q : order)
+            b.vertex(p[q][0], p[q][1], u[q], 0.0f, rgb, a[q], OverlayQuad::Flat);
+    };
+    const float half = side * kRoadWidth * 0.5f, edge = half + side * kRoadOutline;
+    b.out.vertices.reserve(b.out.vertices.size() + segments.size() * (night ? 30 : 18));
+    for (std::size_t s = 0; s < segments.size(); ++s)
+    {
+        const float* c = &corners[s * kStride];
+        for (float sign : { 1.0f, -1.0f })
+        {
+            if (night)
+                strip(c, sign, edge, edge + side * kGlowWidth, kNightGlow, kGlowAlpha, 0.0f, 0.0f);
+            strip(c, sign, half, edge, night ? kNightOutline : kOutlineRgb, kRoadAlpha, kRoadAlpha, 1.0f);
+        }
+        // the road between its outlines, a colour at each end
+        const float h0 = half * c[8], h1 = half * c[9];
+        const float p[4][2] = { { c[0] + c[2] * h0, c[1] + c[3] * h0 }, { c[4] + c[6] * h1, c[5] + c[7] * h1 },
+                                { c[4] - c[6] * h1, c[5] - c[7] * h1 }, { c[0] - c[2] * h0, c[1] - c[3] * h0 } };
+        float rgb[4][3];
+        shadeOf(segments[s].first, rgb[0]);
+        shadeOf(segments[s].second, rgb[1]);
+        shadeOf(segments[s].second, rgb[2]);
+        shadeOf(segments[s].first, rgb[3]);
+        static const float flat[4][2] = {};
+        b.quad(p, flat, rgb, kRoadAlpha, OverlayQuad::Flat);
     }
 
     // The finish line, over the road: centred on its node, square to the road there.
@@ -594,7 +707,7 @@ void road(win32::WinApplication* app, Builder& b, float metres, float meX, float
             nx /= l;
             ny /= l;
             const float ax = ny, ay = -nx;   // along the road
-            const float cell = side * kRoadWidth / float(kFinishColumns);
+            const float cell = side * kRoadWidth * widthAt(sy[finish]) / float(kFinishColumns);
             const float ox = sx[finish], oy = sy[finish];
             static const float flat[4][2] = {};
             for (int r = 0; r < kFinishRows; ++r)
@@ -731,8 +844,9 @@ bool minimapDraw(win32::WinApplication* app, x86::reg32 player)
     Builder b{ *overlay };
     const float clip[4] = { x0, y0, x1, y1 };
 
-    // The panel; then, cut to it, its grid, fixed to the world.
-    b.rect(x0, y0, x1, y1, kPanel, kPanelAlpha);
+    // The panel; then, cut to it, its grid, fixed to the world: both fading out to the edges.
+    const Fade fade{ (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (x1 - x0) * 0.5f, (y1 - y0) * 0.5f };
+    b.fadedRect(x0, y0, x1, y1, kPanel, kPanelAlphaCentre, kPanelAlphaEdge, fade);
     b.batch(kNoClip);
     {
         const float lineW = side * kGridLine;
@@ -742,19 +856,19 @@ bool minimapDraw(win32::WinApplication* app, x86::reg32 player)
             float ax, ay, bx, by;
             toMap(gx, meZ - span, ax, ay);
             toMap(gx, meZ + span, bx, by);
-            b.line(ax, ay, bx, by, lineW, kGrid, kGridAlpha);
+            b.fadedLine(ax, ay, bx, by, lineW, kGrid, kGridAlphaCentre, kGridAlphaEdge, fade);
         }
         for (float gz = std::floor((meZ - span) / kGridMetres) * kGridMetres; gz <= meZ + span; gz += kGridMetres)
         {
             float ax, ay, bx, by;
             toMap(meX - span, gz, ax, ay);
             toMap(meX + span, gz, bx, by);
-            b.line(ax, ay, bx, by, lineW, kGrid, kGridAlpha);
+            b.fadedLine(ax, ay, bx, by, lineW, kGrid, kGridAlphaCentre, kGridAlphaEdge, fade);
         }
     }
 
     // The road: the nodes in reach, each joint mitred, an outline under the road.
-    road(app, b, metres, meX, meZ, side, toMap);
+    road(app, b, metres, meX, meZ, side, cy, (y1 - y0) * 0.5f, u32(kNight) != 0, toMap);
 
     // The cars: as the game's map has them, the player's last.
     static std::vector<Car> cars;
@@ -824,22 +938,6 @@ bool minimapDraw(win32::WinApplication* app, x86::reg32 player)
         b.quad(p, uv, car.rgb, kCarAlpha, OverlayQuad::Map);
     }
     b.batch(clip);
-
-    // The frame: a corner piece at each corner, the tile turned by its uv.
-    {
-        const float cs = side * kCorner;
-        const float grey[3] = { kCornerGrey, kCornerGrey, kCornerGrey };
-        for (int corner = 0; corner < 4; ++corner)
-        {
-            const bool right = corner & 1, bottom = corner & 2;
-            const float qx0 = right ? x1 - cs : x0, qy0 = bottom ? y1 - cs : y0;
-            const float u0 = right ? kCornerU1 : kCornerU0, u1 = right ? kCornerU0 : kCornerU1;
-            const float v0 = bottom ? 1.0f : 0.0f, v1 = bottom ? 0.0f : 1.0f;
-            const float p[4][2] = { { qx0, qy0 }, { qx0 + cs, qy0 }, { qx0 + cs, qy0 + cs }, { qx0, qy0 + cs } };
-            const float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u1, v1 }, { u0, v1 } };
-            b.quad(p, uv, grey, 1.0f, OverlayQuad::Map);
-        }
-    }
     s_lastVertices = overlay->vertices.size();
     return win32::glide2x::overlayFrame(OverlayMinimap, std::move(overlay));
 }
@@ -927,6 +1025,16 @@ bool minimapSprites(OverlayArt& out)
     out.mapH = atlas->mapH;
     out.map = atlas->map;
     return true;
+}
+
+/* True where minimapDraw draws the port's map for `player` (the same tests,
+ * but the car's): then the game's frame and fill of the map's HUD element --
+ * the bevelled metal border and the navy behind it (hudPanelNative) -- are
+ * not drawn, so the map is only its own fading panel. */
+bool minimapHidesPanel(win32::WinApplication* app, x86::reg32 player)
+{
+    using namespace minimap;
+    return enabled() && player == 0 && app->getMemory<x86::reg32>(kSplitScreen) != 1 && art() != nullptr;
 }
 
 /* The minimap's own furniture on a panel of another overlay: the HUD's navy at

@@ -2337,9 +2337,35 @@ sound server's doing, not the port's.
 ### The minimap
 
 The game's map in the HUD is replaced by the port's own (`native_minimap.cpp`):
-a translucent panel of the HUD's navy with faint, lighter grid lines every 50 m
-of the world, the road over it, the cars on the road, and a metal corner piece
-at each of the four corners. The player is always in the middle.
+a panel of the HUD's navy with lighter grid lines every 50 m of the world, the
+road over it and the cars on the road. The player is always in the middle.
+The panel and the grid fade out toward the edges (2026-12-20): their alpha
+goes from its centre value -- the panel 40%, the grid 90% (10% transparent) --
+to its edge value -- the panel 0%, the grid 5% (95% transparent) -- by a
+rounded-square distance from the middle (`Fade`, `kFadeInner`,
+`kFadeRoundness`), eased with a smoothstep. Only the alpha changes: the panel
+is cut into 12x12 cells and each grid line into 24 pieces (`fadedRect`,
+`fadedLine`), so the GPU blends the alpha smoothly between their corners. The
+road, its outline, the finish line and the cars do not fade: 90% everywhere
+(`kMarkAlpha`). The outlines are two thin strips beside the road, not one
+wide strip under it, so no pixel of the road is drawn twice and it really is
+10% transparent. A cheap perspective: each node's width is scaled by its
+height on the map, 1 at the middle (the player), linearly to 0.5 at the top
+edge (`kFarWidth`) and 1.25 at the bottom edge (`kNearWidth`) -- one multiply
+a node; the outlines and the finish line scale with it. At night (`[0x6fd4c8]`
+nonzero, as the nitro gauge reads it) the road is green (`kNightRoad`,
+lightened by the slope as the grey is), its outlines darker green
+(`kNightOutline`), with a soft green halo outside them (`kNightGlow`,
+`kGlowWidth`, `kGlowAlpha` fading to 0). The map has no frame: no corner pieces (the atlas's corner
+tile is used only by `panelFurniture`, for other panels), and the game's own
+frame and fill of the map's HUD element -- the bevelled metal border from
+`hud98.fsh` and the navy inside it, which `sub_481aa0` (`hudPanelNative`) lays
+out -- are collapsed to a point while the port's map is drawn
+(`hideMapPanel`, with `minimapHidesPanel`: the same tests as `minimapDraw`).
+The layout is made at the HUD's setup, often by the game's own `sub_481aa0`
+(the port's runs only in single precision), so the map step hides them again
+every frame it draws the port's map; `hudPanelNative` does too. With `NFS_MINIMAP=off`,
+in split screen, or without the sprites, the game's map keeps its frame.
 The game's own HUD options drive it, as they did the game's map: **Map
 display** Off, Stationary or Rotating, and **Map Scale** 1x to 4x (Options ->
 Heads Up Display), and the keys that toggle and size the map. They live in the
