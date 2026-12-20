@@ -122,21 +122,23 @@ static const char g_fragmentShader[] =
 "uniform sampler2D u_sky;"
 "uniform bool u_leafMaskOn;"
 "uniform sampler2D u_leafMask;"
-"uniform float u_fogW[64];"
 "uniform float u_fogTable[64];"
-/* The fog factor at a pixel's own w, as the vertex shader works it out at the
- * corners (haze, below): 1/w is linear across the screen, so it is exact. */
+/* Exact closed-form inverse of fogW[i] = 2^(3 + (i>>2)) / (8 - (i&3)): zero
+ * dynamic u_fogW array lookups per fragment. */
 "float pixelFog(float oow)"
 "{"
 "    if (oow <= 0.0) return 0.0;"
 "    float w = 1.0 / oow;"
-"    if (w <= u_fogW[0]) return u_fogTable[0];"
-"    if (w >= u_fogW[63]) return u_fogTable[63];"
-"    int octave = 4 * (int(floatBitsToUint(w) >> 23u) - 127);"
-"    int lo = octave + int(w >= u_fogW[octave + 1]) + int(w >= u_fogW[octave + 2])"
-"           + int(w >= u_fogW[octave + 3]);"
-"    float span = u_fogW[lo + 1] - u_fogW[lo];"
-"    float t = span > 0.0 ? (w - u_fogW[lo]) / span : 0.0;"
+"    if (w <= 1.0) return u_fogTable[0];"
+"    if (w >= 52428.8) return u_fogTable[63];"
+"    uint bits = floatBitsToUint(w);"
+"    int octave = 4 * (int(bits >> 23u) - 127);"
+"    float m = uintBitsToFloat((bits & 0x007fffffu) | 0x3f800000u);"
+"    int sub = clamp(int(8.0 - 8.0 / m), 0, 3);"
+"    int lo = clamp(octave + sub, 0, 62);"
+"    float wLo = 8.0 / float(8 - sub);"
+"    float wHi = 8.0 / float(7 - sub);"
+"    float t = clamp((m - wLo) / (wHi - wLo), 0.0, 1.0);"
 "    return u_fogTable[lo] + (u_fogTable[lo + 1] - u_fogTable[lo]) * t;"
 "}"
 /* Whether a texel is the key colour, compared as GlideRenderer compares it:
@@ -484,25 +486,9 @@ static const char g_fragmentShader[] =
  * it, blue above and pale at the horizon, and the seam between the two goes. */
 "    float fog = v_fog;"
 "    vec3 fogColor = u_fogColor;"
-"    if (u_haze > 0.0 && v_combine.q > 0.5) {"
+"    if (u_haze > 0.0 && v_combine.q > 0.5)"
 "        fog = pixelFog(v_texCoord.p);"
-"        vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
-"        sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
-"        fogColor = mix(u_fogColor, sky, u_haze);"
-"    }"
-/* Height fog (NFS_HEIGHT_FOG): the fog as thick as the air it looks through,
- * the air thinning by e every u_heightFog.y metres up.  The game's fog is by
- * distance alone, the same air everywhere, so what lies below the camera --
- * a valley, the low ground off a pass -- is looked at through thicker air and
- * fogs more, and a peak above it through thinner, less: a ray from the eye
- * (height 0) to a point h above it sees the air's density times
- * (1 - e^-x) / x of the eye's, x = h / u_heightFog.y.  Taken as the fog's
- * depth (1 - fog = e^-depth): 1 - (1 - fog)^m.  The pixel's height comes back
- * as the headlights' place does (the projection, its 1/w), against the world's
- * up in the view (u_level).  Kept between half and two and a half times the
- * depth, and eased towards the game's by u_heightFog.x; what the game fogs
- * whole -- the end of the view -- stays whole, so nothing pops in sooner. */
-"    if (u_heightFog.x > 0.0 && v_combine.q > 0.5 && fog > 0.0 && fog < 1.0) {"
+"    if (u_heightFog.x > 0.0 && v_combine.q > 0.5 && fog > 0.01 && fog < 0.995) {"
 "        float z = 1.0 / max(v_texCoord.p, 1e-6);"
 "        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
 "        float x = clamp(dot(P, u_level) / u_heightFog.y, -4.0, 8.0);"
@@ -510,7 +496,15 @@ static const char g_fragmentShader[] =
 "        m = clamp(mix(1.0, m, u_heightFog.x), 0.5, 2.5);"
 "        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
 "    }"
-"    color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
+"    if (fog > 0.001) {"
+"        if (u_haze > 0.0 && v_combine.q > 0.5) {"
+"            vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
+"            if (u_gamma != 1.0)"
+"                sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
+"            fogColor = mix(u_fogColor, sky, u_haze);"
+"        }"
+"        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
+"    }"
 "    if (u_gamma != 1.0)"
 "        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
 /* The night's lift of the darks (NFS_NIGHT_LIGHT), as the whole-picture pass
@@ -596,6 +590,140 @@ static const char g_leafFragmentShader[] =
 "    o_color = vec4(hiByte / 255.0, loByte / 255.0, 0.0, 1.0);"
 "}";
 
+/* GPU-instanced 3D models (trees, forest strips, fences, static world objects;
+ * thrashmodels.cpp, NFS_MODELS_GPU).  Static mesh vertices stay in a VBO/EBO
+ * on the GPU and each instance sends a 64-byte basis + depth + colour record.
+ * Matches drawModelBasis's projection, depth curve, alpha cutout, headlights,
+ * object grain, fog, haze, height fog, gamma and mirror night lift. */
+static const char g_modelVertexShader[] =
+"layout (location=0) in vec3 a_pos;"
+"layout (location=1) in vec2 a_uv;"
+"layout (location=2) in float a_shade;"
+"layout (location=3) in vec4 a_footDepth;"
+"layout (location=4) in vec4 a_axisXDepth;"
+"layout (location=5) in vec3 a_axisY;"
+"layout (location=6) in vec3 a_axisZ;"
+"layout (location=7) in vec4 a_instColor;"
+"out vec2 v_uv;"
+"out vec4 v_color;"
+"out float v_fog;"
+"uniform vec2 u_frameSize;"
+"uniform vec4 u_viewProj;"
+"uniform int u_fogged;"
+"uniform float u_fogW[64];"
+"uniform float u_fogTable[64];"
+"float fogFactor(float oow)"
+"{"
+"    if (oow <= 0.0) return 0.0;"
+"    float w = 1.0 / oow;"
+"    if (w <= u_fogW[0]) return u_fogTable[0];"
+"    if (w >= u_fogW[63]) return u_fogTable[63];"
+"    int octave = 4 * (int(floatBitsToUint(w) >> 23u) - 127);"
+"    int lo = octave + int(w >= u_fogW[octave + 1]) + int(w >= u_fogW[octave + 2])"
+"           + int(w >= u_fogW[octave + 3]);"
+"    float span = u_fogW[lo + 1] - u_fogW[lo];"
+"    float t = span > 0.0 ? (w - u_fogW[lo]) / span : 0.0;"
+"    return u_fogTable[lo] + (u_fogTable[lo + 1] - u_fogTable[lo]) * t;"
+"}"
+"void main()"
+"{"
+"    vec3 P = a_footDepth.xyz + a_pos.x * a_axisXDepth.xyz + a_pos.y * a_axisY + a_pos.z * a_axisZ;"
+"    float z = P.z;"
+"    float d0 = a_footDepth.w;"
+"    float d1 = a_axisXDepth.w;"
+"    float dSum = min(d0 + d1, 65535.5);"
+"    float clipX = (2.0 / u_frameSize.x) * (u_viewProj.x * P.x + u_viewProj.z * z) - z;"
+"    float clipY = (2.0 / u_frameSize.y) * (u_viewProj.y * P.y + u_viewProj.w * z) - z;"
+"    float clipZ = ((2.0 / 65536.0) * dSum - 1.0) * z - (2.0 / 65536.0) * d1;"
+"    gl_Position = vec4(clipX, clipY, clipZ, z);"
+"    v_uv = a_uv;"
+"    v_color = vec4(min(a_instColor.rgb * a_shade, vec3(1.0)), 1.0);"
+"    v_fog = u_fogged != 0 ? fogFactor(1.0 / max(z, 1.0)) : 0.0;"
+"}";
+
+static const char g_modelFragmentShader[] =
+"in vec2 v_uv;"
+"in vec4 v_color;"
+"in float v_fog;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_texture;"
+"uniform sampler2D u_detailTexture;"
+"uniform sampler2D u_sky;"
+"uniform vec3 u_fogColor;"
+"uniform int u_fogged;"
+"uniform float u_alphaRef;"
+"uniform float u_gamma;"
+"uniform vec2 u_screen;"
+"uniform float u_surface;"
+"uniform float u_haze;"
+"uniform float u_headlight;"
+"uniform vec3 u_headOrigin;"
+"uniform vec3 u_headDir;"
+"uniform vec3 u_headUp;"
+"uniform vec2 u_projScale;"
+"uniform vec2 u_projCentre;"
+"uniform vec3 u_level;"
+"uniform vec2 u_heightFog;"
+"uniform float u_nightLift;"
+"void main()"
+"{"
+"    vec2 gx = dFdx(v_uv), gy = dFdy(v_uv);"
+"    vec4 textureColor = texture(u_texture, v_uv);"
+"    vec4 color = vec4(v_color.rgb * textureColor.rgb, textureColor.a);"
+"    if (color.a <= u_alphaRef) discard;"
+"    float oow = gl_FragCoord.w;"
+"    if (u_headlight > 0.0 && u_fogged != 0) {"
+"        float z = 1.0 / max(oow, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        vec3 L = u_headOrigin - P;"
+"        float dist = length(L);"
+"        vec3 toLight = L / max(dist, 1e-3);"
+"        const float kConeOuter = 0.45, kConeInner = 0.95, kLevelShare = 0.08;"
+"        float cone = smoothstep(kConeOuter, kConeInner, dot(-toLight, u_headDir));"
+"        cone *= cone;"
+"        float reach = 1.0 / (1.0 + dist * dist / 400.0) * (1.0 - smoothstep(45.0, 70.0, dist));"
+"        vec3 n = cross(dFdx(P), dFdy(P));"
+"        vec3 nn = dot(n, n) > 0.0 ? normalize(n) : -toLight;"
+"        float facing = abs(dot(nn, toLight));"
+"        float level = smoothstep(0.6, 0.9, abs(dot(nn, u_headUp)));"
+"        float lit = u_headlight * cone * reach * (0.3 + 0.7 * facing) * mix(1.0, kLevelShare, level);"
+"        color.rgb += textureColor.rgb * vec3(1.0, 0.96, 0.86) * lit;"
+"    }"
+"    if (u_surface > 0.0 && u_fogged != 0 && textureColor.a > 0.99) {"
+"        float fine = textureGrad(u_detailTexture, v_uv * 2.0 + vec2(0.21, 0.53), gx * 2.0, gy * 2.0).r;"
+"        color.rgb *= 1.0 + u_surface * (fine - 0.5) * 2.0;"
+"    }"
+"    float fog = v_fog;"
+"    if (u_heightFog.x > 0.0 && u_fogged != 0 && fog > 0.01 && fog < 0.995) {"
+"        float z = 1.0 / max(oow, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        float x = clamp(dot(P, u_level) / u_heightFog.y, -4.0, 8.0);"
+"        float m = abs(x) < 1e-3 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;"
+"        m = clamp(mix(1.0, m, u_heightFog.x), 0.5, 2.5);"
+"        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
+"    }"
+"    if (fog > 0.001) {"
+"        vec3 fogColor = u_fogColor;"
+"        if (u_haze > 0.0 && u_fogged != 0) {"
+"            vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
+"            if (u_gamma != 1.0)"
+"                sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
+"            fogColor = mix(u_fogColor, sky, u_haze);"
+"        }"
+"        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
+"    }"
+"    if (u_gamma != 1.0)"
+"        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
+"    if (u_nightLift > 0.0) {"
+"        vec3 lifted = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / (1.0 + u_nightLift)));"
+"        color.rgb += (lifted - color.rgb) * vec3(0.92, 0.97, 1.08);"
+"    }"
+"    o_color = color;"
+"\n#ifdef NFS_DEPTH16\n"
+"    gl_FragDepth = (floor(gl_FragCoord.z * 65536.0) + 0.5) / 65536.0;"
+"\n#endif\n"
+"}";
+
 static const x86::reg32 s_maxVertices = ThrashRenderer::s_maxVertices;
 
 static std::mutex s_poolMutex;
@@ -627,6 +755,8 @@ struct ThrashDraw
     ThrashVertex*                       vertices;
     x86::reg32                          vertexCount;
     std::vector<ThrashRenderer::Batch>  batches;
+    std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
+    std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
     std::vector<std::array<float, 64>>  fogTables;
     float                               fogColor[3];
     float                               wetness;
@@ -716,7 +846,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred })
+        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -743,10 +873,28 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteProgram(m_compositeProgram);
         if (m_aoBlurProgram)
             glDeleteProgram(m_aoBlurProgram);
+        if (m_lensProgram)
+            glDeleteProgram(m_lensProgram);
+        if (m_lightPostProgram)
+            glDeleteProgram(m_lightPostProgram);
         if (m_easuProgram)
             glDeleteProgram(m_easuProgram);
         if (m_leafProgram)
             glDeleteProgram(m_leafProgram);
+        for (GpuModelMesh& mesh : m_glModelMeshes)
+        {
+            if (mesh.vbo)
+                glDeleteBuffers(1, &mesh.vbo);
+            if (mesh.ebo)
+                glDeleteBuffers(1, &mesh.ebo);
+        }
+        m_glModelMeshes.clear();
+        if (m_modelInstanceBuffer)
+            glDeleteBuffers(1, &m_modelInstanceBuffer);
+        if (m_modelVertexArray)
+            glDeleteVertexArrays(1, &m_modelVertexArray);
+        if (m_modelProgram)
+            glDeleteProgram(m_modelProgram);
         glDeleteFramebuffers(1, &framebuffer);
         glDeleteRenderbuffers(1, &depthBuffer);
         glDeleteProgram(program);
@@ -815,6 +963,15 @@ void ThrashRenderer::initGl()
     glBindVertexArray(m_vertexArray);
     glGenBuffers(1, &m_vertexBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
+    glGenVertexArrays(1, &m_modelVertexArray);
+    glGenBuffers(1, &m_modelInstanceBuffer);
+    glBindVertexArray(m_modelVertexArray);
+    for (GLuint attr = 0; attr < 8; ++attr)
+    {
+        glEnableVertexAttribArray(attr);
+        glVertexAttribDivisor(attr, attr >= 3 ? 1u : 0u);
+    }
+    glBindVertexArray(m_vertexArray);
     /* Port: the textures filtered as a GPU of now would.  The game hands every
      * texture over as one level -- the track, the cars, the sky, all of them --
      * so the Voodoo's own "nearest mipmap" had nothing to choose from and
@@ -1087,6 +1244,63 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     float w[64];
     fogW(w);
     glUniform1fv(m_locations.fogW, 64, w);
+    glUseProgram(0);
+    compileModelShaders();
+}
+
+void ThrashRenderer::compileModelShaders()
+{
+    const GLuint vertex = compileShader(GL_VERTEX_SHADER, "", g_modelVertexShader);
+    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, m_depth16 ? "#define NFS_DEPTH16 1\n" : "",
+                                          g_modelFragmentShader);
+    m_modelProgram = glCreateProgram();
+    glAttachShader(m_modelProgram, vertex);
+    glAttachShader(m_modelProgram, fragment);
+    glLinkProgram(m_modelProgram);
+    GLint status = 0;
+    glGetProgramiv(m_modelProgram, GL_LINK_STATUS, &status);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    if (!status)
+    {
+        GLchar log[2048];
+        GLsizei length = 0;
+        glGetProgramInfoLog(m_modelProgram, sizeof log, &length, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] instanced model program: %s", log);
+        glDeleteProgram(m_modelProgram);
+        m_modelProgram = 0;
+        return;
+    }
+    m_modelLocations.frameSize = glGetUniformLocation(m_modelProgram, "u_frameSize");
+    m_modelLocations.viewProj = glGetUniformLocation(m_modelProgram, "u_viewProj");
+    m_modelLocations.fogW = glGetUniformLocation(m_modelProgram, "u_fogW");
+    m_modelLocations.fogTable = glGetUniformLocation(m_modelProgram, "u_fogTable");
+    m_modelLocations.fogColor = glGetUniformLocation(m_modelProgram, "u_fogColor");
+    m_modelLocations.fogged = glGetUniformLocation(m_modelProgram, "u_fogged");
+    m_modelLocations.alphaRef = glGetUniformLocation(m_modelProgram, "u_alphaRef");
+    m_modelLocations.gamma = glGetUniformLocation(m_modelProgram, "u_gamma");
+    m_modelLocations.screen = glGetUniformLocation(m_modelProgram, "u_screen");
+    m_modelLocations.texture = glGetUniformLocation(m_modelProgram, "u_texture");
+    m_modelLocations.detailTexture = glGetUniformLocation(m_modelProgram, "u_detailTexture");
+    m_modelLocations.surface = glGetUniformLocation(m_modelProgram, "u_surface");
+    m_modelLocations.sky = glGetUniformLocation(m_modelProgram, "u_sky");
+    m_modelLocations.haze = glGetUniformLocation(m_modelProgram, "u_haze");
+    m_modelLocations.headlight = glGetUniformLocation(m_modelProgram, "u_headlight");
+    m_modelLocations.headOrigin = glGetUniformLocation(m_modelProgram, "u_headOrigin");
+    m_modelLocations.headDir = glGetUniformLocation(m_modelProgram, "u_headDir");
+    m_modelLocations.headUp = glGetUniformLocation(m_modelProgram, "u_headUp");
+    m_modelLocations.projScale = glGetUniformLocation(m_modelProgram, "u_projScale");
+    m_modelLocations.projCentre = glGetUniformLocation(m_modelProgram, "u_projCentre");
+    m_modelLocations.level = glGetUniformLocation(m_modelProgram, "u_level");
+    m_modelLocations.heightFog = glGetUniformLocation(m_modelProgram, "u_heightFog");
+    m_modelLocations.nightLift = glGetUniformLocation(m_modelProgram, "u_nightLift");
+    glUseProgram(m_modelProgram);
+    glUniform1i(m_modelLocations.texture, 0);
+    glUniform1i(m_modelLocations.detailTexture, 1);
+    glUniform1i(m_modelLocations.sky, 3);
+    float w[64];
+    fogW(w);
+    glUniform1fv(m_modelLocations.fogW, 64, w);
     glUseProgram(0);
 }
 
@@ -1517,13 +1731,17 @@ void ThrashRenderer::flush()
 
 void ThrashRenderer::renderPending()
 {
-    if (!m_vertexCount)
+    if (!m_vertexCount && m_modelInstances.empty())
         return;
     flush();
+    flushModels();
     std::shared_ptr<ThrashDraw> draw = std::make_shared<ThrashDraw>();
     draw->vertices = m_vertices;
     draw->vertexCount = m_vertexCount;
     draw->batches.swap(m_batches);
+    draw->modelInstances.swap(m_modelInstances);
+    draw->modelGroups.swap(m_modelGroups);
+    m_modelGroupStart = 0;
     draw->fogTables = m_fogTables;
     std::copy(m_fogColor, m_fogColor + 3, draw->fogColor);
     draw->alphaTestRef = m_alphaTestRef;
@@ -1885,17 +2103,8 @@ static const char g_softLayerShader[] =
 /* The rays towards the sun from p: how much of the sun is cut off, 0 to 1. */ \
 "float shadowMarch(vec3 p)" \
 "{" \
+"    if (p.z >= 130.0) return 0.0;" \
 "    float shade = 0.0;" \
-/* Each pixel's steps shifted by its own fraction (interleaved gradient \
- * noise), so the places a ray happens to sample do not line up across the \
- * screen into bands; and a ray that passes from in front of the picture to \
- * behind it has gone through what is there, however thick -- a solid wall -- \
- * where only the thin was caught before, in stripes.  One ray a pixel left \
- * that noise in the picture as a checkerboard on every shadow's edge -- unseen \
- * while the picture's alpha took the whole world for car and the shadows were \
- * never cast (2026-11-19) -- so each pixel now marches two rays of nine steps, \
- * their shifts half apart, and takes their mean: the noise halves at the cost \
- * of the one ray of eighteen (four rays of ten cost too many frames). */ \
 "    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));" \
 "    for (int k = 0; k < 2; ++k) {" \
 "        float shift = fract(jitter + float(k) * 0.5);" \
@@ -1907,30 +2116,25 @@ static const char g_softLayerShader[] =
 "            if (q.z < 0.5) break;" \
 "            vec2 at = (q.xy * u_scale / q.z + u_centre) / u_size;" \
 "            if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) break;" \
-"            if (texture(u_source, at).a < 0.5) { before = 1.0; continue; }"   /* a car: casts its own */ \
-"            float there = viewZ(at);" \
+"            float dThere = texture(u_depth, at).r;" \
+"            if (dThere >= 0.9999) { before = 1.0; continue; }" \
+"            float there = 1.0 / max(1.0 - dThere, 1e-5);" \
 "            float gap = q.z - there;" \
-/* Not the ground itself: what blocks must stand above the level this pixel is \
- * on.  The depth buffer's steps grow as the square of the distance (16 bits: \
- * some 4 cm at 50 m, 15 at 100), and the ground a ray passed over came out a \
- * step nearer than the ray here and there -- the pixel shadowed by the road \
- * beyond it, in the pattern of the steps' jitter: a fine diagonal lattice of \
- * dark dots over every road and verge (2026-11-19).  So the blocking point, \
- * put back in the view from its depth, has to be more than a quarter of a \
- * metre (and a little more the further the ray) above this pixel's level \
- * (u_up), and the gap more than two of the depth's steps there. */ \
-"            vec3 o = vec3((at * u_size - u_centre) * there / u_scale, there);" \
-"            bool above = dot(o - p, u_up) > 0.25 + 0.02 * t;" \
 "            float step2 = 3.0e-5 * there * there;" \
-"            bool through = above && before < -0.02 && gap > step2 && gap < 4.0 + 0.5 * t;" \
-"            if ((above && gap > 0.05 + 0.02 * t + step2 && gap < 0.6 + 0.1 * t) || through) {" \
-"                shade += 1.0 - s / 11.0;" \
-"                break;" \
+"            bool candDirect = gap > 0.05 + 0.02 * t + step2 && gap < 0.6 + 0.1 * t;" \
+"            bool candThrough = before < -0.02 && gap > step2 && gap < 4.0 + 0.5 * t;" \
+"            if (candDirect || candThrough) {" \
+"                vec3 o = vec3((at * u_size - u_centre) * there / u_scale, there);" \
+"                if (dot(o - p, u_up) > 0.25 + 0.02 * t) {" \
+"                    if (texture(u_source, at).a < 0.5) { before = 1.0; continue; }" \
+"                    shade += 1.0 - s / 11.0;" \
+"                    break;" \
+"                }" \
 "            }" \
 "            before = gap;" \
 "        }" \
 "    }" \
-"    return shade * 0.5;" \
+"    return shade * 0.5 * smoothstep(130.0, 95.0, p.z);" \
 "}" \
 "float shadowEdge(vec2 uv)" \
 "{" \
@@ -1979,6 +2183,196 @@ static const char g_softLayerShader[] =
 "    float sheen = (0.3 * lit + 0.7 * lobe) * lit;" \
 "    return sheen * (1.0 - shadowMarch(p));" \
 "}" \
+
+static const char g_lensRainShader[] =
+"in vec2 v_uv;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_skyOpen;"
+"uniform vec2 u_size;"
+"uniform vec4 u_lens;"
+"const float LENS_SLIDE = 0.09;"
+"const float LENS_SLIDE_MOST = 0.7;"
+"const int LENS_HISTORY = 128;"
+"const float LENS_HISTORY_RATE = 16.0;"
+"const int LENS_TRAIL = 4;"
+"uniform float u_lensDrift[LENS_HISTORY];"
+"float unpack2(vec2 c) { return c.x + c.y / 255.0; }"
+"float lensHash(vec2 p) {"
+"    vec3 p3 = fract(vec3(p.xyx) * 0.1031);"
+"    p3 += dot(p3, p3.yzx + 33.33);"
+"    return fract((p3.x + p3.y) * p3.z);"
+"}"
+"float g_lensShade = 1.06;"
+"void lensDrop(vec2 px, vec2 c, float r, float aspect, float big, float fade, inout vec2 pull, inout float best)"
+"{"
+"    vec2 d = px - c;"
+"    vec2 e = vec2(d.x / aspect, d.y);"
+"    float body = 1.0 - dot(e, e) / (r * r);"
+"    if (body <= 0.0) return;"
+"    float show = smoothstep(0.0, 0.25, body) * fade;"
+"    if (show <= best) return;"
+"    best = show;"
+"    float gather = mix(1.6, 2.8, clamp(r / big, 0.0, 1.0));"
+"    pull = -d * (1.0 + gather);"
+"    g_lensShade = 1.06;"
+"}"
+"float lensDriftAgo(float s)"
+"{"
+"    float f = clamp(s * LENS_HISTORY_RATE, 0.0, float(LENS_HISTORY - 1));"
+"    int i = int(floor(f));"
+"    int j = min(i + 1, LENS_HISTORY - 1);"
+"    return mix(u_lensDrift[i], u_lensDrift[j], f - float(i));"
+"}"
+"vec2 lensTravel(float f, float side, float age, float alive, float rate, float sway, float cell, float drift0)"
+"{"
+"    float a = age * f;"
+"    float drift = (lensDriftAgo(alive * (1.0 - f)) - drift0) * sway;"
+"    return vec2(side * u_lens.z * 0.22 * a * a + drift, rate * alive * f) * cell;"
+"}"
+"void lensTrail(vec2 px, vec2 p[LENS_TRAIL + 1], float tip, float fade, inout vec2 pull, inout float best)"
+"{"
+"    for (int i = 0; i < LENS_TRAIL; ++i) {"
+"        vec2 a = p[i], ab = p[i + 1] - a;"
+"        float l2 = dot(ab, ab);"
+"        float h = l2 > 0.0 ? clamp(dot(px - a, ab) / l2, 0.0, 1.0) : 0.0;"
+"        vec2 d = px - (a + ab * h);"
+"        float s = (float(i) + h) / float(LENS_TRAIL);"
+"        float w = tip * mix(0.22, 0.6, s);"
+"        float body = 1.0 - dot(d, d) / (w * w);"
+"        if (body <= 0.0) continue;"
+"        float show = smoothstep(0.0, 0.15, body) * fade * mix(0.55, 1.0, s);"
+"        if (show <= best) continue;"
+"        best = show;"
+"        pull = -d * 5.0;"
+"        g_lensShade = mix(0.7, 1.18, smoothstep(0.0, 0.7, body));"
+"    }"
+"}"
+"void lensCell(vec2 px, vec2 id, float cell, float seed, float wet, float cluster, inout vec2 pull, inout float best)"
+"{"
+"    float h = lensHash(id + seed);"
+"    float here = clamp((wet * u_lens.x * 0.6 - h) * 6.0, 0.0, 1.0);"
+"    if (here <= 0.0) return;"
+"    float period = mix(3.0, 6.0, lensHash(id + seed + 1.3));"
+"    float tt = (u_lens.y + h * 37.0) / period;"
+"    float cycle = floor(tt), t = fract(tt);"
+"    float life = 0.9;"
+"    if (t > life) return;"
+"    float age = t / life;"
+"    float alive = t * period;"
+"    float big = cell * (cluster > 0.5 ? 0.08 : 0.24);"
+"    float r = big * mix(0.55, 1.0, lensHash(id + cycle * 1.7 + seed));"
+"    vec2 c = (id + vec2(lensHash(id + cycle * 0.37 + seed), lensHash(id + cycle * 0.71 + seed + 2.1))) * cell;"
+"    float most = LENS_SLIDE_MOST * cell;"
+"    float maxReach = (cluster > 0.5 ? 3.1 * r : r) + most + 1.0;"
+"    vec2 dc = px - c;"
+"    if (dot(dc, dc) > maxReach * maxReach) return;"
+"    float side = c.x < u_size.x * 0.5 ? -1.0 : 1.0;"
+"    float rate = u_lens.w * LENS_SLIDE * mix(0.7, 1.3, lensHash(id + cycle * 2.3 + seed)) * (1.0 - 0.5 * u_lens.z);"
+"    float sway = mix(0.7, 1.3, lensHash(id + cycle * 5.9 + seed));"
+"    float drift0 = lensDriftAgo(alive);"
+"    vec2 travel = lensTravel(1.0, side, age, alive, rate, sway, cell, drift0);"
+"    float gone = length(travel);"
+"    if (gone > most) travel *= most / gone;"
+"    float reach = (cluster > 0.5 ? 3.1 * r : r) + gone + 1.0;"
+"    if (dot(dc, dc) > reach * reach) return;"
+"    float fade = here * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.7, 1.0, age))"
+"               * (1.0 - smoothstep(0.75 * most, most, gone));"
+"    lensDrop(px, c + travel, r, mix(0.8, 1.0, lensHash(id + cycle * 3.7 + seed)), big, fade, pull, best);"
+"    if (gone > 0.5 * r) {"
+"        vec2 lo = min(c, c + travel) - (r + 0.35 * gone);"
+"        vec2 hi = max(c, c + travel) + (r + 0.35 * gone);"
+"        if (px.x >= lo.x && px.x <= hi.x && px.y >= lo.y && px.y <= hi.y) {"
+"            vec2 p[LENS_TRAIL + 1];"
+"            for (int k = 0; k <= LENS_TRAIL; ++k) {"
+"                vec2 at = lensTravel(float(k) / float(LENS_TRAIL), side, age, alive, rate, sway, cell, drift0);"
+"                float l = length(at);"
+"                p[k] = c + (l > most ? at * (most / l) : at);"
+"            }"
+"            lensTrail(px, p, r, fade * smoothstep(0.5 * r, r, gone), pull, best);"
+"        }"
+"    }"
+"    if (cluster < 0.5) return;"
+"    vec2 dcc = px - (c + travel * 0.45);"
+"    float cReach = 3.1 * r + 0.55 * gone;"
+"    if (dot(dcc, dcc) > cReach * cReach) return;"
+"    for (int k = 0; k < 5; ++k) {"
+"        float n = float(k) + cycle * 7.0;"
+"        if (lensHash(id + seed + n * 0.53) > 0.75) continue;"
+"        float a = lensHash(id + seed + n * 3.1) * 6.2832;"
+"        float apart = mix(1.35, 2.5, lensHash(id + seed + n * 1.7));"
+"        float rs = r * mix(0.18, 0.42, lensHash(id + seed + n * 5.3));"
+"        float lag = mix(0.25, 0.65, lensHash(id + seed + n * 2.9));"
+"        lensDrop(px, c + vec2(cos(a), sin(a)) * apart * r + travel * lag, rs,"
+"                 mix(0.8, 1.0, lensHash(id + seed + n * 4.1)), big, fade, pull, best);"
+"    }"
+"}"
+"void main()"
+"{"
+"    float wet = unpack2(texture(u_skyOpen, vec2(0.5)).ba);"
+"    if (wet <= 0.01) { o_color = vec4(0.5, 0.5, 0.0, 0.56); return; }"
+"    vec2 px = v_uv * u_size;"
+"    vec2 pull = vec2(0.0);"
+"    float best = 0.0;"
+"    float coarse = u_size.y / 2.7, fine = u_size.y / 10.0;"
+"    vec2 a = floor(px / coarse) - 1.0, b = floor(px / fine) - 1.0;"
+"    for (int j = 0; j < 3; ++j)"
+"        for (int i = 0; i < 3; ++i) {"
+"            lensCell(px, a + vec2(float(i), float(j)), coarse, 0.0, wet, 1.0, pull, best);"
+"            lensCell(px, b + vec2(float(i), float(j)), fine, 17.3, wet, 0.0, pull, best);"
+"        }"
+"    if (best <= 0.0) { o_color = vec4(0.5, 0.5, 0.0, 0.56); return; }"
+"    vec2 pullUv = pull / u_size;"
+"    o_color = vec4(clamp(0.5 + pullUv * 2.0, 0.0, 1.0), clamp(best, 0.0, 1.0), clamp(g_lensShade - 0.5, 0.0, 1.0));"
+"}";
+
+static const char g_lightPostShader[] =
+"in vec2 v_uv;"
+"layout (location=0) out vec4 o_color;"
+"uniform sampler2D u_light;"
+"uniform sampler2D u_source;"
+"uniform sampler2D u_bright;"
+"uniform vec2 u_size;"
+"uniform vec2 u_centre;"
+"uniform float u_halo;"
+"uniform float u_flare;"
+"uniform float u_trailOn;"
+"uniform float u_bloom;"
+"void main()"
+"{"
+"    vec3 add = vec3(0.0);"
+"    if (u_halo > 0.0) {"
+"        vec3 halo = textureLod(u_light, v_uv, 2.0).rgb * 0.45 + textureLod(u_light, v_uv, 3.5).rgb * 0.35"
+"                  + textureLod(u_light, v_uv, 5.0).rgb * 0.30;"
+"        add += halo * u_halo;"
+"        if (u_flare > 0.0) {"
+"            vec3 flare = vec3(0.0);"
+"            for (int i = 1; i <= 6; ++i) {"
+"                float o = float(i) * 6.5 / u_size.x;"
+"                float w = exp(-float(i) * 0.42);"
+"                flare += (textureLod(u_light, v_uv + vec2(o, 0.0), 2.0).rgb"
+"                        + textureLod(u_light, v_uv - vec2(o, 0.0), 2.0).rgb) * w;"
+"            }"
+"            add += flare * 0.21 * u_flare;"
+"        }"
+"    }"
+"    if (u_trailOn > 0.0 && texture(u_source, v_uv).a >= 0.5) {"
+"        vec2 away = v_uv * u_size - u_centre;"
+"        vec3 trail = vec3(0.0);"
+"        for (int i = 1; i <= 10; ++i) {"
+"            float t = float(i) / 10.0;"
+"            vec2 at = (u_centre + away / (1.0 + u_trailOn * t)) / u_size;"
+"            trail = max(trail, textureLod(u_light, at, 1.5).rgb * (1.0 - smoothstep(0.8, 1.0, t)));"
+"        }"
+"        add += max(trail * 1.6 - textureLod(u_light, v_uv, 0.0).rgb, 0.0);"
+"    }"
+"    if (u_bloom > 0.0) {"
+"        vec3 glow = textureLod(u_bright, v_uv, 1.0).rgb * 0.30 + textureLod(u_bright, v_uv, 2.0).rgb * 0.25"
+"                  + textureLod(u_bright, v_uv, 3.0).rgb * 0.20 + textureLod(u_bright, v_uv, 4.0).rgb * 0.15"
+"                  + textureLod(u_bright, v_uv, 5.0).rgb * 0.10;"
+"        add += glow * u_bloom;"
+"    }"
+"    o_color = vec4(clamp(add * 0.5, 0.0, 1.0), 1.0);"
+"}";
 
 static const char g_compositeShader[] =
 "in vec2 v_uv;"
@@ -2031,163 +2425,19 @@ static const char g_compositeShader[] =
 "uniform vec4 u_lens;"           // amount (0 for none), seconds, speed share (0 to 1), slide (NFS_LENS_RAIN_SLIDE)
 "uniform sampler2D u_snowSprites;"
 "uniform vec4 u_snow;"           // amount (0 to 1, eased), seconds, the speed's (1 to 2.5 times, eased), unused
+"uniform sampler2D u_lensMap;"
+"uniform float u_lensOn;"
+"uniform sampler2D u_lightPost;"
+"uniform float u_lightPostOn;"
 "uniform float u_stops;"
 "uniform vec3 u_lightning;"   // NFS_LIGHTNING: the flash, the bolt's brightness (0 for none), its seed
 "uniform vec2 u_emp;"         // NFS_EMP: the flash (0 for none), the seed of the bands it tears
 "uniform vec4 u_boltLine;"    // the bolt's top x, y and foot x, y, the picture's pixels (as u_glareAt)
 "float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }"
-/* Rain on the lens (NFS_LENS_RAIN): drops on the view, in cells of two grids
- * -- clusters (a main drop and two to five smaller ones broken off round it)
- * and a fine mist of single droplets.  A cell has its cluster or not by its
- * hash; it lives three to six seconds and comes again elsewhere in its cell.
- * Each drop a little narrower than it is tall, 0.8 to 1 of it by its hash.
- * A drop is a little lens: it shows the picture round it, upside down and
- * gathered from 2.6 to 3.8 times its size (the more the bigger the drop), as a
- * drop on a lens does, blended into the picture over its outer part so that
- * nothing outlines it; it catches a little light.  Every drop runs slowly down
- * the view as it lives (u_lens.w, NFS_LENS_RAIN_SLIDE: LENS_SLIDE cells a
- * second at 1, each drop 0.7 to 1.3 of that by its hash, half of it at speed)
- * and fades out once it has run LENS_SLIDE_MOST of its cell, which a faster
- * slide reaches sooner; at speed it slides out towards the edge of the view (living as long: there
- * are as many drops at speed as standing still -- its life was halved at speed
- * before, 2026-12-14, and half the drops were gone at speed), the
- * small ones lagging behind it, a trail of what broke off.  A cluster and its
- * travel keep within a cell of where it landed (LENS_SLIDE_MOST), so a pixel
- * looks at its own cell and the eight round it in each grid and finds every
- * drop that can reach it; a cell whose cluster is out of reach is passed over
- * at once.  How many there
- * are is how wet the lens is (g_skyOpenShader), times u_lens.x, each fading in
- * or out by its own hash. */
-"float unpack2(vec2 c) { return c.x + c.y / 255.0; }"
-"float lensHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }"
-"float g_lensShade = 1.06;"   /* the light of what shows through the drop or trail that won the pixel */
-"void lensDrop(vec2 px, vec2 c, float r, float aspect, float big, float fade, inout vec2 pull, inout float best)"
-"{"
-"    vec2 d = px - c;"
-"    vec2 e = vec2(d.x / aspect, d.y);"   /* its width against its height, 0.8 to 1 */
-"    float body = 1.0 - dot(e, e) / (r * r);"
-"    if (body <= 0.0) return;"
-"    float show = smoothstep(0.0, 0.25, body) * fade;"
-"    if (show <= best) return;"
-"    best = show;"
-"    float gather = mix(1.6, 2.8, clamp(r / big, 0.0, 1.0));"
-"    pull = -d * (1.0 + gather);"
-"    g_lensShade = 1.06;"
-"}"
-"const float LENS_SLIDE = 0.09;"        /* cells a second down the view, at NFS_LENS_RAIN_SLIDE 1 */
-"const float LENS_SLIDE_MOST = 0.7;"    /* of its cell a drop may travel, so the nine cells looked at still find it */
-"const int LENS_HISTORY = 128;"         /* u_lensDrift's entries, LENS_HISTORY_RATE a second */
-"const float LENS_HISTORY_RATE = 16.0;"
-"const int LENS_TRAIL = 4;"             /* the trail's straight pieces, from where the drop landed to where it is */
-"uniform float u_lensDrift[LENS_HISTORY];"   /* how far the drops have been pushed sideways by the turns, in cells, i/16 s ago against now */
-"float lensDriftAgo(float s)"
-"{"
-"    float f = clamp(s * LENS_HISTORY_RATE, 0.0, float(LENS_HISTORY - 1));"
-"    int i = int(floor(f));"
-"    int j = min(i + 1, LENS_HISTORY - 1);"
-"    return mix(u_lensDrift[i], u_lensDrift[j], f - float(i));"
-"}"
-/* Where a drop is, against where it landed, once a share f of its time so far
- * had gone by (1 now): slid out sideways at speed (by its age squared), run
- * down at its own rate, and pushed across by the turns since it landed --
- * what u_lensDrift recorded between then and that moment, the drop's own
- * share of it (sway). */
-"vec2 lensTravel(float f, float side, float age, float alive, float rate, float sway, float cell)"
-"{"
-"    float a = age * f;"
-"    float drift = (lensDriftAgo(alive * (1.0 - f)) - lensDriftAgo(alive)) * sway;"
-"    return vec2(side * u_lens.z * 0.22 * a * a + drift, rate * alive * f) * cell;"   /* this picture's y grows downwards */
-"}"
-/* A drop's trail: one line of water from where it landed to the drop at its
- * tip, along the way it came (LENS_TRAIL straight pieces), widest at the drop
- * and thinning back to a thread, fainter the older; a lens across its width
- * as the drop is a round one -- the picture beside it gathered in, the other
- * way round. */
-"void lensTrail(vec2 px, vec2 p[LENS_TRAIL + 1], float tip, float big, float fade, inout vec2 pull, inout float best)"
-"{"
-"    for (int i = 0; i < LENS_TRAIL; ++i) {"
-"        vec2 a = p[i], ab = p[i + 1] - a;"
-"        float l2 = dot(ab, ab);"
-"        float h = l2 > 0.0 ? clamp(dot(px - a, ab) / l2, 0.0, 1.0) : 0.0;"
-"        vec2 d = px - (a + ab * h);"
-"        float s = (float(i) + h) / float(LENS_TRAIL);"   /* 0 where it landed, 1 at the drop */
-"        float w = tip * mix(0.22, 0.6, s);"
-"        float body = 1.0 - dot(d, d) / (w * w);"
-"        if (body <= 0.0) continue;"
-"        float show = smoothstep(0.0, 0.15, body) * fade * mix(0.55, 1.0, s);"
-"        if (show <= best) continue;"
-"        best = show;"
-/* A line of water is a long lens: it pulls the picture in across its width
- * harder than a drop (its width is small), dark at its edges where the light
- * bends away and bright along its middle -- what makes a trail read on glass. */
-"        pull = -d * 5.0;"
-"        g_lensShade = mix(0.7, 1.18, smoothstep(0.0, 0.7, body));"
-"    }"
-"}"
-"void lensCell(vec2 px, vec2 id, float cell, float seed, float wet, float cluster, inout vec2 pull, inout float best)"
-"{"
-"    float h = lensHash(id + seed);"
-"    float here = clamp((wet * u_lens.x * 0.6 - h) * 6.0, 0.0, 1.0);"
-"    if (here <= 0.0) return;"
-"    float period = mix(3.0, 6.0, lensHash(id + seed + 1.3));"
-"    float tt = (u_lens.y + h * 37.0) / period;"
-"    float cycle = floor(tt), t = fract(tt);"
-"    float life = 0.9;"   /* of its cycle a drop is there, at any speed: as many drops fast as slow */
-"    if (t > life) return;"
-"    float age = t / life;"
-"    float alive = t * period;"   /* seconds since it landed */
-"    float big = cell * (cluster > 0.5 ? 0.08 : 0.24);"
-"    float r = big * mix(0.55, 1.0, lensHash(id + cycle * 1.7 + seed));"
-"    vec2 c = (id + vec2(lensHash(id + cycle * 0.37 + seed), lensHash(id + cycle * 0.71 + seed + 2.1))) * cell;"
-"    float side = c.x < u_size.x * 0.5 ? -1.0 : 1.0;"
-"    float rate = u_lens.w * LENS_SLIDE * mix(0.7, 1.3, lensHash(id + cycle * 2.3 + seed)) * (1.0 - 0.5 * u_lens.z);"
-"    float sway = mix(0.7, 1.3, lensHash(id + cycle * 5.9 + seed));"
-"    float most = LENS_SLIDE_MOST * cell;"
-"    vec2 travel = lensTravel(1.0, side, age, alive, rate, sway, cell);"
-"    float gone = length(travel);"
-"    if (gone > most) travel *= most / gone;"
-"    float reach = (cluster > 0.5 ? 3.1 * r : r) + length(travel) + 1.0;"
-"    if (distance(px, c) > reach) return;"
-"    float fade = here * smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.7, 1.0, age))"
-"               * (1.0 - smoothstep(0.75 * most, most, gone));"   /* and gone once it has travelled its most */
-"    lensDrop(px, c + travel, r, mix(0.8, 1.0, lensHash(id + cycle * 3.7 + seed)), big, fade, pull, best);"
-/* Its trail, once it has moved by half its size. */
-"    if (gone > 0.5 * r) {"
-"        vec2 p[LENS_TRAIL + 1];"
-"        for (int k = 0; k <= LENS_TRAIL; ++k) {"
-"            vec2 at = lensTravel(float(k) / float(LENS_TRAIL), side, age, alive, rate, sway, cell);"
-"            float l = length(at);"
-"            p[k] = c + (l > most ? at * (most / l) : at);"
-"        }"
-"        lensTrail(px, p, r, big, fade * smoothstep(0.5 * r, r, gone), pull, best);"
-"    }"
-"    if (cluster < 0.5) return;"
-"    for (int k = 0; k < 5; ++k) {"
-"        float n = float(k) + cycle * 7.0;"
-"        if (lensHash(id + seed + n * 0.53) > 0.75) continue;"
-"        float a = lensHash(id + seed + n * 3.1) * 6.2832;"
-"        float apart = mix(1.35, 2.5, lensHash(id + seed + n * 1.7));"
-"        float rs = r * mix(0.18, 0.42, lensHash(id + seed + n * 5.3));"
-"        float lag = mix(0.25, 0.65, lensHash(id + seed + n * 2.9));"
-"        lensDrop(px, c + vec2(cos(a), sin(a)) * apart * r + travel * lag, rs,"
-"                 mix(0.8, 1.0, lensHash(id + seed + n * 4.1)), big, fade, pull, best);"
-"    }"
-"}"
-"vec2 lensDrops(vec2 uv, out float best)"
-"{"
-"    best = 0.0;"
-"    float wet = unpack2(texture(u_skyOpen, vec2(0.5)).ba);"
-"    if (wet <= 0.01) return uv;"
-"    vec2 px = uv * u_size;"
-"    vec2 pull = vec2(0.0);"
-"    float coarse = u_size.y / 2.7, fine = u_size.y / 10.0;"
-"    vec2 a = floor(px / coarse) - 1.0, b = floor(px / fine) - 1.0;"   /* the pixel's own cell and the eight round it */
-"    for (int j = 0; j < 3; ++j)"
-"        for (int i = 0; i < 3; ++i) {"
-"            lensCell(px, a + vec2(float(i), float(j)), coarse, 0.0, wet, 1.0, pull, best);"
-"            lensCell(px, b + vec2(float(i), float(j)), fine, 17.3, wet, 0.0, pull, best);"
-"        }"
-"    return uv + pull / u_size;"
+"float lensHash(vec2 p) {"
+"    vec3 p3 = fract(vec3(p.xyx) * 0.1031);"
+"    p3 += dot(p3, p3.yzx + 33.33);"
+"    return fract((p3.x + p3.y) * p3.z);"
 "}"
 /* Snow on the glass: pixel-art clumps of wet snow (assets/snowflakes,
  * u_snowSprites; tools/generate_snowflakes.py) in cells of a field
@@ -2210,12 +2460,14 @@ static const char g_compositeShader[] =
 "    vec2 px = vec2(uv.x, 1.0 - uv.y) * u_size;"   /* px.y grows up the view */
 "    float cell = clamp(u_size.y / 9.0, 56.0, 120.0);"
 "    float unit = u_size.y / SNOW_BASE_HEIGHT;"
+"    float maxHalf = 0.5 * SNOW_TILE * max(1.0, floor(unit * 2.0 + 0.5)) + 2.0;"
 "    float column = floor(px.x / cell);"
 "    float seen = min(mix(0.07, 0.30, amount) * u_snow.z, 0.95);"
 "    float t = u_snow.y;"
 "    vec3 result = color;"
 "    for (int i = -1; i <= 1; ++i) {"
 "        float x = column + float(i);"
+"        if (abs(px.x - (x + 0.5) * cell) > 0.25 * cell + maxHalf) continue;"
 "        float fall = -t * cell / 6.0 * mix(0.8, 1.2, lensHash(vec2(x, 87.3)));"
 "        float row = floor((px.y - fall) / cell);"
 "        for (int j = -1; j <= 1; ++j) {"
@@ -2228,10 +2480,12 @@ static const char g_compositeShader[] =
 "            vec2 id = home + vec2(life * 0.137, life * 0.311);"   /* each life its own flake */
 "            float seed = lensHash(id + vec2(23.7, 71.9));"
 "            if (seed > seen) continue;"
+"            vec2 baseCenter = (home + vec2(mix(0.30, 0.70, lensHash(id + 4.7)),"
+"                                           mix(0.30, 0.70, lensHash(id + 9.7)))) * cell"
+"                              + vec2(0.0, fall);"
+"            if (abs(px.y - baseCenter.y) > maxHalf || abs(px.x - baseCenter.x) > maxHalf + cell * 0.035) continue;"
 "            float sway = sin(t * 0.7 + seed * 6.2832) * cell * 0.035;"
-"            vec2 center = (home + vec2(mix(0.30, 0.70, lensHash(id + 4.7)),"
-"                                        mix(0.30, 0.70, lensHash(id + 9.7)))) * cell"
-"                          + vec2(sway, fall);"
+"            vec2 center = baseCenter + vec2(sway, 0.0);"
 "            bool big = lensHash(id + 18.1) < SNOW_BIG_SHARE;"
 "            float size = lensHash(id + 61.7);"
 "            float scale = max(1.0, floor(unit * (big ? mix(1.5, 2.0, size) : mix(1.0, 1.5, size)) + 0.5));"
@@ -2272,10 +2526,13 @@ NFS_SUN_SHADOW_GLSL
  * each as near as bilinear and as like in depth -- its depth taken where it
  * was worked out -- so it does not bleed over an edge onto what is far
  * behind or in front. */
-"float aoUp(vec2 uv)"
+"float aoUp(vec2 uv, float srcAlpha)"
 "{"
-"    if (texture(u_source, uv).a < 0.5) return 0.0;"
-"    float z = viewZ(uv);"
+"    if (srcAlpha < 0.5) return 0.0;"
+"    float d = texture(u_depth, uv).r;"
+"    if (d >= 0.9999) return 0.0;"
+"    float z = 1.0 / max(1.0 - d, 1e-5);"
+"    if (z > 46.0) return 0.0;"
 "    ivec2 halfSize = textureSize(u_aoBlurred, 0);"
 "    vec2 h = uv * vec2(halfSize) - 0.5;"
 "    vec2 base = floor(h);"
@@ -2292,12 +2549,15 @@ NFS_SUN_SHADOW_GLSL
 "        }"
 "    return weight > 1e-5 ? sum / weight : 0.0;"
 "}"
-"float sunShadowHalf(vec2 uv)"
+"float sunShadowHalf(vec2 uv, float srcAlpha)"
 "{"
+"    if (srcAlpha < 0.5) return 0.0;"
+"    float mask = texture(u_shadowMask, uv + 0.5 / u_size).r;"
+"    if (mask <= 0.002) return 0.0;"
 "    vec3 p;"
 "    float level = shadowLevel(uv, p);"
 "    if (level <= 0.0) return 0.0;"
-"    return texture(u_shadowMask, uv + 0.5 / u_size).r * level * shadowEdge(uv);"
+"    return mask * level * shadowEdge(uv);"
 "}"
 /* Speed you can feel, 2 (initPost, NFS_MOTION_BLUR): the world streaking out
  * from the middle at speed, as a star field does.  What is blurred is the left
@@ -2575,29 +2835,30 @@ NFS_SUN_SHADOW_GLSL
 "        o_color = vec4(b * g_blurTook, g_blurTook);"
 "        return;"
 "    }"
-"    float drop = 0.0;"
-"    vec2 seen = u_lens.x > 0.0 ? lensDrops(v_uv, drop) : v_uv;"
-"    vec3 c = u_smaa ? texture(u_smaaResult, v_uv).rgb : u_aa ? fxaa(v_uv) : texture(u_source, v_uv).rgb;"
+"    vec4 src = texture(u_source, v_uv);"
+"    vec3 c = u_smaa ? texture(u_smaaResult, v_uv).rgb : u_aa ? fxaa(v_uv) : src.rgb;"
 "    if (u_blurHalf > 0.5) {"
-"        if (texture(u_source, v_uv).a >= BLUR_SHARP) {"   /* a car's pixel, or a thrown particle's, stays sharp */
+"        if (src.a >= BLUR_SHARP) {"   /* a car's pixel, or a thrown particle's, stays sharp */
 "            vec4 b = texture(u_blurred, v_uv);"
 "            c = c * (1.0 - b.a) + b.rgb;"
 "        }"
 "    } else if (u_blur > 0.0 || u_blurDebug > 0.0)"
 "        c = motionBlur(v_uv, c);"
-/* The drops on the lens over the blurred picture, not in it: they are on the
- * glass, which does not move, and smeared with the world they were gone at
- * speed (2026-12-15). */
-"    if (drop > 0.0)"
-"        c = mix(c, texture(u_source, seen).rgb * g_lensShade, drop);"
+"    if (u_lensOn > 0.5) {"
+"        vec4 lm = texture(u_lensMap, v_uv);"
+"        if (lm.b > 0.004) {"
+"            vec2 seen = clamp(v_uv + (lm.rg - 0.5) * 0.5, vec2(0.0), vec2(1.0));"
+"            c = mix(c, texture(u_source, seen).rgb * (lm.a + 0.5), lm.b);"
+"        }"
+"    }"
 "    if (u_ao > 0.0)"
-"        c *= 1.0 - u_ao * aoUp(v_uv);"
+"        c *= 1.0 - u_ao * aoUp(v_uv, src.a);"
 "    if (u_shadow > 0.0)"
-"        c *= 1.0 - u_shadow * (u_shadowHalf ? sunShadowHalf(v_uv) : sunShadow(v_uv));"
+"        c *= 1.0 - u_shadow * (u_shadowHalf ? sunShadowHalf(v_uv, src.a) : sunShadow(v_uv));"
 /* The sun's sheen on the cars' paint (carSheen, at half size in u_shadowMask's
  * g): a warm light, half its own colour and half the paint's, so a tyre takes
  * little of it; on a car's own pixels only, so none spills round it. */
-"    if (u_carSun > 0.0 && texture(u_source, v_uv).a < 0.5) {"
+"    if (u_carSun > 0.0 && src.a < 0.5) {"
 "        float sheen = texture(u_shadowMask, v_uv + 0.5 / u_size).g;"
 "        c += vec3(1.0, 0.94, 0.82) * (0.5 + 0.5 * c) * sheen * u_carSun;"
 "    }"
@@ -2626,35 +2887,9 @@ NFS_SUN_SHADOW_GLSL
  * road behind a car going as fast as the camera, as bright at its far end as
  * at the lamp and only tapered over the last fifth of its length --
  * of it what is not a lamp itself. */
-"    if (u_halo > 0.0) {"
-"        vec3 halo = textureLod(u_light, v_uv, 2.0).rgb * 0.45 + textureLod(u_light, v_uv, 3.5).rgb * 0.35"
-"                  + textureLod(u_light, v_uv, 5.0).rgb * 0.30;"
-"        c += halo * u_halo;"
-/* A short horizontal lens streak (NFS_LIGHT_FLARE): a lamp's light smeared
- * sideways, as a camera's anamorphic glare does, from the light layer at a
- * coarse level, falling off exponentially with the distance; 2 x 8 taps. */
-"        if (u_flare > 0.0) {"
-"            vec3 flare = vec3(0.0);"
-"            for (int i = 1; i <= 8; ++i) {"
-"                float o = float(i) * 5.0 / u_size.x;"
-"                float w = exp(-float(i) * 0.32);"
-"                flare += (textureLod(u_light, v_uv + vec2(o, 0.0), 2.0).rgb"
-"                        + textureLod(u_light, v_uv - vec2(o, 0.0), 2.0).rgb) * w;"
-"            }"
-"            c += flare * 0.16 * u_flare;"
-"        }"
-"    }"
-"    if (u_trailOn > 0.0 && texture(u_source, v_uv).a >= 0.5) {"
-"        vec2 away = v_uv * u_size - u_centre;"
-"        vec3 trail = vec3(0.0);"
-"        for (int i = 1; i <= 16; ++i) {"
-"            float t = float(i) / 16.0;"
-"            vec2 at = (u_centre + away / (1.0 + u_trailOn * t)) / u_size;"
-"            trail = max(trail, textureLod(u_light, at, 1.5).rgb * (1.0 - smoothstep(0.8, 1.0, t)));"
-"        }"
-"        c += max(trail * 1.6 - textureLod(u_light, v_uv, 0.0).rgb, 0.0);"
-"    }"
-"    if (u_bloom > 0.0) {"
+"    if (u_lightPostOn > 0.5)"
+"        c += texture(u_lightPost, v_uv).rgb * 2.0;"
+"    if (u_lightPostOn <= 0.5 && u_bloom > 0.0) {"
 "        vec3 glow = textureLod(u_bright, v_uv, 1.0).rgb * 0.30 + textureLod(u_bright, v_uv, 2.0).rgb * 0.25"
 "                  + textureLod(u_bright, v_uv, 3.0).rgb * 0.20 + textureLod(u_bright, v_uv, 4.0).rgb * 0.15"
 "                  + textureLod(u_bright, v_uv, 5.0).rgb * 0.10;"
@@ -2703,7 +2938,7 @@ NFS_SUN_SHADOW_GLSL
  * from AO_FADE to AO_FAR metres; none on the sky or on a car's own pixels (its
  * paint is lit its own way), though a car occludes what is round it. */
 "const float AO_RADIUS = 1.2;"        /* m round the pixel */
-"const int AO_SAMPLES = 12;"
+"const int AO_SAMPLES = 8;"
 "const float AO_COS_BIAS = 0.10;"
 "const float AO_MOST_PIXELS = 90.0;"  /* the reach on the screen at most, full-size pixels */
 "const float AO_FADE = 25.0;"
@@ -2714,32 +2949,22 @@ NFS_SUN_SHADOW_GLSL
  * pattern is gone, where a pixel's own noise left a grain no small blur hid. */
 "const float AO_TURNS[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);"
 "vec3 viewAt(vec2 uv) { float z = viewZ(uv); return vec3((uv * u_size - u_centre) * z / u_scale, z); }"
-"float ambientOcclusion(vec2 uv)"
+"float ambientOcclusionAt(vec2 uv, vec3 p, vec3 n, float z)"
 "{"
-"    float d = texture(u_depth, uv).r;"
-"    if (d >= 0.9999 || texture(u_source, uv).a < 0.5) return 0.0;"
-"    float z = 1.0 / max(1.0 - d, 1e-5);"
-"    if (z < 1.0 || z > AO_FAR) return 0.0;"
-"    vec3 p = vec3((uv * u_size - u_centre) * z / u_scale, z);"
-"    vec2 px = 1.0 / u_size;"
-"    vec3 xr = viewAt(uv + vec2(px.x, 0.0)) - p, xl = p - viewAt(uv - vec2(px.x, 0.0));"
-"    vec3 yu = viewAt(uv + vec2(0.0, px.y)) - p, yd = p - viewAt(uv - vec2(0.0, px.y));"
-"    vec3 n = cross(abs(xr.z) < abs(xl.z) ? xr : xl, abs(yu.z) < abs(yd.z) ? yu : yd);"
-"    if (dot(n, n) <= 0.0) return 0.0;"
-"    n = normalize(n);"
-"    if (dot(n, p) > 0.0) n = -n;"   /* towards the eye */
 "    vec2 reach = min(AO_RADIUS * u_scale / z, vec2(AO_MOST_PIXELS)) / u_size;"
 "    ivec2 cell = ivec2(gl_FragCoord.xy) & 3;"
 "    float turn = 6.2831853 * (AO_TURNS[cell.y * 4 + cell.x] + 0.5) / 16.0;"
-"    float step2 = 3.0e-5 * z * z;"   /* the depth's step there, as in shadowMarch */
+"    float step2 = 3.0e-5 * z * z;"
 "    float occ = 0.0;"
 "    for (int i = 0; i < AO_SAMPLES; ++i) {"
 "        float t = (float(i) + 0.5) / float(AO_SAMPLES);"
 "        float a = turn + float(i) * 2.39996323;"
 "        vec2 at = uv + vec2(cos(a), sin(a)) * reach * t;"
 "        if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) continue;"
-"        if (texture(u_depth, at).r >= 0.9999) continue;"
-"        vec3 v = viewAt(at) - p;"
+"        float da = texture(u_depth, at).r;"
+"        if (da >= 0.9999) continue;"
+"        float za = 1.0 / max(1.0 - da, 1e-5);"
+"        vec3 v = vec3((at * u_size - u_centre) * za / u_scale, za) - p;"
 "        float vv = dot(v, v);"
 "        float vn = dot(v, n);"
 "        if (vn <= 2.0 * step2) continue;"
@@ -2748,20 +2973,37 @@ NFS_SUN_SHADOW_GLSL
 "    }"
 "    return clamp(occ * AO_GAIN / float(AO_SAMPLES), 0.0, 1.0) * (1.0 - smoothstep(AO_FADE, AO_FAR, z));"
 "}"
-/* From the middle of the full-size pixel at the top left of this one's four:
- * the middle of a half-size pixel is the corner between four full-size ones,
- * whose depth is the nearest of either row's -- the place worked out from the
- * corner and the depth from a row beside it, every other row's ray started
- * off the ground and caught it: thin light and dark stripes along the rows of
- * the flat ground under every shadow (2026-11-21). */
 "void main()"
 "{"
 "    vec2 uv = (floor(gl_FragCoord.xy) * 2.0 + 0.5) / u_size;"
-"    vec3 p;"
-"    float shade = u_wantShadow > 0.5 && shadowLevel(uv, p) > 0.0 ? shadowMarch(p) : 0.0;"
-"    float sheen = u_wantSheen > 0.5 ? carSheen(uv) : 0.0;"
-"    float ao = u_wantAo > 0.5 ? ambientOcclusion(uv) : 0.0;"
-"    o_color = vec4(shade, sheen, ao, 1.0);"
+"    float d = texture(u_depth, uv).r;"
+"    if (d >= 0.9999) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }"
+"    float srcA = texture(u_source, uv).a;"
+"    if (srcA < 0.5) {"
+"        float sheen = u_wantSheen > 0.5 ? carSheen(uv) : 0.0;"
+"        o_color = vec4(0.0, sheen, 0.0, 1.0);"
+"        return;"
+"    }"
+"    float z = 1.0 / max(1.0 - d, 1e-5);"
+"    bool doShadow = u_wantShadow > 0.5 && z >= 1.0 && z < 130.0;"
+"    bool doAo = u_wantAo > 0.5 && z >= 1.0 && z < AO_FAR;"
+"    if (!doShadow && !doAo) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }"
+"    vec3 p = vec3((uv * u_size - u_centre) * z / u_scale, z);"
+"    vec2 px = 1.0 / u_size;"
+"    vec3 xr = viewAt(uv + vec2(px.x, 0.0)) - p, xl = p - viewAt(uv - vec2(px.x, 0.0));"
+"    vec3 yu = viewAt(uv + vec2(0.0, px.y)) - p, yd = p - viewAt(uv - vec2(0.0, px.y));"
+"    vec3 n = cross(abs(xr.z) < abs(xl.z) ? xr : xl, abs(yu.z) < abs(yd.z) ? yu : yd);"
+"    if (dot(n, n) <= 0.0) { o_color = vec4(0.0, 0.0, 0.0, 1.0); return; }"
+"    n = normalize(n);"
+"    if (dot(n, p) > 0.0) n = -n;"
+"    float shade = 0.0;"
+"    if (doShadow) {"
+"        float level = smoothstep(0.55, 0.8, abs(dot(n, u_up)));"
+"        if (level > 0.0)"
+"            shade = shadowMarch(p);"
+"    }"
+"    float ao = doAo ? ambientOcclusionAt(uv, p, n, z) : 0.0;"
+"    o_color = vec4(shade, 0.0, ao, 1.0);"
 "}";
 
 /* The ambient occlusion blurred (NFS_SSAO): a 4x4 box over the half-size
@@ -2786,10 +3028,10 @@ static const char g_aoBlurShader[] =
 "    ivec2 most = textureSize(u_mask, 0) - 1;"
 "    bool sky;"
 "    float z = zAt(here, sky);"
-"    if (sky) { o_color = vec4(0.0); return; }"
+"    if (sky || z > 46.0) { o_color = vec4(0.0); return; }"
 "    float sum = 0.0, weight = 0.0;"
-"    for (int j = -2; j < 2; ++j)"
-"        for (int i = -2; i < 2; ++i) {"
+"    for (int j = -1; j <= 1; ++j)"
+"        for (int i = -1; i <= 1; ++i) {"
 "            ivec2 t = clamp(here + ivec2(i, j), ivec2(0), most);"
 "            bool away;"
 "            float zt = zAt(t, away);"
@@ -3338,6 +3580,8 @@ constexpr GLint kBlurHalfUnit = 9;
 // The ambient occlusion's (NFS_SSAO): the mask into its blur, the blurred into the composite.
 // SMAA's edges use it only inside its own passes and bind it again each frame.
 constexpr GLint kAoUnit = 12;
+constexpr GLint kLightPostUnit = 13;
+constexpr GLint kLensMapUnit = 14;
 
 static float onOff(const char* name, float otherwise)
 {
@@ -3520,13 +3764,11 @@ void ThrashRenderer::initPost()
      * whole-picture pass over them -- drawn at this share of the frame's width
      * and height (kLeastRenderScale to 1) and scaled up to it by the pass; the
      * HUD, the mirror, the port's overlay and the menus stay at the frame's own
-     * size.  The whole size by default again (2026-12-12): 0.7 had been the
-     * default since 2026-12-11, when an Intel UHD could not keep a night race
-     * at 1080p smooth -- but what held it back was another program taking half
-     * the CPU and with it the power the GPU shares, not the pixels. */
+     * size.  85% with FSR upscaling by default (2026-12-20): improves FPS across
+     * light and heavy tracks while keeping the HUD and mirror at full size. */
     {
         constexpr float kLeastRenderScale = 0.5f;
-        constexpr float kDefaultRenderScale = 1.0f;
+        constexpr float kDefaultRenderScale = 0.85f;
         const char* text = SDL_getenv("NFS_RENDER_SCALE");
         float wanted = kDefaultRenderScale;
         if (text && *text && SDL_strcasecmp(text, "on") != 0)
@@ -3701,10 +3943,16 @@ void ThrashRenderer::initPost()
         m_compositeExposure = glGetUniformLocation(m_compositeProgram, "u_exposure");
         m_compositeSnow = glGetUniformLocation(m_compositeProgram, "u_snow");
         m_compositeSnowSprites = glGetUniformLocation(m_compositeProgram, "u_snowSprites");
+        m_compositeLensMap = glGetUniformLocation(m_compositeProgram, "u_lensMap");
+        m_compositeLensOn = glGetUniformLocation(m_compositeProgram, "u_lensOn");
+        m_compositeLightPost = glGetUniformLocation(m_compositeProgram, "u_lightPost");
+        m_compositeLightPostOn = glGetUniformLocation(m_compositeProgram, "u_lightPostOn");
         glUseProgram(m_compositeProgram);
         glUniform1f(glGetUniformLocation(m_compositeProgram, "u_stops"), exposure::kStops);
         glUniform4f(m_compositeExposure, 0.0f, 0.0f, 0.0f, 0.0f);
         glUseProgram(0);
+        m_lensProgram = postProgram(compileShader, g_lensRainShader);
+        m_lightPostProgram = postProgram(compileShader, g_lightPostShader);
         m_skyOpenProgram = postProgram(compileShader, g_skyOpenShader);
         m_softLayerProgram = postProgram(compileShader, g_softLayerShader);
         m_shadowHalf = onOff("NFS_SHADOW_HALF", 1.0f) > 0.0f;
@@ -4574,6 +4822,24 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (m_lensMap)
+            glDeleteTextures(1, &m_lensMap);
+        glGenTextures(1, &m_lensMap);     // half-res lens rain refraction map (g_lensRainShader)
+        glBindTexture(GL_TEXTURE_2D, m_lensMap);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (m_lightPost)
+            glDeleteTextures(1, &m_lightPost);
+        glGenTextures(1, &m_lightPost);   // half-res lamp halo/flare/trails (g_lightPostShader)
+        glBindTexture(GL_TEXTURE_2D, m_lightPost);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         m_postW = width;
         m_postH = height;
         allocateLightLayer(width, height);
@@ -4586,8 +4852,12 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glBindSampler(0, 0);
     glBindSampler(1, 0);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_postCopy);
-    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+    const bool particles = m_particlesOn && draw.particles && !draw.particles->empty();
+    if (!particles)
+    {
+        glBindTexture(GL_TEXTURE_2D, m_postCopy);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+    }
     const bool shadows = sun[0] > 0.0f;
     /* The motion blur (motionBlur): the speed's share from 80 km/h to 250,
      * smoothstepped and held from there -- how much (twice NFS_MOTION_BLUR at
@@ -4599,7 +4869,6 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
      * tools/bench_fps.sh, whose own car stands on the grid and would see none. */
     const float blurShare = m_blurBench ? 1.0f : ramp * ramp * (3.0f - 2.0f * ramp);
     const float blur = 2.0f * m_motionBlur * blurShare * (1.0f + draw.nitro);
-    const bool particles = m_particlesOn && draw.particles && !draw.particles->empty();
     float snowAmount = 0.0f;
     if (particles && m_snowAtlas)
     {
@@ -4868,12 +5137,13 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_skyOpen[m_skyIndex]);
         glActiveTexture(GL_TEXTURE0);
     }
+    float lensSeconds = 0.0f, lensSpeedShare = 0.0f;
+    float lensAgo[lens::kHistory];
     if (lensRain)
     {
         const double seconds = double(SDL_GetTicksNS() % (1000ull * SDL_NS_PER_SECOND)) * 1e-9;
-        const float speedShare = smoothStep(8.0f, 30.0f, draw.speed);
-        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_lens"), m_lensRain, float(seconds), speedShare,
-                    m_lensSlide);
+        lensSeconds = float(seconds);
+        lensSpeedShare = smoothStep(8.0f, 30.0f, draw.speed);
         // The turns' push on the drops (lens::kTurn), recorded for the drops to read what they took since they landed.
         const Uint64 now = SDL_GetTicksNS();
         const float dt = m_lensLastNs ? SDL_min(float(double(now - m_lensLastNs) * 1e-9), 0.25f) : 0.0f;
@@ -4883,7 +5153,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         const bool camera = draw.camera[12] > 0.5f && sun[4] != 0.0f && height > 0;
         const float flow = camera ? -draw.camera[6] * sun[4] / float(height) / SDL_max(m_lensFrameSeconds, 1.0f / 240.0f)
                                   : 0.0f;
-        m_lensDrift += lens::kTurnCells * m_lensTurn * SDL_clamp(flow, -4.0f, 4.0f) * speedShare * dt;
+        m_lensDrift += lens::kTurnCells * m_lensTurn * SDL_clamp(flow, -4.0f, 4.0f) * lensSpeedShare * dt;
         const Uint64 step = Uint64(double(SDL_NS_PER_SECOND) / lens::kHistoryRate);
         if (!m_lensHistoryNs || now - m_lensHistoryNs > step * lens::kHistory)
         {
@@ -4897,14 +5167,10 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
             m_lensHistory[m_lensHistoryHead] = m_lensDrift;
             m_lensHistoryNs += step;
         }
-        float ago[lens::kHistory];
         for (int i = 0; i < lens::kHistory; ++i)
-            ago[i] = m_lensHistory[(m_lensHistoryHead - i + lens::kHistory) % lens::kHistory] - m_lensDrift;
-        glUniform1fv(glGetUniformLocation(m_compositeProgram, "u_lensDrift"), lens::kHistory, ago);
+            lensAgo[i] = m_lensHistory[(m_lensHistoryHead - i + lens::kHistory) % lens::kHistory] - m_lensDrift;
         glUniform2f(m_compositeSize, float(width), float(height));
     }
-    else
-        glUniform4f(glGetUniformLocation(m_compositeProgram, "u_lens"), 0.0f, 0.0f, 0.0f, 0.0f);
     if (snowOnLens)
     {
         glUniform1i(m_compositeSnowSprites, 7);
@@ -4991,6 +5257,63 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glActiveTexture(GL_TEXTURE0);
     }
     gputimer::mark("blur");
+    const bool lensPassOn = lensRain && m_lensProgram && m_lensMap;
+    const float haloVal = lights && !without(kPerfHalo) ? m_lightGlow * 0.8f : 0.0f;
+    const float trailVal = without(kPerfTrails) ? 0.0f : trails;
+    const float bloomVal = !without(kPerfBloom) ? m_bloom : 0.0f;
+    const bool lightPostOn = (haloVal > 0.0f || trailVal > 0.0f || bloomVal > 0.0f) && m_lightPostProgram && m_lightPost;
+    if (lensPassOn)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_lensMap, 0);
+        glViewport(0, 0, halfW, halfH);
+        glUseProgram(m_lensProgram);
+        glUniform1i(glGetUniformLocation(m_lensProgram, "u_skyOpen"), 6);
+        glUniform2f(glGetUniformLocation(m_lensProgram, "u_size"), float(width), float(height));
+        glUniform4f(glGetUniformLocation(m_lensProgram, "u_lens"), m_lensRain, lensSeconds, lensSpeedShare, m_lensSlide);
+        glUniform1fv(glGetUniformLocation(m_lensProgram, "u_lensDrift"), lens::kHistory, lensAgo);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (lightPostOn)
+    {
+        const bool centred = sun[6] != 0.0f || sun[7] != 0.0f;
+        glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_lightPost, 0);
+        glViewport(0, 0, halfW, halfH);
+        glUseProgram(m_lightPostProgram);
+        glUniform1i(glGetUniformLocation(m_lightPostProgram, "u_light"), 4);
+        glUniform1i(glGetUniformLocation(m_lightPostProgram, "u_source"), 0);
+        glUniform1i(glGetUniformLocation(m_lightPostProgram, "u_bright"), 1);
+        glUniform2f(glGetUniformLocation(m_lightPostProgram, "u_size"), float(width), float(height));
+        glUniform2f(glGetUniformLocation(m_lightPostProgram, "u_centre"), centred ? sun[6] : 0.5f * float(width),
+                    centred ? sun[7] : 0.5f * float(height));
+        glUniform1f(glGetUniformLocation(m_lightPostProgram, "u_halo"), haloVal);
+        glUniform1f(glGetUniformLocation(m_lightPostProgram, "u_flare"), lightFlareSetting());
+        glUniform1f(glGetUniformLocation(m_lightPostProgram, "u_trailOn"), trailVal);
+        glUniform1f(glGetUniformLocation(m_lightPostProgram, "u_bloom"), bloomVal);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    if (lensPassOn || lightPostOn)
+    {
+        compositeTarget();
+        glUseProgram(m_compositeProgram);
+    }
+    glUniform1f(m_compositeLensOn, lensPassOn ? 1.0f : 0.0f);
+    if (lensPassOn)
+    {
+        glUniform1i(m_compositeLensMap, kLensMapUnit);
+        glActiveTexture(GL_TEXTURE0 + kLensMapUnit);
+        glBindTexture(GL_TEXTURE_2D, m_lensMap);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    glUniform1f(m_compositeLightPostOn, lightPostOn ? 1.0f : 0.0f);
+    if (lightPostOn)
+    {
+        glUniform1i(m_compositeLightPost, kLightPostUnit);
+        glActiveTexture(GL_TEXTURE0 + kLightPostUnit);
+        glBindTexture(GL_TEXTURE_2D, m_lightPost);
+        glActiveTexture(GL_TEXTURE0);
+    }
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (postSmall && fsr)
     {
@@ -5149,7 +5472,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     glUniformMatrix4fv(m_locations.transform, 1, GL_FALSE, matrix);
     glActiveTexture(GL_TEXTURE0);
     glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(ThrashVertex) * draw.vertexCount, draw.vertices, GL_STREAM_DRAW);
+    if (draw.vertexCount > 0)
+        glBufferData(GL_ARRAY_BUFFER, sizeof(ThrashVertex) * draw.vertexCount, draw.vertices, GL_STREAM_DRAW);
     glVertexAttribPointer(m_locations.position, 3, GL_FLOAT, GL_FALSE, sizeof(ThrashVertex),
                           (const void*)offsetof(ThrashVertex, x));
     glEnableVertexAttribArray(m_locations.position);
@@ -5277,8 +5601,24 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glBindTexture(GL_TEXTURE_2D, m_reflection);
         glActiveTexture(GL_TEXTURE0);
     }
-    for (const Batch& batch : draw.batches)
+    std::size_t nextModelGroup = 0;
+    auto runModelGroups = [&](x86::reg32 atBatch) {
+        while (nextModelGroup < draw.modelGroups.size() && draw.modelGroups[nextModelGroup].afterBatch == atBatch)
+        {
+            const ModelDrawGroup& group = draw.modelGroups[nextModelGroup++];
+            drawModelGroup(draw, group, targetW, targetH, sx, sy, headlight, haze);
+            previous = nullptr;
+            scissor = false;
+            fogTable = -1;
+            leafMaskSet = false;
+            hazeSet = -1.0f;
+            liftSet = 0.0f;
+        }
+    };
+    runModelGroups(0);
+    for (std::size_t bi = 0; bi < draw.batches.size(); ++bi)
     {
+        const Batch& batch = draw.batches[bi];
         /* Its vertices passed over too: left in, the next batch drew them as
          * its own, by its state -- a skipped shadow as whatever came after it
          * (with NFS_CAR_SHADOW=0), a wet road's light by day as dark strips
@@ -5624,11 +5964,160 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         }
         first = batch.end;
+        runModelGroups(x86::reg32(bi + 1));
     }
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindSampler(0, 0);
+}
+
+void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
+                                    float sx, float sy, float headlight, float haze)
+{
+    if (!m_modelProgram || group.instanceCount == 0)
+        return;
+    // Capture sky for haze if a 3D model is the very first world geometry drawn in this frame.
+    if (!m_sceneDrawn && !m_skyTaken && haze > 0.0f && group.fogged)
+    {
+        const bool keep = !m_skyDrawn && m_skyValid && m_skyW == targetW && m_skyH == targetH;
+        if (keep)
+            m_skyTaken = true;
+        else
+            takeSky(targetW, targetH);
+    }
+    if (group.fogged)
+        m_sceneDrawn = true;
+
+    glUseProgram(m_modelProgram);
+    glBindVertexArray(m_modelVertexArray);
+
+    glUniform2f(m_modelLocations.frameSize, float(draw.width), float(draw.height));
+    glUniform4f(m_modelLocations.viewProj, group.scaleX, group.scaleY, group.centreX, group.centreY);
+    glUniform3f(m_modelLocations.fogColor, draw.fogColor[0], draw.fogColor[1], draw.fogColor[2]);
+    glUniform1i(m_modelLocations.fogged, group.fogged ? 1 : 0);
+    if (group.fogTable >= 0 && std::size_t(group.fogTable) < draw.fogTables.size())
+        glUniform1fv(m_modelLocations.fogTable, 64, draw.fogTables[std::size_t(group.fogTable)].data());
+    glUniform1f(m_modelLocations.alphaRef, 0.5f);
+    glUniform1f(m_modelLocations.gamma, group.gamma);
+    glUniform2f(m_modelLocations.screen, float(targetW), float(targetH));
+    glUniform1f(m_modelLocations.surface, m_detailTexture && !without(kPerfGrain) ? m_surfaceStrength : 0.0f);
+    const float hazeHere = m_skyTaken && m_skyW == targetW && m_skyH == targetH && !without(kPerfHaze) ? haze : 0.0f;
+    glUniform1f(m_modelLocations.haze, hazeHere);
+    const float headHere = !without(kPerfHeadlights) ? headlight : 0.0f;
+    glUniform1f(m_modelLocations.headlight, headHere);
+    if (headHere > 0.0f)
+    {
+        glUniform3f(m_modelLocations.headOrigin, draw.head[1], draw.head[2], draw.head[3]);
+        glUniform3f(m_modelLocations.headDir, draw.head[4], draw.head[5], draw.head[6]);
+        glUniform3f(m_modelLocations.headUp, draw.head[11], draw.head[12], draw.head[13]);
+        glUniform2f(m_modelLocations.projScale, draw.head[7] * sx, draw.head[8] * sy);
+        glUniform2f(m_modelLocations.projCentre, draw.head[9] * sx, draw.head[10] * sy);
+    }
+    if (!m_hudBegun && draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && draw.sun[4] != 0.0f
+        && draw.sun[5] != 0.0f && !without(kPerfHaze))
+    {
+        glUniform3f(m_modelLocations.level, draw.level[0], draw.level[1], draw.level[2]);
+        glUniform2f(m_modelLocations.heightFog, m_heightFog, m_heightFogScale);
+        glUniform2f(m_modelLocations.projScale, draw.sun[4] * sx, draw.sun[5] * sy);
+        glUniform2f(m_modelLocations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
+    }
+    else
+    {
+        glUniform2f(m_modelLocations.heightFog, 0.0f, 1.0f);
+    }
+    glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift : 0.0f);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+    glActiveTexture(GL_TEXTURE0);
+    glBindSampler(0, m_samplers[0]);
+    if (group.clipMaxX > group.clipMinX && group.clipMaxY > group.clipMinY)
+    {
+        glEnable(GL_SCISSOR_TEST);
+        const int x0 = int(std::floor(float(group.clipMinX) * sx)), y0 = int(std::floor(float(group.clipMinY) * sy));
+        const int x1 = int(std::ceil(float(group.clipMaxX) * sx)), y1 = int(std::ceil(float(group.clipMaxY) * sy));
+        glScissor(x0, y0, x1 - x0, y1 - y0);
+    }
+    else
+    {
+        glDisable(GL_SCISSOR_TEST);
+    }
+
+    const std::size_t off = std::size_t(group.instanceOffset);
+    const std::size_t cnt = std::size_t(group.instanceCount);
+    m_glModelSortScratch.assign(draw.modelInstances.begin() + std::ptrdiff_t(off),
+                                draw.modelInstances.begin() + std::ptrdiff_t(off + cnt));
+    std::sort(m_glModelSortScratch.begin(), m_glModelSortScratch.end(),
+              [](const QueuedModelInstance& a, const QueuedModelInstance& b) {
+                  if (a.model != b.model) return a.model < b.model;
+                  if (a.texture != b.texture) return a.texture < b.texture;
+                  return a.near < b.near;
+              });
+    m_glModelInstScratch.resize(cnt);
+    for (std::size_t i = 0; i < cnt; ++i)
+        m_glModelInstScratch[i] = m_glModelSortScratch[i].gpu;
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_modelInstanceBuffer);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(cnt * sizeof(GpuModelInstance)), m_glModelInstScratch.data(),
+                 GL_STREAM_DRAW);
+
+    int lastModel = -1;
+    x86::reg32 lastTex = 0xffffffffu;
+    std::size_t i = 0;
+    while (i < cnt)
+    {
+        const QueuedModelInstance& first = m_glModelSortScratch[i];
+        std::size_t j = i + 1;
+        while (j < cnt
+               && m_glModelSortScratch[j].model == first.model
+               && m_glModelSortScratch[j].texture == first.texture
+               && m_glModelSortScratch[j].near == first.near)
+            ++j;
+        if (first.model >= 0 && std::size_t(first.model) < m_glModelMeshes.size())
+        {
+            const GpuModelMesh& mesh = m_glModelMeshes[std::size_t(first.model)];
+            const int idxCount = first.near ? mesh.totalIndices : mesh.farIndices;
+            if (mesh.vbo && mesh.ebo && idxCount > 0)
+            {
+                if (first.model != lastModel)
+                {
+                    lastModel = first.model;
+                    glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+                    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)0);
+                    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(3 * sizeof(float)));
+                    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(5 * sizeof(float)));
+                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+                }
+                if (first.texture != lastTex)
+                {
+                    lastTex = first.texture;
+                    glBindTexture(GL_TEXTURE_2D, first.texture < m_glTextures.size() ? m_glTextures[first.texture] : 0);
+                }
+                const std::uintptr_t base = std::uintptr_t(i) * sizeof(GpuModelInstance);
+                glBindBuffer(GL_ARRAY_BUFFER, m_modelInstanceBuffer);
+                glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
+                                      (const void*)(base + offsetof(GpuModelInstance, foot)));
+                glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
+                                      (const void*)(base + offsetof(GpuModelInstance, axisX)));
+                glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
+                                      (const void*)(base + offsetof(GpuModelInstance, axisY)));
+                glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
+                                      (const void*)(base + offsetof(GpuModelInstance, axisZ)));
+                glVertexAttribPointer(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuModelInstance),
+                                      (const void*)(base + offsetof(GpuModelInstance, color)));
+                glDrawElementsInstanced(GL_TRIANGLES, idxCount, GL_UNSIGNED_INT, nullptr, GLsizei(j - i));
+            }
+        }
+        i = j;
+    }
+
+    glBindVertexArray(m_vertexArray);
+    glUseProgram(m_program);
 }
 
 /* The port's overlay (lib/overlay.h), over a race's finished frame, HUD and
@@ -6025,10 +6514,13 @@ void ThrashRenderer::swap()
         const Uint64 now = SDL_GetTicksNS();
         if (m_lastShownNs && now - m_lastShownNs < 50 * SDL_NS_PER_MS)
         {
-            if (m_vertexCount)
+            if (m_vertexCount || !m_modelInstances.empty())
             {
                 flush();
                 m_batches.clear();
+                m_modelInstances.clear();
+                m_modelGroups.clear();
+                m_modelGroupStart = 0;
                 m_vertexCount = 0;
                 m_fogTables.front() = m_fogTables[m_fogTableIndex];
                 m_fogTables.resize(1);
@@ -6173,6 +6665,8 @@ void ThrashRenderer::setZWrite(bool enable)
     if (enable != m_zBuffer)
     {
         flush();
+        if (!enable)
+            flushModels();
         m_zBuffer = enable;
     }
 }
@@ -6182,6 +6676,8 @@ void ThrashRenderer::setZTest(bool enable)
     if (enable != m_zTest)
     {
         flush();
+        if (!enable)
+            flushModels();
         m_zTest = enable;
     }
 }
@@ -6191,6 +6687,8 @@ void ThrashRenderer::setDepthAlways(bool always)
     if (always != m_depthAlways)
     {
         flush();
+        if (always)
+            flushModels();
         m_depthAlways = always;
     }
 }
@@ -6200,6 +6698,8 @@ void ThrashRenderer::setAlphaBlendDst(AlphaBlend method)
     if (m_alphaBlend != (method == AB_1mSrcAlpha))
     {
         flush();
+        if (method != AB_1mSrcAlpha)
+            flushModels();
         m_alphaBlend = method == AB_1mSrcAlpha;
     }
 }
@@ -6294,6 +6794,7 @@ void ThrashRenderer::setClipWindow(x86::reg32 minX, x86::reg32 minY, x86::reg32 
     if (minX != m_clipMinX || minY != m_clipMinY || maxX != m_clipMaxX || maxY != m_clipMaxY)
     {
         flush();
+        flushModels();
         m_clipMinX = minX;
         m_clipMinY = minY;
         m_clipMaxX = maxX;
@@ -6306,6 +6807,7 @@ void ThrashRenderer::setGamma(float correction)
     if (correction != m_gamma)
     {
         flush();
+        flushModels();
         m_gamma = correction;
     }
 }
@@ -6323,6 +6825,11 @@ void ThrashRenderer::setAlphaFactor(float alphaFactor)
 // Read as each triangle is taken (see GlideRenderer::setFogMode).
 void ThrashRenderer::setFogMode(x86::reg32 mode)
 {
+    if (m_modelGroupStart < m_modelInstances.size() && (mode & 0x3) != 0x2)
+    {
+        flush();
+        flushModels();
+    }
     m_fogMode = mode;
 }
 
@@ -6334,6 +6841,7 @@ void ThrashRenderer::setFogColor(x86::reg32 color)
     if (r != m_fogColor[0] || g != m_fogColor[1] || b != m_fogColor[2])
     {
         flush();
+        flushModels();
         m_fogColor[0] = r;
         m_fogColor[1] = g;
         m_fogColor[2] = b;
@@ -6347,6 +6855,7 @@ void ThrashRenderer::setFogTable(const x86::reg8* table)
         return;
     ++GlideRenderer::counters().fogTables;
     flush();
+    flushModels();
     std::memcpy(m_fogTableRaw, table, sizeof m_fogTableRaw);
     m_fogTableValid = true;
     std::array<float, 64> factors;

@@ -345,21 +345,78 @@ private:
      * by its pack name (<side>_<hash>.png), -1 for none; a triangle of such a
      * picture taken as the tree it is part of and the model drawn there instead
      * (true: the triangle is not drawn); the frame's end. */
+    struct GpuModelInstance
+    {
+        float           foot[3];
+        float           depthOffset;
+        float           axisX[3];
+        float           depthScale;
+        float           axisY[3];
+        x86::reg32      color;      // r | g << 8 | b << 16 | 0xff000000u
+        float           axisZ[3];
+        float           pad;
+    };
+    static_assert(sizeof(GpuModelInstance) == 64, "the attribute offsets in thrashrenderer.cpp assume this layout");
+
+    struct QueuedModelInstance
+    {
+        int                 model;
+        x86::reg32          texture;
+        bool                near;
+        GpuModelInstance    gpu;
+    };
+
+    struct ModelDrawGroup
+    {
+        x86::reg32  afterBatch;
+        float       scaleX, scaleY, centreX, centreY;
+        x86::reg32  clipMinX, clipMinY, clipMaxX, clipMaxY;
+        float       gamma;
+        int         fogTable;
+        bool        fogged;
+        x86::reg32  instanceOffset, instanceCount;
+    };
+
+    struct GpuModelMesh
+    {
+        unsigned int    vbo = 0;
+        unsigned int    ebo = 0;
+        int             farIndices = 0;
+        int             totalIndices = 0;
+    };
+
     struct ModelSet;
     struct ModelCorner;
     int modelFor(const std::string& picture);
     bool drawModelFin(const ThrashVertex* fin);
     void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
                    double height, x86::reg32 rgb, const float* positions = nullptr);
+    void drawModelBasis(int model, const double foot[3], const double X[3], const double Y[3], const double Z[3],
+                        double screenHeight, x86::reg32 rgb, const float* positions = nullptr);
+    void ensureModelGpuMesh(int model);
+    void flushModels();
+    void compileModelShaders();
+    void drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
+                        float sx, float sy, float headlight, float haze);
     void drawWorldExtras();   // a view's known field patches and world objects (thrashmodels.cpp)
     bool modelsPending();     // a view's extras not drawn yet (and now they will be)
     void emitModelTriangle(const ModelCorner (&corners)[3]);
-    bool drawModelRow(int model, const void* corners, x86::reg32 rgb);   // a field's rows (thrashmodels.cpp)
+    bool drawModelRow(int model, const void* corners, x86::reg32 rgb);     // a field's rows (thrashmodels.cpp)
+    bool drawModelFence(int model, const void* corners, x86::reg32 rgb);   // a fence's bays (thrashmodels.cpp)
     x86::reg32 modelTexture(int model);
     void modelFrameDone();
     std::shared_ptr<ModelSet> m_models;   // made when first asked (thrashmodels.cpp)
     int                     m_textureModel = -1;    // the selected picture's model
     bool                    m_drawingModel = false; // a model's triangles are being added: its batch's own state
+    bool                    m_modelsGpu = true;     // NFS_MODELS_GPU: static VBO/EBO + instanced draw (on by default)
+    std::vector<QueuedModelInstance> m_modelInstances;
+    std::vector<ModelDrawGroup>      m_modelGroups;
+    x86::reg32              m_modelGroupStart = 0;
+    float                   m_modelGroupProj[4] = {};
+    x86::reg32              m_modelGroupClip[4] = {};
+    float                   m_modelGroupGamma = 1.0f;
+    int                     m_modelGroupFogTable = 0;
+    bool                    m_modelGroupFogged = true;
 
 private:
     Renderer*               m_renderer;
@@ -369,6 +426,18 @@ private:
     unsigned int            m_vertexBuffer;
     unsigned int            m_vertexArray;
     unsigned int            m_program;
+    unsigned int            m_modelProgram = 0;
+    unsigned int            m_modelVertexArray = 0;
+    unsigned int            m_modelInstanceBuffer = 0;
+    struct
+    {
+        int frameSize, viewProj, fogW, fogTable, fogColor, fogged, alphaRef, gamma, screen, texture,
+            detailTexture, surface, sky, haze, headlight, headOrigin, headDir, headUp, projScale,
+            projCentre, level, heightFog, nightLift;
+    } m_modelLocations{};
+    std::vector<GpuModelMesh>        m_glModelMeshes;
+    std::vector<QueuedModelInstance> m_glModelSortScratch;
+    std::vector<GpuModelInstance>    m_glModelInstScratch;
     unsigned int            m_samplers[4];  // [wrapS + 2 * wrapT]
     std::vector<unsigned int> m_glTextures;
     struct
@@ -528,6 +597,8 @@ private:
     int                     m_postSmallW = 0, m_postSmallH = 0;
     float                   m_ao = 0.6f;            // NFS_SSAO: the ambient occlusion's strength, 0 for none
     unsigned int            m_aoBlurProgram = 0, m_aoBlurred = 0;   // and its blur (g_aoBlurShader), at half size
+    unsigned int            m_lensProgram = 0, m_lensMap = 0;       // half-res lens rain refraction map
+    unsigned int            m_lightPostProgram = 0, m_lightPost = 0; // half-res lamp halo/flare/trails
     bool                    m_fsrOn = true;         // NFS_FSR: the scaled world taken up by FSR 1's upscaling
     unsigned int            m_easuProgram = 0;      // and its pass (g_easuShader)
     int                     m_easuSource = -1, m_easuInSize = -1, m_easuOutSize = -1;
@@ -565,7 +636,9 @@ private:
                             m_compositeSize = -1, m_compositeBlur = -1, m_compositeBlurRadius = -1, m_compositeBlurDepth = -1, m_compositeFlare = -1, m_compositeBlurDebug = -1, m_compositeNightLift = -1, m_compositeCamT = -1, m_compositeCamOn = -1, m_compositeLight = -1, m_compositeHalo = -1,
                             m_compositeTrailOn = -1, m_compositeGlare = -1, m_compositeGlareAt = -1,
                             m_compositeAdapt = -1, m_compositeExposure = -1, m_compositeSnow = -1,
-                            m_compositeSnowSprites = -1;
+                            m_compositeSnowSprites = -1,
+                            m_compositeLensMap = -1, m_compositeLensOn = -1,
+                            m_compositeLightPost = -1, m_compositeLightPostOn = -1;
     float                   m_detailStrength = 0.0f;  // NFS_ROAD_DETAIL; 0 for none
     float                   m_surfaceStrength = 0.0f; // NFS_OBJECT_DETAIL; 0 for none
     bool                    m_sharpen = false;        // NFS_TEXTURE_SHARP

@@ -174,6 +174,26 @@ inline int rowSlots(double rowFrom, double rowTo, double slot, int most, long lo
     return count <= 0 ? 0 : int(count > most ? most : count);
 }
 
+/* A UV-locked fence quad subdivided into `panels` equal integer bays across
+ * [0, kGlideSpan]: returns how many bays intersect the triangle's run span
+ * [runFrom, runTo] and sets `first` to the lowest bay index (0..panels-1). */
+inline int fenceSlots(double runFrom, double runTo, int panels, int& first)
+{
+    if (panels <= 0 || !(runTo >= runFrom))
+        return 0;
+    const double slot = kGlideSpan / double(panels);
+    const double eps = 1e-3 * slot;
+    const double lo = std::max(0.0, std::min(kGlideSpan, runFrom + eps));
+    const double hi = std::max(0.0, std::min(kGlideSpan, runTo - eps));
+    if (runTo <= 0.0 || runFrom >= kGlideSpan)
+        return 0;
+    first = std::max(0, std::min(panels - 1, int(std::floor(lo / slot))));
+    const int last = std::max(0, std::min(panels - 1, int(std::ceil(hi / slot)) - 1));
+    if (last < first)
+        return 0;
+    return last - first + 1;
+}
+
 /* A triangle in the view cut where it comes nearer than `nearest` (z): the
  * polygon left, 0 to 4 corners, each carrying its attributes along the edge it
  * was cut on.  Corner: x, y, z, s, t and a colour. */

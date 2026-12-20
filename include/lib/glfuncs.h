@@ -81,6 +81,8 @@ extern PFNGLBINDSAMPLERPROC             glBindSampler;
 extern PFNGLSAMPLERPARAMETERIPROC       glSamplerParameteri;
 extern PFNGLSAMPLERPARAMETERFPROC       glSamplerParameterf;
 extern PFNGLGENERATEMIPMAPPROC          glGenerateMipmap;
+extern PFNGLDRAWELEMENTSINSTANCEDPROC   glDrawElementsInstanced;
+extern PFNGLVERTEXATTRIBDIVISORPROC     glVertexAttribDivisor;
 
 #endif /* NFS_GL_NEEDS_LOADER */
 

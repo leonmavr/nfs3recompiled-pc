@@ -580,6 +580,27 @@ Hometown none was off.
    `NFS_SCREENSHOT_MS` short, to look at it; `NFS_MODEL_TRACE=1` for what is
    drawn, and the frame times against `NFS_TREES_3D=0`.
 
+**3D fences and guardrails** (`fence <s|t><0|1> <panelLen_m>` in `models.txt`,
+2026-12-20). All 32 fence and railing cutout textures across `trk000`-`trk008`
+are replaced with 14 Blender-authored 3D archetypes (`tools/fences3d.py`,
+`tools/make_fence3d.py`, `tools/make_fence_pictures.py`): white/rustic 2- and
+3-rail wooden ranch fences, tall stockade fences, white picket and open desert
+corral fences, Hometown's ornate black wrought-iron fence (beveled-curve S/C
+scrolls and spear finials), Atlantica/Aquatica brushed silver and red painted
+metal railings and vertical-slat fence, corrugated steel W-beam highway
+guardrails (plain and yellow/black hazard), heavy 2-rail steel bridge rails,
+steel vertical-bar bridge railing, creek bridge railings with hanging
+orange/white pennants, hazard wooden barricades, and framed diamond chain-link
+security fences. Unlike `row` mode, `drawModelFence` splits each quad's full
+`[0, 256]` UV span into `N = max(1, round(totalLen / panelLen))` integer bays
+(`modelfin::fenceSlots`) and transforms each bay via `drawModelBasis` using a
+slope-following `(X, Y, Z)` basis (`X` along the quad's sloped run edge, `Y`
+upright along the quad, `Z` perpendicular scaled only by height so stretched
+quads never fatten posts). High-count rail bays are kept at 48-104 triangles
+(1,108 for the 22-panel ornate iron fence), with flat 2D fallback past
+`kFenceFar = 100 m` and no `rowKnown` caching. Collisions are unchanged
+(`assets/collision/cutouts.txt`, `native_objects.cpp`).
+
 ### The sun on the cars' paint
 
 `NFS_CAR_SUN` (1; up to 3, `0`/`off` none): a smeared sheen of sunlight on

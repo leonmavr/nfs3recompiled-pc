@@ -69,6 +69,8 @@ PFNGLBINDSAMPLERPROC             glBindSampler;
 PFNGLSAMPLERPARAMETERIPROC       glSamplerParameteri;
 PFNGLSAMPLERPARAMETERFPROC       glSamplerParameterf;
 PFNGLGENERATEMIPMAPPROC          glGenerateMipmap;
+PFNGLDRAWELEMENTSINSTANCEDPROC   glDrawElementsInstanced;
+PFNGLVERTEXATTRIBDIVISORPROC     glVertexAttribDivisor;
 
 namespace
 {
@@ -154,6 +156,8 @@ void loadGlFunctions()
     load(glSamplerParameteri,       "glSamplerParameteri");
     load(glSamplerParameterf,       "glSamplerParameterf");
     load(glGenerateMipmap,          "glGenerateMipmap");
+    load(glDrawElementsInstanced,   "glDrawElementsInstanced");
+    load(glVertexAttribDivisor,     "glVertexAttribDivisor");
 
     s_loaded = true;
 }

@@ -70,10 +70,13 @@ constexpr double kGlideSpan = modelfin::kGlideSpan;
 constexpr double kNearestZ = 1.0;         // m: nearer is clipped (1/w past 1 has no depth of its own)
 constexpr double kDepthSlack = 16.0;      // Glide's depth (of 65536): a card's corner off the formula by more
 constexpr unsigned kDepthTrial = 300;     // corners held to the formula before it is given up for the cards' own
-constexpr float kNearPixels = 70.0f;      // a tree this tall on the screen gets its near-only triangles
+constexpr float kNearPixels = 110.0f;     // a tree this tall on the screen gets its near-only triangles
 constexpr float kAlphaRef = 0.5f;         // the leaves cut out where their alpha is below
 constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
+constexpr double kTreeFar = 180.0;        // m: individual 3D tree cards farther than this fall back to 2D
+constexpr double kObjectFar = 220.0;      // m: world objects farther than this are skipped
 constexpr double kRowFar = 200.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
+constexpr double kFenceFar = 100.0;       // m: a fence card farther than this is drawn flat by the game
 constexpr x86::reg32 kModelAddress = 0xfff00000u;   // the textures' addresses: past any of the game's
 constexpr int kMostSide = 4096;
 
@@ -103,11 +106,16 @@ struct ModelMesh
     bool rowKeep = false;  // "keep": the card drawn too, behind its rows (the field's depth)
     bool hidden = false;   // "-  -  hide": the game's picture drawn as nothing (its field's other cards stand for it)
     bool centred = false;  // "centre": a whole-card or crossed-card tree whose trunk is at s=128
+    bool fence = false;    // "fence <s|t><0|1> <panelLen_m>": UV-locked slope-following fence bays
+    double fenceLength = 3.0;
     /* An animated mesh ("anim N seconds", then "frame k" and a "p x y z" for
      * each vertex): its corners' places in each of N frames, a cycle of
      * `period` seconds, drawn between the two frames either side. */
     std::vector<std::vector<float>> frames;
     double period = 0.0;
+    bool gpuUploaded = false;
+    bool hasNearLod = false;
+    int farTriangleCount = 0;
 };
 }  // namespace
 
@@ -123,6 +131,7 @@ struct ThrashRenderer::ModelSet
     using Model = ModelMesh;
     bool read = false;
     bool on = true;
+    bool mirror = false;   // NFS_MODELS_MIRROR: 3D models in the rear-view mirror (off by default: 2D cards there)
     std::vector<Model> models;
     std::unordered_map<std::string, int> byPicture;
     // This view's camera (setModelView); none known: the game's trees.
@@ -286,6 +295,15 @@ bool readMesh(const std::string& path, ModelMesh& model)
         model.frames.clear();
         model.period = 0.0;
     }
+    model.farTriangleCount = 0;
+    model.hasNearLod = false;
+    for (std::uint8_t isNear : model.lod)
+    {
+        if (isNear)
+            model.hasNearLod = true;
+        else
+            ++model.farTriangleCount;
+    }
     return count > 0 && !model.triangles.empty();
 }
 
@@ -377,6 +395,11 @@ int ThrashRenderer::modelFor(const std::string& picture)
     {
         set.read = true;
         set.on = settingOn("NFS_TREES_3D");
+        m_modelsGpu = settingOn("NFS_MODELS_GPU");
+        {
+            const char* v = SDL_getenv("NFS_MODELS_MIRROR");
+            set.mirror = v && *v && SDL_strcmp(v, "0") != 0 && SDL_strcasecmp(v, "off") != 0;
+        }
         if (const char* trace = SDL_getenv("NFS_MODEL_TRACE"))
             set.trace = SDL_atoi(trace);
         if (set.on)
@@ -417,6 +440,13 @@ int ThrashRenderer::modelFor(const std::string& picture)
                 }
                 if (w.size() >= 4 && w[3] == "centre")
                     model.centred = true;
+                if (w.size() >= 6 && w[3] == "fence" && w[4].size() == 2)
+                {
+                    model.fence = true;
+                    model.rowAxis = w[4][0] == 't' ? 1 : 0;
+                    model.rowBase = w[4][1] == '1' ? kGlideSpan : 0.0;
+                    model.fenceLength = std::max(0.5, SDL_atof(w[5].c_str()));
+                }
                 for (char& c : model.picture)
                     c = char(SDL_tolower((unsigned char)c));
                 if (!readMesh(where + w[1], model))
@@ -509,6 +539,11 @@ void ThrashRenderer::modelViewBegun()
 {
     if (!m_models)
         return;
+    if (m_modelGroupStart < m_modelInstances.size())
+    {
+        flush();
+        flushModels();
+    }
     m_models->known = false;
     m_models->stale = true;
     m_models->pending = true;
@@ -519,6 +554,11 @@ void ThrashRenderer::modelFrameDone()
 {
     if (!m_models)
         return;
+    if (m_modelGroupStart < m_modelInstances.size())
+    {
+        flush();
+        flushModels();
+    }
     ModelSet& set = *m_models;
     set.known = false;
     set.stale = false;
@@ -587,11 +627,20 @@ x86::reg32 ThrashRenderer::modelTexture(int model)
 bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
 {
     ModelSet& set = *m_models;
-    if (set.models[std::size_t(m_textureModel)].hidden)
+    if (set.view > 1 && !set.mirror)
+        return false;
+    const ModelSet::Model& picked = set.models[std::size_t(m_textureModel)];
+    if (picked.hidden)
     {
         // Drawn as nothing (another card of its field stands for it) -- but far off, as the game draws it (kRowFar).
         const float nearest = std::max(std::max(fin[0].oow, fin[1].oow), fin[2].oow);
         return !(nearest > 0.0f && 1.0 / nearest > kRowFar);
+    }
+    if (!picked.row && !picked.fence)
+    {
+        const float nearest = std::max(std::max(fin[0].oow, fin[1].oow), fin[2].oow);
+        if (nearest > 0.0f && 1.0 / double(nearest) > kTreeFar)
+            return false;
     }
     if (set.trace)
     {
@@ -669,6 +718,15 @@ bool ThrashRenderer::drawModelFin(const ThrashVertex* fin)
         set.treeDepth[0] = fit[0];
         set.treeDepth[1] = fit[1];
         return drawModelRow(m_textureModel, corners, rgb);
+    }
+    // A fence quad: UV-locked slope-following bays spanning [0, 256].
+    if (set.models[std::size_t(m_textureModel)].fence)
+    {
+        const x86::reg32 rgb = m_colorFactor == 0.0f ? 0xffffffu
+                                                     : (colour[0] / 3) | (colour[1] / 3) << 8 | (colour[2] / 3) << 16;
+        set.treeDepth[0] = fit[0];
+        set.treeDepth[1] = fit[1];
+        return drawModelFence(m_textureModel, corners, rgb);
     }
     // Which edge is the trunk, and whether its tree is drawn already in this view.
     modelfin::Trees::Placed tree;
@@ -840,6 +898,92 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
     return !m.rowKeep;
 }
 
+/* A UV-locked, slope-following fence quad ("fence" in models.txt): the full
+ * [0, kGlideSpan] run is split into N = round(totalLen / fenceLength) integer
+ * bays so adjacent panels join post-to-post with zero gaps on curves or hills.
+ * X follows the quad's actual sloped edge, Y stands upright along the quad,
+ * and Z scales thickness only by height (never fattening on long quads). */
+bool ThrashRenderer::drawModelFence(int model, const void* cornersIn, x86::reg32 rgb)
+{
+    ModelSet& set = *m_models;
+    const ModelSet::Model& m = set.models[std::size_t(model)];
+    const modelfin::ScreenCorner (&corners)[3] = *static_cast<const modelfin::ScreenCorner (*)[3]>(cornersIn);
+    if (std::min(std::min(corners[0].oow, corners[1].oow), corners[2].oow) > 0.0
+        && 1.0 / std::max(std::max(corners[0].oow, corners[1].oow), corners[2].oow) > kFenceFar)
+        return false;
+    double origin[3], along[3], down[3];
+    if (!modelfin::cardAxes(corners, { set.scaleX, set.scaleY, set.centreX, set.centreY }, origin, along, down))
+        return false;
+    int axis = m.rowAxis;
+    double base = m.rowBase;
+    {
+        double worldUp[3] = { set.matrix[3], set.matrix[4], set.matrix[5] };
+        if (!normalise3(worldUp))
+            return false;
+        const double a = std::fabs(dot3(along, worldUp)) / std::max(1e-12, std::sqrt(dot3(along, along)));
+        const double d = std::fabs(dot3(down, worldUp)) / std::max(1e-12, std::sqrt(dot3(down, down)));
+        if (std::max(a, d) < 0.5)
+            return false;
+        axis = a > d ? 0 : 1;
+        const double* way = axis == 0 ? along : down;
+        base = dot3(way, worldUp) > 0.0 ? 0.0 : kGlideSpan;
+    }
+    const double* grow = axis == 0 ? along : down;
+    const double* run = axis == 0 ? down : along;
+    const double height = std::sqrt(dot3(grow, grow)) * kGlideSpan;
+    const double totalLen = std::sqrt(dot3(run, run)) * kGlideSpan;
+    if (!(height > 0.3 && height < 10.0 && totalLen > 0.3 && totalLen < 40.0))
+        return false;
+    const int panels = std::max(1, std::min(16, int(std::lround(totalLen / m.fenceLength))));
+    const double slot = kGlideSpan / double(panels);
+    const double away = base > 0.5 * kGlideSpan ? -1.0 : 1.0;
+    double X[3], Y[3], Z[3];
+    for (int c = 0; c < 3; ++c)
+    {
+        X[c] = run[c] * (0.5 * slot);
+        Y[c] = grow[c] * (away * kGlideSpan);
+    }
+    cross3(X, Y, Z);
+    if (!normalise3(Z))
+        return false;
+    for (int c = 0; c < 3; ++c)
+        Z[c] *= height;
+    double from = 1e30, to = -1e30;
+    for (int i = 0; i < 3; ++i)
+    {
+        const double r = axis == 0 ? corners[i].t : corners[i].s;
+        from = std::min(from, r);
+        to = std::max(to, r);
+    }
+    int first = 0;
+    const int count = modelfin::fenceSlots(from, to, panels, first);
+    const double bayLen = totalLen / double(panels);
+    for (int k = 0; k < count; ++k)
+    {
+        const double at = (double(first + k) + 0.5) * slot;
+        const double s = axis == 0 ? base : at, t = axis == 0 ? at : base;
+        double foot[3];
+        for (int c = 0; c < 3; ++c)
+            foot[c] = origin[c] + s * along[c] + t * down[c];
+        if (foot[2] < -(height + 2.0 * bayLen))
+            continue;
+        double world[3];
+        for (int j = 0; j < 3; ++j)
+            world[j] = (foot[0] - set.move[0]) * set.matrix[j * 3 + 0] + (foot[1] - set.move[1]) * set.matrix[j * 3 + 1]
+                     + (foot[2] - set.move[2]) * set.matrix[j * 3 + 2];
+        const double cell = std::max(0.25, 0.25 * bayLen);
+        const long long gx = std::llround(world[0] / cell), gy = std::llround(world[1] / cell),
+                        gz = std::llround(world[2] / cell);
+        // Mix model index into key so fence bays never collide with nearby row keys.
+        const long long key = ((gx & 0xfffff) | (gy & 0xfffff) << 20 | (gz & 0xfffff) << 40)
+                            ^ (static_cast<long long>(model + 1) * 0x9e3779b97f4a7c15LL);
+        if (!set.rowsDrawn.insert(key).second)
+            continue;
+        drawModelBasis(model, foot, X, Y, Z, height, rgb);
+    }
+    return true;
+}
+
 /* A world point (the game's) into this view: p M + T. */
 static void intoView(const double matrix[9], const double move[3], const double world[3], double view[3], bool point)
 {
@@ -910,6 +1054,8 @@ void ThrashRenderer::drawWorldExtras()
         }
         ++it;
     }
+    if (set.view > 1 && !set.mirror)
+        return;
     for (const WorldObject& o : set.objects)
     {
         const auto found = set.byName.find(std::string(o.name, strnlen(o.name, sizeof o.name)));
@@ -920,7 +1066,12 @@ void ThrashRenderer::drawWorldExtras()
                      upW[3] = { o.up[0], o.up[1], o.up[2] };
         double foot[3], up[3], right[3];
         intoView(set.matrix, set.move, at, foot, true);
-        if (foot[2] < -30.0)
+        if (foot[2] < -10.0 || foot[2] > kObjectFar)
+            continue;
+        const double z = std::max(1.0, foot[2]);
+        const double bound = 3.5 * double(o.scale);
+        const double halfSpan = std::fabs(set.centreX / set.scaleX) * z + bound;
+        if (std::fabs(foot[0]) > halfSpan)
             continue;
         intoView(set.matrix, set.move, upW, up, false);
         intoView(set.matrix, set.move, nose, right, false);
@@ -933,16 +1084,19 @@ void ThrashRenderer::drawWorldExtras()
             {
                 // One-shot clamped animation: phase = -(1.0 + t), t in [0, 1].
                 const double t = std::clamp(-double(o.phase) - 1.0, 0.0, 1.0);
-                const double pos = t * double(m.frames.size() - 1);
-                const std::size_t a = std::min(std::size_t(pos), m.frames.size() - 1);
-                const std::size_t b = std::min(a + 1, m.frames.size() - 1);
-                const float f = float(pos - std::floor(pos));
-                set.animated.resize(m.frames[a].size());
-                for (std::size_t i = 0; i < set.animated.size(); ++i)
-                    set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
-                positions = set.animated.data();
+                if (t > 1e-4)
+                {
+                    const double pos = t * double(m.frames.size() - 1);
+                    const std::size_t a = std::min(std::size_t(pos), m.frames.size() - 1);
+                    const std::size_t b = std::min(a + 1, m.frames.size() - 1);
+                    const float f = float(pos - std::floor(pos));
+                    set.animated.resize(m.frames[a].size());
+                    for (std::size_t i = 0; i < set.animated.size(); ++i)
+                        set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
+                    positions = set.animated.data();
+                }
             }
-            else
+            else if (foot[2] <= 90.0)
             {
                 // Its own place in the cycle (phase), so that a herd is not in step.
                 const double cycle = std::fmod(std::max(0.0, set.seconds) / m.period + double(o.phase), 1.0)
@@ -994,8 +1148,6 @@ void ThrashRenderer::emitModelTriangle(const ModelCorner (&corners)[3])
 void ThrashRenderer::drawModel(int model, const double foot[3], const double up[3], const double right[3],
                                double reach, double height, x86::reg32 rgb, const float* positions)
 {
-    ModelSet& set = *m_models;
-    const ModelSet::Model& m = set.models[std::size_t(model)];
     double across[3];
     cross3(right, up, across);
     double X[3], Y[3], Z[3];
@@ -1005,13 +1157,159 @@ void ThrashRenderer::drawModel(int model, const double foot[3], const double up[
         Y[c] = up[c] * height;
         Z[c] = across[c] * reach;
     }
+    drawModelBasis(model, foot, X, Y, Z, height, rgb, positions);
+}
+
+void ThrashRenderer::ensureModelGpuMesh(int model)
+{
+    ModelSet::Model& m = m_models->models[std::size_t(model)];
+    if (m.gpuUploaded)
+        return;
+    m.gpuUploaded = true;
+    auto verts = std::make_shared<std::vector<float>>(m.vertices);
+    auto indices = std::make_shared<std::vector<std::uint32_t>>();
+    indices->reserve(m.triangles.size());
+    for (std::size_t k = 0; k < m.lod.size(); ++k)
+        if (!m.lod[k])
+        {
+            indices->push_back(m.triangles[k * 3]);
+            indices->push_back(m.triangles[k * 3 + 1]);
+            indices->push_back(m.triangles[k * 3 + 2]);
+        }
+    const int farIndices = int(indices->size());
+    for (std::size_t k = 0; k < m.lod.size(); ++k)
+        if (m.lod[k])
+        {
+            indices->push_back(m.triangles[k * 3]);
+            indices->push_back(m.triangles[k * 3 + 1]);
+            indices->push_back(m.triangles[k * 3 + 2]);
+        }
+    const int totalIndices = int(indices->size());
+    glthread::post(m_renderer, [this, model, verts, indices, farIndices, totalIndices]() {
+        if (std::size_t(model) >= m_glModelMeshes.size())
+            m_glModelMeshes.resize(std::size_t(model) + 1);
+        GpuModelMesh& mesh = m_glModelMeshes[std::size_t(model)];
+        if (mesh.vbo)
+            glDeleteBuffers(1, &mesh.vbo);
+        if (mesh.ebo)
+            glDeleteBuffers(1, &mesh.ebo);
+        glGenBuffers(1, &mesh.vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts->size() * sizeof(float)), verts->data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &mesh.ebo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indices->size() * sizeof(std::uint32_t)), indices->data(),
+                     GL_STATIC_DRAW);
+        mesh.farIndices = farIndices;
+        mesh.totalIndices = totalIndices;
+    });
+}
+
+void ThrashRenderer::flushModels()
+{
+    if (m_modelGroupStart >= m_modelInstances.size())
+        return;
+    ModelDrawGroup group{};
+    group.afterBatch = x86::reg32(m_batches.size());
+    group.scaleX = m_modelGroupProj[0];
+    group.scaleY = m_modelGroupProj[1];
+    group.centreX = m_modelGroupProj[2];
+    group.centreY = m_modelGroupProj[3];
+    group.clipMinX = m_modelGroupClip[0];
+    group.clipMinY = m_modelGroupClip[1];
+    group.clipMaxX = m_modelGroupClip[2];
+    group.clipMaxY = m_modelGroupClip[3];
+    group.gamma = m_modelGroupGamma;
+    group.fogTable = m_modelGroupFogTable;
+    group.fogged = m_modelGroupFogged;
+    group.instanceOffset = m_modelGroupStart;
+    group.instanceCount = x86::reg32(m_modelInstances.size()) - m_modelGroupStart;
+    m_modelGroups.push_back(group);
+    m_modelGroupStart = x86::reg32(m_modelInstances.size());
+}
+
+void ThrashRenderer::drawModelBasis(int model, const double foot[3], const double X[3], const double Y[3],
+                                    const double Z[3], double screenHeight, x86::reg32 rgb, const float* positions)
+{
+    ModelSet& set = *m_models;
+    const ModelSet::Model& m = set.models[std::size_t(model)];
     // How tall it stands on the screen, for its near-only triangles.
     const double middle = std::max(kNearestZ, foot[2] + 0.5 * Y[2]);
     // The mirror's view (the frame's second) a small picture: its trees always the far ones.
-    const bool near = set.view <= 1 && float(height * std::fabs(set.scaleY) / middle) >= kNearPixels;
+    const bool near = set.view <= 1 && float(screenHeight * std::fabs(set.scaleY) / middle) >= kNearPixels;
+
+    // GPU-instanced fast path for static meshes (animated objects and NFS_MODELS_GPU=0 use CPU path below).
+    if (m_modelsGpu && positions == nullptr && set.treeDepth[1] > 1.0)
+    {
+        ensureModelGpuMesh(model);
+        const Texture& own = m_textures[modelTexture(model)];
+        const bool fogged = (m_fogMode & 0x3) == 0x2;
+        const bool pendingVerts = m_vertexCount != (m_batches.empty() ? 0 : m_batches.back().end);
+        const bool hasOpen = m_modelGroupStart < m_modelInstances.size();
+        const bool stateChanged = hasOpen && (
+            pendingVerts
+            || m_modelGroupProj[0] != float(set.scaleX) || m_modelGroupProj[1] != float(set.scaleY)
+            || m_modelGroupProj[2] != float(set.centreX) || m_modelGroupProj[3] != float(set.centreY)
+            || m_modelGroupClip[0] != m_clipMinX || m_modelGroupClip[1] != m_clipMinY
+            || m_modelGroupClip[2] != m_clipMaxX || m_modelGroupClip[3] != m_clipMaxY
+            || m_modelGroupGamma != m_gamma
+            || m_modelGroupFogTable != m_fogTableIndex
+            || m_modelGroupFogged != fogged);
+        if (stateChanged)
+        {
+            flush();
+            flushModels();
+        }
+        else if (!hasOpen && pendingVerts)
+        {
+            flush();
+        }
+        if (m_modelGroupStart == m_modelInstances.size())
+        {
+            m_modelGroupProj[0] = float(set.scaleX);
+            m_modelGroupProj[1] = float(set.scaleY);
+            m_modelGroupProj[2] = float(set.centreX);
+            m_modelGroupProj[3] = float(set.centreY);
+            m_modelGroupClip[0] = m_clipMinX;
+            m_modelGroupClip[1] = m_clipMinY;
+            m_modelGroupClip[2] = m_clipMaxX;
+            m_modelGroupClip[3] = m_clipMaxY;
+            m_modelGroupGamma = m_gamma;
+            m_modelGroupFogTable = m_fogTableIndex;
+            m_modelGroupFogged = fogged;
+        }
+        QueuedModelInstance inst{};
+        inst.model = model;
+        inst.texture = own.index;
+        inst.near = near && m.hasNearLod;
+        inst.gpu.foot[0] = float(foot[0]);
+        inst.gpu.foot[1] = float(foot[1]);
+        inst.gpu.foot[2] = float(foot[2]);
+        inst.gpu.depthOffset = float(set.treeDepth[0]);
+        inst.gpu.axisX[0] = float(X[0]);
+        inst.gpu.axisX[1] = float(X[1]);
+        inst.gpu.axisX[2] = float(X[2]);
+        inst.gpu.depthScale = float(set.treeDepth[1]);
+        inst.gpu.axisY[0] = float(Y[0]);
+        inst.gpu.axisY[1] = float(Y[1]);
+        inst.gpu.axisY[2] = float(Y[2]);
+        inst.gpu.color = (rgb & 0x00ffffffu) | 0xff000000u;
+        inst.gpu.axisZ[0] = float(Z[0]);
+        inst.gpu.axisZ[1] = float(Z[1]);
+        inst.gpu.axisZ[2] = float(Z[2]);
+        inst.gpu.pad = 0.0f;
+        m_modelInstances.push_back(inst);
+        if (set.trace)
+        {
+            ++set.tracedTrees;
+            set.tracedTriangles += unsigned(inst.near ? m.lod.size() : std::size_t(m.farTriangleCount));
+        }
+        return;
+    }
 
     // Its own state, the game's put back after.
     flush();
+    flushModels();
     const x86::reg32 texture = m_texture, levels = m_textureLevels;
     const int format = m_textureFormat, textureModel = m_textureModel;
     const bool shadow = m_textureShadow, light = m_textureLight, wetStreak = m_textureWetStreak,

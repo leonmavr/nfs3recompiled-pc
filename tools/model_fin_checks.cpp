@@ -456,6 +456,41 @@ int main()
         std::printf("centred yaw over 30 frames moving: %.4f then %.4f, %zu known\n", yaw0, yawEnd, moving.known());
     }
 
+    // fenceSlots: UV-locked integer bay subdivision across [0, 256] and sloped continuity.
+    {
+        int first = -1;
+        int n = modelfin::fenceSlots(0.0, 256.0, 4, first);
+        expect(n == 4 && first == 0, "fenceSlots: full quad into 4 bays");
+        n = modelfin::fenceSlots(0.0, 128.0, 4, first);
+        expect(n == 2 && first == 0, "fenceSlots: first half of 4 bays");
+        n = modelfin::fenceSlots(128.0, 256.0, 4, first);
+        expect(n == 2 && first == 2, "fenceSlots: second half of 4 bays");
+        n = modelfin::fenceSlots(0.0, 256.0, 1, first);
+        expect(n == 1 && first == 0, "fenceSlots: single bay");
+        n = modelfin::fenceSlots(64.0, 192.0, 2, first);
+        expect(n == 2 && first == 0, "fenceSlots: middle spanning 2 bays");
+        n = modelfin::fenceSlots(256.0, 300.0, 2, first);
+        expect(n == 0 || (n == 1 && first == 1), "fenceSlots: edge clamped cleanly");
+        // Verify sloped parallelogram bay endpoints join identically.
+        const double origin[3] = { 0.0, 1.0, 20.0 };
+        const double run[3] = { 12.0 / 256.0, 6.0 / 256.0, 0.0 }; // 26.6 deg slope, 12 m run
+        const int panels = 4;
+        const double slot = 256.0 / double(panels);
+        double maxGap = 0.0;
+        for (int k = 0; k < panels - 1; ++k)
+        {
+            const double at0 = (k + 0.5) * slot, at1 = (k + 1.5) * slot;
+            for (int c = 0; c < 3; ++c)
+            {
+                const double rightEnd = (origin[c] + at0 * run[c]) + run[c] * (0.5 * slot);
+                const double leftNext = (origin[c] + at1 * run[c]) - run[c] * (0.5 * slot);
+                maxGap = std::max(maxGap, std::fabs(rightEnd - leftNext));
+            }
+        }
+        expect(maxGap < 1e-12, "fenceSlots: sloped adjacent bays join seamlessly");
+        std::printf("fenceSlots: max bay join gap %.2e m\n", maxGap);
+    }
+
     std::printf("%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;
 }

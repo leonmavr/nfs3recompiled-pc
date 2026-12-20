@@ -990,7 +990,7 @@ void Renderer::ensureFramePacing()
     });
     m_swapInterval = 1;
     const char* capEnv = SDL_getenv("NFS_FPS_CAP");
-    int cap = capEnv ? SDL_atoi(capEnv) : 30;
+    int cap = capEnv ? SDL_atoi(capEnv) : 40;
     /* With the race's clock sped up (NFS_TIME_SCALE, lib/timer.cpp) the frames
      * are sped up as much, so each frame has the race's ticks it would have
      * had in real time: the port's work done once a frame for the ticks since
