@@ -4859,6 +4859,15 @@ models — `tools/extract_viv.py` does what the installer did, in place, leaving
 the archives alone and never overwriting a file that is already there (`--force`
 overwrites).
 
+**Moving your game data to another clone.** `gamedata/` and `fedata/` are not
+in git, and they hold more than the disc: the added cars, tracks, texture pack
+and car stats. `tools/game_assets.sh pack` (in the repo you play from) writes
+them to one archive beside the repo (`--with-music` adds `USER/`,
+`--with-settings` your settings and saves); `tools/game_assets.sh install
+ARCHIVE` (in the new clone) unpacks it, makes `build/game` and checks every file
+against the archive's list. `tools/game_assets.sh check` says what is missing.
+The archive is EA's data: keep it private.
+
 `unable to open file .../car.fec` lines are not a sign of that: `car.fec` is the
 20-byte record the game keeps of one car's own colour and tuning, written beside
 `car.viv` when a car is chosen, so a data set has one only for the cars it has
