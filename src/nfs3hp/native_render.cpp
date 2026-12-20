@@ -5941,6 +5941,16 @@ void begin(win32::WinApplication* app, x86::reg32 view)
 {
     s_app = app;
     s_view = view;
+    const Memory m{app};
+    const float dScale = float(m.load(kDepthScale));
+    const float dOffset = float(m.load(kDepthOffset));
+    const float glide = float(m.load(kGlideDepth));
+    if (dScale > 0.0f && glide > 0.0f && (dOffset + dScale) > 0.5f)
+    {
+        const float depthFar = SDL_min((dOffset + dScale) * glide, 65535.5f) / 65536.0f;
+        const float depthSpan = (dScale * glide) / 65536.0f;
+        win32::glide2x::depthRange(depthFar, depthSpan);
+    }
     static const bool registered = (win32::glide2x::modelCameraSource(read), true);
     (void)registered;
     worldObjectsFrame(app);   // the world's animated objects (native_world_objects.cpp)
@@ -16638,6 +16648,12 @@ bool glow(win32::WinApplication* app, x86::CPU& cpu)
      * stdcall, four arguments. */
     if (!nativeOriginalRunning())
     {
+        if (!nativeChecking())
+        {
+            constexpr double kTrackLightPull = 1.008;
+            if (app->getMemory<double>(0x53bca8) != kTrackLightPull)
+                app->getMemory<double>(0x53bca8) = kTrackLightPull;
+        }
         const float unit = app->getMemory<float>(0x53bca0);
         auto at = [&](x86::reg32 k) { return float(x86::sreg32(app->getMemory<x86::reg32>(cpu.esp + k))) * unit; };
         if (lampDownNear(at(4), at(8), at(0xc)))

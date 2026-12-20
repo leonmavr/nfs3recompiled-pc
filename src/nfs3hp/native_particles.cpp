@@ -2875,6 +2875,7 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                  * smoothStep(1.5f, 3.5f, poolZ) * through;
         glow.seed = flame.seed;
         glow.type = float(EffectParticle::Glow);
+        glow.turn = 0.6f;
         glow.tx = glow.ty = -1.0f;
         s_sparks.push_back(glow);
     }
@@ -2890,12 +2891,13 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
         if (player)
             for (int i = 0; i < 3; ++i)
                 near[i] = f(player + 0x98 + 4 * x86::reg32(i));
-        auto glowAt = [&](const float at[3], float radius, float alpha, const float colour[3], float seed) {
+        auto glowAt = [&](const float at[3], float radius, float alpha, const float colour[3], float seed,
+                          float slope) {
             EffectParticle g{};
             float z = 0.0f;
             if (!(alpha > 0.004f) || !project(at, g.x, g.y, z) || z < 2.0f)
                 return;
-            g.depth = SDL_max(1.5f, z - coplights::kPull);
+            g.depth = z;
             g.size = SDL_min(SDL_max(1.0f, scale * radius / z), 600.0f);
             g.r = colour[0];
             g.g = colour[1];
@@ -2903,6 +2905,7 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
             g.a = SDL_min(1.0f, alpha) * smoothStep(2.0f, 5.0f, z);
             g.seed = seed;
             g.type = float(EffectParticle::Glow);
+            g.turn = slope;
             g.tx = g.ty = -1.0f;
             s_sparks.push_back(g);
         };
@@ -2949,12 +2952,13 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                         at[i] = ground[i] + right[i] * sign * coplights::kSide + forward[i] * float(along) * 1.6f
                                 + up[i] * 0.05f;
                     glowAt(at, coplights::kPoolRadius, on * coplights::kPoolAlpha * (along == 0 ? 1.0f : 0.75f),
-                           colour, float(k) * 0.07f + float(along) * 0.3f);
+                           colour, float(k) * 0.07f + float(along) * 0.3f, coplights::kPull);
                 }
                 float wash[3];
                 for (int i = 0; i < 3; ++i)
                     wash[i] = ground[i] + right[i] * sign * coplights::kWashSide + up[i] * coplights::kWashHeight;
-                glowAt(wash, coplights::kWashRadius, on * coplights::kWashAlpha, colour, float(k) * 0.07f + 0.9f);
+                glowAt(wash, coplights::kWashRadius, on * coplights::kWashAlpha, colour, float(k) * 0.07f + 0.9f,
+                       0.35f);
             }
         }
     }

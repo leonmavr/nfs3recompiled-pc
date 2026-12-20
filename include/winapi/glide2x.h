@@ -86,6 +86,9 @@ typedef bool (*ModelCameraSource)(float matrix[9], float move[3], float projecti
 void modelCameraSource(ModelCameraSource source);
 /* A view's drawing begins: its camera is read again at its first tree card. */
 void modelViewBegun();
+/* The main view's normalized Glide depth mapping (far, span) so particles
+ * reconstruct true view-space z from the depth buffer. */
+void depthRange(float far, float span);
 
 /* The world's own animated objects (assets/objects/objects.txt; native_world_objects.cpp
  * places them): each frame, the ones to draw -- their model's name, where they stand in

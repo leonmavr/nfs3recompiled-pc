@@ -172,6 +172,9 @@ public:
         m_night = night;
         m_nitro = nitro;
     }
+    /* The main view's Glide depth mapping (far = (offset+scale)*glide/65536,
+     * span = scale*glide/65536), for reconstructing true z from m_postDepth. */
+    void setDepthRange(float far, float span) { m_depthRange[0] = far; m_depthRange[1] = span; }
     /* The port's own particles for this frame (glide2x::effectParticles). */
     void setParticles(std::vector<EffectParticle>&& particles)
     {
@@ -532,6 +535,7 @@ private:
     float                   m_lightning[7] = {};    // the game thread's: setLightning's
     float                   m_emp[2] = {};          // the game thread's: setEmpFlash's
     float                   m_level[4] = {};        // the game thread's: the world's up in the view, known (setLevel)
+    float                   m_depthRange[2] = { 1.0f, 1.0f };  // the game thread's: main view depth (far, span)
     float                   m_bloom = 0.0f;         // NFS_BLOOM
     bool                    m_gradeOn = false;      // NFS_GRADE
     bool                    m_antialias = false;    // NFS_AA: FXAA
@@ -606,7 +610,7 @@ private:
     float                   m_lightGlow = 0.0f;     // NFS_LIGHT_GLOW
     float                   m_lightTrails = 0.0f;   // NFS_LIGHT_TRAILS
     // The GL thread's: the frame's lamps alone (the halo's and the trails').
-    unsigned int            m_lightLayer = 0, m_lightFramebuffer = 0;
+    unsigned int            m_lightLayer = 0, m_lightFramebuffer = 0, m_lightDepth = 0;
     // The port's particles: the game thread's for the next frame, and how they are drawn.
     std::shared_ptr<const std::vector<EffectParticle>> m_particles;
     bool                    m_particlesOn = true;

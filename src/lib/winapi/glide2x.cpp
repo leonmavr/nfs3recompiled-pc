@@ -176,6 +176,12 @@ void modelViewBegun()
         s_directRenderer->modelViewBegun();
 }
 
+void depthRange(float far, float span)
+{
+    if (s_directRenderer)
+        s_directRenderer->setDepthRange(far, span);
+}
+
 void worldObjects(const WorldObject* objects, int count, double seconds)
 {
     static_assert(sizeof(WorldObject) == sizeof(ThrashRenderer::WorldObject), "the same layout");

@@ -765,6 +765,7 @@ struct ThrashDraw
     float                               sun[12];
     float                               camera[13];   // setCameraMotion's
     float                               level[4];     // setLevel's
+    float                               depthRange[2]; // setDepthRange's (far, span)
     float                               renderScale;  // the world's share of the frame's size (adaptScale)
     float                               lightning[7]; // setLightning's
     float                               emp[2];       // setEmpFlash's
@@ -1751,6 +1752,8 @@ void ThrashRenderer::renderPending()
     std::copy(m_sun, m_sun + 12, draw->sun);
     std::copy(m_camera, m_camera + 13, draw->camera);
     std::copy(m_level, m_level + 4, draw->level);
+    draw->depthRange[0] = m_depthRange[0];
+    draw->depthRange[1] = m_depthRange[1];
     std::copy(m_lightning, m_lightning + 7, draw->lightning);
     std::copy(m_emp, m_emp + 2, draw->emp);
     draw->race = m_raceView;
@@ -3106,7 +3109,8 @@ static const char g_particleShader[] =
 "uniform sampler2D u_depth;"
 "uniform vec2 u_size;"
 "uniform sampler2D u_open;"   /* how much sky is overhead (g_skyOpenShader), 0 to 1 */
-"uniform float u_fragScale;"  /* the picture's pixels to one of the target's: 2 in the half-size layer */
+"uniform vec2 u_invTarget;"   /* 1 / target size, mapping gl_FragCoord.xy to [0, 1] UV */
+"uniform vec2 u_depthRange;"  /* main view depth mapping: (far, span) */
 "uniform vec2 u_openFade;"    /* from, to: none of the weather below the first, all of it from the second */
 "uniform sampler2D u_leaves;"  /* the leaves' sprites (loadLeafAtlas): leaves::kColumns by leaves::kRows */
 "float overhead() { return smoothstep(u_openFade.x, u_openFade.y, texture(u_open, vec2(0.5)).r); }"
@@ -3154,10 +3158,11 @@ static const char g_particleShader[] =
  * have nothing in their quad's corners: gone before anything is read. */
 "    float r = length(v_uv);"
 "    if (r >= 1.0 && (type <= kPuff || (type >= kFlame && type != kDroplet))) discard;"
-"    float behind = texture(u_depth, gl_FragCoord.xy * u_fragScale / u_size).r;"
-"    float zBehind = 1.0 / max(1.0 - behind, 1e-5);"
+"    vec2 depthUv = gl_FragCoord.xy * u_invTarget;"
+"    float behind = texture(u_depth, depthUv).r;"
+"    float zBehind = u_depthRange.y / max(u_depthRange.x - behind, 1e-5);"
 "    float room = zBehind - z;"
-"    if (room < (type == kSpike ? -0.4 : -0.05)) discard;"
+"    if (type != kGlow && room < (type == kSpike ? -0.4 : -0.05)) discard;"
 "    if (type == kStreak) {"   /* a piece of an air trail: thin, even, soft at its sides */
 "        o_color = vec4(v_color.rgb, exp(-v_uv.y * v_uv.y * 4.0) * v_color.a);"
 "        return;"
@@ -3190,6 +3195,19 @@ static const char g_particleShader[] =
  * lengthwise -- a disc on the ground seen from behind.  Additive, like the
  * flame it comes from. */
 "    if (type == kGlow) {"
+"        float srcA = texture(u_source, depthUv).a;"
+"        if (srcA < 0.5) {"
+"            if (room < -0.05) discard;"
+"        } else {"
+"            float slope = 0.0;"
+"            if (v_uv.y > 0.0 && v_params.w > 0.0) {"
+"                float cBehind = texture(u_depth, clamp(v_from, 0.0, 1.0)).r;"
+"                float cZ = u_depthRange.y / max(u_depthRange.x - cBehind, 1e-5);"
+"                if (cZ >= z - 0.25)"
+"                    slope = v_uv.y * v_params.w;"
+"            }"
+"            if (room < -(0.05 + slope)) discard;"
+"        }"
 "        float rr = length(vec2(v_uv.x, v_uv.y * 2.6));"
 "        float a = max(1.0 - rr, 0.0);"
 "        a *= a;"
@@ -4255,7 +4273,9 @@ void ThrashRenderer::allocateLightLayer(int width, int height)
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glBindFramebuffer(GL_FRAMEBUFFER, m_lightFramebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_lightLayer, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_depthBuffer);
+    const unsigned int depthBuffer = m_sceneScaled ? m_sceneDepth : m_depthBuffer;
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
+    m_lightDepth = depthBuffer;
     glClear(GL_COLOR_BUFFER_BIT);
     glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
 }
@@ -4364,10 +4384,11 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
         const float cy = stretch ? 0.5f * (p.y + p.ty) : p.y;
-        const float fromX = stretch ? -1.0f : p.tx;
+        const float fromX = stretch ? -1.0f : (p.type == EffectParticle::Glow ? p.x / float(SDL_max(int(draw.width), 1)) : p.tx);
+        const float fromY = p.type == EffectParticle::Glow ? p.y / float(SDL_max(int(draw.height), 1)) : (kickedLeaf ? p.ty - 2.0f : p.ty);
         auto corner = [&](float s, float t) {
             into.push_back({ cx + ax * s + bx * t, cy + ay * s + by * t, s, t, p.r, p.g, p.b, p.a, fromX,
-                             kickedLeaf ? p.ty - 2.0f : p.ty,
+                             fromY,
                                 p.depth, p.seed, p.type, p.turn });
         };
         corner(-1, -1); corner(1, -1); corner(1, 1);
@@ -4395,6 +4416,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_depth"), 2);
     // Their places are in the frame's pixels; `width` and `height` are the world's target's (NFS_RENDER_SCALE).
     glUniform2f(glGetUniformLocation(m_particleProgram, "u_size"), float(draw.width), float(draw.height));
+    glUniform2f(glGetUniformLocation(m_particleProgram, "u_depthRange"), draw.depthRange[0], draw.depthRange[1]);
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_open"), 7);
     if (!m_particleNoise)
         m_particleNoise = makeNoise();
@@ -4452,7 +4474,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), float(draw.width) / float(halfW));
+        glUniform2f(glGetUniformLocation(m_particleProgram, "u_invTarget"), 1.0f / float(halfW), 1.0f / float(halfH));
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(softCount));
         glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         glViewport(0, 0, width, height);
@@ -4468,7 +4490,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
         glBindVertexArray(m_particleArray);
         glUseProgram(m_particleProgram);
     }
-    glUniform1f(glGetUniformLocation(m_particleProgram, "u_fragScale"), float(draw.width) / float(SDL_max(width, 1)));
+    glUniform2f(glGetUniformLocation(m_particleProgram, "u_invTarget"), 1.0f / float(SDL_max(width, 1)), 1.0f / float(SDL_max(height, 1)));
     glViewport(0, 0, width, height);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -4639,6 +4661,7 @@ bool ThrashRenderer::sceneFor(int width, int height)
         glDeleteRenderbuffers(1, &m_sceneDepth);
     m_sceneFramebuffer = m_sceneColor = m_sceneDepth = 0;
     m_leafMaskDepth = 0;
+    m_lightDepth = 0;
     glGenTextures(1, &m_sceneColor);
     glBindTexture(GL_TEXTURE_2D, m_sceneColor);
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
@@ -5345,6 +5368,12 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     {
         // The layer emptied for the next frame's lamps.
         glBindFramebuffer(GL_FRAMEBUFFER, m_lightFramebuffer);
+        const unsigned int depthBuffer = m_sceneScaled ? m_sceneDepth : m_depthBuffer;
+        if (m_lightDepth != depthBuffer)
+        {
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
+            m_lightDepth = depthBuffer;
+        }
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
@@ -5960,6 +5989,12 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         if (batch.light && post && !m_postDone && m_lightLayer && m_postW == targetW && m_postH == targetH)
         {
             glBindFramebuffer(GL_FRAMEBUFFER, m_lightFramebuffer);
+            const unsigned int depthBuffer = scaled ? m_sceneDepth : m_depthBuffer;
+            if (m_lightDepth != depthBuffer)
+            {
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
+                m_lightDepth = depthBuffer;
+            }
             glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(batch.end - first));
             glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         }
