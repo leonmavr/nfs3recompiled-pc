@@ -7,9 +7,11 @@
 #   tools/game_assets.sh pack [--with-music] [--with-settings] [ARCHIVE]
 #       In the repo you play from: writes one archive, by default
 #       ../nfs3-assets-YYYYMMDD.tar.zst (.tar.gz without zstd), beside the repo.
-#   tools/game_assets.sh install ARCHIVE [--force]
+#   tools/game_assets.sh install ARCHIVE|DRIVE_LINK [--sha256 FILE|DRIVE_LINK] [--force]
 #       In a fresh clone: unpacks the archive at the repo root, makes build/game
 #       (executables, install.win and links to the data) and runs `check`.
+#       A Google Drive share link ("Anyone with the link") is downloaded beside
+#       the repo first; the checksum is verified when given (or found beside it).
 #       --force moves an existing gamedata/ and fedata/ aside (*.old-DATE).
 #   tools/game_assets.sh check
 #       Says what is missing for the game to run as it does here.
@@ -44,6 +46,8 @@ CAR_FOLDERS_WITHOUT_MODEL=(traffic)          # a folder of folders, not a car
 ZSTD_LEVEL=3                                 # most data is packed already
 GZIP_LEVEL=1
 MANIFEST_DIFF_SHOWN=10
+DRIVE_DOWNLOAD_URL="https://drive.usercontent.google.com/download?export=download&confirm=t&id="
+DOWNLOAD_PREFIX=nfs3-assets-drive-            # + the Drive file id, beside the repo
 # -----------------------------------------------------------------------------
 
 die()  { echo "error: $*" >&2; exit 1; }
@@ -62,13 +66,47 @@ compress_cmd() {
     esac
 }
 
-decompress_cmd() {
-    case $1 in
-        *.zst) echo "zstd -q -dc" ;;
-        *.gz)  echo "gzip -dc" ;;
-        *.tar) echo "cat" ;;
-        *) die "unknown archive type: $1 (.tar.zst, .tar.gz or .tar)" ;;
+magic() { head -c "$2" "$1" | od -An -tx1 | tr -d ' \n'; }
+
+decompress_cmd() {   # by the file's first bytes, so a download's name does not matter
+    case $(magic "$1" 4) in
+        28b52ffd) echo "zstd -q -dc" ;;
+        1f8b*)    echo "gzip -dc" ;;
+        *) [ "$(head -c 262 "$1" | tail -c 5)" = "ustar" ] && { echo "cat"; return; }
+           die "$1 is not a .tar.zst, .tar.gz or .tar" ;;
     esac
+}
+
+drive_id() {   # the file id of a Google Drive share link, or nothing
+    sed -nE 's#.*drive\.google\.com/.*(/d/|[?&]id=)([A-Za-z0-9_-]{20,}).*#\2#p' <<<"$1"
+}
+
+# A Drive share link ("Anyone with the link") downloaded beside the repo, once;
+# a path is returned as it is.
+fetch() {
+    local source=$1 id; id=$(drive_id "$source")
+    if [ -z "$id" ]; then absolute "$source"; return; fi
+    local out; out="$(dirname "$ROOT")/$DOWNLOAD_PREFIX$id"
+    if [ ! -s "$out" ]; then
+        echo "downloading Drive file $id -> $out" >&2
+        curl -fL --progress-bar -o "$out.part" "$DRIVE_DOWNLOAD_URL$id" ||
+            die "download failed: is the link shared as 'Anyone with the link'?"
+        [ "$(head -c 1 "$out.part")" != "<" ] ||
+            die "Drive sent a web page, not the file: check the link's sharing (and $out.part)"
+        mv "$out.part" "$out"
+    fi
+    echo "$out"
+}
+
+verify_sha256() {   # $1 archive, $2 a .sha256 file (or empty: the archive's own .sha256 beside it)
+    local sums=${2:-$1.sha256}
+    if [ ! -f "$sums" ]; then echo "note: no checksum given, not verified"; return; fi
+    note "checksum"
+    local want have
+    want=$(awk 'NR==1 {print $1}' "$sums")
+    have=$(sha256sum "$1" | cut -d' ' -f1)
+    [ "$want" = "$have" ] || die "checksum does not match: $1 is damaged or not the archive $sums is for (a bad download: delete it and run again)"
+    echo "sha256 OK ($have)"
 }
 
 # "size path" for every file under the given paths, sorted by path.
@@ -145,16 +183,22 @@ setup_game_dir() {
 }
 
 cmd_install() {
-    local force=0 archive=""
-    for arg in "$@"; do
-        case $arg in
+    local force=0 source="" sums_source=""
+    while [ $# -gt 0 ]; do
+        case $1 in
             --force) force=1 ;;
-            -*) die "unknown option: $arg" ;;
-            *) archive=$(absolute "$arg") ;;
+            --sha256) shift; sums_source=${1:-} ;;
+            -*) die "unknown option: $1" ;;
+            *) source=$1 ;;
         esac
+        shift
     done
-    [ -n "$archive" ] || die "usage: tools/game_assets.sh install ARCHIVE [--force]"
+    [ -n "$source" ] || die "usage: tools/game_assets.sh install ARCHIVE|DRIVE_LINK [--sha256 FILE|DRIVE_LINK] [--force]"
+    local archive; archive=$(fetch "$source")
     [ -f "$archive" ] || die "no such archive: $archive"
+    local sums=""
+    [ -n "$sums_source" ] && sums=$(fetch "$sums_source")
+    verify_sha256 "$archive" "$sums"
     local decompressor; decompressor=$(decompress_cmd "$archive")
     case $decompressor in zstd*) command -v zstd >/dev/null || die "install zstd first (apt install zstd)" ;; esac
 
@@ -236,5 +280,5 @@ case ${1:-} in
     pack)    shift; cmd_pack "$@" ;;
     install) shift; cmd_install "$@" ;;
     check)   shift; cmd_check "$@" ;;
-    *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) awk 'NR > 1 && /^#/ {sub(/^# ?/, ""); print; next} NR > 1 {exit}' "$0"; exit 1 ;;
 esac
