@@ -56,3 +56,6 @@ build-dbg/
 # Dev environment
 .justfile
 build-bench/
+
+# Game-data archives made by tools/game_assets.sh pack: private, never committed.
+/nfs3-assets-*
