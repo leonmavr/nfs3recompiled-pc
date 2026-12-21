@@ -12,6 +12,7 @@
 #include "car_arrays.h"
 #include "native_exhausts.h"
 #include "native_settings.h"
+#include "native_time_of_day.h"
 #include "native_track_imports.h"
 #include "dynamic_fullscreen.h"
 #include <SDL3/SDL.h>
@@ -2759,19 +2760,14 @@ void colourGradeTick(win32::WinApplication* app)
     {
         const x86::reg32 track = app->getMemory<x86::reg32>(0x6fd4ac);
         grade = track < sizeof kTracks / sizeof kTracks[0] ? kTracks[track] : Grade{ 1.0f, 1.0f, 1.0f, 1.04f, 1.04f };
-        if (app->getMemory<x86::reg32>(0x6fd4c8) != 0)
-        {
-            grade.red *= 0.95f;
-            grade.green *= 0.98f;
-            grade.blue *= 1.06f;
-            grade.saturation *= 0.88f;
-        }
+        nfs3hp::timeOfDayColourGrade(app, grade.red, grade.green, grade.blue, grade.saturation, grade.contrast);
         if (app->getMemory<x86::reg32>(0x6fd4cc) != 0)
         {
             grade.saturation *= 0.9f;
             grade.contrast *= 0.97f;
         }
     }
+    win32::glide2x::nightLiftScale(nfs3hp::timeOfDayNightLiftScale(app));
     win32::glide2x::raceView(nfs3hp::raceIsRunning());
     /* And how fast the first player goes, for the motion blur
      * (thrashrenderer.cpp, NFS_MOTION_BLUR): its car's speed ([0x5efa48],

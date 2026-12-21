@@ -165,6 +165,31 @@ void sunShadows(float strength, const float sun[3], const float up[3], float sca
         s_directRenderer->setSunShadows(strength, sun, up, scaleX, scaleY, centreX, centreY, glare);
 }
 
+void sunGlareTint(float r, float g, float b)
+{
+    if (s_directRenderer)
+        s_directRenderer->setGlareTint(r, g, b);
+}
+
+void nightLiftScale(float scale)
+{
+    if (s_directRenderer)
+        s_directRenderer->setNightLiftScale(scale);
+}
+
+void replaceTextureRGBA(x86::reg32 tmuAddress, int side, const std::vector<x86::reg8>& rgba)
+{
+    if (s_directRenderer)
+        s_directRenderer->replaceTextureRGBA(tmuAddress, side, rgba);
+}
+
+void drawBackdrop(const BackdropPass& pass)
+{
+    static_assert(sizeof(BackdropPass) == sizeof(ThrashRenderer::BackdropPass), "BackdropPass layout mismatch");
+    if (s_directRenderer)
+        s_directRenderer->drawBackdrop(*reinterpret_cast<const ThrashRenderer::BackdropPass*>(&pass));
+}
+
 void modelCameraSource(ModelCameraSource source)
 {
     ThrashRenderer::setModelCameraSource(source);

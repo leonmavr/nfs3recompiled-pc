@@ -1,5 +1,6 @@
 #include <lib/winapp.h>
 #include "native_thrash.h"
+#include "native_time_of_day.h"
 #include "thrash.h"
 #include <lib/gliderenderer.h>
 #include <lib/thrashrenderer.h>
@@ -174,12 +175,9 @@ bool unlitStreak(win32::WinApplication* app)
 void dimShadow(win32::WinApplication* app, win32::ThrashVertex (&v)[4])
 {
     static const float rain = shadowSetting("NFS_SHADOW_RAIN", 0.8f);
-    static const float night = shadowSetting("NFS_SHADOW_NIGHT", 0.4f);
-    float scale = 1.0f;
+    float scale = timeOfDayShadowScale(app);
     if (app->getMemory<x86::reg32>(kWeather) != 0)
         scale *= rain;
-    if (app->getMemory<x86::reg32>(kNight) != 0)
-        scale *= night;
     if (scale >= 1.0f)
         return;
     for (win32::ThrashVertex& corner : v)

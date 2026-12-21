@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Packs, installs and checks the game data that the port needs but git does not
 # keep (see .gitignore): gamedata/ and fedata/ -- the disc's data with the cars,
-# tracks, texture pack, car stats and art added here -- and, if asked, USER/
-# (your music) and your settings and saves.
+# tracks, texture pack, car stats and art added here --, the generated horizon
+# backdrops (assets/backdrops, and the paintings they are made from) and, if
+# asked, USER/ (your music) and your settings and saves.
 #
 #   tools/game_assets.sh pack [--with-music] [--with-settings] [ARCHIVE]
 #       In the repo you play from: writes one archive, by default
@@ -33,6 +34,7 @@ GAME_BINARY=build/nfs3hp
 EXECUTABLES_DIR=nfs3hp                       # nfs3.exe and its three DLLs
 INSTALL_WIN=android/app/src/main/assets/gamefiles/install.win
 DATA_DIRS=(gamedata fedata)                  # always packed
+GENERATED_DIRS=(assets/backdrops assets/backdrops_ai_raw)  # packed when present
 MUSIC_DIR=USER                               # --with-music
 GAME_LINKS=(fedata gamedata USER)            # linked into GAME_DIR when present
 SETTINGS_PATHS=(fedata/config fedata/save "$GAME_DIR/nfs3hp.ini")  # --with-settings
@@ -136,6 +138,9 @@ cmd_pack() {
     for d in "${DATA_DIRS[@]}"; do [ -d "$d" ] || die "no $d/ here: pack from the repo you play from"; done
 
     local paths=("${DATA_DIRS[@]}") excludes=()
+    for d in "${GENERATED_DIRS[@]}"; do
+        if [ -d "$d" ]; then paths+=("$d"); else echo "note: no $d/, not packed"; fi
+    done
     if [ $with_music = 1 ]; then
         [ -d "$MUSIC_DIR" ] && paths+=("$MUSIC_DIR") || echo "note: no $MUSIC_DIR/, no music packed"
     fi
@@ -212,7 +217,7 @@ cmd_install() {
     done
 
     note "unpacking $archive"
-    # Files already here (your music, your settings) are kept.
+    # Files already here (your music, your settings, the backdrops) are kept.
     $decompressor "$archive" | tar -xf - --skip-old-files
     setup_game_dir
     cmd_check
@@ -263,6 +268,10 @@ cmd_check() {
     else
         warn "no $MANIFEST: data not installed with this script, not compared"
     fi
+
+    for d in "${GENERATED_DIRS[@]}"; do
+        [ -d "$d" ] && [ -n "$(ls -A "$d")" ] || echo "note: no $d/ -- without assets/backdrops the game draws its own horizon"
+    done
 
     note "game folder"
     for f in nfs3.exe eacsnd.dll softtria.dll voodoo2a.dll install.win fedata gamedata; do

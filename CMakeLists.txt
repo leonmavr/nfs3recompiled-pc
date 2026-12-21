@@ -329,6 +329,20 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/radio"
         COMMENT "Copying the radio deck faceplate and VFD font beside nfs3hp"
         VERBATIM)
+    # The horizon backdrops are not in git: tools/game_assets.sh installs them.
+    # Without them the game draws its own horizon.
+    if(EXISTS "${NFS_ROOT_DIR}/assets/backdrops/backdrops.txt")
+        set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS
+                     "${NFS_ROOT_DIR}/assets/backdrops/backdrops.txt")
+        add_custom_command(TARGET nfs3hp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${NFS_ROOT_DIR}/assets/backdrops"
+                "$<TARGET_FILE_DIR:nfs3hp>/assets/backdrops"
+            COMMENT "Copying parallax horizon backdrops beside nfs3hp"
+            VERBATIM)
+    else()
+        message(STATUS "No assets/backdrops: the game's own horizon is drawn")
+    endif()
 endif()
 option(NFS_BUILD_FF_TESTS "Build guest COM force-feedback regression checks" OFF)
 if(NFS_BUILD_FF_TESTS AND NOT ANDROID)

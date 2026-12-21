@@ -1443,6 +1443,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             // Port: the HUD menu's Opponent List Size (native_frontend_menus.cpp).
             fe::opponentListSizeFrame(guest, guest.dword(kCurrentMenu));
             fe::opponentDifficultyFrame(guest, guest.dword(kCurrentMenu));   // Port: linear AI difficulty slider
+            fe::timeOfDayFrame(guest, guest.dword(kCurrentMenu));            // Port: 24-hour Time of Day selector
             guest.call(kFitRaceSettings);
             tracks::syncTrackChoice(guest);
             if (guest.dword(action) == 0)
@@ -1633,6 +1634,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
 
     fe::opponentListSizeFrame(guest, 0);   // a size changed on the way out kept
     fe::opponentDifficultyFrame(guest, 0); // a difficulty changed on the way out kept
+    fe::timeOfDayFrame(guest, 0);          // a time-of-day changed on the way out kept
     guest.call(kCheckMenuFiles);
     if (guest.dword(kFrontendArt) != 0)
     {

@@ -252,6 +252,11 @@ void opponentListSizeFrame(Guest& guest, x86::reg32 menu);
 constexpr const char* kDifficultyCodelink = "OPP_DIFFICULTY";
 void opponentDifficultyFrame(Guest& guest, x86::reg32 menu);
 
+/* Port: 24-hour Time of Day replacing Location's binary Night Driving toggle
+ * (native_time_of_day.cpp, native_frontend_menus.cpp). */
+bool installTimeOfDayList(Guest& guest);
+void timeOfDayFrame(Guest& guest, x86::reg32 menu);
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */

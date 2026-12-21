@@ -1,5 +1,6 @@
 #include <nfs3hp.h>
 #include "native_ai_brain.h"
+#include "native_time_of_day.h"
 #include "native_track_imports.h"
 #include <lib/profiler.h>
 #include <SDL3/SDL.h>
@@ -353,7 +354,11 @@ x86::reg32 autoSteer(win32::WinApplication* app, AutoRace& a)
     json += "  \"track_name\": " + jsonText(trackName(track)) + ",\n";
     json += "  \"laps\": " + std::to_string(laps) + ",\n";
     json += std::string("  \"weather\": ") + (word(app, auto_::kWeather) ? "\"wet\"" : "\"dry\"") + ",\n";
-    json += std::string("  \"time\": ") + (word(app, auto_::kNight) ? "\"night\"" : "\"day\"") + ",\n";
+    {
+        char todBuf[16];
+        SDL_snprintf(todBuf, sizeof todBuf, "\"%02d:00\"", activeRaceHour(app));
+        json += std::string("  \"time\": ") + todBuf + ",\n";
+    }
     json += "  \"class\": " + jsonText(className(word(app, auto_::kOpponentClass))) + ",\n";
     json += std::string("  \"skill\": ") + (word(app, auto_::kSkill) ? "\"beginner\"" : "\"expert\"") + ",\n";
     json += "  \"difficulty\": " + number(double(aiDifficulty(app))) + ",\n";
@@ -466,7 +471,25 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
     if (const char* weather = setting("NFS_AUTORACE_WEATHER"))
         put(auto_::kWeather, SDL_strcasecmp(weather, "wet") == 0 || SDL_strcmp(weather, "1") == 0 ? 1 : 0);
     if (const char* time = setting("NFS_AUTORACE_TIME"))
-        put(auto_::kNight, SDL_strcasecmp(time, "night") == 0 || SDL_strcmp(time, "1") == 0 ? 1 : 0);
+    {
+        int hour = -1;
+        if (SDL_strcasecmp(time, "night") == 0 || SDL_strcmp(time, "1") == 0)
+            hour = 23;
+        else if (SDL_strcasecmp(time, "day") == 0 || SDL_strcmp(time, "0") == 0)
+            hour = 12;
+        else
+        {
+            const char* colon = SDL_strchr(time, ':');
+            const int parsed = SDL_atoi(time);
+            if ((colon || (parsed >= 2 && parsed < 24)) && parsed >= 0 && parsed < 24)
+                hour = parsed;
+        }
+        if (hour >= 0)
+        {
+            setTimeOfDayHour(hour, false);
+            put(auto_::kNight, isNightHour(hour) ? 1 : 0);
+        }
+    }
     const int opponentClass = byName(setting("NFS_AUTORACE_CLASS"), kClassNames, kClassCount);
     if (opponentClass > 0 && opponentClass < kClassCount)
         put(auto_::kOpponentClass, x86::reg32(opponentClass));
@@ -478,9 +501,10 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
         setAiDifficulty(val, false);
         put(auto_::kSkill, val < 0.5f ? 1 : 0);
     }
-    SDL_Log("[AUTORACE] into the race: %s, %u laps, %s, %s, opponents %s, %s (diff %.2f)",
+    SDL_Log("[AUTORACE] into the race: %s, %u laps, %s, %02d:00 (%s), opponents %s, %s (diff %.2f)",
             trackName(word(app, auto_::kTrack)).c_str(), unsigned(word(app, auto_::kLaps)),
-            word(app, auto_::kWeather) ? "wet" : "dry", word(app, auto_::kNight) ? "night" : "day",
+            word(app, auto_::kWeather) ? "wet" : "dry", activeRaceHour(app),
+            word(app, auto_::kNight) ? "night" : "day",
             className(word(app, auto_::kOpponentClass)).c_str(), word(app, auto_::kSkill) ? "beginner" : "expert",
             double(aiDifficulty(app)));
     return true;

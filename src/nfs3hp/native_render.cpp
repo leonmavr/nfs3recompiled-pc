@@ -2,6 +2,7 @@
 #include "native_thrash.h"
 #include "dynamic_fullscreen.h"
 #include "car_slots.h"
+#include "native_time_of_day.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <winapi/glide2x.h>
@@ -2853,6 +2854,7 @@ void viewSkyNative(win32::WinApplication* app, x86::CPU& cpu)
         cpu.eax = cpu.esi;
         if (!callTo(0x4790d0))
             return;
+        nfs3hp::flushTimeOfDayBackdrop();
         cpu.eax = m.word(ebp - 4);
     }
     cpu.esi = ebp - 0x10;
@@ -3043,6 +3045,7 @@ void skyDomeNative(win32::WinApplication* app, x86::CPU& cpu)
     flags.compare(m.word(0x55d250), 0);
     if (m.word(0x55d250) != 0 && !callTo(0x47b3a0))
         return;
+    tintCloudDomeVertices(app);
     flags.compare(m.word(0x55d1f4), 1);
     if (m.word(0x55d1f4) == 1)
     {
@@ -16106,13 +16109,11 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
     auto f = [&](x86::reg32 address) { return float(m.load(address)); };
     static const float strength = settingOr("NFS_OBJECT_SHADOWS", 0.45f, 1.0f);
     static const float rain = settingOr("NFS_SHADOW_RAIN", 0.8f, 1.0f);
-    static const float night = settingOr("NFS_SHADOW_NIGHT", 0.4f, 1.0f);
-    float amount = strength;
+    float amount = strength * timeOfDayShadowScale(app);
     if (m.word(0x6fd4cc) != 0)
         amount *= rain;
-    if (m.word(0x6fd4c8) != 0)
-        amount *= night;
-    const float light[3] = { f(0x55e6a0), f(0x55e6a4), f(0x55e6a8) };
+    float light[3];
+    timeOfDayLightDir(app, light);
     float sun[3];
     for (int k = 0; k < 3; ++k)
         sun[k] = light[0] * f(view + 0x44 + 4 * k) + light[1] * f(view + 0x50 + 4 * k) + light[2] * f(view + 0x5c + 4 * k);
@@ -16126,7 +16127,10 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
     /* The sun's glare (thrashrenderer.cpp, glare): NFS_SUN_GLARE (1; up to 3,
      * 0 or off for none), by day with no weather only. */
     static const float glareSetting = settingOr("NFS_SUN_GLARE", 1.0f, 3.0f);
-    float glare = m.word(0x6fd4cc) == 0 && m.word(0x6fd4c8) == 0 ? glareSetting : 0.0f;
+    float glare = glareSetting * timeOfDayGlareIntensity(app);
+    float glareTint[3];
+    timeOfDayGlareTint(app, glareTint);
+    win32::glide2x::sunGlareTint(glareTint[0], glareTint[1], glareTint[2]);
     // Under a roof (no sky drawn, skylessFrameDone): no sun to cast shadows or glare.
     if (!skyDrawn || !(length > 1e-4f) || f(0x56009c) == 0.0f || f(0x5600a0) == 0.0f || f(0xa9235c) == 0.0f)
     {

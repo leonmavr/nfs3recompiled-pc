@@ -57,5 +57,10 @@ build-dbg/
 .justfile
 build-bench/
 
+# The horizon backdrops and the paintings they are made from: large, packed with
+# the game data by tools/game_assets.sh instead.
+/assets/backdrops/
+/assets/backdrops_ai_raw/
+
 # Game-data archives made by tools/game_assets.sh pack: private, never committed.
 /nfs3-assets-*

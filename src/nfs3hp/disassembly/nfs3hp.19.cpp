@@ -3,6 +3,13 @@
 
 namespace nfs3hp
 {
+// Port (native_time_of_day.cpp): 24-hour Time of Day hooks.
+void applyTimeOfDayOnTrackLoad(win32::WinApplication* app);
+bool timeOfDayEnsureSunLoaded(win32::WinApplication* app);
+x86::reg32 timeOfDaySunQuadColor(win32::WinApplication* app);
+bool queueTimeOfDayBackdrop(win32::WinApplication* app, x86::reg32 view);
+void flushTimeOfDayBackdrop();
+x86::reg32 timeOfDayHorizonVertexColor(win32::WinApplication* app);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
 bool horizonStrip(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
@@ -12447,6 +12454,7 @@ L_0x00478b41:
     // 00478b62  a2f8f96f00             -mov byte ptr [0x6ff9f8], al
     app->getMemory<x86::reg8>(x86::reg32(7338488) /* 0x6ff9f8 */) = cpu.al;
 L_0x00478b67:
+    applyTimeOfDayOnTrackLoad(app);
     // 00478b67  89ec                   -mov esp, ebp
     cpu.esp = cpu.ebp;
     // 00478b69  5d                     -pop ebp
@@ -16849,6 +16857,11 @@ void Application::sub_479b90(WinApplication* __restrict app, x86::CPU& cpu_)
   x86::Local cpu(cpu_);
   NFS2_USE(cpu);
   NFS2_USE(app);
+    if (nfs3hp::queueTimeOfDayBackdrop(app, cpu.eax))
+    {
+        cpu.esp += 4;
+        return;
+    }
     // 00479b90  53                     -push ebx
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ebx;
     cpu.esp -= 4;
@@ -17180,6 +17193,7 @@ L_0x00479d11:
     sub_479860(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    cpu.eax = nfs3hp::timeOfDayHorizonVertexColor(app);
     // 00479d1f  89c7                   -mov edi, eax
     cpu.edi = cpu.eax;
     // 00479d21  50                     -push eax
@@ -18150,7 +18164,7 @@ L_0x00479fed:
     // 0047a13d  89df                   -mov edi, ebx
     cpu.edi = cpu.ebx;
     // 0047a13f  c74110ffffffff         -mov dword ptr [ecx + 0x10], 0xffffffff
-    app->getMemory<x86::reg32>(cpu.ecx + x86::reg32(16) /* 0x10 */) = 4294967295 /*0xffffffff*/;
+    app->getMemory<x86::reg32>(cpu.ecx + x86::reg32(16) /* 0x10 */) = timeOfDaySunQuadColor(app);
     // 0047a146  b908000000             -mov ecx, 8
     cpu.ecx = 8 /*0x8*/;
     // 0047a14b  f3a5                   -rep movsd dword ptr es:[edi], dword ptr [esi]
@@ -18176,7 +18190,7 @@ L_0x00479fed:
     // 0047a155  89d7                   -mov edi, edx
     cpu.edi = cpu.edx;
     // 0047a157  c74310ffffffff         -mov dword ptr [ebx + 0x10], 0xffffffff
-    app->getMemory<x86::reg32>(cpu.ebx + x86::reg32(16) /* 0x10 */) = 4294967295 /*0xffffffff*/;
+    app->getMemory<x86::reg32>(cpu.ebx + x86::reg32(16) /* 0x10 */) = timeOfDaySunQuadColor(app);
     // 0047a15e  f3a5                   -rep movsd dword ptr es:[edi], dword ptr [esi]
     while (cpu.ecx)
     {
@@ -18200,7 +18214,7 @@ L_0x00479fed:
     // 0047a168  89c7                   -mov edi, eax
     cpu.edi = cpu.eax;
     // 0047a16a  c74210ffffffff         -mov dword ptr [edx + 0x10], 0xffffffff
-    app->getMemory<x86::reg32>(cpu.edx + x86::reg32(16) /* 0x10 */) = 4294967295 /*0xffffffff*/;
+    app->getMemory<x86::reg32>(cpu.edx + x86::reg32(16) /* 0x10 */) = timeOfDaySunQuadColor(app);
     // 0047a171  f3a5                   -rep movsd dword ptr es:[edi], dword ptr [esi]
     while (cpu.ecx)
     {
@@ -18218,7 +18232,7 @@ L_0x00479fed:
         --cpu.ecx;
     }
     // 0047a173  c74010ffffffff         -mov dword ptr [eax + 0x10], 0xffffffff
-    app->getMemory<x86::reg32>(cpu.eax + x86::reg32(16) /* 0x10 */) = 4294967295 /*0xffffffff*/;
+    app->getMemory<x86::reg32>(cpu.eax + x86::reg32(16) /* 0x10 */) = timeOfDaySunQuadColor(app);
 L_0x0047a17a:
     // 0047a17a  8da582000000           -lea esp, [ebp + 0x82]
     cpu.esp = x86::reg32(cpu.ebp + x86::reg32(130) /* 0x82 */);
@@ -20644,6 +20658,7 @@ L_0x0047a942:
     sub_4790d0(app, cpu.sync());
     cpu.reload();
     if (cpu.terminate) return;
+    nfs3hp::flushTimeOfDayBackdrop();
     // 0047a949  8b45fc                 -mov eax, dword ptr [ebp - 4]
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-4) /* -0x4 */);
     // 0047a94c  8d75f0                 -lea esi, [ebp - 0x10]
@@ -21383,6 +21398,21 @@ L_0x0047ab37:
     // 0047ac18  89357cd25500           -mov dword ptr [0x55d27c], esi
     app->getMemory<x86::reg32>(x86::reg32(5624444) /* 0x55d27c */) = cpu.esi;
 L_0x0047ac1e:
+    // Port: ensure sun/moon texture record 0x6ff9cc is loaded even when sky.fsh lacks A/B/R metadata (e.g. trk004, trk006).
+    if (app->getMemory<x86::reg32>(x86::reg32(0x55d27c)) == 0 && timeOfDayEnsureSunLoaded(app))
+    {
+        cpu.ecx = 0x6ff9cc;
+        cpu.ebx = 0x80;
+        cpu.edx = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-20));
+        app->getMemory<x86::reg32>(cpu.esp - 4) = 7;
+        cpu.esp -= 4;
+        cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-16));
+        cpu.esp -= 4;
+        sub_4d4080(app, cpu.sync());
+        cpu.reload();
+        if (cpu.terminate) return;
+        app->getMemory<x86::reg32>(x86::reg32(0x55d27c)) = 1;
+    }
     // 0047ac1e  89ec                   -mov esp, ebp
     cpu.esp = cpu.ebp;
     // 0047ac20  5d                     -pop ebp

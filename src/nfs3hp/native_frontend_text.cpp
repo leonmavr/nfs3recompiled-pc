@@ -29,6 +29,8 @@ void CHP(win32::WinApplication* app, x86::CPU& cpu);
 
 // Port: a paint effect's name, by its text number; 0 for none (native_frontend_cars.cpp).
 x86::reg32 paintEffectText(x86::reg32 id);
+// Port: hourly Time of Day label ("00:00" .. "23:00"); 0 for none (native_time_of_day.cpp).
+x86::reg32 timeOfDayText(x86::reg32 id);
 
 
 namespace frontend
@@ -299,6 +301,12 @@ void specialText(win32::WinApplication* app, x86::CPU& cpu)
     if (const reg32 track = ::nfs3hp::tracks::trackNameText(reg32(id)))
     {
         cpu.eax = track;
+        return done();
+    }
+    // Port: the hourly Time of Day labels ("00:00" .. "23:00", native_time_of_day.cpp).
+    if (const reg32 tod = timeOfDayText(reg32(id)))
+    {
+        cpu.eax = tod;
         return done();
     }
     cpu.eax = kNoText;

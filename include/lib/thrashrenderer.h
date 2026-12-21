@@ -117,6 +117,43 @@ public:
         }
         m_sun[4] = scaleX; m_sun[5] = scaleY; m_sun[6] = centreX; m_sun[7] = centreY;
     }
+    /* Port: warm/cool tint of the sun's glare by time of day (glide2x::sunGlareTint). */
+    void setGlareTint(float r, float g, float b)
+    {
+        m_glareTint[0] = r; m_glareTint[1] = g; m_glareTint[2] = b;
+    }
+    /* Port: replaces a loaded texture slot with a high-resolution RGBA8 image
+     * (e.g. procedural sun/moon sky asset). */
+    void replaceTextureRGBA(x86::reg32 tmuAddress, int side, const std::vector<x86::reg8>& rgba);
+    /* Port: smooth scale for the night-lift gamma across twilight (0..1). */
+    void setNightLiftScale(float scale) { m_nightLiftScale = scale; }
+    /* Port: high-resolution 3-layer 2D parallax horizon backdrop pass. */
+    struct BackdropPass
+    {
+        x86::reg32 afterBatch = 0;
+        int trackId = -1;
+        float matrix[9];
+        float move[3];
+        float proj[4];
+        x86::reg32 clipMinX, clipMinY, clipMaxX, clipMaxY;
+        float trackCenter[3];
+        float trackRadius;
+        float hrzRadius, hrzTop, hrzBottom, hrzRotTurn;
+        float layerRadii[3];
+        float layerHaze[3];
+        float layerVertOffset[3];
+        float lightDir[3];
+        float sunColor[3];
+        float ambientColor[3];
+        float horizonSun[3], horizonSide[3], horizonOpp[3];
+        float earthColor[3];
+        float rimColor[3];
+        float rimStrength;
+        float fogDensity;
+        float emissiveStrength;
+        int emissiveLayerMask;
+    };
+    void drawBackdrop(const BackdropPass& pass);
     /* The camera's motion over the last tick (glide2x::cameraMotion): R, T and
      * whether they are known, for the motion blur. */
     void setCameraMotion(bool known, const float R[9], const float T[3])
@@ -399,6 +436,30 @@ private:
     void ensureModelGpuMesh(int model);
     void flushModels();
     void compileModelShaders();
+    void initBackdropProgram();
+    void ensureBackdropTextures(int trackId);
+    void releaseBackdropResources();
+    void drawBackdropPass(const ThrashDraw& draw, const BackdropPass& pass, int targetW, int targetH,
+                          float sx, float sy);
+    std::vector<BackdropPass> m_backdropPasses;
+    unsigned int            m_backdropProgram = 0;
+    unsigned int            m_backdropArray = 0;
+    int                     m_backdropTrackId = -1;
+    unsigned int            m_backdropColorTex[3] = { 0, 0, 0 };
+    unsigned int            m_backdropNormalTex[3] = { 0, 0, 0 };
+    unsigned int            m_backdropEmissiveTex[3] = { 0, 0, 0 };
+    bool                    m_backdropHasEmissive[3] = { false, false, false };
+    int                     m_backdropLayerCount = 0;
+    bool                    m_backdropLoadFailed = false;
+    struct
+    {
+        int frameSize, viewProj, camRow0, camRow1, camRow2, camMove;
+        int trackCenter, trackRadius, hrzRadius, hrzTop, hrzBottom, hrzRotTurn;
+        int layerRadii, layerHaze, layerVertOffset, layerCount;
+        int lightDir, sunColor, ambientColor, horizonSun, horizonSide, horizonOpp, earthColor;
+        int rimColor, rimStrength, fogDensity, emissiveStrength, emissiveWeight;
+        int layerColor[3], layerNormal[3], emissive[3];
+    } m_backdropLoc{};
     void drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
                         float sx, float sy, float headlight, float haze);
     void drawWorldExtras();   // a view's known field patches and world objects (thrashmodels.cpp)
@@ -513,6 +574,8 @@ private:
     bool                    m_leafMaskBroken = false;
     bool ensureLeafMask(int width, int height, unsigned int depthBuffer);
     float                   m_sun[12] = {};         // the game thread's: strength, sun, projection, up, glare
+    float                   m_glareTint[3] = { 1.0f, 0.86f, 0.64f };   // the game thread's: glare RGB tint
+    float                   m_nightLiftScale = 1.0f; // the game thread's: smooth twilight scaling (0..1)
     float                   m_camera[13] = {};      // the game thread's: R, T, known (setCameraMotion)
     int                     m_compositeCamR[3] = { -1, -1, -1 };   // u_camR0..2
     unsigned int            m_postDepth = 0, m_depthFramebuffer = 0;  // the GL thread's: the depth, copied
@@ -639,6 +702,7 @@ private:
                             m_compositeSun = -1, m_compositeScale = -1, m_compositeCentre = -1, m_compositeUp = -1,
                             m_compositeSize = -1, m_compositeBlur = -1, m_compositeBlurRadius = -1, m_compositeBlurDepth = -1, m_compositeFlare = -1, m_compositeBlurDebug = -1, m_compositeNightLift = -1, m_compositeCamT = -1, m_compositeCamOn = -1, m_compositeLight = -1, m_compositeHalo = -1,
                             m_compositeTrailOn = -1, m_compositeGlare = -1, m_compositeGlareAt = -1,
+                            m_compositeGlareTint = -1,
                             m_compositeAdapt = -1, m_compositeExposure = -1, m_compositeSnow = -1,
                             m_compositeSnowSprites = -1,
                             m_compositeLensMap = -1, m_compositeLensOn = -1,

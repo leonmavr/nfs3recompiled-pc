@@ -537,6 +537,11 @@ bool isOpponentScreen(Guest& guest, x86::reg32 name)
     return guest.holds(name, "opponent");
 }
 
+bool isLocationScreen(Guest& guest, x86::reg32 name)
+{
+    return guest.holds(name, "location");
+}
+
 bool isHudScreen(Guest& guest, x86::reg32 name)
 {
     return guest.holds(name, "pshud");
@@ -590,6 +595,8 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
     const bool paintList = fe::installPaintList(guest);
     // Port: the tracks past the nine on the list "tracks", once.
     tracks::installTrackList(guest);
+    // Port: the Location screen's "night" list patched to 24 hourly Time of Day entries.
+    const bool timeOfDayList = fe::installTimeOfDayList(guest);
 
     if (reset != 0)
     {
@@ -774,8 +781,70 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             putText(guest, valueBuffer, savedVal);
         };
 
+        // Port: Location screen's Night Driving button/cascade become Time of Day (00:00..23:00).
+        const bool locationScreen = timeOfDayList && isLocationScreen(guest, guest.dword(menu + fe::menu::kName));
+        bool bufferingLocSection = false;
+        std::vector<std::pair<std::string, std::string>> locBuf;
+        auto flushLocSection = [&]() {
+            if (!bufferingLocSection)
+                return;
+            bufferingLocSection = false;
+            bool isNightBtn = false, isNightCascade = false;
+            for (const auto& kv : locBuf)
+            {
+                if (kv.first == "codelink")
+                {
+                    if (kv.second.find("LOCATION_NIGHT_BUTTON") != std::string::npos)
+                        isNightBtn = true;
+                    else if (kv.second.find("LOCATION_NIGHT_CASCADE") != std::string::npos)
+                        isNightCascade = true;
+                }
+            }
+            const std::string savedKey = guestText(guest, keyBuffer), savedVal = guestText(guest, valueBuffer);
+            for (auto& kv : locBuf)
+            {
+                if (isNightBtn && kv.first == "text")
+                    kv.second = "Time of Day";
+                else if (isNightCascade && kv.first == "text")
+                    kv.second = "Select time of day...";
+                else if (isNightCascade && kv.first == "maxvisitem")
+                    kv.second = "8";
+                putText(guest, keyBuffer, kv.first);
+                putText(guest, valueBuffer, kv.second);
+                entry();
+            }
+            if (isNightBtn)
+                SDL_Log("[MENU] location.mnu: renamed LOCATION_NIGHT_BUTTON to Time of Day");
+            if (isNightCascade)
+                SDL_Log("[MENU] location.mnu: updated LOCATION_NIGHT_CASCADE (maxvisitem=8)");
+            locBuf.clear();
+            putText(guest, keyBuffer, savedKey);
+            putText(guest, valueBuffer, savedVal);
+        };
+
         while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
         {
+            if (locationScreen)
+            {
+                const std::string k = guestText(guest, keyBuffer);
+                const std::string v = guestText(guest, valueBuffer);
+                if (!k.empty() && k[0] == '[')
+                {
+                    flushLocSection();
+                    if (k == "[button]" || k == "[cascade]")
+                    {
+                        bufferingLocSection = true;
+                        locBuf.clear();
+                        locBuf.emplace_back(k, v);
+                        continue;
+                    }
+                }
+                else if (bufferingLocSection)
+                {
+                    locBuf.emplace_back(k, v);
+                    continue;
+                }
+            }
             if (opponentScreen)
             {
                 const std::string k = guestText(guest, keyBuffer);
@@ -838,6 +907,8 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             }
             entry();
         }
+        if (locationScreen)
+            flushLocSection();
         if (opponentScreen)
             flushOppSection();
         if (hudScreen && afterPosition && !listSizeAdded)

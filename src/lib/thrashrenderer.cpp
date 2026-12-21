@@ -750,11 +750,158 @@ static void giveVertices(ThrashVertex* vertices)
 }
 
 /* What renderPending() hands the GL thread. */
+static const char g_backdropVertexShader[] =
+"out vec2 v_ndc;"
+"void main()"
+"{"
+"    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);"
+"    v_ndc = p;"
+"    gl_Position = vec4(p, 0.0, 1.0);"
+"}";
+
+static const char g_backdropFragmentShader[] =
+"in vec2 v_ndc;"
+"layout (location=0) out vec4 o_color;"
+"uniform vec2 u_frameSize;"
+"uniform vec4 u_viewProj;"
+"uniform vec3 u_camRow0;"
+"uniform vec3 u_camRow1;"
+"uniform vec3 u_camRow2;"
+"uniform vec3 u_camMove;"
+"uniform vec3 u_trackCenter;"
+"uniform float u_trackRadius;"
+"uniform float u_hrzRadius;"
+"uniform float u_hrzTop;"
+"uniform float u_hrzBottom;"
+"uniform float u_hrzRotTurn;"
+"uniform float u_layerRadii[3];"
+"uniform float u_layerHaze[3];"
+"uniform float u_layerVertOffset[3];"
+"uniform int u_layerCount;"
+"uniform vec3 u_lightDir;"
+"uniform vec3 u_sunColor;"
+"uniform vec3 u_ambientColor;"
+"uniform vec3 u_horizonSun;"
+"uniform vec3 u_horizonSide;"
+"uniform vec3 u_horizonOpp;"
+"uniform vec3 u_earthColor;"
+"uniform vec3 u_rimColor;"
+"uniform float u_rimStrength;"
+"uniform float u_fogDensity;"
+"uniform float u_emissiveStrength;"
+"uniform float u_emissiveWeight[3];"
+"uniform sampler2D u_layerColor0;"
+"uniform sampler2D u_layerColor1;"
+"uniform sampler2D u_layerColor2;"
+"uniform sampler2D u_layerNormal0;"
+"uniform sampler2D u_layerNormal1;"
+"uniform sampler2D u_layerNormal2;"
+"uniform sampler2D u_emissive0;"
+"uniform sampler2D u_emissive1;"
+"uniform sampler2D u_emissive2;"
+"const float kTwoPi = 6.28318530718;"
+"vec3 sampleLayerEmissive(int k, vec2 uv)"
+"{"
+"    if (k == 0) return texture(u_emissive0, uv).rgb;"
+"    if (k == 1) return texture(u_emissive1, uv).rgb;"
+"    return texture(u_emissive2, uv).rgb;"
+"}"
+"vec4 sampleLayerColor(int k, vec2 uv)"
+"{"
+"    if (k == 0) return texture(u_layerColor0, uv);"
+"    if (k == 1) return texture(u_layerColor1, uv);"
+"    return texture(u_layerColor2, uv);"
+"}"
+"vec3 sampleLayerNormal(int k, vec2 uv)"
+"{"
+"    if (k == 0) return texture(u_layerNormal0, uv).rgb;"
+"    if (k == 1) return texture(u_layerNormal1, uv).rgb;"
+"    return texture(u_layerNormal2, uv).rgb;"
+"}"
+"void main()"
+"{"
+"    vec2 px = (v_ndc * 0.5 + 0.5) * u_frameSize;"
+"    vec3 dirView = vec3((px.x - u_viewProj.z) / u_viewProj.x, (px.y - u_viewProj.w) / u_viewProj.y, 1.0);"
+"    vec3 rayDir = normalize(vec3(dot(dirView, u_camRow0), dot(dirView, u_camRow1), dot(dirView, u_camRow2)));"
+"    vec3 camPos = -vec3(dot(u_camMove, u_camRow0), dot(u_camMove, u_camRow1), dot(u_camMove, u_camRow2));"
+"    vec2 rayXZ = rayDir.xz;"
+"    float rayXZLen = length(rayXZ);"
+"    if (rayXZLen < 1e-4) discard;"
+"    vec2 lightXZ = u_lightDir.xz;"
+"    float lightXZLen = length(lightXZ);"
+"    float azCos = lightXZLen > 1e-4 ? dot(rayXZ / rayXZLen, lightXZ / lightXZLen) : 0.0;"
+"    vec3 horizonHaze = azCos >= 0.0 ? mix(u_horizonSide, u_horizonSun, azCos)"
+"                                    : mix(u_horizonSide, u_horizonOpp, -azCos);"
+"    float tanTop = u_hrzTop / max(u_hrzRadius, 1.0);"
+"    float tanBot = u_hrzBottom / max(u_hrzRadius, 1.0);"
+"    float tanSpan = max(tanTop - tanBot, 1e-4);"
+"    vec3 lightDir = normalize(u_lightDir);"
+"    float sunAlign = pow(max(dot(rayDir, lightDir), 0.0), 5.0);"
+"    vec4 outColor = vec4(0.0);"
+"    float vertParallax[3];"
+"    vertParallax[0] = 0.04; vertParallax[1] = 0.09; vertParallax[2] = 0.16;"
+"    for (int k = 0; k < 3; ++k) {"
+"        if (k >= u_layerCount) break;"
+"        float R = max(u_trackRadius + u_layerRadii[k], 400.0);"
+"        vec2 oXZ = camPos.xz - u_trackCenter.xz;"
+"        float oLen = length(oXZ);"
+"        if (oLen > R * 0.90) oXZ *= (R * 0.90) / oLen;"
+"        float a = dot(rayXZ, rayXZ);"
+"        float b = dot(oXZ, rayXZ);"
+"        float c = dot(oXZ, oXZ) - R * R;"
+"        float disc = max(b * b - a * c, 0.0);"
+"        float t = (-b + sqrt(disc)) / max(a, 1e-6);"
+"        vec2 hXZ = oXZ + t * rayXZ;"
+"        float hY = camPos.y + t * rayDir.y;"
+"        float u = atan(hXZ.x, hXZ.y) / kTwoPi + 0.5 + u_hrzRotTurn;"
+"        float refY = mix(camPos.y, u_trackCenter.y, vertParallax[k]);"
+"        refY = clamp(refY, camPos.y - 120.0, camPos.y + 120.0);"
+"        float effDist = mix(R, length(hXZ - oXZ), 0.35);"
+"        float tanElev = (hY - refY) / max(effDist, 1.0);"
+"        float v = (tanTop - tanElev) / tanSpan + u_layerVertOffset[k];"
+"        if (v < -0.02) continue;"
+"        vec2 uv = vec2(u, clamp(v, 0.0, 1.0));"
+"        vec4 tex = sampleLayerColor(k, uv);"
+"        float topFade = smoothstep(-0.02, 0.015, v);"
+"        float alpha = tex.a * topFade;"
+"        if (alpha <= 0.003) continue;"
+"        vec3 nrmS = sampleLayerNormal(k, uv);"
+"        float nx = nrmS.r * 2.0 - 1.0;"
+"        float ny = nrmS.g;"
+"        float nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.05));"
+"        float ao = mix(0.45, 1.0, nrmS.b);"
+"        vec3 front = -normalize(vec3(hXZ.x, 0.0, hXZ.y));"
+"        vec3 tang = vec3(-front.z, 0.0, front.x);"
+"        vec3 N = normalize(tang * nx + vec3(0.0, ny, 0.0) + front * nz);"
+"        float wrapNdotL = clamp((dot(N, lightDir) + 0.25) / 1.25, 0.0, 1.0);"
+"        vec3 lit = tex.rgb * (u_ambientColor * ao + u_sunColor * wrapNdotL);"
+"        float ridgeFactor = smoothstep(0.45, 0.05, v);"
+"        lit += u_rimColor * (u_rimStrength * sunAlign * ridgeFactor);"
+"        float baseHaze = clamp(u_layerHaze[k] + u_fogDensity * (0.28 + 0.35 * (1.0 - float(k) * 0.35)), 0.0, 0.88);"
+"        float bottomMist = smoothstep(0.65, 1.05, v) * 0.28;"
+"        float hazeAmt = clamp(baseHaze + bottomMist * (1.0 - baseHaze), 0.0, 0.92);"
+"        vec3 layerRgb = mix(lit, horizonHaze, hazeAmt);"
+"        if (v > 1.0) {"
+"            float botBlend = smoothstep(1.0, 1.45, v);"
+"            layerRgb = mix(layerRgb, mix(u_earthColor, horizonHaze, 0.35), botBlend);"
+"        }"
+"        if (u_emissiveWeight[k] > 0.5 && u_emissiveStrength > 0.001 && v <= 1.02) {"
+"            vec3 em = sampleLayerEmissive(k, uv);"
+"            layerRgb += em * (u_emissiveStrength * (1.0 - hazeAmt * 0.55));"
+"        }"
+"        vec4 src = vec4(layerRgb * alpha, alpha);"
+"        outColor = src + outColor * (1.0 - src.a);"
+"    }"
+"    if (outColor.a <= 0.003) discard;"
+"    o_color = outColor;"
+"}";
+
 struct ThrashDraw
 {
     ThrashVertex*                       vertices;
     x86::reg32                          vertexCount;
     std::vector<ThrashRenderer::Batch>  batches;
+    std::vector<ThrashRenderer::BackdropPass> backdropPasses;
     std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
     std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
     std::vector<std::array<float, 64>>  fogTables;
@@ -763,6 +910,8 @@ struct ThrashDraw
     float                               grade[5];
     float                               head[14];
     float                               sun[12];
+    float                               glareTint[3];
+    float                               nightLiftScale;
     float                               camera[13];   // setCameraMotion's
     float                               level[4];     // setLevel's
     float                               depthRange[2]; // setDepthRange's (far, span)
@@ -896,6 +1045,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteVertexArrays(1, &m_modelVertexArray);
         if (m_modelProgram)
             glDeleteProgram(m_modelProgram);
+        releaseBackdropResources();
         glDeleteFramebuffers(1, &framebuffer);
         glDeleteRenderbuffers(1, &depthBuffer);
         glDeleteProgram(program);
@@ -1247,6 +1397,364 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     glUniform1fv(m_locations.fogW, 64, w);
     glUseProgram(0);
     compileModelShaders();
+    initBackdropProgram();
+}
+
+void ThrashRenderer::initBackdropProgram()
+{
+    if (m_backdropProgram)
+        return;
+    const GLuint vertex = compileShader(GL_VERTEX_SHADER, "", g_backdropVertexShader);
+    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, "", g_backdropFragmentShader);
+    m_backdropProgram = glCreateProgram();
+    glAttachShader(m_backdropProgram, vertex);
+    glAttachShader(m_backdropProgram, fragment);
+    glLinkProgram(m_backdropProgram);
+    GLint status = 0;
+    glGetProgramiv(m_backdropProgram, GL_LINK_STATUS, &status);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    if (!status)
+    {
+        GLchar log[2048];
+        GLsizei length = 0;
+        glGetProgramInfoLog(m_backdropProgram, sizeof log, &length, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] backdrop program: %s", log);
+        glDeleteProgram(m_backdropProgram);
+        m_backdropProgram = 0;
+        return;
+    }
+    glGenVertexArrays(1, &m_backdropArray);
+    m_backdropLoc.frameSize = glGetUniformLocation(m_backdropProgram, "u_frameSize");
+    m_backdropLoc.viewProj = glGetUniformLocation(m_backdropProgram, "u_viewProj");
+    m_backdropLoc.camRow0 = glGetUniformLocation(m_backdropProgram, "u_camRow0");
+    m_backdropLoc.camRow1 = glGetUniformLocation(m_backdropProgram, "u_camRow1");
+    m_backdropLoc.camRow2 = glGetUniformLocation(m_backdropProgram, "u_camRow2");
+    m_backdropLoc.camMove = glGetUniformLocation(m_backdropProgram, "u_camMove");
+    m_backdropLoc.trackCenter = glGetUniformLocation(m_backdropProgram, "u_trackCenter");
+    m_backdropLoc.trackRadius = glGetUniformLocation(m_backdropProgram, "u_trackRadius");
+    m_backdropLoc.hrzRadius = glGetUniformLocation(m_backdropProgram, "u_hrzRadius");
+    m_backdropLoc.hrzTop = glGetUniformLocation(m_backdropProgram, "u_hrzTop");
+    m_backdropLoc.hrzBottom = glGetUniformLocation(m_backdropProgram, "u_hrzBottom");
+    m_backdropLoc.hrzRotTurn = glGetUniformLocation(m_backdropProgram, "u_hrzRotTurn");
+    m_backdropLoc.layerRadii = glGetUniformLocation(m_backdropProgram, "u_layerRadii");
+    m_backdropLoc.layerHaze = glGetUniformLocation(m_backdropProgram, "u_layerHaze");
+    m_backdropLoc.layerVertOffset = glGetUniformLocation(m_backdropProgram, "u_layerVertOffset");
+    m_backdropLoc.layerCount = glGetUniformLocation(m_backdropProgram, "u_layerCount");
+    m_backdropLoc.lightDir = glGetUniformLocation(m_backdropProgram, "u_lightDir");
+    m_backdropLoc.sunColor = glGetUniformLocation(m_backdropProgram, "u_sunColor");
+    m_backdropLoc.ambientColor = glGetUniformLocation(m_backdropProgram, "u_ambientColor");
+    m_backdropLoc.horizonSun = glGetUniformLocation(m_backdropProgram, "u_horizonSun");
+    m_backdropLoc.horizonSide = glGetUniformLocation(m_backdropProgram, "u_horizonSide");
+    m_backdropLoc.horizonOpp = glGetUniformLocation(m_backdropProgram, "u_horizonOpp");
+    m_backdropLoc.earthColor = glGetUniformLocation(m_backdropProgram, "u_earthColor");
+    m_backdropLoc.rimColor = glGetUniformLocation(m_backdropProgram, "u_rimColor");
+    m_backdropLoc.rimStrength = glGetUniformLocation(m_backdropProgram, "u_rimStrength");
+    m_backdropLoc.fogDensity = glGetUniformLocation(m_backdropProgram, "u_fogDensity");
+    m_backdropLoc.emissiveStrength = glGetUniformLocation(m_backdropProgram, "u_emissiveStrength");
+    m_backdropLoc.emissiveWeight = glGetUniformLocation(m_backdropProgram, "u_emissiveWeight");
+    m_backdropLoc.layerColor[0] = glGetUniformLocation(m_backdropProgram, "u_layerColor0");
+    m_backdropLoc.layerColor[1] = glGetUniformLocation(m_backdropProgram, "u_layerColor1");
+    m_backdropLoc.layerColor[2] = glGetUniformLocation(m_backdropProgram, "u_layerColor2");
+    m_backdropLoc.layerNormal[0] = glGetUniformLocation(m_backdropProgram, "u_layerNormal0");
+    m_backdropLoc.layerNormal[1] = glGetUniformLocation(m_backdropProgram, "u_layerNormal1");
+    m_backdropLoc.layerNormal[2] = glGetUniformLocation(m_backdropProgram, "u_layerNormal2");
+    m_backdropLoc.emissive[0] = glGetUniformLocation(m_backdropProgram, "u_emissive0");
+    m_backdropLoc.emissive[1] = glGetUniformLocation(m_backdropProgram, "u_emissive1");
+    m_backdropLoc.emissive[2] = glGetUniformLocation(m_backdropProgram, "u_emissive2");
+    glUseProgram(m_backdropProgram);
+    glUniform1i(m_backdropLoc.layerColor[0], 0);
+    glUniform1i(m_backdropLoc.layerColor[1], 1);
+    glUniform1i(m_backdropLoc.layerColor[2], 2);
+    glUniform1i(m_backdropLoc.layerNormal[0], 3);
+    glUniform1i(m_backdropLoc.layerNormal[1], 4);
+    glUniform1i(m_backdropLoc.layerNormal[2], 5);
+    glUniform1i(m_backdropLoc.emissive[0], 6);
+    glUniform1i(m_backdropLoc.emissive[1], 7);
+    glUniform1i(m_backdropLoc.emissive[2], 8);
+    glUseProgram(0);
+}
+
+void ThrashRenderer::releaseBackdropResources()
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        if (m_backdropColorTex[k])
+        {
+            glDeleteTextures(1, &m_backdropColorTex[k]);
+            m_backdropColorTex[k] = 0;
+        }
+        if (m_backdropNormalTex[k])
+        {
+            glDeleteTextures(1, &m_backdropNormalTex[k]);
+            m_backdropNormalTex[k] = 0;
+        }
+        if (m_backdropEmissiveTex[k])
+        {
+            glDeleteTextures(1, &m_backdropEmissiveTex[k]);
+            m_backdropEmissiveTex[k] = 0;
+        }
+        m_backdropHasEmissive[k] = false;
+    }
+    m_backdropTrackId = -1;
+    m_backdropLayerCount = 0;
+    m_backdropLoadFailed = false;
+    if (m_backdropArray)
+    {
+        glDeleteVertexArrays(1, &m_backdropArray);
+        m_backdropArray = 0;
+    }
+    if (m_backdropProgram)
+    {
+        glDeleteProgram(m_backdropProgram);
+        m_backdropProgram = 0;
+    }
+}
+
+static unsigned int uploadBackdropPng(const std::string& path, bool required)
+{
+    SDL_Surface* loaded = SDL_LoadPNG(path.c_str());
+    if (!loaded)
+    {
+        if (required)
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "[GFX] backdrop missing %s: %s", path.c_str(), SDL_GetError());
+        return 0;
+    }
+    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(loaded);
+    if (!rgba)
+        return 0;
+    std::vector<x86::reg8> pixels(std::size_t(rgba->w) * std::size_t(rgba->h) * 4);
+    for (int y = 0; y < rgba->h; ++y)
+        std::memcpy(pixels.data() + std::size_t(y) * std::size_t(rgba->w) * 4,
+                    static_cast<const x86::reg8*>(rgba->pixels) + std::size_t(y) * std::size_t(rgba->pitch),
+                    std::size_t(rgba->w) * 4);
+    const int w = rgba->w;
+    const int h = rgba->h;
+    SDL_DestroySurface(rgba);
+    unsigned int tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    float maxAniso = 1.0f;
+    glGetFloatv(kMaxTextureMaxAnisotropy, &maxAniso);
+    if (maxAniso > 1.0f)
+        glTexParameterf(GL_TEXTURE_2D, kTextureMaxAnisotropy, std::min(maxAniso, 8.0f));
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return tex;
+}
+
+void ThrashRenderer::ensureBackdropTextures(int trackId)
+{
+    if (m_backdropTrackId == trackId && !m_backdropLoadFailed)
+        return;
+    if (m_backdropTrackId == trackId && m_backdropLoadFailed)
+        return;
+    for (int k = 0; k < 3; ++k)
+    {
+        if (m_backdropColorTex[k])
+        {
+            glDeleteTextures(1, &m_backdropColorTex[k]);
+            m_backdropColorTex[k] = 0;
+        }
+        if (m_backdropNormalTex[k])
+        {
+            glDeleteTextures(1, &m_backdropNormalTex[k]);
+            m_backdropNormalTex[k] = 0;
+        }
+        if (m_backdropEmissiveTex[k])
+        {
+            glDeleteTextures(1, &m_backdropEmissiveTex[k]);
+            m_backdropEmissiveTex[k] = 0;
+        }
+        m_backdropHasEmissive[k] = false;
+    }
+    m_backdropTrackId = trackId;
+    m_backdropLayerCount = 0;
+    m_backdropLoadFailed = false;
+    const char* base = SDL_GetBasePath();
+    if (!base)
+    {
+        m_backdropLoadFailed = true;
+        return;
+    }
+    char prefix[64];
+    SDL_snprintf(prefix, sizeof prefix, "assets/backdrops/trk%03d_", trackId);
+    const std::string stem = std::string(base) + prefix;
+    for (int k = 0; k < 3; ++k)
+    {
+        m_backdropColorTex[k] = uploadBackdropPng(stem + "layer" + std::to_string(k) + ".png", k == 0);
+        m_backdropNormalTex[k] = uploadBackdropPng(stem + "layer" + std::to_string(k) + "_nrm.png", k == 0);
+        if (!m_backdropColorTex[k] || !m_backdropNormalTex[k])
+        {
+            if (m_backdropColorTex[k]) { glDeleteTextures(1, &m_backdropColorTex[k]); m_backdropColorTex[k] = 0; }
+            if (m_backdropNormalTex[k]) { glDeleteTextures(1, &m_backdropNormalTex[k]); m_backdropNormalTex[k] = 0; }
+            break;
+        }
+        m_backdropLayerCount = k + 1;
+    }
+    if (m_backdropLayerCount == 0)
+    {
+        m_backdropLoadFailed = true;
+        return;
+    }
+    const unsigned int sharedEm = uploadBackdropPng(stem + "emissive.png", false);
+    bool anyEm = sharedEm != 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        const unsigned int layerEm = uploadBackdropPng(stem + "layer" + std::to_string(k) + "_em.png", false);
+        if (layerEm)
+        {
+            m_backdropEmissiveTex[k] = layerEm;
+            m_backdropHasEmissive[k] = true;
+            anyEm = true;
+        }
+        else if (sharedEm)
+        {
+            m_backdropEmissiveTex[k] = sharedEm;
+            m_backdropHasEmissive[k] = true;
+        }
+    }
+    // Wait: avoid double-delete when sharedEm is reused; only load sharedEm per slot when missing!
+    if (sharedEm)
+    {
+        bool usedShared = false;
+        for (int k = 0; k < 3; ++k)
+            if (m_backdropEmissiveTex[k] == sharedEm)
+            {
+                if (usedShared)
+                    m_backdropEmissiveTex[k] = uploadBackdropPng(stem + "emissive.png", false);
+                else
+                    usedShared = true;
+            }
+        if (!usedShared)
+            glDeleteTextures(1, &sharedEm);
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] backdrop loaded for trk%03d (layers=%d, emissive=%s)",
+                trackId, m_backdropLayerCount, anyEm ? "yes" : "no");
+}
+
+void ThrashRenderer::drawBackdrop(const BackdropPass& pass)
+{
+    flush();
+    BackdropPass copy = pass;
+    copy.afterBatch = x86::reg32(m_batches.size());
+    copy.clipMinX = m_clipMinX;
+    copy.clipMinY = m_clipMinY;
+    copy.clipMaxX = m_clipMaxX;
+    copy.clipMaxY = m_clipMaxY;
+    m_backdropPasses.push_back(copy);
+}
+
+void ThrashRenderer::drawBackdropPass(const ThrashDraw& draw, const BackdropPass& pass, int targetW, int targetH,
+                                      float sx, float sy)
+{
+    if (!m_backdropProgram || !m_backdropArray || pass.trackId < 0)
+        return;
+    if (pass.proj[0] == 0.0f || pass.proj[1] == 0.0f)
+        return;
+    ensureBackdropTextures(pass.trackId);
+    if (m_backdropLoadFailed)
+        return;
+    if (!m_sceneDrawn)
+        m_skyDrawn = true;
+
+    glUseProgram(m_backdropProgram);
+    glBindVertexArray(m_backdropArray);
+    glUniform2f(m_backdropLoc.frameSize, float(draw.width), float(draw.height));
+    glUniform4f(m_backdropLoc.viewProj, pass.proj[0], pass.proj[1], pass.proj[2], pass.proj[3]);
+    glUniform3f(m_backdropLoc.camRow0, pass.matrix[0], pass.matrix[1], pass.matrix[2]);
+    glUniform3f(m_backdropLoc.camRow1, pass.matrix[3], pass.matrix[4], pass.matrix[5]);
+    glUniform3f(m_backdropLoc.camRow2, pass.matrix[6], pass.matrix[7], pass.matrix[8]);
+    glUniform3f(m_backdropLoc.camMove, pass.move[0], pass.move[1], pass.move[2]);
+    glUniform3f(m_backdropLoc.trackCenter, pass.trackCenter[0], pass.trackCenter[1], pass.trackCenter[2]);
+    glUniform1f(m_backdropLoc.trackRadius, pass.trackRadius);
+    glUniform1f(m_backdropLoc.hrzRadius, pass.hrzRadius);
+    glUniform1f(m_backdropLoc.hrzTop, pass.hrzTop);
+    glUniform1f(m_backdropLoc.hrzBottom, pass.hrzBottom);
+    glUniform1f(m_backdropLoc.hrzRotTurn, pass.hrzRotTurn);
+    glUniform1fv(m_backdropLoc.layerRadii, 3, pass.layerRadii);
+    glUniform1fv(m_backdropLoc.layerHaze, 3, pass.layerHaze);
+    glUniform1fv(m_backdropLoc.layerVertOffset, 3, pass.layerVertOffset);
+    glUniform1i(m_backdropLoc.layerCount, m_backdropLayerCount);
+    glUniform3f(m_backdropLoc.lightDir, pass.lightDir[0], pass.lightDir[1], pass.lightDir[2]);
+    glUniform3f(m_backdropLoc.sunColor, pass.sunColor[0], pass.sunColor[1], pass.sunColor[2]);
+    glUniform3f(m_backdropLoc.ambientColor, pass.ambientColor[0], pass.ambientColor[1], pass.ambientColor[2]);
+    glUniform3f(m_backdropLoc.horizonSun, pass.horizonSun[0], pass.horizonSun[1], pass.horizonSun[2]);
+    glUniform3f(m_backdropLoc.horizonSide, pass.horizonSide[0], pass.horizonSide[1], pass.horizonSide[2]);
+    glUniform3f(m_backdropLoc.horizonOpp, pass.horizonOpp[0], pass.horizonOpp[1], pass.horizonOpp[2]);
+    glUniform3f(m_backdropLoc.earthColor, pass.earthColor[0], pass.earthColor[1], pass.earthColor[2]);
+    glUniform3f(m_backdropLoc.rimColor, pass.rimColor[0], pass.rimColor[1], pass.rimColor[2]);
+    glUniform1f(m_backdropLoc.rimStrength, pass.rimStrength);
+    glUniform1f(m_backdropLoc.fogDensity, pass.fogDensity);
+    glUniform1f(m_backdropLoc.emissiveStrength, pass.emissiveStrength);
+    const float emW[3] = {
+        (m_backdropHasEmissive[0] && (pass.emissiveLayerMask & 1)) ? 1.0f : 0.0f,
+        (m_backdropHasEmissive[1] && (pass.emissiveLayerMask & 2)) ? 1.0f : 0.0f,
+        (m_backdropHasEmissive[2] && (pass.emissiveLayerMask & 4)) ? 1.0f : 0.0f,
+    };
+    glUniform1fv(m_backdropLoc.emissiveWeight, 3, emW);
+
+    for (int k = 0; k < 3; ++k)
+    {
+        glActiveTexture(GL_TEXTURE0 + k);
+        glBindSampler(GLuint(k), 0);
+        glBindTexture(GL_TEXTURE_2D, m_backdropColorTex[k]);
+        glActiveTexture(GL_TEXTURE3 + k);
+        glBindSampler(GLuint(3 + k), 0);
+        glBindTexture(GL_TEXTURE_2D, m_backdropNormalTex[k]);
+        glActiveTexture(GL_TEXTURE6 + k);
+        glBindSampler(GLuint(6 + k), 0);
+        glBindTexture(GL_TEXTURE_2D, m_backdropHasEmissive[k] ? m_backdropEmissiveTex[k] : 0);
+    }
+
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (pass.clipMaxX > pass.clipMinX && pass.clipMaxY > pass.clipMinY)
+    {
+        glEnable(GL_SCISSOR_TEST);
+        const int x0 = int(std::floor(float(pass.clipMinX) * sx));
+        const int y0 = int(std::floor(float(pass.clipMinY) * sy));
+        const int x1 = int(std::ceil(float(pass.clipMaxX) * sx));
+        const int y1 = int(std::ceil(float(pass.clipMaxY) * sy));
+        glScissor(x0, y0, x1 - x0, y1 - y0);
+    }
+    else
+    {
+        glDisable(GL_SCISSOR_TEST);
+    }
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    // Restore texture units expected by m_program.
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_detailTexture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH ? m_reflection : 0);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, m_sky);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, m_leafMaskHasData && m_leafMaskW == targetW && m_leafMaskH == targetH ? m_leafMask : 0);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE8);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(m_vertexArray);
+    glUseProgram(m_program);
 }
 
 void ThrashRenderer::compileModelShaders()
@@ -1732,7 +2240,7 @@ void ThrashRenderer::flush()
 
 void ThrashRenderer::renderPending()
 {
-    if (!m_vertexCount && m_modelInstances.empty())
+    if (!m_vertexCount && m_modelInstances.empty() && m_backdropPasses.empty())
         return;
     flush();
     flushModels();
@@ -1740,6 +2248,7 @@ void ThrashRenderer::renderPending()
     draw->vertices = m_vertices;
     draw->vertexCount = m_vertexCount;
     draw->batches.swap(m_batches);
+    draw->backdropPasses.swap(m_backdropPasses);
     draw->modelInstances.swap(m_modelInstances);
     draw->modelGroups.swap(m_modelGroups);
     m_modelGroupStart = 0;
@@ -1750,6 +2259,8 @@ void ThrashRenderer::renderPending()
     std::copy(m_grade, m_grade + 5, draw->grade);
     std::copy(m_head, m_head + 14, draw->head);
     std::copy(m_sun, m_sun + 12, draw->sun);
+    std::copy(m_glareTint, m_glareTint + 3, draw->glareTint);
+    draw->nightLiftScale = m_nightLiftScale;
     std::copy(m_camera, m_camera + 13, draw->camera);
     std::copy(m_level, m_level + 4, draw->level);
     draw->depthRange[0] = m_depthRange[0];
@@ -2422,6 +2933,7 @@ static const char g_compositeShader[] =
 "uniform float u_trailOn;"
 "uniform float u_glare;"
 "uniform vec2 u_glareAt;"
+"uniform vec3 u_glareTint;"
 "uniform sampler2D u_adapt;"
 "uniform vec4 u_exposure;"   // strength, dead zone, most up, most down (stops)
 "uniform sampler2D u_skyOpen;"   // r: the sky overhead, g: the snow still on the glass, b, a: how wet the lens is
@@ -2722,7 +3234,7 @@ NFS_SUN_SHADOW_GLSL
 "    vec2 px = v_uv * u_size;"
 "    vec2 d = (px - u_glareAt) / u_size.y;"
 "    float r = length(d);"
-"    vec3 warm = vec3(1.0, 0.86, 0.64);"
+"    vec3 warm = u_glareTint;"
 "    float haze = 1.0 * exp(-r * r / 0.0012) + 0.35 * exp(-r / 0.09) + 0.12 * exp(-r / 0.4);"
 "    vec3 add = warm * haze;"
 "    vec2 mid = u_size * 0.5;"
@@ -3957,6 +4469,7 @@ void ThrashRenderer::initPost()
         m_compositeTrailOn = glGetUniformLocation(m_compositeProgram, "u_trailOn");
         m_compositeGlare = glGetUniformLocation(m_compositeProgram, "u_glare");
         m_compositeGlareAt = glGetUniformLocation(m_compositeProgram, "u_glareAt");
+        m_compositeGlareTint = glGetUniformLocation(m_compositeProgram, "u_glareTint");
         m_compositeAdapt = glGetUniformLocation(m_compositeProgram, "u_adapt");
         m_compositeExposure = glGetUniformLocation(m_compositeProgram, "u_exposure");
         m_compositeSnow = glGetUniformLocation(m_compositeProgram, "u_snow");
@@ -5111,7 +5624,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform1f(m_compositeFlare, lightFlareSetting());
     glUniform2f(m_compositeSize, float(width), float(height));   // the blur's
     glUniform1f(m_compositeBlurDebug, m_blurDebug ? 1.0f : 0.0f);
-    glUniform1f(m_compositeNightLift, draw.night ? m_nightLift : 0.0f);
+    const float activeNightLift = draw.night ? m_nightLift * draw.nightLiftScale : 0.0f;
+    glUniform1f(m_compositeNightLift, activeNightLift);
     glUniform1f(m_compositeFringe, m_blurFringe);
     for (int row = 0; row < 3; ++row)   // R row by row
         glUniform3f(m_compositeCamR[row], draw.camera[row * 3], draw.camera[row * 3 + 1], draw.camera[row * 3 + 2]);
@@ -5151,6 +5665,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glUniform1f(m_compositeTrailOn, without(kPerfTrails) ? 0.0f : trails);
     glUniform1f(m_compositeGlare, glareAmount);
     glUniform2f(m_compositeGlareAt, glareX, glareY);
+    if (m_compositeGlareTint >= 0)
+        glUniform3f(m_compositeGlareTint, draw.glareTint[0], draw.glareTint[1], draw.glareTint[2]);
     const bool lensRain = m_lensRain > 0.0f && particles && m_skyOpen[0] && !without(kPerfLens);
     const bool snowOnLens = snowAmount > 0.0f && m_skyOpen[0];
     if (lensRain || snowOnLens)
@@ -5462,7 +5978,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
      * the glow and FXAA over the menu's lettering, ghosting it. */
     const bool post = draw.race && m_compositeProgram
                       && (m_bloom > 0.0f || m_gradeOn || m_antialias || draw.sun[0] > 0.0f || draw.sun[11] > 0.0f || m_motionBlur > 0.0f
-                          || m_lightGlow > 0.0f || m_lightTrails > 0.0f || (draw.night && m_nightLift > 0.0f));
+                          || m_lightGlow > 0.0f || m_lightTrails > 0.0f || (draw.night && m_nightLift * draw.nightLiftScale > 0.0f));
     /* NFS_RENDER_SCALE: until the HUD begins -- the moment of the whole-picture
      * pass, which scales it up -- a race's world is drawn into a target of its
      * own, the scale's share of the frame's size each way.  The vertices stay
@@ -5631,6 +6147,20 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glActiveTexture(GL_TEXTURE0);
     }
     std::size_t nextModelGroup = 0;
+    std::size_t nextBackdropPass = 0;
+    auto runBackdropPasses = [&](x86::reg32 atBatch) {
+        while (nextBackdropPass < draw.backdropPasses.size() && draw.backdropPasses[nextBackdropPass].afterBatch == atBatch)
+        {
+            const BackdropPass& pass = draw.backdropPasses[nextBackdropPass++];
+            drawBackdropPass(draw, pass, targetW, targetH, sx, sy);
+            previous = nullptr;
+            scissor = false;
+            fogTable = -1;
+            leafMaskSet = false;
+            hazeSet = -1.0f;
+            liftSet = 0.0f;
+        }
+    };
     auto runModelGroups = [&](x86::reg32 atBatch) {
         while (nextModelGroup < draw.modelGroups.size() && draw.modelGroups[nextModelGroup].afterBatch == atBatch)
         {
@@ -5644,6 +6174,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             liftSet = 0.0f;
         }
     };
+    runBackdropPasses(0);
     runModelGroups(0);
     for (std::size_t bi = 0; bi < draw.batches.size(); ++bi)
     {
@@ -5766,7 +6297,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         /* The rear-view mirror's world -- what writes depth once the HUD has
          * begun -- lifted at night as the main view is (the composite's u_nightLift). */
         {
-            const float liftHere = draw.night && m_hudBegun && batch.zBuffer ? m_nightLift : 0.0f;
+            const float liftHere = draw.night && m_hudBegun && batch.zBuffer ? m_nightLift * draw.nightLiftScale : 0.0f;
             if (liftHere != liftSet)
             {
                 glUniform1f(m_locations.nightLift, liftHere);
@@ -5999,6 +6530,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
         }
         first = batch.end;
+        runBackdropPasses(x86::reg32(bi + 1));
         runModelGroups(x86::reg32(bi + 1));
     }
     glActiveTexture(GL_TEXTURE4);
@@ -6061,7 +6593,7 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
     {
         glUniform2f(m_modelLocations.heightFog, 0.0f, 1.0f);
     }
-    glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift : 0.0f);
+    glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift * draw.nightLiftScale : 0.0f);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -7480,6 +8012,45 @@ std::shared_ptr<Picture> find(Pack& p, const std::string& name)
     return picture;
 }
 }  // namespace texturepack
+
+void ThrashRenderer::replaceTextureRGBA(x86::reg32 tmuAddress, int side, const std::vector<x86::reg8>& rgba)
+{
+    if (side <= 0 || rgba.size() != std::size_t(side) * std::size_t(side) * 4)
+        return;
+    auto found = m_textures.find(tmuAddress);
+    if (found == m_textures.end())
+        return;
+    Texture& texture = found->second;
+    if (texture.useStamp == m_renderStamp && m_vertexCount)
+        renderPending();
+    texture.size = 0;   // so any future game upload to this TMU slot allocates cleanly
+    texture.format = 0; // straight RGBA8, no chroma key
+    if (texture.index == m_texture)
+        m_textureFormat = 0;
+    const x86::reg32 index = texture.index;
+    auto pixels = std::make_shared<std::vector<x86::reg8>>(rgba);
+    glthread::post(m_renderer, [this, index, side, pixels]() {
+        if (index >= m_glTextures.size())
+            m_glTextures.resize(index + 1, 0);
+        GLuint& name = m_glTextures[index];
+        if (name)
+            glDeleteTextures(1, &name);
+        glGenTextures(1, &name);
+        glBindTexture(GL_TEXTURE_2D, name);
+        GLsizei levels = 1;
+        for (int at = side; at > 1; at >>= 1)
+            ++levels;
+        glTexStorage2D(GL_TEXTURE_2D, levels, GL_RGBA8, side, side);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RGBA, GL_UNSIGNED_BYTE, pixels->data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    });
+}
 
 void ThrashRenderer::setTextureData(x86::reg32 tmu, x86::reg32 address, const void* data, x86::reg32 largeMipmap,
                                     x86::reg32 smallMipmap, TextureFormat format)

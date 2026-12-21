@@ -76,6 +76,38 @@ void headlights(bool on, const float origin[3], const float direction[3], const 
  * (0 for none). */
 void sunShadows(float strength, const float sun[3], const float up[3], float scaleX, float scaleY, float centreX,
                 float centreY, float glare);
+/* Port: glare RGB tint and smooth night-lift scaling by time of day. */
+void sunGlareTint(float r, float g, float b);
+void nightLiftScale(float scale);
+/* Port: replace a loaded texture slot with a high-res RGBA8 image. */
+void replaceTextureRGBA(x86::reg32 tmuAddress, int side, const std::vector<x86::reg8>& rgba);
+/* Port: high-resolution 3-layer 2D parallax horizon backdrop pass. */
+struct BackdropPass
+{
+    x86::reg32 afterBatch = 0;
+    int trackId = -1;
+    float matrix[9];
+    float move[3];
+    float proj[4];
+    x86::reg32 clipMinX, clipMinY, clipMaxX, clipMaxY;
+    float trackCenter[3];
+    float trackRadius;
+    float hrzRadius, hrzTop, hrzBottom, hrzRotTurn;
+    float layerRadii[3];
+    float layerHaze[3];
+    float layerVertOffset[3];
+    float lightDir[3];
+    float sunColor[3];
+    float ambientColor[3];
+    float horizonSun[3], horizonSide[3], horizonOpp[3];
+    float earthColor[3];
+    float rimColor[3];
+    float rimStrength;
+    float fogDensity;
+    float emissiveStrength;
+    int emissiveLayerMask;
+};
+void drawBackdrop(const BackdropPass& pass);
 
 /* The 3D trees' camera (ThrashRenderer::setModelCameraSource): a function the
  * renderer calls at the first tree card of each view, which reads that view's

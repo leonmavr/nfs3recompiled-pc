@@ -59,6 +59,8 @@ each one does.
 # NFS_GRADE = on
 # NFS_EXPOSURE = 0.7
 # NFS_NIGHT_LIGHT = 0.6
+# NFS_TIME_OF_DAY = 12
+# NFS_BACKDROPS = on
 # NFS_AA = smaa
 # NFS_SHARPEN = 0.5
 # NFS_RENDER_SCALE = 0.85
