@@ -1,10 +1,12 @@
 #include "native_frontend.h"
+#include "native_ai_brain.h"
 #include "native_track_imports.h"
 #include <SDL3/SDL.h>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <vector>
 
 /* The menu files and the screens they make: MENUS/<name>.MNU read into the
  * table of screens (0x6040d0) and the table of items (0x604ee0), and an item
@@ -509,6 +511,32 @@ constexpr PaintRowEntry kListSizeRow[] = {
 };
 constexpr float kListSizeLeast = 0.5f, kListSizeMost = 2.0f;   // native_standings.cpp's kSizeLeast, kSizeMost
 
+/* Port: the opponent screen's linear Skill Level slider (0.0 Beginner -> 1.0
+ * Aggressive), replacing the legacy two-value button/cascade (listname=ai on
+ * ypos=2).  Uses the same slider dimensions as audio.mnu and cedbasic.mnu. */
+constexpr PaintRowEntry kDifficultyRow[] = {
+    { "[slider]", "" },         { "x", "158" },            { "y", "173" },
+    { "priority", "10" },       { "codelink", "hostonly OPP_DIFFICULTY" },
+    { "help", "Opponent AI difficulty from Beginner to Aggressive." },
+    { "percenttype", "2" },     { "slidertype", "0" },     { "ypos", "2" },
+    { "useypos", "1" },         { "usealpha", "0" },       { "alpha", "0" },
+    { "p0_w", "37" },           { "p0_h", "23" },          { "p1_w", "195" },
+    { "p1_h", "17" },           { "p2_w", "18" },          { "p2_h", "17" },
+    { "p3_w", "18" },           { "p3_h", "17" },          { "p4_w", "0" },
+    { "p4_h", "0" },            { "snap", "0.010000" },    { "r0_step", "0.050000" },
+    { "r0_val", "0.650000" },   { "r1_step", "0.000000" }, { "r1_val", "0.000000" },
+    { "r2_step", "0.000000" },  { "r2_val", "0.000000" },  { "text", "Skill Level" },
+    { "textpos", "0" },         { "textX", "0" },          { "textY", "0" },
+    { "minlabeltext", "Beginner" }, { "maxlabeltext", "Aggressive" }, { "rangepos", "0" },
+    { "[image]", "" },          { "x", "2" },              { "y", "173" },
+    { "priority", "9" },        { "image", "sbut" },       { "fadelevel", "95" },
+};
+
+bool isOpponentScreen(Guest& guest, x86::reg32 name)
+{
+    return guest.holds(name, "opponent");
+}
+
 bool isHudScreen(Guest& guest, x86::reg32 name)
 {
     return guest.holds(name, "pshud");
@@ -698,8 +726,77 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             listSizeAdded = true;
         };
 
+        // Port: the opponent screen's linear Skill Level slider replaces the
+        // legacy [button]/[cascade] pair whose listname is "ai".
+        const bool opponentScreen = aiBrainOn() && isOpponentScreen(guest, guest.dword(menu + fe::menu::kName));
+        bool difficultyAdded = false;
+        bool bufferingOppSection = false;
+        std::vector<std::pair<std::string, std::string>> oppBuf;
+        auto flushOppSection = [&]() {
+            if (!bufferingOppSection)
+                return;
+            bufferingOppSection = false;
+            bool isAiSkill = false;
+            for (const auto& kv : oppBuf)
+            {
+                if (kv.first == "listname" && kv.second == "ai")
+                {
+                    isAiSkill = true;
+                    break;
+                }
+            }
+            const std::string savedKey = guestText(guest, keyBuffer), savedVal = guestText(guest, valueBuffer);
+            if (isAiSkill)
+            {
+                if (!difficultyAdded)
+                {
+                    for (const PaintRowEntry& line : kDifficultyRow)
+                    {
+                        putText(guest, keyBuffer, line.key);
+                        putText(guest, valueBuffer, line.value);
+                        entry();
+                    }
+                    difficultyAdded = true;
+                    SDL_Log("[MENU] opponent.mnu: injected linear Skill Level slider (OPP_DIFFICULTY)");
+                }
+            }
+            else
+            {
+                for (const auto& kv : oppBuf)
+                {
+                    putText(guest, keyBuffer, kv.first);
+                    putText(guest, valueBuffer, kv.second);
+                    entry();
+                }
+            }
+            oppBuf.clear();
+            putText(guest, keyBuffer, savedKey);
+            putText(guest, valueBuffer, savedVal);
+        };
+
         while (guest.call(kReadEntry, fe::args({ file, keyBuffer, valueBuffer, lineCount })) != 0)
         {
+            if (opponentScreen)
+            {
+                const std::string k = guestText(guest, keyBuffer);
+                const std::string v = guestText(guest, valueBuffer);
+                if (!k.empty() && k[0] == '[')
+                {
+                    flushOppSection();
+                    if (k == "[button]" || k == "[cascade]")
+                    {
+                        bufferingOppSection = true;
+                        oppBuf.clear();
+                        oppBuf.emplace_back(k, v);
+                        continue;
+                    }
+                }
+                else if (bufferingOppSection)
+                {
+                    oppBuf.emplace_back(k, v);
+                    continue;
+                }
+            }
             if (hudScreen && !listSizeAdded)
             {
                 if (guest.byte(keyBuffer) == '[')
@@ -741,6 +838,8 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             }
             entry();
         }
+        if (opponentScreen)
+            flushOppSection();
         if (hudScreen && afterPosition && !listSizeAdded)
         {
             guest.setByte(keyBuffer, 0);
@@ -979,8 +1078,11 @@ constexpr x86::reg32 kLastMenuItem = 0x660bac;     // the item made last
 constexpr std::uint32_t kMenuItemCapacity = 2000;
 x86::reg32 s_listSizeMenu = 0;                     // the screen the slider was last seen on
 float s_listSizeOpened = 0.0f;                     // the size as that screen opened
+x86::reg32 s_difficultyMenu = 0;
+float s_difficultyOpened = 0.65f;
+constexpr x86::reg32 kSkillAddr = 0x6fd4f0;        // 1 Beginner, 0 Expert
 
-x86::reg32 listSizeSlider(Guest& guest, x86::reg32 menu)
+x86::reg32 findSliderByCodelink(Guest& guest, x86::reg32 menu, const char* target)
 {
     if (menu == 0)
         return 0;
@@ -991,10 +1093,32 @@ x86::reg32 listSizeSlider(Guest& guest, x86::reg32 menu)
         if (guest.dword(item + item::kType) == 0)
             break;
         const x86::reg32 name = guest.dword(item + item::kCodelink);
-        if (name != 0 && guest.holds(name, kListSizeCodelink))
-            return item;
+        if (name != 0)
+        {
+            // Scan space-separated codelink tokens directly in guest memory
+            std::string full;
+            for (x86::reg32 at = name; guest.byte(at) != 0 && full.size() < 256; ++at)
+                full += char(guest.byte(at));
+            std::size_t pos = 0;
+            while (pos < full.size())
+            {
+                while (pos < full.size() && full[pos] == ' ')
+                    ++pos;
+                std::size_t end = pos;
+                while (end < full.size() && full[end] != ' ')
+                    ++end;
+                if (end > pos && full.compare(pos, end - pos, target) == 0)
+                    return item;
+                pos = end;
+            }
+        }
     }
     return 0;
+}
+
+x86::reg32 listSizeSlider(Guest& guest, x86::reg32 menu)
+{
+    return findSliderByCodelink(guest, menu, kListSizeCodelink);
 }
 }  // namespace
 
@@ -1024,6 +1148,36 @@ void opponentListSizeFrame(Guest& guest, x86::reg32 menu)
     const float size = kListSizeLeast + value * (kListSizeMost - kListSizeLeast);
     if (SDL_fabsf(size - standingsSize()) > 0.001f)
         setStandingsSize(size, false);
+}
+
+/* Every frame of the menus (menuLoop): the opponent screen's linear Skill Level
+ * slider (0.0 Beginner -> 1.0 Aggressive), persisted to nfs3hp.ini on exit. */
+void opponentDifficultyFrame(Guest& guest, x86::reg32 menu)
+{
+    const x86::reg32 slider = aiBrainOn() ? findSliderByCodelink(guest, menu, kDifficultyCodelink) : 0;
+    if (slider == 0 || menu != s_difficultyMenu)
+    {
+        if (s_difficultyMenu != 0 && SDL_fabsf(aiDifficulty(guest.app()) - s_difficultyOpened) > 0.004f)
+            setAiDifficulty(aiDifficulty(guest.app()), true);
+        s_difficultyMenu = 0;
+        if (slider == 0)
+            return;
+        s_difficultyMenu = menu;
+        s_difficultyOpened = aiDifficulty(guest.app());
+        x86::reg32 bits;
+        std::memcpy(&bits, &s_difficultyOpened, 4);
+        guest.call(kSliderSetValue, args({ slider }, { bits, 0 }));
+        return;
+    }
+    guest.call(kSliderValue, args({ slider, 0 }));
+    const float value = SDL_clamp(float(guest.fpu().pop()), 0.0f, 1.0f);
+    if (SDL_fabsf(value - aiDifficulty(guest.app())) > 0.004f)
+    {
+        setAiDifficulty(value, true);
+        s_difficultyOpened = value;
+        guest.setDword(kSkillAddr, value < 0.5f ? 1u : 0u);
+        SDL_Log("[BRAIN] Skill Level slider -> %.2f (saved to nfs3hp.ini)", double(value));
+    }
 }
 }  // namespace fe
 

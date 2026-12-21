@@ -1,4 +1,5 @@
 #include <nfs3hp.h>
+#include "native_ai_brain.h"
 #include "native_track_imports.h"
 #include <lib/profiler.h>
 #include <SDL3/SDL.h>
@@ -355,6 +356,7 @@ x86::reg32 autoSteer(win32::WinApplication* app, AutoRace& a)
     json += std::string("  \"time\": ") + (word(app, auto_::kNight) ? "\"night\"" : "\"day\"") + ",\n";
     json += "  \"class\": " + jsonText(className(word(app, auto_::kOpponentClass))) + ",\n";
     json += std::string("  \"skill\": ") + (word(app, auto_::kSkill) ? "\"beginner\"" : "\"expert\"") + ",\n";
+    json += "  \"difficulty\": " + number(double(aiDifficulty(app))) + ",\n";
     json += "  \"settings\": {";
     for (x86::reg32 at = auto_::kSetupFrom; at <= auto_::kSetupTo; at += 4)
     {
@@ -470,10 +472,17 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
         put(auto_::kOpponentClass, x86::reg32(opponentClass));
     if (const char* skill = setting("NFS_AUTORACE_SKILL"))
         put(auto_::kSkill, SDL_strcasecmp(skill, "beginner") == 0 ? 1 : 0);
-    SDL_Log("[AUTORACE] into the race: %s, %u laps, %s, %s, opponents %s, %s",
+    if (const char* diff = setting("NFS_AUTORACE_DIFFICULTY"))
+    {
+        const float val = SDL_clamp(float(SDL_atof(diff)), 0.0f, 1.0f);
+        setAiDifficulty(val, false);
+        put(auto_::kSkill, val < 0.5f ? 1 : 0);
+    }
+    SDL_Log("[AUTORACE] into the race: %s, %u laps, %s, %s, opponents %s, %s (diff %.2f)",
             trackName(word(app, auto_::kTrack)).c_str(), unsigned(word(app, auto_::kLaps)),
             word(app, auto_::kWeather) ? "wet" : "dry", word(app, auto_::kNight) ? "night" : "day",
-            className(word(app, auto_::kOpponentClass)).c_str(), word(app, auto_::kSkill) ? "beginner" : "expert");
+            className(word(app, auto_::kOpponentClass)).c_str(), word(app, auto_::kSkill) ? "beginner" : "expert",
+            double(aiDifficulty(app)));
     return true;
 }
 

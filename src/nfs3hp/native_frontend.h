@@ -246,6 +246,12 @@ constexpr const char* kNitroCodelink = "CE_NITRO_PRESET";
 constexpr const char* kListSizeCodelink = "OPPONENT_LIST_SIZE";
 void opponentListSizeFrame(Guest& guest, x86::reg32 menu);
 
+/* Port: the Opponent screen's linear Skill Level slider (0.0 Beginner -> 1.0
+ * Aggressive), replacing the legacy two-option Skill Level button/cascade
+ * (native_frontend_menus.cpp, native_ai_brain.cpp). */
+constexpr const char* kDifficultyCodelink = "OPP_DIFFICULTY";
+void opponentDifficultyFrame(Guest& guest, x86::reg32 menu);
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */

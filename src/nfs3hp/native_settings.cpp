@@ -205,7 +205,17 @@ each one does.
 # NFS_MINIMAP_SCALE = 1
 
 [The opponents, the cops and the traffic]
+# NFS_AI_BRAIN = on
+# NFS_DIFFICULTY = 0.65
+# NFS_AI_GRIP_SCALE = 3.35
+# NFS_AI_BRAKE_SCALE = 1.55
+# NFS_AI_PULL_SCALE = 1.0
+# NFS_AI_REACT_SCALE = 1.0
+# NFS_AI_CORNER_FLOOR = 13
+# NFS_AI_TIRE_STIFF = 1.0
+# NFS_AI_NITRO_FILL = 0
 # NFS_AI_TUNE = on
+# Legacy AI switches (used only when NFS_AI_BRAIN = off):
 # NFS_AI_PACE = 1.06
 # NFS_AI_REALIGN = 1
 # NFS_AI_RAIN = 0.5

@@ -530,6 +530,7 @@ def main():
     ap.add_argument("--class", dest="cls", help="the opponents: AAA, AA, A, BB, B, CC, C, A-all, B-all, C-all "
                                                 "(your last setting when not given)")
     ap.add_argument("--skill", choices=["beginner", "expert"], help="the skill level (your last setting when not given)")
+    ap.add_argument("--difficulty", type=float, help="linear AI brain difficulty 0.0 (Beginner) to 1.0 (Aggressive)")
     ap.add_argument("--target", help="the target time for this track, laps, weather and time of day, e.g. 2:31.5; "
                                      "remembered for next time")
     ap.add_argument("--targets", action="store_true", help="list the targets remembered and stop")
@@ -557,6 +558,8 @@ def main():
     args.jobs = max(1, args.jobs)
     if args.cls and args.cls not in CLASSES:
         raise SystemExit(f"--class: one of {', '.join(CLASSES)}")
+    if args.difficulty is not None and not (0.0 <= args.difficulty <= 1.0):
+        raise SystemExit("--difficulty: a number from 0.0 to 1.0")
     search = args.search or ("grid" if args.grid else "sweep")
 
     targets = load_targets(args.game)
@@ -601,6 +604,8 @@ def main():
         race_env["NFS_AUTORACE_CLASS"] = args.cls
     if args.skill:
         race_env["NFS_AUTORACE_SKILL"] = args.skill
+    if args.difficulty is not None:
+        race_env["NFS_AUTORACE_DIFFICULTY"] = f"{args.difficulty:g}"
 
     # The races it will take, roughly (a skill-only switch counted once).
     def count_for(ps):
@@ -621,7 +626,8 @@ def main():
     print()
     print(bold("The opponents against your target"))
     print(f"  {cyan(key.replace('|', ', '))}, opponents {args.cls or 'as last set'}"
-          + (f", {args.skill}" if args.skill else ""))
+          + (f", {args.skill}" if args.skill else "")
+          + (f", difficulty {args.difficulty:g}" if args.difficulty is not None else ""))
     print(f"  target {bold(clock(target))}; goal: the fastest opponent within {args.gap:g} s of it")
     if params:
         source = "--grid" if args.grid else args.params.name
@@ -747,8 +753,10 @@ def main():
     verdict = green("within the goal") if s.get("within") else yellow("outside the goal")
     print(bold("Best: ") + f"the winner {clock(s['winner'])}, {signed(s['gap'])} s against the target "
           f"{clock(target)} -- " + verdict)
-    if params and best["settings"]:
+    if (params and best["settings"]) or args.difficulty is not None:
         print(dim(f"  for nfs3hp.ini ({key.replace('|', ', ')}, opponents {args.cls or 'as last set'}):"))
+        if args.difficulty is not None:
+            print(f"  NFS_DIFFICULTY = {args.difficulty:g}")
         defaults = {p.name: p.default for p in params}
         for k in [p.name for p in params if p.name in best["settings"]]:
             v = best["settings"][k]

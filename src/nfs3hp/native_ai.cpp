@@ -1,4 +1,5 @@
 #include "native_ai.h"
+#include "native_ai_brain.h"
 #include "native_nitro.h"
 #include "native_emp.h"
 #include "native_car_handling.h"
@@ -1111,6 +1112,10 @@ void signal(win32::WinApplication* app, x86::reg32 car, int i)
 {
     Opponent& o = s_opponents[i];
     const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    float brainWait = 2.0f;
+    const bool useBrain = aiBrainOn() && !networkRace(app) && !playersCar(app, car);
+    if (useBrain)
+        aiWantsFlash(i, brainWait);
     if (o.flashFrom >= 0)
     {
         const x86::sreg32 phase = (tick - o.flashFrom) / kFlashTicks;
@@ -1123,7 +1128,7 @@ void signal(win32::WinApplication* app, x86::reg32 car, int i)
         app->getMemory<x86::reg32>(car + 0x660) = o.flashKept;
         o.flashFrom = -1;
         o.behindFrom = tick;
-        o.behindWait = 3.0f;
+        o.behindWait = useBrain ? brainWait * 1.5f : 3.0f;
     }
     if (tick < x86::sreg32(app->getMemory<x86::reg32>(car + 0x65c)))
         return;
@@ -1185,7 +1190,7 @@ void signal(win32::WinApplication* app, x86::reg32 car, int i)
     else if (o.behindFrom >= 0 && tick - o.behindLast > kTicksPerSecond / 2)
     {
         o.behindFrom = -1;
-        o.behindWait = 2.0f;
+        o.behindWait = useBrain ? brainWait : 2.0f;
     }
     if (behind && o.behindFrom >= 0 && float(tick - o.behindFrom) >= o.behindWait * kTicksPerSecond)
     {
@@ -1792,32 +1797,36 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
         o.placed = true;
     }
     o.lastTick = tick;
-    forkAhead(app, car, i, node, tick);
-    /* After getting stuck it keeps to another line across the road for a
-     * while (unstick, below): the lane the game gives it, [+0x7b4], set each
-     * frame before sub_408870 steers it there. */
-    if (o.avoidUntil >= 0)
+    const bool brainManaged = aiBrainOn() && !networkRace(app) && !playersCar(app, car);
+    if (!brainManaged)
     {
-        if (tick < o.avoidUntil)
-            app->getMemory<float>(car + 0x7b4) = o.avoidLateral;
-        else
-            o.avoidUntil = -1;
-    }
-    else if (o.forkPast < 0 && !playersCar(app, car))
-    {
-        /* The racing line (racingLine): from the lane the game gave. */
-        const float lane = app->getMemory<float>(car + 0x7b4);
-        if (lane != o.laneWritten)
-            o.laneBase = lane;
-        const float fwd = app->getMemory<float>(car + 0x4f4);
-        o.laneWritten = racingLine(app, car, i, node, fwd < 0.0f ? -fwd : fwd, o.laneBase);
-        app->getMemory<float>(car + 0x7b4) = o.laneWritten;
-        dodge(app, car, i, node, tick, o.laneWritten);   // round the objects in the road
-    }
-    if (o.avoidUntil >= 0 && o.forkPast >= 0 && !playersCar(app, car))
-    {
-        float lane = app->getMemory<float>(car + 0x7b4);
-        dodge(app, car, i, node, tick, lane);
+        forkAhead(app, car, i, node, tick);
+        /* After getting stuck it keeps to another line across the road for a
+         * while (unstick, below): the lane the game gives it, [+0x7b4], set each
+         * frame before sub_408870 steers it there. */
+        if (o.avoidUntil >= 0)
+        {
+            if (tick < o.avoidUntil)
+                app->getMemory<float>(car + 0x7b4) = o.avoidLateral;
+            else
+                o.avoidUntil = -1;
+        }
+        else if (o.forkPast < 0 && !playersCar(app, car))
+        {
+            /* The racing line (racingLine): from the lane the game gave. */
+            const float lane = app->getMemory<float>(car + 0x7b4);
+            if (lane != o.laneWritten)
+                o.laneBase = lane;
+            const float fwd = app->getMemory<float>(car + 0x4f4);
+            o.laneWritten = racingLine(app, car, i, node, fwd < 0.0f ? -fwd : fwd, o.laneBase);
+            app->getMemory<float>(car + 0x7b4) = o.laneWritten;
+            dodge(app, car, i, node, tick, o.laneWritten);   // round the objects in the road
+        }
+        if (o.avoidUntil >= 0 && o.forkPast >= 0 && !playersCar(app, car))
+        {
+            float lane = app->getMemory<float>(car + 0x7b4);
+            dodge(app, car, i, node, tick, lane);
+        }
     }
     if (node > o.node)
     {
@@ -1825,6 +1834,7 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
         o.progressAt = tick;
         o.tries = 0;
     }
+    if (!brainManaged)
     {
         const float want = app->getMemory<float>(car + 0x7b0);
         if (want != o.wantWritten && want != o.wantCapped && want > 0.0f)
@@ -1866,17 +1876,18 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
             }
             o.wantCapped = cut;
         }
-        if (aiTracing() && (app->getMemory<x86::reg32>(car + kCarTouch) & kTouchKind) == kTouchWall
-            && tick - o.wallAt > 2 * kTicksPerSecond)
+    }
+    if (aiTracing() && (app->getMemory<x86::reg32>(car + kCarTouch) & kTouchKind) == kTouchWall
+        && tick - o.wallAt > 2 * kTicksPerSecond)
+    {
+        const float fwd = app->getMemory<float>(car + 0x4f4);
+        if (SDL_fabsf(fwd) >= 20.0f)
         {
-            const float fwd = app->getMemory<float>(car + 0x4f4);
-            if (SDL_fabsf(fwd) >= 20.0f)
-            {
-                o.wallAt = tick;
-                static int hits = 0;
-                SDL_Log("[AI] WALL HIT #%d car %d at %.0f km/h (aim %.1f) node %d, bend %.2f", ++hits, i,
-                        double(SDL_fabsf(fwd) * 3.6f), double(aim), int(node), double(bendAhead(app, node, 100.0f)));
-            }
+            o.wallAt = tick;
+            static int hits = 0;
+            SDL_Log("[AI] WALL HIT #%d car %d at %.0f km/h (aim %.1f) node %d, bend %.2f", ++hits, i,
+                    double(SDL_fabsf(fwd) * 3.6f), double(app->getMemory<float>(car + 0x7b0)), int(node),
+                    double(bendAhead(app, node, 100.0f)));
         }
     }
     // Hit head-on at speed: back on the road now, even in the air or in reverse.
@@ -2425,9 +2436,11 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
         {
             const float dx = place[0] - o.lastPlace[0], dy = place[1] - o.lastPlace[1], dz = place[2] - o.lastPlace[2];
             if (dx * dx + dy * dy + dz * dz > kResetJump * kResetJump)
+            {
                 o.resetUntil = tick + x86::sreg32(kBoostWithin * kTicksPerSecond);
                 if (tick >= kGo)
                     o.budget = SDL_max(o.budget, kResetShare);
+            }
         }
         for (int k = 0; k < 3; ++k)
             o.lastPlace[k] = place[k];
@@ -2447,7 +2460,8 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
     const bool settling = tick < kGo + x86::sreg32((kSettle + kStagger * float(i)) * kTicksPerSecond);
     if (settling && !startWindow && !o.lit && o.budget <= 0.0f)
         return;   // a moment after the start: no field of them lighting it for the straight at once
-    o.nitro = SDL_min(1.0f, o.nitro + dt / fill);
+    const float fillEffective = (aiBrainOn() && !networkRace(app)) ? aiNitroFillSeconds(app, i) : fill;
+    o.nitro = SDL_min(1.0f, o.nitro + dt / SDL_max(2.0f, fillEffective));
 
     const x86::sreg32 node = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
     const float forward = app->getMemory<float>(car + 0x4f4);
@@ -2499,20 +2513,25 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
         }
     }
 
+    const float cooldownSec = (aiBrainOn() && !networkRace(app))
+                                  ? kCooldown / SDL_clamp(aiNitroAggression(i), 0.7f, 1.35f)
+                                  : kCooldown;
+    if (!o.lit && o.budget > 0.0f && o.budget < 0.025f)
+        o.budget = 0.0f;
     if (o.lit)
     {
         if (o.sip <= 0.0f || o.nitro <= 0.0f || air || reversing || touching || turned > kStopHeading
             || bend > kStopBend || !clear)
             o.lit = false;
     }
-    else if (o.budget > 0.005f && o.nitro > 0.005f && !air && !reversing && !touching && clear && speed > kBoostLeastSpeed
+    else if (o.budget >= 0.025f && o.nitro >= SDL_min(o.budget, 0.10f) && !air && !reversing && !touching && clear && speed > kBoostLeastSpeed
              && turned < kBoostHeading && bendAhead(app, node, kLookShort) < kShortBend)
     {
         o.lit = true;
         o.budgeted = true;
         o.sip = SDL_min(o.budget, o.nitro);
         o.boostRest = tick + x86::sreg32(kBoostRest * kTicksPerSecond);
-        o.nitroRest = tick + x86::sreg32(kCooldown * kTicksPerSecond);
+        o.nitroRest = tick + x86::sreg32(cooldownSec * kTicksPerSecond);
         if (tick < o.resetUntil)
             o.resetUntil = -1;
         if (aiTracing())
@@ -2526,7 +2545,7 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
         o.lit = true;
         o.sip = kSip;
         o.boostRest = tick + x86::sreg32(kBoostRest * kTicksPerSecond);
-        o.nitroRest = tick + x86::sreg32(kCooldown * kTicksPerSecond);
+        o.nitroRest = tick + x86::sreg32(cooldownSec * kTicksPerSecond);
         if (tick < o.resetUntil)
             o.resetUntil = -1;   // one sip for it
         if (aiTracing())
@@ -2542,7 +2561,7 @@ void aiNitro(win32::WinApplication* app, x86::reg32 car, int i)
         {
             o.lit = true;
             o.sip = kSip;
-            o.nitroRest = tick + x86::sreg32(kCooldown * kTicksPerSecond);
+            o.nitroRest = tick + x86::sreg32(cooldownSec * kTicksPerSecond);
         }
     }
     if (o.lit)
@@ -2740,21 +2759,33 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
         if (cap > 0.0f && app->getMemory<float>(car + 0x7b0) > cap)
             app->getMemory<float>(car + 0x7b0) = cap;
     }
+    const bool useBrain = aiBrainOn() && aiTuned() && !networkRace(app) && racer && !playersCar(app, car);
     if (aiTuned() && !networkRace(app) && racer)
     {
         unstick(app, car, i);
         signal(app, car, i);
-        if (!playersCar(app, car))
+        if (!playersCar(app, car) && !useBrain)
             realign(app, car, i);
     }
     /* After the unstick, which starts a new race's state over (a full bottle
      * with it). */
     if (!networkRace(app) && racer && !playersCar(app, car))
     {
+        if (useBrain)
+        {
+            if (aiBrainDrive(app, cpu, car, i))
+            {
+                aiNitro(app, car, i);
+                return true;
+            }
+        }
         aiNitro(app, car, i);
-        rubberTick(app, car, i);
-        gripTick(app, car, i);
-        gyroTick(app, car, i);
+        if (!useBrain)
+        {
+            rubberTick(app, car, i);
+            gripTick(app, car, i);
+            gyroTick(app, car, i);
+        }
     }
     if (aiTracing())
     {
@@ -2791,6 +2822,17 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
         }
     }
     return false;
+}
+
+int aiLearnedHazards(win32::WinApplication* app, BrainHazard* out, int maxCount)
+{
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(0x5dd940));
+    if (count != s_hazardNodes)
+        return 0;
+    const int n = SDL_min(s_hazardCount, maxCount);
+    for (int k = 0; k < n; ++k)
+        out[k] = { s_hazards[k].x, s_hazards[k].z, s_hazards[k].radius };
+    return n;
 }
 
 /* How hard an opponent's nitro burns, 0 to 1 (aiNitro, above): for the flames
@@ -2833,8 +2875,9 @@ bool aiPull(win32::WinApplication* app, x86::CPU& cpu)
     }
     // Port: the difficulty a notch up, each driver's own pull (above), and
     // Beginner's opponents quicker (beginnerPace).  Racers only ([+0x200] & 8),
-    // not the traffic or the cops.
-    if (aiTuned() && !networkRace(app) && opponentIndex(car) >= 0 && (app->getMemory<x86::reg8>(car + 0x200) & 8))
+    // not the traffic or the cops.  Disabled when NFS_AI_BRAIN is on so real
+    // car acceleration curves and top speeds are respected.
+    if (aiTuned() && !aiBrainOn() && !networkRace(app) && opponentIndex(car) >= 0 && (app->getMemory<x86::reg8>(car + 0x200) & 8))
     {
         float scale = aiPace() * driverOf(app, car).pull * beginnerPace(app);
         // The rain's tenth off the pull, given back as NFS_AI_RAIN says (rainPull).
