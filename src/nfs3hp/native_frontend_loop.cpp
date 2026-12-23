@@ -891,7 +891,10 @@ x86::reg32 drawItems(Guest& guest, x86::reg32 menu)
             const x86::reg32 item = itemAt(index);
             if (signedWord(guest, item + kPriority) != layer)
                 continue;
-            const x86::reg32 isSelected = index == firstItem(guest, menu) + selected(guest, menu) ? 1 : 0;
+            if (fe::vinylMenuHidesItem(guest, item))   // Port: the vinyl editor has the screen
+                continue;
+            const x86::reg32 isSelected = index == firstItem(guest, menu) + selected(guest, menu)
+                                                  || fe::vinylMenuTurnsCar(guest, item) ? 1 : 0;
             if (guest.dword(item + kOnDraw) != 0 && (guest.byte(item + fe::item::kFlags) & fe::item::kHidden) == 0)
             {
                 const x86::reg32 drawn = guest.call(guest.dword(item + kOnDraw), fe::args({ item, isSelected }));
@@ -1464,6 +1467,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             fe::opponentListSizeFrame(guest, guest.dword(kCurrentMenu));
             fe::opponentDifficultyFrame(guest, guest.dword(kCurrentMenu));   // Port: linear AI difficulty slider
             fe::timeOfDayFrame(guest, guest.dword(kCurrentMenu));            // Port: 24-hour Time of Day selector
+            fe::tuningStatsFrame(guest, guest.dword(kCurrentMenu));   // Port: the tuned car's stats, live
             guest.call(kFitRaceSettings);
             tracks::syncTrackChoice(guest);
             if (guest.dword(action) == 0)
@@ -1477,7 +1481,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
                 guest.call(kPassItems, fe::args({ guest.dword(kCurrentMenu) }));
                 guest.call(kPresentFrame);
                 const std::uint8_t noHelp = guest.byte(kNoHelpFlags);
-                if ((noHelp & 0x10) == 0 && (noHelp & 0x20) == 0)
+                if ((noHelp & 0x10) == 0 && (noHelp & 0x20) == 0 && !fe::vinylMenuIsOpen())
                     guest.call(kDrawHelp);
                 guest.call(kEndFrame);
             }
@@ -1572,8 +1576,7 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
         }
 
         // The screen left.
-        if (fe::vinylMenuIsOpen())
-            fe::closeVinylMenu(false);
+        fe::leaveVinylMenu(guest);
         if (guest.dword(kScreenShapes) != 0)
         {
             guest.call(kFree, fe::args({ guest.dword(kScreenShapes) }));

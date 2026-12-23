@@ -681,7 +681,7 @@ static const char g_fragmentShader[] =
 "        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
 "        float x = clamp(dot(P, u_level) / u_heightFog.y, -4.0, 8.0);"
 "        float m = abs(x) < 1e-3 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;"
-"        m = clamp(mix(1.0, m, u_heightFog.x), 0.5, 2.5);"
+"        m = clamp(mix(1.0, m, u_heightFog.x), 0.65, 1.45);"
 "        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
 "    }"
 "    if (fog > 0.001) {"
@@ -689,7 +689,15 @@ static const char g_fragmentShader[] =
 "            vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
 "            if (u_gamma != 1.0)"
 "                sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
-"            fogColor = mix(u_fogColor, sky, u_haze);"
+"            float skyL = dot(sky, vec3(0.299, 0.587, 0.114));"
+"            sky = mix(vec3(skyL), sky, 0.45);"
+"            fogColor = mix(u_fogColor, sky, u_haze * 0.75);"
+"        }"
+"        float fogL = dot(fogColor, vec3(0.299, 0.587, 0.114));"
+"        float coolExcess = max(fogColor.b - fogColor.r, 0.0);"
+"        if (coolExcess > 0.0) {"
+"            float damp = clamp(coolExcess * 3.8, 0.0, 0.78);"
+"            fogColor = mix(fogColor, vec3(fogL), damp);"
 "        }"
 "        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
 "    }"
@@ -887,7 +895,7 @@ static const char g_modelFragmentShader[] =
 "        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
 "        float x = clamp(dot(P, u_level) / u_heightFog.y, -4.0, 8.0);"
 "        float m = abs(x) < 1e-3 ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;"
-"        m = clamp(mix(1.0, m, u_heightFog.x), 0.5, 2.5);"
+"        m = clamp(mix(1.0, m, u_heightFog.x), 0.65, 1.45);"
 "        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
 "    }"
 "    if (fog > 0.001) {"
@@ -896,7 +904,15 @@ static const char g_modelFragmentShader[] =
 "            vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
 "            if (u_gamma != 1.0)"
 "                sky = pow(max(sky, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
-"            fogColor = mix(u_fogColor, sky, u_haze);"
+"            float skyL = dot(sky, vec3(0.299, 0.587, 0.114));"
+"            sky = mix(vec3(skyL), sky, 0.45);"
+"            fogColor = mix(u_fogColor, sky, u_haze * 0.75);"
+"        }"
+"        float fogL = dot(fogColor, vec3(0.299, 0.587, 0.114));"
+"        float coolExcess = max(fogColor.b - fogColor.r, 0.0);"
+"        if (coolExcess > 0.0) {"
+"            float damp = clamp(coolExcess * 3.8, 0.0, 0.78);"
+"            fogColor = mix(fogColor, vec3(fogL), damp);"
 "        }"
 "        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
 "    }"
@@ -1000,11 +1016,17 @@ static const char g_backdropFragmentShader[] =
 "    if (k == 1) return texture(u_layerColor1, uv);"
 "    return texture(u_layerColor2, uv);"
 "}"
-"vec3 sampleLayerNormal(int k, vec2 uv)"
+"vec4 sampleLayerColorLod(int k, vec2 uv, float lod)"
 "{"
-"    if (k == 0) return texture(u_layerNormal0, uv).rgb;"
-"    if (k == 1) return texture(u_layerNormal1, uv).rgb;"
-"    return texture(u_layerNormal2, uv).rgb;"
+"    if (k == 0) return textureLod(u_layerColor0, uv, lod);"
+"    if (k == 1) return textureLod(u_layerColor1, uv, lod);"
+"    return textureLod(u_layerColor2, uv, lod);"
+"}"
+"vec4 sampleLayerNormal(int k, vec2 uv)"
+"{"
+"    if (k == 0) return texture(u_layerNormal0, uv);"
+"    if (k == 1) return texture(u_layerNormal1, uv);"
+"    return texture(u_layerNormal2, uv);"
 "}"
 "void main()"
 "{"
@@ -1025,6 +1047,10 @@ static const char g_backdropFragmentShader[] =
 "    float tanSpan = max(tanTop - tanBot, 1e-4);"
 "    vec3 lightDir = normalize(u_lightDir);"
 "    float sunAlign = pow(max(dot(rayDir, lightDir), 0.0), 5.0);"
+"    float hzL = dot(horizonHaze, vec3(0.299, 0.587, 0.114));"
+"    vec3 mistyHorizon = mix(vec3(hzL), horizonHaze, 0.72);"
+"    vec3 valleyTop = mix(u_earthColor, mistyHorizon, 0.78);"
+"    vec3 valleyDeep = mix(u_earthColor, mistyHorizon * 0.50, 0.45);"
 "    vec4 outColor = vec4(0.0);"
 "    float vertParallax[3];"
 "    vertParallax[0] = 0.04; vertParallax[1] = 0.09; vertParallax[2] = 0.16;"
@@ -1048,35 +1074,80 @@ static const char g_backdropFragmentShader[] =
 "        float tanElev = (hY - refY) / max(effDist, 1.0);"
 "        float v = (tanTop - tanElev) / tanSpan + u_layerVertOffset[k];"
 "        if (v < -0.02) continue;"
+"        float mistWave = 0.020 * sin(u * kTwoPi * 3.0 + float(k) * 1.7)"
+"                       + 0.012 * sin(u * kTwoPi * 7.0 - float(k) * 2.3)"
+"                       + 0.006 * sin(u * kTwoPi * 13.0 + 0.9);"
+"        float edgeFade = smoothstep(0.75 + mistWave, 0.975 + mistWave * 0.35, v);"
+"        float deepT = smoothstep(tanBot + 0.03 * tanSpan, tanBot - 0.55 * tanSpan, tanElev);"
+"        float wisp = 0.5 + 0.5 * sin(u * kTwoPi * 5.0 + deepT * 5.5) * cos(u * kTwoPi * 9.0 - deepT * 3.0);"
+"        vec3 valleyMist = mix(valleyTop, valleyDeep, deepT);"
+"        valleyMist *= 1.0 + (wisp - 0.5) * 0.045 * (1.0 - deepT * 0.55);"
+"        if (edgeFade >= 0.999) {"
+"            vec4 src = vec4(valleyMist, 1.0);"
+"            outColor = src + outColor * (1.0 - src.a);"
+"            continue;"
+"        }"
 "        vec2 uv = vec2(u, clamp(v, 0.0, 1.0));"
 "        vec4 tex = sampleLayerColor(k, uv);"
+"        if (edgeFade > 0.01) {"
+"            vec3 blurred = sampleLayerColorLod(k, uv, mix(1.5, 4.5, edgeFade)).rgb;"
+"            tex.rgb = mix(tex.rgb, blurred, edgeFade * 0.65);"
+"        }"
 "        float topFade = smoothstep(-0.02, 0.015, v);"
 "        float alpha = tex.a * topFade;"
 "        if (alpha <= 0.003) continue;"
-"        vec3 nrmS = sampleLayerNormal(k, uv);"
-"        float nx = nrmS.r * 2.0 - 1.0;"
-"        float ny = nrmS.g;"
-"        float nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.05));"
-"        float ao = mix(0.45, 1.0, nrmS.b);"
+"        vec4 nrmS = sampleLayerNormal(k, uv);"
+"        float nx = (nrmS.r * 2.0 - 1.0) * (1.0 - edgeFade);"
+"        float ny = (nrmS.g * 2.0 - 1.0) * (1.0 - edgeFade);"
+"        float nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.08));"
+"        float ao = mix(mix(0.28, 1.0, nrmS.b), 0.85, edgeFade);"
+"        float height0 = nrmS.a;"
 "        vec3 front = -normalize(vec3(hXZ.x, 0.0, hXZ.y));"
 "        vec3 tang = vec3(-front.z, 0.0, front.x);"
 "        vec3 N = normalize(tang * nx + vec3(0.0, ny, 0.0) + front * nz);"
-"        float wrapNdotL = clamp((dot(N, lightDir) + 0.25) / 1.25, 0.0, 1.0);"
-"        vec3 lit = tex.rgb * (u_ambientColor * ao + u_sunColor * wrapNdotL);"
-"        float ridgeFactor = smoothstep(0.45, 0.05, v);"
+"        float rawNdotL = dot(N, lightDir);"
+"        float diff = clamp((rawNdotL + 0.08) / 1.08, 0.0, 1.0);"
+"        float sunLum = dot(u_sunColor, vec3(0.299, 0.587, 0.114));"
+"        float ambLum = dot(u_ambientColor, vec3(0.299, 0.587, 0.114));"
+"        float shadowEnable = clamp((sunLum / max(sunLum + ambLum, 1e-4) - 0.36) * 2.4, 0.0, 1.0);"
+"        float shadow = 1.0;"
+"        if (diff > 0.01 && shadowEnable > 0.02) {"
+"            float sunU = dot(lightDir, tang);"
+"            float sunY = lightDir.y;"
+"            float sunZ = dot(lightDir, front);"
+"            vec2 marchDir = vec2(sunU * 0.0042, -sunY * 0.024);"
+"            float raySlope = mix(0.018, 0.095, clamp(max(sunZ, 0.0) * 0.70 + sunY * 0.50, 0.0, 1.0));"
+"            float steps[6];"
+"            steps[0] = 1.0; steps[1] = 2.1; steps[2] = 3.6;"
+"            steps[3] = 5.5; steps[4] = 8.0; steps[5] = 11.0;"
+"            float occ = 0.0;"
+"            for (int s = 0; s < 6; ++s) {"
+"                float st = steps[s];"
+"                vec2 suv = uv + marchDir * st;"
+"                if (suv.y < 0.0) break;"
+"                float hSample = sampleLayerNormal(k, suv).a;"
+"                float delta = hSample - (height0 + raySlope * st);"
+"                if (delta > 0.0) {"
+"                    float pen = clamp(delta * (5.2 / (1.0 + st * 0.22)), 0.0, 1.0);"
+"                    occ = max(occ, pen);"
+"                }"
+"            }"
+"            shadow = 1.0 - occ * (0.82 * shadowEnable);"
+"        }"
+"        shadow = mix(shadow, 1.0, edgeFade);"
+"        vec3 lit = tex.rgb * (u_ambientColor * ao + u_sunColor * (diff * shadow));"
+"        float ridgeFactor = smoothstep(0.48, 0.05, v) * (0.65 + 0.55 * height0);"
 "        lit += u_rimColor * (u_rimStrength * sunAlign * ridgeFactor);"
 "        float baseHaze = clamp(u_layerHaze[k] + u_fogDensity * (0.28 + 0.35 * (1.0 - float(k) * 0.35)), 0.0, 0.88);"
-"        float bottomMist = smoothstep(0.65, 1.05, v) * 0.28;"
-"        float hazeAmt = clamp(baseHaze + bottomMist * (1.0 - baseHaze), 0.0, 0.92);"
+"        float bottomMist = smoothstep(0.65, 1.05, v) * 0.18;"
+"        float depthHaze = (1.0 - height0) * (0.14 * (1.0 - float(k) * 0.35));"
+"        float hazeAmt = clamp(baseHaze + (bottomMist + depthHaze) * (1.0 - baseHaze), 0.0, 0.92);"
 "        vec3 layerRgb = mix(lit, horizonHaze, hazeAmt);"
-"        if (v > 1.0) {"
-"            float botBlend = smoothstep(1.0, 1.45, v);"
-"            layerRgb = mix(layerRgb, mix(u_earthColor, horizonHaze, 0.35), botBlend);"
-"        }"
 "        if (u_emissiveWeight[k] > 0.5 && u_emissiveStrength > 0.001 && v <= 1.02) {"
 "            vec3 em = sampleLayerEmissive(k, uv);"
-"            layerRgb += em * (u_emissiveStrength * (1.0 - hazeAmt * 0.55));"
+"            layerRgb += em * (u_emissiveStrength * (1.0 - hazeAmt * 0.55) * (1.0 - edgeFade));"
 "        }"
+"        layerRgb = mix(layerRgb, valleyMist, edgeFade * edgeFade * (3.0 - 2.0 * edgeFade));"
 "        vec4 src = vec4(layerRgb * alpha, alpha);"
 "        outColor = src + outColor * (1.0 - src.a);"
 "    }"
@@ -1090,6 +1161,7 @@ struct ThrashDraw
     x86::reg32                          vertexCount;
     std::vector<ThrashRenderer::Batch>  batches;
     std::vector<ThrashRenderer::BackdropPass> backdropPasses;
+    std::vector<ThrashRenderer::InFrameOverlay> inFrameOverlays;
     std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
     std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
     std::vector<std::vector<ThrashVinylLayer>> vinylLayerSets;
@@ -2011,6 +2083,18 @@ void ThrashRenderer::drawBackdrop(const BackdropPass& pass)
     m_backdropPasses.push_back(copy);
 }
 
+void ThrashRenderer::drawOverlayInFrame(std::shared_ptr<const Overlay> overlay, int layer)
+{
+    if (!overlay || layer < 0 || layer >= OverlayLayerCount)
+        return;
+    flush();
+    InFrameOverlay here;
+    here.afterBatch = x86::reg32(m_batches.size());
+    here.layer = layer;
+    here.overlay = std::move(overlay);
+    m_inFrameOverlays.push_back(std::move(here));
+}
+
 void ThrashRenderer::drawBackdropPass(const ThrashDraw& draw, const BackdropPass& pass, int targetW, int targetH,
                                       float sx, float sy)
 {
@@ -2092,6 +2176,9 @@ void ThrashRenderer::drawBackdropPass(const ThrashDraw& draw, const BackdropPass
         glDisable(GL_SCISSOR_TEST);
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    // If a fogged cloud batch captured u_sky before the backdrop drew, refresh it now.
+    if (!m_hudBegun && m_skyTaken && m_haze > 0.0f)
+        takeSky(targetW, targetH);
 
     // Restore texture units expected by m_program.
     glActiveTexture(GL_TEXTURE1);
@@ -2634,6 +2721,8 @@ void ThrashRenderer::renderPending()
     draw->vertexCount = m_vertexCount;
     draw->batches.swap(m_batches);
     draw->backdropPasses.swap(m_backdropPasses);
+    draw->inFrameOverlays.swap(m_inFrameOverlays);
+    m_inFrameOverlays.clear();
     draw->modelInstances.swap(m_modelInstances);
     draw->modelGroups.swap(m_modelGroups);
     draw->vinylLayerSets.swap(m_vinylLayerSets);
@@ -3805,7 +3894,14 @@ NFS_SUN_SHADOW_GLSL
 "        c = mix(vec3(luma(c)), c, u_grade.x) * u_tint;"
 "    }"
 "    c = snowOnScreen(v_uv, c);"
-"    o_color = vec4(clamp(c, 0.0, 1.0), 1.0);"
+"    vec3 cPos = max(c, vec3(0.0));"
+"    float peak = max(cPos.r, max(cPos.g, cPos.b));"
+"    if (peak > 0.90) {"
+"        float over = peak - 0.90;"
+"        float compressed = 0.90 + 0.092 * (over / (over + 0.092));"
+"        cPos *= compressed / peak;"
+"    }"
+"    o_color = vec4(clamp(cPos, 0.0, 0.992), 1.0);"
 "}";
 
 /* The object shadows' rays, at half size (NFS_SHADOW_HALF): sunShadow's march
@@ -6650,8 +6746,25 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             maskBound = 0;
         }
     };
+    std::size_t nextInFrameOverlay = 0;
+    auto runInFrameOverlays = [&](x86::reg32 atBatch) {
+        while (nextInFrameOverlay < draw.inFrameOverlays.size()
+               && draw.inFrameOverlays[nextInFrameOverlay].afterBatch <= atBatch)
+        {
+            const InFrameOverlay& here = draw.inFrameOverlays[nextInFrameOverlay++];
+            std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> one;
+            one[std::size_t(here.layer)] = here.overlay;
+            glDisable(GL_SCISSOR_TEST);
+            drawOverlays(one, int(draw.width), int(draw.height));
+            bindTarget();
+            previous = nullptr;   // every state set again by the next batch
+            scissor = false;
+            fogTable = -1;
+        }
+    };
     runBackdropPasses(0);
     runModelGroups(0);
+    runInFrameOverlays(0);
     static const bool s_vinylTrace = []() {
         const char* env = SDL_getenv("NFS_VINYLS_TRACE");
         return env && *env && SDL_strcmp(env, "0") != 0;
@@ -7147,7 +7260,9 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         first = batch.end;
         runBackdropPasses(x86::reg32(bi + 1));
         runModelGroups(x86::reg32(bi + 1));
+        runInFrameOverlays(x86::reg32(bi + 1));
     }
+    runInFrameOverlays(x86::reg32(draw.batches.size()));
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -7706,6 +7821,7 @@ void ThrashRenderer::swap()
                 m_batches.clear();
                 m_modelInstances.clear();
                 m_modelGroups.clear();
+                m_inFrameOverlays.clear();
                 m_vinylLayerSets.clear();
                 m_vinylLayerSetDirty = true;
                 m_modelGroupStart = 0;
@@ -7733,7 +7849,7 @@ void ThrashRenderer::swap()
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
     for (std::size_t k = 0; k < overlays.size(); ++k)
     {
-        if (m_raceView || k == OverlayMenu || k == OverlayVinylMenu)
+        if (m_raceView || k == OverlayMenu)
             overlays[k] = m_overlays[k];
         if (m_overlayOneFrame[k])
             m_overlays[k].reset();
@@ -7779,7 +7895,7 @@ void ThrashRenderer::swap()
             sceneUp(frameW, frameH);
         // Over the HUD, after the reflection was taken of the frame without it.
         gputimer::mark("HUD");
-        if (m_sceneDrawn || overlays[OverlayMenu] || overlays[OverlayVinylMenu])
+        if (m_sceneDrawn || overlays[OverlayMenu])
             drawOverlays(overlays, frameW, frameH);
         gputimer::mark("overlays");
         m_gpuFrameBegun = false;

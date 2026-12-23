@@ -74,6 +74,9 @@
 namespace nfs3hp
 {
 
+void standingsClearMarkers();                                  // native_standings.cpp
+void standingsSetMarker(x86::reg32 car, float x, float y);
+
 /* Whether the track it names rains or snows (nfs3hp_main.cpp, the weather's
  * "type" in its 3trNNw.hrz: 1 rain, 2 snow). */
 bool trackRains(x86::reg32 track);
@@ -3134,6 +3137,48 @@ void markTargets(win32::WinApplication* app, x86::reg32 view)
     }
 }
 
+/* The opponents' markers (native_standings.cpp): a point kMarkerHeight over
+ * each racer's centre, along its up, projected into the main view as
+ * markTargets projects (the view's matrix at +0x44, its place at +0x38, the
+ * projection at [0x56009c..a8]) and handed over in the game's pixels where it
+ * falls on the picture, in front of the camera.  The player's car is handed
+ * over too; the HUD leaves it out. */
+void markOpponents(win32::WinApplication* app, x86::reg32 view)
+{
+    constexpr float kMarkerHeight = 1.4f;       // metres over the car's centre
+    constexpr float kNearest = 0.3f;            // in front of the camera by at least this
+    constexpr x86::reg32 kRacers = 0x5efc48, kRacerCount = 0x5efda0, kMostRacers = 16;
+    standingsClearMarkers();
+    if (!view)
+        return;
+    auto f = [app](x86::reg32 address) { return app->getMemory<float>(address); };
+    const float* m = &app->getMemory<float>(view + 0x44);
+    const float t[3] = { f(view + 0x38), f(view + 0x3c), f(view + 0x40) };
+    const float k1 = f(0x56009c), k2 = f(0x5600a0), c1 = f(0x5600a4), c2 = f(0x5600a8);
+    const float hudW = float(app->getMemory<x86::reg32>(0x7cdac8)), hudH = float(app->getMemory<x86::reg32>(0x7cdacc));
+    const x86::reg32 count = SDL_min(app->getMemory<x86::reg32>(kRacerCount), kMostRacers);
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const x86::reg32 car = app->getMemory<x86::reg32>(kRacers + k * 4);
+        if (!car)
+            continue;
+        float p[3];
+        for (int i = 0; i < 3; ++i)
+        {
+            const x86::reg32 o = 4 * x86::reg32(i);
+            p[i] = f(car + 0x98 + o) + f(car + 0xcc + o) * kMarkerHeight;
+        }
+        const float x = p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + t[0];
+        const float y = p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + t[1];
+        const float z = p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + t[2];
+        if (!(z > kNearest))
+            continue;
+        const float sx = k1 * x / z + c1, sy = k2 * y / z + c2;
+        if (sx >= 0.0f && sx <= hudW && sy >= 0.0f && sy <= hudH)
+            standingsSetMarker(car, sx, sy);
+    }
+}
+
 void particlesFrame(win32::WinApplication* app, x86::reg32 view)
 {
     s_frameOn = false;
@@ -3170,6 +3215,7 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
     }
     pursuitFrame(app, s_teeth);   // Hot Pursuit's spike strips, their spikes drawn with them
     markTargets(app, view);       // the EMP's target and the chase's, boxed on the HUD
+    markOpponents(app, view);     // the opponents' markers (native_standings.cpp)
     s_showTrails = trailsOn() && app->getMemory<x86::reg32>(0x6fd3b0) != 1;
     s_showFlames = exhaustFlamesOn();
     s_showCops = copLightsSetting() > 0.0f;

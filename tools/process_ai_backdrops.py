@@ -36,13 +36,13 @@ NW, NH = 2048, 256
 #   layer0 = far vista (radius + r0), layer1 = near foreground (radius + r1)
 #   layer2 radius/haze kept as dummy values in backdrops.txt for format compatibility.
 TRACK_CONFIG = {
-    0: dict(name="Hometown",       radii=(3200, 950, 500),  haze=(0.22, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="foliage_broad", near_frac=0.25, nrm_scale=5.5, ny_bias=0.34, valley_village=True),
-    1: dict(name="Redrock Ridge",  radii=(3400, 1000, 500), haze=(0.24, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="talus",         near_frac=0.24, nrm_scale=8.5, ny_bias=0.18, valley_village=False),
-    3: dict(name="Rocky Pass",     radii=(3600, 1050, 500), haze=(0.26, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="ai",            near_frac=0.42, nrm_scale=8.0, ny_bias=0.28, valley_village=False),
-    4: dict(name="Country Woods",  radii=(3200, 950, 500),  haze=(0.24, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="foliage_pine",  near_frac=0.24, nrm_scale=5.8, ny_bias=0.36, valley_village=True),
-    5: dict(name="Lost Canyons",   radii=(3400, 1000, 500), haze=(0.24, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="talus",         near_frac=0.24, nrm_scale=8.5, ny_bias=0.18, valley_village=False),
-    7: dict(name="The Summit",     radii=(3800, 1100, 500), haze=(0.28, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="foliage_pine",  near_frac=0.27, nrm_scale=8.8, ny_bias=0.30, valley_village=False),
-    8: dict(name="Empire City",    radii=(3400, 1000, 500), haze=(0.18, 0.00, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="none",          near_frac=0.00, nrm_scale=6.0, ny_bias=0.16, valley_village=False),
+    0: dict(name="Hometown",       radii=(3200, 950, 500),  haze=(0.22, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="foliage_broad", near_frac=0.25, archetype="hills",         delight=0.14, nrm_scale=7.5,  ny_bias=0.26, ao_strength=0.72, valley_village=True),
+    1: dict(name="Redrock Ridge",  radii=(3400, 1000, 500), haze=(0.24, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="talus",         near_frac=0.24, archetype="canyon",        delight=0.16, nrm_scale=10.5, ny_bias=0.14, ao_strength=0.82, valley_village=False),
+    3: dict(name="Rocky Pass",     radii=(3600, 1050, 500), haze=(0.26, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="ai",            near_frac=0.42, archetype="alpine",        delight=0.16, nrm_scale=10.5, ny_bias=0.22, ao_strength=0.82, valley_village=False),
+    4: dict(name="Country Woods",  radii=(3200, 950, 500),  haze=(0.24, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="foliage_pine",  near_frac=0.24, archetype="alpine_forest", delight=0.15, nrm_scale=8.2,  ny_bias=0.28, ao_strength=0.78, valley_village=True),
+    5: dict(name="Lost Canyons",   radii=(3400, 1000, 500), haze=(0.24, 0.05, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="talus",         near_frac=0.24, archetype="canyon",        delight=0.16, nrm_scale=10.5, ny_bias=0.14, ao_strength=0.82, valley_village=False),
+    7: dict(name="The Summit",     radii=(3800, 1100, 500), haze=(0.28, 0.06, 0.0), voff=(0.00, 0.00, 0.00), emask=0b000, near_mode="foliage_pine",  near_frac=0.27, archetype="alpine",        delight=0.16, nrm_scale=11.0, ny_bias=0.22, ao_strength=0.84, valley_village=False),
+    8: dict(name="Empire City",    radii=(3400, 1000, 500), haze=(0.18, 0.00, 0.0), voff=(0.00, 0.00, 0.00), emask=0b001, near_mode="none",          near_frac=0.00, archetype="city",          delight=0.10, nrm_scale=9.0,  ny_bias=0.06, ao_strength=0.78, valley_village=False),
 }
 
 
@@ -216,25 +216,179 @@ def cap_snow_brightness(rgb, max_lum=0.84):
     return np.clip(rgb * scale[:, :, None], 0.0, 1.0)
 
 
-def compute_normal_ao(rgb, alpha, nrm_scale=6.5, ny_bias=0.28):
-    """Derive seamless half-res (NH x NW) RGB8 normal/AO map from AI luminance structure."""
+def norm_gauss(arr, mask, sigma):
+    """Sky-masked normalized Gaussian blur (wraps horizontally, clamps vertically)."""
+    num = gaussian_filter(arr * mask, sigma=sigma, mode=("nearest", "wrap"))
+    den = gaussian_filter(mask, sigma=sigma, mode=("nearest", "wrap"))
+    return num / np.maximum(den, 1e-4)
+
+
+def delight_albedo(rgb, alpha, strength=0.14):
+    """Gently flatten broad baked illumination gradients while preserving color richness.
+    Ported from tile-generator/src/engine/pbrGenerator.js delighting stage.
+    """
+    if strength <= 0.005:
+        return rgb
+    mask = (alpha > 0.5).astype(np.float32)
+    if float(mask.sum()) < 16.0:
+        return rgb
     lum = luma(rgb)
-    # Multi-scale height proxy (broad mountain ridges + medium rock/canopy relief)
-    broad = gaussian_filter(lum, sigma=(7.0, 10.0), mode=("nearest", "wrap"))
-    mid = gaussian_filter(lum, sigma=(2.2, 2.8), mode=("nearest", "wrap"))
-    hf = broad * 0.65 + mid * 0.35
-    dx = (np.roll(hf, -1, axis=1) - np.roll(hf, 1, axis=1)) * 0.5
-    dy = np.zeros_like(hf)
-    dy[1:-1] = (hf[2:] - hf[:-2]) * 0.5
-    nx = np.clip(-dx * nrm_scale * 2.5, -0.88, 0.88)
-    ny = np.clip(dy * nrm_scale * 1.4 + ny_bias, 0.0, 0.92)
-    macro = gaussian_filter(lum, sigma=(14.0, 18.0), mode=("nearest", "wrap"))
-    cavity = np.clip((lum - macro) * 2.4, -1.0, 1.0)
-    yy = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
-    ao = np.clip(0.86 + cavity * 0.24 - 0.16 * (yy ** 2.0), 0.36, 1.0)
-    packed = np.stack([nx * 0.5 + 0.5, ny, ao], axis=-1)
-    im = Image.fromarray(np.clip(packed * 255.0, 0, 255).astype(np.uint8), "RGB")
-    return np.asarray(im.resize((NW, NH), Image.LANCZOS), dtype=np.uint8)
+    mean_luma = float((lum * mask).sum() / mask.sum())
+    low_freq = norm_gauss(lum, mask, sigma=(28.0, 48.0))
+    shift = (mean_luma - low_freq) * strength * 0.85
+    weight = np.clip((alpha - 0.2) / 0.3, 0.0, 1.0)
+    return np.clip(rgb + (shift * weight)[:, :, None], 0.0, 1.0)
+
+
+def scharr_grad(arr):
+    """3x3 Scharr gradient with seamless horizontal wrap and clamped vertical edges."""
+    p = np.pad(arr, ((1, 1), (0, 0)), mode="edge")
+    tl = np.roll(p[:-2, :], 1, axis=1)
+    tc = p[:-2, :]
+    tr = np.roll(p[:-2, :], -1, axis=1)
+    ml = np.roll(p[1:-1, :], 1, axis=1)
+    mr = np.roll(p[1:-1, :], -1, axis=1)
+    bl = np.roll(p[2:, :], 1, axis=1)
+    bc = p[2:, :]
+    br = np.roll(p[2:, :], -1, axis=1)
+    gx = ((3.0 * tr + 10.0 * mr + 3.0 * br) - (3.0 * tl + 10.0 * ml + 3.0 * bl)) / 32.0
+    gy = ((3.0 * bl + 10.0 * bc + 3.0 * br) - (3.0 * tl + 10.0 * tc + 3.0 * tr)) / 32.0
+    return gx, gy
+
+
+def compute_depth_normal_ao(rgb, alpha, archetype="alpine", nrm_scale=10.5, ny_bias=0.22, ao_strength=0.82):
+    """Derive seamless half-res (NH x NW) RGBA8 map:
+      R = nx * 0.5 + 0.5  (multi-scale 3x3 Scharr normal X)
+      G = ny * 0.5 + 0.5  (multi-scale 3x3 Scharr normal Y)
+      B = ao              (multi-radius cavity ambient occlusion)
+      A = H               (panoramic relief/depth map; 0 in sky so sky never casts shadows)
+    """
+    h, w, _ = rgb.shape
+    lum = luma(rgb)
+    mask = (alpha > 0.35).astype(np.float32)
+    yy_px = np.arange(h, dtype=np.float32)[:, None]
+
+    # --- Step A: Panoramic Relief / Depth Field H ---
+    has_opaque = alpha > 0.45
+    y_top = np.where(has_opaque.any(axis=0), np.argmax(has_opaque, axis=0).astype(np.float32), float(h))
+    if archetype in ("near_foliage", "near_talus"):
+        y_broad = gaussian_filter1d(y_top, sigma=48.0, mode="wrap")
+        y_med = gaussian_filter1d(y_top, sigma=10.0, mode="wrap")
+    else:
+        y_broad = gaussian_filter1d(y_top, sigma=96.0, mode="wrap")
+        y_med = gaussian_filter1d(y_top, sigma=18.0, mode="wrap")
+    prom = np.clip((y_broad - y_med) / (float(h) * 0.14), -1.0, 1.0)
+    decay = np.exp(-np.maximum(0.0, yy_px - y_top[None, :]) / (float(h) * 0.48))
+
+    blur_med = norm_gauss(lum, mask, sigma=(6.5, 9.5))
+    blur_large = norm_gauss(lum, mask, sigma=(22.0, 34.0))
+    micro = lum - blur_med
+    macro_lum = blur_med * 0.62 + blur_large * 0.38
+    local_contrast = np.sqrt(np.maximum(norm_gauss((lum - blur_med) ** 2, mask, sigma=(10.0, 16.0)), 0.0))
+    blue_haze = np.clip((rgb[:, :, 2] - rgb[:, :, 0]) * 2.2, 0.0, 1.0) * np.clip(1.0 - local_contrast * 7.0, 0.0, 1.0)
+
+    if archetype == "canyon":
+        blur_strata = norm_gauss(lum, mask, sigma=(2.5, 16.0))
+        raw_h = (
+            (blur_large * 0.45 + blur_strata * 0.55) * 0.48
+            + (0.5 + prom * 0.48 * decay) * 0.34
+            + (0.5 + micro * 2.4) * 0.18
+        )
+    elif archetype == "hills":
+        raw_h = (
+            macro_lum * 0.42
+            + (0.5 + prom * 0.42 * decay) * 0.32
+            + np.clip(local_contrast * 3.8, 0.0, 1.0) * 0.14
+            + (0.5 + micro * 1.8) * 0.12
+            - blue_haze * 0.16
+        )
+    elif archetype == "city":
+        tower_lum = norm_gauss(lum, mask, sigma=(34.0, 2.5))
+        prom_city = gaussian_filter1d(prom, sigma=2.5, mode="wrap")
+        raw_h = (
+            tower_lum * 0.54
+            + (0.5 + prom_city * 0.48 * decay) * 0.38
+            + (0.5 + micro * 0.8) * 0.08
+        )
+    elif archetype in ("near_foliage", "near_talus"):
+        raw_h = (
+            macro_lum * 0.40
+            + (0.5 + prom * 0.46 * decay) * 0.38
+            + np.clip(local_contrast * 4.2, 0.0, 1.0) * 0.08
+            + (0.5 + micro * 2.2) * 0.14
+        )
+    else:  # "alpine" / "alpine_forest"
+        raw_h = (
+            macro_lum * 0.44
+            + (0.5 + prom * 0.45 * decay) * 0.34
+            + np.clip(local_contrast * 4.5, 0.0, 1.0) * 0.14
+            + (0.5 + micro * 2.2) * 0.16
+            - blue_haze * 0.22
+        )
+
+    # Normalize H over opaque pixels using robust percentiles [p2..p98] -> [0.06..0.98]
+    opaque_vals = raw_h[alpha > 0.5]
+    if len(opaque_vals) > 64:
+        p2, p98 = np.percentile(opaque_vals, [2.0, 98.0])
+    else:
+        p2, p98 = float(raw_h.min()), float(raw_h.max())
+    span = max(float(p98 - p2), 1e-4)
+    H_map = np.clip((raw_h - float(p2)) / span, 0.0, 1.0)
+    H_map = 0.06 + H_map * 0.92
+    H_map = np.clip((H_map - 0.5) * 1.18 + 0.5, 0.04, 1.0)
+
+    # For Empire City, flatten harbor water plane below shoreline so towers rise above water.
+    water_blend = None
+    if archetype == "city":
+        water_y = float(h) * 0.885
+        water_blend = np.clip((yy_px - (water_y - 4.0)) / 10.0, 0.0, 1.0)
+        H_map = H_map * (1.0 - water_blend) + 0.06 * water_blend
+
+    # Zero out height smoothly in transparent sky so sky never casts shadows onto peaks.
+    sky_mask = np.clip((alpha - 0.15) / 0.55, 0.0, 1.0)
+    H_map = H_map * sky_mask
+
+    # --- Step B: Multi-Scale 3x3 Scharr Normal Map ---
+    h_fine = norm_gauss(H_map, mask, sigma=(0.9, 1.1))
+    h_med = norm_gauss(H_map, mask, sigma=(3.5, 5.0))
+    h_broad = norm_gauss(H_map, mask, sigma=(12.0, 18.0))
+
+    gx1, gy1 = scharr_grad(h_fine)
+    gx2, gy2 = scharr_grad(h_med)
+    gx3, gy3 = scharr_grad(h_broad)
+    dx = (0.45 * gx1 + 0.85 * gx2 + 1.35 * gx3) / 2.65
+    dy = (0.45 * gy1 + 0.85 * gy2 + 1.35 * gy3) / 2.65
+
+    nx = -dx * nrm_scale * 5.2
+    ny = dy * nrm_scale * 2.6 + ny_bias
+    nz = np.ones_like(nx)
+    nlen = np.sqrt(nx * nx + ny * ny + nz * nz)
+    nx = nx / np.maximum(nlen, 1e-4)
+    ny = ny / np.maximum(nlen, 1e-4)
+
+    if water_blend is not None:
+        nx = nx * (1.0 - water_blend) + 0.0 * water_blend
+        ny = ny * (1.0 - water_blend) + 0.82 * water_blend
+
+    nx = np.clip(nx, -0.90, 0.90)
+    ny = np.clip(ny, -0.65, 0.90)
+
+    # --- Step C: Multi-Radius Cavity Ambient Occlusion ---
+    ao_blur1 = norm_gauss(H_map, mask, sigma=(4.5, 7.0))
+    ao_blur2 = norm_gauss(H_map, mask, sigma=(16.0, 26.0))
+    cav1 = np.maximum(0.0, ao_blur1 - H_map)
+    cav2 = np.maximum(0.0, ao_blur2 - H_map)
+    depth_term = (1.0 - H_map) * 0.26
+    occ = np.clip((cav1 * 2.9 + cav2 * 2.3 + depth_term) * ao_strength * 1.45, 0.0, 0.82)
+    ao = np.clip(1.0 - occ, 0.18, 1.0)
+    ao = ao * sky_mask + 1.0 * (1.0 - sky_mask)
+
+    # --- Step D: Pack & Resize RGB and H Separately (NO Pillow alpha premultiplication!) ---
+    rgb_packed = np.stack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, ao], axis=-1)
+    im_rgb = Image.fromarray(np.clip(rgb_packed * 255.0, 0, 255).astype(np.uint8), "RGB").resize((NW, NH), Image.LANCZOS)
+    im_h = Image.fromarray(np.clip(H_map * 255.0, 0, 255).astype(np.uint8), "L").resize((NW, NH), Image.LANCZOS)
+    im_rgba = Image.merge("RGBA", (*im_rgb.split(), im_h))
+    return np.asarray(im_rgba, dtype=np.uint8)
 
 
 def extract_village_emissive(rgb, alpha, seed=0):
@@ -495,13 +649,20 @@ def process_track(tid):
         yy_f = np.arange(h_f, dtype=np.float32)[:, None]
         smooth_mask = np.clip((yy_f - (y_smooth[None, :] + 1.5)) / 2.0 + 0.5, 0.0, 1.0)
         far_a = np.minimum(far_a, smooth_mask)
+    far_rgb = delight_albedo(far_rgb, far_a, strength=cfg["delight"])
     far_rgb = cap_snow_brightness(far_rgb, max_lum=0.84)
     half0_rgb, half0_a, _ = fit_layer_canvas(far_rgb, far_a, orig_top)
     full0_rgb, full0_a = wrap_360(half0_rgb, half0_a, mirror)
-    nrm0 = compute_normal_ao(full0_rgb, full0_a, nrm_scale=cfg["nrm_scale"], ny_bias=cfg["ny_bias"])
+    nrm0 = compute_depth_normal_ao(
+        full0_rgb, full0_a,
+        archetype=cfg["archetype"],
+        nrm_scale=cfg["nrm_scale"],
+        ny_bias=cfg["ny_bias"],
+        ao_strength=cfg["ao_strength"],
+    )
     rgba0 = np.dstack([np.clip(full0_rgb * 255.0, 0, 255).astype(np.uint8), np.clip(full0_a * 255.0, 0, 255).astype(np.uint8)])
     Image.fromarray(rgba0, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer0.png"))
-    Image.fromarray(nrm0, "RGB").save(os.path.join(OUT_DIR, f"trk00{tid}_layer0_nrm.png"))
+    Image.fromarray(nrm0, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer0_nrm.png"))
 
     # Layer 1: Near foreground parallax strip
     near_mode = cfg["near_mode"]
@@ -509,20 +670,34 @@ def process_track(tid):
         near_path = os.path.join(RAW_DIR, f"trk00{tid}_near.png")
         near_raw = np.asarray(Image.open(near_path).convert("RGB"), dtype=np.uint8)
         near_rgb, near_a = matte_flat_sky(near_raw, strict_city=False)
+        near_rgb = delight_albedo(near_rgb, near_a, strength=cfg["delight"] * 0.7)
         near_rgb = cap_snow_brightness(near_rgb, max_lum=0.82)
         near_top = 1.0 - cfg["near_frac"]
         half1_rgb, half1_a, _ = fit_layer_canvas(near_rgb, near_a, near_top)
         full1_rgb, full1_a = wrap_360(half1_rgb, half1_a, mirror)
-        nrm1 = compute_normal_ao(full1_rgb, full1_a, nrm_scale=cfg["nrm_scale"] * 0.9, ny_bias=cfg["ny_bias"] * 0.9)
+        nrm1 = compute_depth_normal_ao(
+            full1_rgb, full1_a,
+            archetype="near_talus" if cfg["archetype"] == "canyon" else cfg["archetype"],
+            nrm_scale=cfg["nrm_scale"] * 0.9,
+            ny_bias=cfg["ny_bias"] * 0.9,
+            ao_strength=cfg["ao_strength"] * 0.95,
+        )
         rgba1 = np.dstack([np.clip(full1_rgb * 255.0, 0, 255).astype(np.uint8), np.clip(full1_a * 255.0, 0, 255).astype(np.uint8)])
         Image.fromarray(rgba1, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1.png"))
-        Image.fromarray(nrm1, "RGB").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1_nrm.png"))
+        Image.fromarray(nrm1, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1_nrm.png"))
     elif near_mode != "none":
         full1_rgb, full1_a = derive_near_from_far(full0_rgb, full0_a, near_mode, cfg["near_frac"], seed=200 + tid)
-        nrm1 = compute_normal_ao(full1_rgb, full1_a, nrm_scale=cfg["nrm_scale"] * 0.85, ny_bias=cfg["ny_bias"] * 0.9)
+        full1_rgb = delight_albedo(full1_rgb, full1_a, strength=cfg["delight"] * 0.7)
+        nrm1 = compute_depth_normal_ao(
+            full1_rgb, full1_a,
+            archetype="near_talus" if near_mode == "talus" else "near_foliage",
+            nrm_scale=cfg["nrm_scale"] * 0.85,
+            ny_bias=cfg["ny_bias"] * 0.9,
+            ao_strength=cfg["ao_strength"] * 0.95,
+        )
         rgba1 = np.dstack([np.clip(full1_rgb * 255.0, 0, 255).astype(np.uint8), np.clip(full1_a * 255.0, 0, 255).astype(np.uint8)])
         Image.fromarray(rgba1, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1.png"))
-        Image.fromarray(nrm1, "RGB").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1_nrm.png"))
+        Image.fromarray(nrm1, "RGBA").save(os.path.join(OUT_DIR, f"trk00{tid}_layer1_nrm.png"))
 
     # Emissive maps
     if tid == 8:
@@ -548,51 +723,116 @@ def write_config():
         f.write("\n".join(lines) + "\n")
 
 
+def _load_rgba_separate_resize(path, size):
+    """Resize RGB and A channels independently to avoid Pillow alpha premultiplication."""
+    im = Image.open(path).convert("RGBA")
+    r, g, b, a = im.split()
+    rgb_im = Image.merge("RGB", (r, g, b)).resize(size, Image.LANCZOS)
+    a_im = a.resize(size, Image.LANCZOS)
+    rgb_arr = np.asarray(rgb_im, dtype=np.float32) / 255.0
+    a_arr = np.asarray(a_im, dtype=np.float32) / 255.0
+    return np.dstack([rgb_arr, a_arr])
+
+
 def render_preview():
     os.makedirs(PREVIEW_DIR, exist_ok=True)
     pw, ph = 1024, 128
+    # 1) Diagnostic Depth (A) / Normal (RG) / AO (B) sheet for layer0 of every track
+    diag_rows = []
+    dw, dh = 512, 64
+    for tid in sorted(TRACK_CONFIG):
+        cfg = TRACK_CONFIG[tid]
+        nrm_rgba = _load_rgba_separate_resize(os.path.join(OUT_DIR, f"trk00{tid}_layer0_nrm.png"), (dw, dh))
+        h_vis = np.repeat(nrm_rgba[:, :, 3:4], 3, axis=2)
+        n_vis = np.dstack([nrm_rgba[:, :, 0], nrm_rgba[:, :, 1], np.full((dh, dw), 0.85, dtype=np.float32)])
+        ao_vis = np.repeat(nrm_rgba[:, :, 2:3], 3, axis=2)
+        diag_rows.append((f"trk00{tid} {cfg['name']}", np.clip(np.concatenate([h_vis, n_vis, ao_vis], axis=1) * 255.0, 0, 255).astype(np.uint8)))
+    pad = 8
+    diag_sheet = Image.new("RGB", (dw * 3 + 220, len(diag_rows) * (dh + pad) + pad + 24), (20, 20, 28))
+    ddr = ImageDraw.Draw(diag_sheet)
+    ddr.text((214, 6), "HEIGHT / DEPTH (Alpha)", fill=(235, 235, 240))
+    ddr.text((214 + dw, 6), "NORMALS (R=nx, G=ny)", fill=(235, 235, 240))
+    ddr.text((214 + dw * 2, 6), "AMBIENT OCCLUSION (B)", fill=(235, 235, 240))
+    for idx, (label_s, img_arr) in enumerate(diag_rows):
+        y = 24 + pad + idx * (dh + pad)
+        ddr.text((8, y + dh // 2 - 6), label_s, fill=(235, 235, 240))
+        diag_sheet.paste(Image.fromarray(img_arr, "RGB"), (214, y))
+    diag_path = os.path.join(PREVIEW_DIR, "depth_nrm_ao_preview.png")
+    diag_sheet.save(diag_path)
+    print("Saved depth/normal/AO diagnostic:", diag_path)
+
+    # 2) Lit + 6-tap shadow-marched preview across 06:00, 12:00, 18:00, 00:00
     scenarios = [
-        ("Noon",   np.array([0.0, 0.94, 0.34]), np.array([0.82, 0.80, 0.76]), np.array([0.34, 0.40, 0.50]), np.array([0.74, 0.85, 0.94]), np.array([0.38, 0.66, 0.95]), 0.0),
-        ("Sunset", np.array([0.75, 0.14, 0.64]), np.array([0.95, 0.56, 0.28]), np.array([0.24, 0.22, 0.34]), np.array([0.88, 0.46, 0.30]), np.array([0.17, 0.22, 0.45]), 0.30),
-        ("Night",  np.array([0.0, 0.85, 0.52]), np.array([0.032, 0.042, 0.068]), np.array([0.014, 0.020, 0.038]), np.array([0.07, 0.09, 0.14]), np.array([0.024, 0.031, 0.07]), 0.70),
+        ("06:00 Sunrise E", np.array([-0.82, 0.22, 0.53]), np.array([1.10, 0.62, 0.30]), np.array([0.19, 0.20, 0.33]), np.array([0.90, 0.56, 0.36]), np.array([0.24, 0.32, 0.54]), 0.22),
+        ("12:00 Noon",      np.array([0.0, 0.90, 0.44]),   np.array([0.98, 0.95, 0.88]), np.array([0.26, 0.33, 0.45]), np.array([0.74, 0.85, 0.94]), np.array([0.38, 0.66, 0.95]), 0.0),
+        ("18:00 Sunset W",  np.array([0.82, 0.22, 0.53]),  np.array([1.10, 0.62, 0.30]), np.array([0.19, 0.20, 0.33]), np.array([0.88, 0.46, 0.30]), np.array([0.17, 0.22, 0.45]), 0.22),
+        ("00:00 Night",     np.array([0.0, 0.85, 0.52]),   np.array([0.032, 0.044, 0.072]), np.array([0.012, 0.018, 0.034]), np.array([0.07, 0.09, 0.14]), np.array([0.024, 0.031, 0.07]), 0.48),
     ]
+    steps = [1.0, 2.1, 3.6, 5.5, 8.0, 11.0]
     rows = []
     for tid in sorted(TRACK_CONFIG):
         cfg = TRACK_CONFIG[tid]
         n_layers = 1 if cfg["near_mode"] == "none" else 2
-        cols = [np.asarray(Image.open(os.path.join(OUT_DIR, f"trk00{tid}_layer{k}.png")).convert("RGBA").resize((pw, ph), Image.LANCZOS), dtype=np.float32) / 255.0 for k in range(n_layers)]
-        nrms = [np.asarray(Image.open(os.path.join(OUT_DIR, f"trk00{tid}_layer{k}_nrm.png")).convert("RGB").resize((pw, ph), Image.LANCZOS), dtype=np.float32) / 255.0 for k in range(n_layers)]
+        cols = [_load_rgba_separate_resize(os.path.join(OUT_DIR, f"trk00{tid}_layer{k}.png"), (pw, ph)) for k in range(n_layers)]
+        nrms = [_load_rgba_separate_resize(os.path.join(OUT_DIR, f"trk00{tid}_layer{k}_nrm.png"), (pw, ph)) for k in range(n_layers)]
         ems = []
         for k in range(n_layers):
             lp = os.path.join(OUT_DIR, f"trk00{tid}_layer{k}_em.png")
             ems.append(np.asarray(Image.open(lp).convert("RGB").resize((pw, ph), Image.LANCZOS), dtype=np.float32) / 255.0 if os.path.exists(lp) else None)
+        ang = np.linspace(0.0, 2.0 * np.pi, pw, endpoint=False, dtype=np.float32)[None, :]
+        fx, fz = -np.sin(ang), -np.cos(ang)
+        tx, tz = -fz, fx
+        yy_grid = np.linspace(0.0, 1.0, ph, dtype=np.float32)[:, None]
+        xx_idx = np.arange(pw, dtype=np.float32)[None, :]
+        yy_idx = np.arange(ph, dtype=np.float32)[:, None]
         for sname, ldir, scol, acol, horcol, skytop, estr in scenarios:
             ld = ldir / np.linalg.norm(ldir)
-            yy = np.linspace(0.0, 1.0, ph, dtype=np.float32)[:, None]
-            out = skytop[None, None, :] * (1.0 - yy[:, :, None]) + horcol[None, None, :] * yy[:, :, None]
+            out = skytop[None, None, :] * (1.0 - yy_grid[:, :, None]) + horcol[None, None, :] * yy_grid[:, :, None]
+            sun_lum = float(np.dot(scol, [0.299, 0.587, 0.114]))
+            amb_lum = float(np.dot(acol, [0.299, 0.587, 0.114]))
+            shadow_enable = float(np.clip((sun_lum / max(sun_lum + amb_lum, 1e-4) - 0.36) * 2.4, 0.0, 1.0))
             for k in range(n_layers):
                 c = cols[k]
                 a = c[:, :, 3:4]
                 nrm = nrms[k]
                 nx = nrm[:, :, 0] * 2.0 - 1.0
-                ny = nrm[:, :, 1]
-                nz = np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.05, 1.0))
-                ao = 0.45 + 0.55 * nrm[:, :, 2:3]
-                ang = np.linspace(0.0, 2.0 * np.pi, pw, endpoint=False, dtype=np.float32)[None, :]
-                fx, fz = -np.sin(ang), -np.cos(ang)
-                tx, tz = -fz, fx
+                ny = nrm[:, :, 1] * 2.0 - 1.0
+                nz = np.sqrt(np.clip(1.0 - nx * nx - ny * ny, 0.08, 1.0))
+                ao = (0.28 + 0.72 * nrm[:, :, 2])[:, :, None]
+                h0 = nrm[:, :, 3]
                 N_x = tx * nx + fx * nz
                 N_y = ny
                 N_z = tz * nx + fz * nz
-                ndotl = np.clip((N_x * ld[0] + N_y * ld[1] + N_z * ld[2] + 0.25) / 1.25, 0.0, 1.0)[:, :, None]
-                lit = c[:, :, :3] * (acol[None, None, :] * ao + scol[None, None, :] * ndotl)
-                haze = cfg["haze"][k]
-                rgb_k = lit * (1.0 - haze) + horcol[None, None, :] * haze
+                raw_ndotl = N_x * ld[0] + N_y * ld[1] + N_z * ld[2]
+                diff = np.clip((raw_ndotl + 0.08) / 1.08, 0.0, 1.0)
+                shadow = np.ones((ph, pw), dtype=np.float32)
+                if shadow_enable > 0.02:
+                    sun_u = ld[0] * tx + ld[2] * tz
+                    sun_y = float(ld[1])
+                    sun_z = ld[0] * fx + ld[2] * fz
+                    du_px = sun_u * 0.0042 * pw
+                    dv_px = -sun_y * 0.024 * ph
+                    ray_slope = 0.018 + (0.095 - 0.018) * np.clip(np.maximum(sun_z, 0.0) * 0.70 + sun_y * 0.50, 0.0, 1.0)
+                    occ = np.zeros((ph, pw), dtype=np.float32)
+                    for st in steps:
+                        sx = np.rint(xx_idx + du_px * st).astype(np.int32) % pw
+                        sy_f = yy_idx + dv_px * st
+                        valid = sy_f >= 0.0
+                        sy = np.clip(np.rint(sy_f).astype(np.int32), 0, ph - 1)
+                        h_s = h0[sy, sx]
+                        delta = h_s - (h0 + ray_slope * st)
+                        pen = np.where(valid & (delta > 0.0), np.clip(delta * (5.2 / (1.0 + st * 0.22)), 0.0, 1.0), 0.0)
+                        occ = np.maximum(occ, pen)
+                    shadow = 1.0 - occ * (0.82 * shadow_enable)
+                lit = c[:, :, :3] * (acol[None, None, :] * ao + scol[None, None, :] * (diff * shadow)[:, :, None])
+                base_haze = cfg["haze"][k]
+                depth_haze = (1.0 - h0) * (0.14 * (1.0 - float(k) * 0.35))
+                haze_amt = np.clip(base_haze + depth_haze * (1.0 - base_haze), 0.0, 0.92)[:, :, None]
+                rgb_k = lit * (1.0 - haze_amt) + horcol[None, None, :] * haze_amt
                 if ems[k] is not None and (cfg["emask"] & (1 << k)) and estr > 0.0:
-                    rgb_k = rgb_k + ems[k] * estr * (1.0 - haze * 0.55)
+                    rgb_k = rgb_k + ems[k] * estr * (1.0 - haze_amt * 0.55)
                 out = out * (1.0 - a) + rgb_k * a
             rows.append((f"trk00{tid} {cfg['name']} — {sname}", np.clip(out * 255.0, 0, 255).astype(np.uint8)))
-    pad = 8
     sheet = Image.new("RGB", (pw + 220, len(rows) * (ph + pad) + pad), (20, 20, 28))
     dr = ImageDraw.Draw(sheet)
     for idx, (label_s, img_arr) in enumerate(rows):

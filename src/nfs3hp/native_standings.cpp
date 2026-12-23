@@ -15,53 +15,56 @@
 #include <string>
 #include <vector>
 
-/* Port: the opponents' list, the port's own (NFS_OPPONENT_LIST, on).
+/* Port: the nearest opponent, in place of the opponents' list
+ * (NFS_OPPONENT_LIST, on).
  *
- * Where the game draws its standings table -- the panel of sub_481c50 and its
- * rows of sub_48ae70 -- the port draws a panel of its own: the minimap's navy
- * and faint grid, its metal corner pieces (native_minimap.cpp's furniture and
- * sprites), and a row a racer, in the game's own order -- by place, first
- * first -- with the place, who it is and the time it is behind.
+ * The game's standings table -- the panel of sub_481c50 and its rows of
+ * sub_48ae70 -- is not drawn (hudTable's dispatcher and standingsRows leave it
+ * out, as before).  In its place, two things, in the HUD's NFS Velocity font
+ * (native_velocity_font.cpp, tools/make_velocity_font.py):
  *
- * What it says.  The rows are the game's own table (0x7254f8 rows from
- * 0x7254fc, 24 bytes each): a racer's name, the colour the game gives it (its
- * driver's), the gap to the player in 1/64 s ticks (sub_485a60, from the eighth
- * of a second the race has run) with the colour the game gives it -- 0xffa01010
- * for the cars ahead of the player, 0xff008c00 for those behind, 0xfff0f0f0 for
- * the player, whose gap is 0 and is drawn as dashes -- and the car's id.  The
- * list cycles what sits between the place and the time every kColumnSeconds of
- * the race's clock: the driver's name, then the car.  The row keeps the car's
- * place among the loaded cars (+0x14, the car's own at +0x1f0), and the car
- * holds its folder (+0x1e4), from which its fedata.eng names it -- its make's
- * first three letters and its model, as much of the two as kCarNameMost
- * characters hold ("Jag XK8", "Lam Diablo S"); a folder with no text, or none
- * to read, is shown as it is.
+ * The line, where the HUD's layout puts the table (the HUD menu's positions
+ * move it; lineBox): one opponent only -- the one behind the player when the
+ * player is first, else the one ahead --
  *
- * Where.  Over the table's own element -- 13 of the 23 a player -- from the
- * layout's box: the box's left edge, as tall as its rows (rowUnits() each), and
- * its top or its bottom, whichever the table keeps to (its flags' bit 0x10),
- * so the HUD options move it as they move the game's list and the HUD editor
- * grabs the rectangle the panel is drawn in.  The rectangle is the port's from
- * there on (written beside the drawing), which is what the editor frames and
- * moves: the list cannot be drawn a drag behind the frame, as the game's was
- * (the game placed its rows from numbers worked out for the last frame), and
- * nothing shifts as it is positioned.
+ *     2ND/8  <prism>  WILD ONE - 124 M
  *
- * The game's own panel (sub_481c50) and rows (sub_48ae70) are not drawn while
- * the port's list is: hudTable's dispatcher and standingsRows, the hook at
- * sub_48ae70's top (tools/apply_native_render.py), both leave them out.  The
- * panel is then the minimap's, the HUD's navy at the same opacity as its map's
- * (kPanelAlpha, native_minimap.cpp) with its faint grid and metal corners, so
- * the race shows through it as it does through the map.
+ * the player's place and the racers' count, a prism in the opponent's colour
+ * (the minimap's sprite, bigger) pointing towards it -- the player's car
+ * facing up, as the minimap's rotating view -- in a square slot any turn of it
+ * fits, so it never meets the letters -- the opponent's name or car, and how far it is, straight, in the
+ * HUD's units: metres (kilometres from 1000 m) where the speedometer is Kph
+ * (layout +0x6fbc68 3 or 4: sub_4703a0 takes the metric figures for those),
+ * else feet (miles from 1000 ft).
  *
- * Split screen keeps the game's list, as the minimap keeps the game's map:
- * one layer draws one list. */
+ * The markers: over each opponent the main view shows (native_particles.cpp's
+ * markOpponents projects a point over each racer, standingsSetMarker), a small
+ * prism pointing down at it in its colour, and over that its place ("2ND").  None for a car off the picture, behind the camera, or
+ * past kMarkerMostMetres.
+ *
+ * Both pulse together on the race's clock (kPulseSeconds): bright in the middle
+ * of a pulse, dim at its ends, and at each end the name and the car change
+ * places.  White by day; by night ([0x6fd4c8]) green, over a green glow.
+ *
+ * What it reads.  The game's own table (0x7254f8 rows from 0x7254fc, 24 bytes
+ * each, by place, first first): a racer's name, the colour the game gives it
+ * (its driver's) and the car's id -- its place among the loaded cars (+0x14;
+ * the car's own at +0x1f0), so the car itself, its place (+0x98) and its folder
+ * (+0x1e4), from whose fedata.eng the car is named: its make's first four
+ * letters and its model, as much of the two as kCarNameMost characters hold
+ * ("Jag XK8"); a folder with no text is shown as it is.
+ *
+ * The HUD menu's Opponent List Size slider (NFS_OPPONENT_LIST_SIZE) sizes the
+ * line and the markers.  The table's element (13) is given the line's
+ * rectangle, so the HUD editor frames it.  Split screen and a cop's speeders
+ * keep the game's table.  The table's own frame and fill, which the game's
+ * sub_481c50 still lays out when the precision is not single, are hidden each
+ * frame (hideTablePanel), as the map's are (native_render.cpp's hideMapPanel). */
 namespace nfs3hp
 {
 
 bool raceIsRunning();                                                    // nfs3hp_main.cpp
 bool minimapSprites(OverlayArt& out);                                     // native_minimap.cpp
-void panelFurniture(std::vector<OverlayQuad>& quads, float x0, float y0, float x1, float y1, float alpha, float grid);
 
 namespace
 {
@@ -74,53 +77,81 @@ constexpr x86::reg32 kTable = 0x7254fc;         // a row each 24 bytes
 constexpr x86::reg32 kRowStride = 24;
 constexpr x86::reg32 kRowName = 0x00;           // the driver's name, a string
 constexpr x86::reg32 kRowNameColour = 0x04;     // and its colour, 0xAARRGGBB
-constexpr x86::reg32 kRowGap = 0x08;            // the time to the one ahead, 1/64 s ticks, signed
-constexpr x86::reg32 kRowGapColour = 0x0c;
-constexpr x86::reg32 kRowArrested = 0x10;
 constexpr x86::reg32 kRowCar = 0x14;            // the car's id
-constexpr x86::reg32 kRacerFlags = 0x7256c4;    // the table's flags, 92 bytes a racer: & 0x10 keeps to the bottom
-constexpr int kFlagBottom = 0x10;
 constexpr x86::reg32 kRacers = 0x5efc48, kRacerCount = 0x5efda0;
 constexpr x86::reg32 kPlayerIndex = 0x6fd4f4;
 constexpr x86::reg32 kPlayerCars = 0x5efa48;
 constexpr x86::reg32 kCarSlot = 0x1f0;          // a car's place in the list of the loaded
 constexpr x86::reg32 kCarFolder = 0x1e4;        // and its folder, its own copy of the name
+constexpr x86::reg32 kCarPos = 0x98;            // floats x, y, z: metres
 constexpr std::size_t kFedataStrings = 0x2f;    // a fedata's table of its strings
 constexpr x86::reg32 kCarFlags = 0x200;
 constexpr x86::reg8 kCopBit = 0x20;
 constexpr x86::reg32 kSplitScreen = 0x6fd3b0;
 constexpr x86::reg32 kRaceClock = 0x7d3684;
-constexpr x86::reg32 kHudRects = 0x749758;
+constexpr x86::reg32 kNight = 0x6fd4c8;         // nonzero at night
+constexpr x86::reg32 kSpeedoKind = 0x6fbc68;    // the layout's speedometer: 3, 4 Kph; 1, 2 Mph
+constexpr x86::reg32 kKphLeast = 3;
+constexpr x86::reg32 kHudRects = 0x749758;      // the HUD's elements, game pixels, 16 bytes each
 constexpr x86::reg32 kHudRectsPerPlayer = 23;
 constexpr x86::reg32 kTableElement = 13;
-constexpr x86::reg32 kLayout = 0x6fbc74;         // the elements' place as fractions, 16 bytes each
-constexpr x86::reg32 kLayoutStride = 0x348;      // a player's layouts, 0x1a4 each
-constexpr x86::reg32 kHudWidth = 0x7cdac8;       // the HUD's own, in pixels
+constexpr x86::reg32 kHudWidth = 0x7cdac8;      // the HUD's own, in pixels
 constexpr x86::reg32 kHudHeight = 0x7cdacc;
-constexpr x86::reg32 kTableWidth = 0x7925c8;     // the table's, as sub_47ee80 worked it out
+constexpr x86::reg32 kLayout = 0x6fbc74;        // the elements' place as fractions, 16 bytes each
+constexpr x86::reg32 kLayoutStride = 0x348;     // a player's layouts
+constexpr x86::reg32 kRacerFlags = 0x7256c4;    // the table's flags, 92 bytes a racer: & 0x10 keeps to the bottom
+constexpr int kFlagBottom = 0x10;
+// The table element's own frame and fill (sub_481c50 lays them out, the game's
+// or hudTableNative): hidden while the port's line is drawn.
+constexpr x86::reg32 kTableFrames = 0x791b18, kTableFrameStride = 0x400;   // 8 quads, a 9-slice less its middle
+constexpr x86::reg32 kTableFills = 0x791ad4, kTableFillStride = 0x80;      // one quad
+constexpr x86::reg32 kFrameQuads = 8, kQuadCorners = 4, kQuadCornerBytes = 0x20;   // x, y at +0, +4
 constexpr int kMostRows = 16;
 constexpr float kTicksPerSecond = 64.0f;
-// The look.
-constexpr float kPanelAlpha = 0.62f;     // the minimap's own (native_minimap.cpp's kPanelAlpha)
-constexpr float kGrid = 12.0f;           // HUD units between its grid's lines, 0 for none
-constexpr float kListScale = 1.081f;     // the whole list (panel, rows, padding) times this (1.175, x1.15, x0.8)
-constexpr float kLetterScale = 1.224f;   // and its letters times this on top of the size they had (1.2, x1.2, x0.85)
-constexpr float kBasePad = 5.0f * kListScale;        // HUD units inside it, at size 1
-constexpr float kBaseRowUnits = 13.0f * kListScale;  // a row's height, HUD units at most, at size 1
-constexpr float kBaseCapMost = 8.0f * kLetterScale;  // a capital's height, HUD units, at size 1
-constexpr float kRowFill = 0.55f * kLetterScale / kListScale;   // of its height a capital takes
-constexpr float kBaseLeastWidth = 84.0f * kListScale;   // HUD units, the panel's at least, at size 1
-constexpr float kTableMargin = 10.0f;    // HUD units the panel is wider than the game's table, before scaling
-/* The player's size for the whole list, on top of the above: the HUD menu's
- * Opponent List Size slider (native_frontend_menus.cpp), kept in nfs3hp.ini
- * as NFS_OPPONENT_LIST_SIZE. */
-constexpr float kSizeLeast = 0.5f, kSizeMost = 2.0f, kSizeDefault = 1.0f;
-constexpr float kColumnSeconds = 3.2f;   // how long each of the two columns is shown
+// The minimap's sprites (tools/generate_minimap_art.py): the prism is tile 0's
+// triangle, its tip at the top, kPrismTipY to kPrismBaseY of the tile's kTile.
+constexpr float kPrismU0 = 0.0f, kPrismU1 = 0.5f;
+constexpr float kTile = 128.0f, kPrismTipY = 4.0f, kPrismBaseY = 118.0f;
+// The line's prism turns about the middle of the sprite's drawn pixels
+// (kPrismMidX, kPrismMidY, tile texels); its farthest drawn texel, the tip, is
+// kPrismReach from there, so a turned prism stays in a square of 2 x reach.
+constexpr float kPrismMidX = 67.0f, kPrismMidY = 80.0f, kPrismReach = 76.0f;
+constexpr x86::reg32 kCarForward = 0xd8;        // floats x, y, z: the way the car faces
+// The line.
+constexpr float kCap = 12.0f;            // a capital's height, HUD units, at size 1
+constexpr float kGapFactor = 0.45f;      // the room between the line's parts, of a capital
+constexpr float kLinePrism = 1.7f;       // the prism's height, of a capital
+// The markers.
+constexpr float kMarkerCap = 8.0f;       // a capital's height, HUD units, at size 1, near
+constexpr float kMarkerPrism = 1.4f;     // the prism's height, of a capital
+constexpr float kMarkerAbove = 4.0f;     // HUD units between the point over the car and the prism's tip
+constexpr float kMarkerMostMetres = 400.0f;   // farther than this, no marker
+constexpr float kMarkerShrinkFrom = 60.0f;    // metres: nearer than this full size, then smaller...
+constexpr float kMarkerLeast = 0.6f;          // ...to this much of it far away
+constexpr int kMostMarkers = 16;
+// The pulse.
+constexpr float kPulseSeconds = 1.8f;    // one pulse; the name and the car change places at its ends
+constexpr float kPulseLeast = 0.55f;     // the opacity at a pulse's ends (1 in its middle)
+// The colours.
+constexpr float kDay[3] = { 1.0f, 1.0f, 1.0f };
+constexpr float kNightText[3] = { 0.62f, 1.0f, 0.70f };
+constexpr float kNightGlow[3] = { 0.20f, 1.0f, 0.40f };
+constexpr float kNightGlowAlpha = 0.85f;
+constexpr float kTextAlpha = 0.95f;
+constexpr float kPrismAlpha = 0.95f;
+// The names.
 constexpr int kMakeLetters = 4;          // letters of a car's make
 constexpr int kCarNameMost = 13;         // characters of a car's make and model
-constexpr float kTintLeast = 0.55f;   // a dark name's brightest channel lifted to this
-constexpr float kWhite[3] = { 1.0f, 1.0f, 1.0f };
-constexpr float kDashes[3] = { 0.62f, 0.62f, 0.72f };
+constexpr float kTintLeast = 0.55f;      // a dark driver's colour lifted to this, its hue kept
+// Units.
+constexpr float kMetresPerFoot = 0.3048f;
+constexpr float kFeetPerMile = 5280.0f;
+constexpr float kMetricLong = 1000.0f;   // metres: from here, kilometres
+constexpr float kImperialLong = 1000.0f; // feet: from here, miles
+/* The player's size for the line and the markers: the HUD menu's Opponent
+ * List Size slider (native_frontend_menus.cpp), kept in nfs3hp.ini as
+ * NFS_OPPONENT_LIST_SIZE. */
+constexpr float kSizeLeast = 0.5f, kSizeMost = 2.0f, kSizeDefault = 1.0f;
 const Uint64 kPausedNs = 150 * SDL_NS_PER_MS;   // the clock standing this long: a pause
 }  // namespace standings
 
@@ -152,18 +183,18 @@ void setOpponentListSize(float size, bool keep)
     }
 }
 
-namespace standings
-{
-float pad() { return kBasePad * opponentListSize(); }
-float rowUnits() { return kBaseRowUnits * opponentListSize(); }
-float capMost() { return kBaseCapMost * opponentListSize(); }
-float leastWidth() { return kBaseLeastWidth * opponentListSize(); }
-}  // namespace standings
-
 struct Art
 {
-    std::shared_ptr<OverlayArt> pictures;   // the minimap's sprites and the HUD's font
+    std::shared_ptr<OverlayArt> pictures;   // the minimap's sprites and the NFS Velocity font
     HudFont font;
+};
+
+/* A marker's place, game pixels, as the main view's projection put it this
+ * frame (standingsSetMarker). */
+struct Marker
+{
+    x86::reg32 car = 0;
+    float x = 0.0f, y = 0.0f;
 };
 
 std::unique_ptr<Art> s_art;
@@ -171,6 +202,8 @@ bool s_artTried = false;
 x86::sreg32 s_lastClock = 0;
 Uint64 s_clockMovedNs = 0;
 std::map<std::string, std::string> s_carNames;   // a folder's make and model, as read
+Marker s_markers[standings::kMostMarkers];
+int s_markerCount = 0;
 
 bool enabled()
 {
@@ -188,9 +221,9 @@ const Art* art()
     s_artTried = true;
     auto made = std::make_unique<Art>();
     made->pictures = std::make_shared<OverlayArt>();
-    if (!readHudFont(*made->pictures, made->font) || !minimapSprites(*made->pictures))
+    if (!readVelocityFont(*made->pictures, made->font) || !minimapSprites(*made->pictures))
     {
-        SDL_Log("[LIST] the HUD's font or the minimap's sprites could not be read; the game's list is kept");
+        SDL_Log("[LIST] the NFS Velocity font or the minimap's sprites could not be read; the game's list is kept");
         return nullptr;
     }
     s_art = std::move(made);
@@ -329,20 +362,6 @@ std::string carFolder(win32::WinApplication* app, x86::reg32 slot)
     return std::string();
 }
 
-std::string gapText(x86::sreg32 ticks)
-{
-    using namespace standings;
-    if (ticks == 0)
-        return "-----------";
-    const char sign = ticks > 0 ? '-' : '+';
-    const x86::sreg32 abs = ticks > 0 ? ticks : -ticks;
-    char text[24];
-    SDL_snprintf(text, sizeof text, "%c %d:%02d.%02d", sign, int(abs / (x86::sreg32(kTicksPerSecond) * 60)),
-                 int((abs / x86::sreg32(kTicksPerSecond)) % 60), int((abs % x86::sreg32(kTicksPerSecond)) * 100
-                                                                       / x86::sreg32(kTicksPerSecond)));
-    return text;
-}
-
 void colour(const x86::reg32 packed, float rgb[3])
 {
     using namespace standings;
@@ -364,7 +383,8 @@ void colour(const x86::reg32 packed, float rgb[3])
     }
 }
 
-/* The table's row count, or 0 when the port's list is not the one to draw: a
+
+/* The table's row count, or 0 when the port's line is not the one to draw: a
  * race, one player, not a cop's speeders, a table of more than one. */
 x86::reg32 rowsWanted(win32::WinApplication* app)
 {
@@ -378,15 +398,192 @@ x86::reg32 rowsWanted(win32::WinApplication* app)
     return SDL_min(app->getMemory<x86::reg32>(kRows), x86::reg32(kMostRows));
 }
 
-/* The panel, in HUD units: from the element's box, as wide as the game's own
- * table and as tall as its rows, kept to the box's top or bottom -- larger than
- * the box where it has to be, never off the HUD. */
-bool panelOf(win32::WinApplication* app, float& x0, float& y0, float& x1, float& y1)
+/* The racer's car in this place among the loaded cars (a row's +0x14), or 0. */
+x86::reg32 carOfSlot(win32::WinApplication* app, x86::reg32 slot)
 {
     using namespace standings;
-    const x86::reg32 rows = rowsWanted(app);
-    if (rows < 2)
-        return false;   // the game draws none either
+    const x86::reg32 count = SDL_min(app->getMemory<x86::reg32>(kRacerCount), x86::reg32(kMostRows));
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const x86::reg32 car = app->getMemory<x86::reg32>(kRacers + k * 4);
+        if (car && app->getMemory<x86::reg32>(car + kCarSlot) == slot)
+            return car;
+    }
+    return 0;
+}
+
+x86::reg32 playerCar(win32::WinApplication* app)
+{
+    using namespace standings;
+    return app->getMemory<x86::reg32>(kPlayerCars + app->getMemory<x86::reg32>(kPlayerIndex) * 4);
+}
+
+/* The player's row in the table (its car's place among the loaded), or rows. */
+x86::reg32 playerRow(win32::WinApplication* app, x86::reg32 rows)
+{
+    using namespace standings;
+    const x86::reg32 me = playerCar(app);
+    if (!me)
+        return rows;
+    const x86::reg32 slot = app->getMemory<x86::reg32>(me + kCarSlot);
+    for (x86::reg32 r = 0; r < rows; ++r)
+        if (app->getMemory<x86::reg32>(kTable + r * kRowStride + kRowCar) == slot)
+            return r;
+    return rows;
+}
+
+float metresBetween(win32::WinApplication* app, x86::reg32 a, x86::reg32 b)
+{
+    using namespace standings;
+    float d2 = 0.0f;
+    for (x86::reg32 i = 0; i < 3; ++i)
+    {
+        const float d = app->getMemory<float>(a + kCarPos + 4 * i) - app->getMemory<float>(b + kCarPos + 4 * i);
+        d2 += d * d;
+    }
+    return std::sqrt(d2);
+}
+
+/* A distance in the HUD's units: "124 M", "1.2 KM", or "406 FT", "0.42 MI". */
+std::string distanceText(win32::WinApplication* app, float metres)
+{
+    using namespace standings;
+    const x86::reg32 kind = app->getMemory<x86::reg32>(kSpeedoKind + app->getMemory<x86::reg32>(kPlayerIndex) * 0x348);
+    char text[24];
+    if (kind >= kKphLeast)
+    {
+        if (metres < kMetricLong)
+            SDL_snprintf(text, sizeof text, "%d M", int(metres + 0.5f));
+        else
+            SDL_snprintf(text, sizeof text, "%.1f KM", double(metres / 1000.0f));
+    }
+    else
+    {
+        const float feet = metres / kMetresPerFoot;
+        if (feet < kImperialLong)
+            SDL_snprintf(text, sizeof text, "%d FT", int(feet + 0.5f));
+        else
+            SDL_snprintf(text, sizeof text, "%.2f MI", double(feet / kFeetPerMile));
+    }
+    return text;
+}
+
+std::string ordinal(int place)
+{
+    const int tens = place % 100, ones = place % 10;
+    const char* suffix = (tens >= 11 && tens <= 13) ? "TH" : ones == 1 ? "ST" : ones == 2 ? "ND" : ones == 3 ? "RD" : "TH";
+    return std::to_string(place) + suffix;
+}
+
+std::string upperCase(std::string text)
+{
+    for (char& c : text)
+        c = char(SDL_toupper(static_cast<unsigned char>(c)));
+    return text;
+}
+
+/* Who a row is, by the pulse: its driver's name, or its car. */
+std::string whoOf(win32::WinApplication* app, x86::reg32 row, bool car)
+{
+    using namespace standings;
+    const x86::reg32 rec = kTable + row * kRowStride;
+    if (car)
+    {
+        const std::string folder = carFolder(app, app->getMemory<x86::reg32>(rec + kRowCar));
+        if (!folder.empty())
+            return upperCase(carName(folder));
+    }
+    return upperCase(guestText(app, app->getMemory<x86::reg32>(rec + kRowName)));
+}
+
+/* The pulse: which of name and car, and how bright, by the race's clock. */
+void pulse(win32::WinApplication* app, bool& car, float& bright)
+{
+    using namespace standings;
+    const float seconds = float(x86::sreg32(app->getMemory<x86::reg32>(kRaceClock))) / kTicksPerSecond;
+    const float phase = SDL_max(seconds, 0.0f) / kPulseSeconds;
+    car = (int(phase) % 2) == 1;
+    const float into = phase - std::floor(phase);
+    bright = kPulseLeast + (1.0f - kPulseLeast) * std::sin(into * SDL_PI_F);
+}
+
+/* Text in the line's look: white by day; green over a green glow by night. */
+void addText(Overlay& o, const Art& a, float x, float top, float scale, const std::string& text, bool night, float alpha)
+{
+    using namespace standings;
+    if (night)
+    {
+        velocityGlowText(o.quads, *a.pictures, a.font, x, top, scale, text.c_str(), kNightGlow, kNightGlowAlpha * alpha);
+        addHudText(o.quads, *a.pictures, a.font, x, top, scale, text.c_str(), kNightText, kTextAlpha * alpha);
+    }
+    else
+        addHudText(o.quads, *a.pictures, a.font, x, top, scale, text.c_str(), kDay, kTextAlpha * alpha);
+}
+
+/* The minimap's prism, `height` HUD units tall, its tip at the top (or at the
+ * bottom when `down`), in `rgb`, its box's left and top at x, y. */
+void addPrism(Overlay& o, float x, float y, float height, bool down, const float rgb[3], float alpha)
+{
+    using namespace standings;
+    const float full = height * kTile / (kPrismBaseY - kPrismTipY);   // the tile, so the triangle is `height`
+    const float top = y - (down ? kTile - kPrismBaseY : kPrismTipY) / kTile * full;
+    const float v0 = down ? 1.0f : 0.0f, v1 = down ? 0.0f : 1.0f;
+    o.quads.push_back({ x, top, x + full, top + full, kPrismU0, v0, kPrismU1, v1, rgb[0], rgb[1], rgb[2], alpha,
+                        OverlayQuad::Map });
+}
+
+/* The prism turned to point along (dx, dy) on the picture (y down), centred
+ * on (cx, cy), `height` HUD units from base to tip: two free triangles of the
+ * Map kind (a quad cannot turn). */
+void addTurnedPrism(Overlay& o, float cx, float cy, float height, float dx, float dy, const float rgb[3], float alpha)
+{
+    using namespace standings;
+    const float l = std::hypot(dx, dy);
+    if (l > 0.0f) { dx /= l; dy /= l; }
+    else { dx = 0.0f; dy = -1.0f; }
+    const float rx = -dy, ry = dx;                               // the tile's right, turned
+    const float texel = height / (kPrismBaseY - kPrismTipY);     // HUD units a tile texel
+    const float tx[4] = { 0.0f, kTile, kTile, 0.0f }, ty[4] = { 0.0f, 0.0f, kTile, kTile };
+    static const int order[6] = { 0, 1, 2, 0, 2, 3 };
+    for (int k : order)
+    {
+        const float across = (tx[k] - kPrismMidX) * texel, up = (kPrismMidY - ty[k]) * texel;
+        o.vertices.push_back({ cx + rx * across + dx * up, cy + ry * across + dy * up,
+                               (k == 1 || k == 2) ? kPrismU1 : kPrismU0, ty[k] / kTile,
+                               rgb[0], rgb[1], rgb[2], alpha, OverlayQuad::Map });
+    }
+}
+
+/* Where the opponent is from the player, on the picture: the player's car
+ * facing up (as the minimap's rotating view turns), its right to the right. */
+void towards(win32::WinApplication* app, x86::reg32 me, x86::reg32 them, float& dx, float& dy)
+{
+    using namespace standings;
+    auto f = [app](x86::reg32 address) { return app->getMemory<float>(address); };
+    float fx = f(me + kCarForward), fz = f(me + kCarForward + 8);
+    const float fl = std::hypot(fx, fz);
+    if (!(fl > 0.0f)) { dx = 0.0f; dy = -1.0f; return; }
+    fx /= fl;
+    fz /= fl;
+    const float wx = f(them + kCarPos) - f(me + kCarPos), wz = f(them + kCarPos + 8) - f(me + kCarPos + 8);
+    dx = wx * fz - wz * fx;          // along the car's right
+    dy = -(wx * fx + wz * fz);       // along its forward, up the picture
+}
+
+float prismWidth(float height)
+{
+    using namespace standings;
+    return height * kTile / (kPrismBaseY - kPrismTipY);
+}
+
+/* The line's box, HUD units: where the HUD's layout puts the table's element
+ * (13) -- its left edge, and its top or its bottom, whichever the table keeps
+ * to (its flags' bit 0x10) -- as the earlier list was placed, so the HUD
+ * menu's positions move it and the editor drags the rectangle it is drawn in
+ * (writeRect); kept on the HUD. */
+bool lineBox(win32::WinApplication* app, float width, float height, float& x0, float& y0)
+{
+    using namespace standings;
     const x86::sreg32 hudW = x86::sreg32(app->getMemory<x86::reg32>(kHudWidth));
     const x86::sreg32 hudH = x86::sreg32(app->getMemory<x86::reg32>(kHudHeight));
     if (hudW <= 0 || hudH <= 0)
@@ -398,37 +595,43 @@ bool panelOf(win32::WinApplication* app, float& x0, float& y0, float& x1, float&
     if (!(right > left) || !(bottom > top))
         return false;
     const float unit = kOverlayUnits / float(hudH);
-    const float bx0 = left * float(hudW) * unit;
-    const float by0 = top * float(hudH) * unit;
-    const float bx1 = right * float(hudW) * unit;
-    const float by1 = bottom * float(hudH) * unit;
-    /* The panel grows past the element's box when its size wants more room
-     * than the box has (kListScale): its rows at their full height and its
-     * width the table's, kept to the box's left edge and to its top or bottom
-     * as the table is, and moved back onto the HUD where it would leave it. */
     const float hudRight = float(hudW) * unit, hudBottom = float(hudH) * unit;
-    const float rowH = SDL_clamp((hudBottom - 2.0f * pad()) / float(rows), 3.0f, rowUnits());
-    const float height = SDL_min(float(rows) * rowH + 2.0f * pad(), hudBottom);
-    const float tableW = float(x86::sreg32(app->getMemory<x86::reg32>(kTableWidth))) * unit;
-    float width = tableW > 0 ? (tableW + kTableMargin) * kListScale * opponentListSize() : bx1 - bx0;
-    width = SDL_min(SDL_max(width, leastWidth()), hudRight);
+    x0 = SDL_clamp(left * hudRight, 0.0f, hudRight - width);
     const x86::reg8 flags = app->getMemory<x86::reg8>(kRacerFlags + player * 92);
-    x0 = SDL_clamp(bx0, 0.0f, hudRight - width);
-    x1 = x0 + width;
     if (flags & kFlagBottom)
-    {
-        y1 = SDL_clamp(by1, height, hudBottom);
-        y0 = y1 - height;
-    }
+        y0 = SDL_clamp(bottom * hudBottom, height, hudBottom) - height;
     else
-    {
-        y0 = SDL_clamp(by0, 0.0f, hudBottom - height);
-        y1 = y0 + height;
-    }
-    return x1 > x0 && y1 > y0;
+        y0 = SDL_clamp(top * hudBottom, 0.0f, hudBottom - height);
+    return true;
 }
 
-/* The element's rectangle made the panel's, for the editor to frame and drag. */
+/* The table element's frame and fill made to cover nothing -- every corner on
+ * the fill's first -- while the port's line is drawn: the game's own
+ * sub_481c50 (as when the precision is not single) would draw them round the
+ * line. */
+void hideTablePanel(win32::WinApplication* app)
+{
+    using namespace standings;
+    const x86::reg32 player = app->getMemory<x86::reg32>(kPlayerIndex);
+    const x86::reg32 frames = app->getMemory<x86::reg32>(kTableFrames);
+    const x86::reg32 fills = app->getMemory<x86::reg32>(kTableFills);
+    if (!frames || !fills)
+        return;
+    const x86::reg32 frame = frames + player * kTableFrameStride, fill = fills + player * kTableFillStride;
+    const float px = app->getMemory<float>(fill), py = app->getMemory<float>(fill + 4);
+    for (x86::reg32 k = 0; k < kFrameQuads * kQuadCorners; ++k)
+    {
+        app->getMemory<float>(frame + k * kQuadCornerBytes) = px;
+        app->getMemory<float>(frame + k * kQuadCornerBytes + 4) = py;
+    }
+    for (x86::reg32 c = 0; c < kQuadCorners; ++c)
+    {
+        app->getMemory<float>(fill + c * kQuadCornerBytes) = px;
+        app->getMemory<float>(fill + c * kQuadCornerBytes + 4) = py;
+    }
+}
+
+/* The element's rectangle made the line's, for the editor to frame. */
 void writeRect(win32::WinApplication* app, float x0, float y0, float x1, float y1)
 {
     using namespace standings;
@@ -444,82 +647,143 @@ void writeRect(win32::WinApplication* app, float x0, float y0, float x1, float y
     app->getMemory<x86::reg32>(rect + 12) = x86::reg32(SDL_lround(y1 * toPixels));
 }
 
-void draw(win32::WinApplication* app, float x0, float y0, float x1, float y1)
+/* The nearest opponent's line. */
+void drawLine(win32::WinApplication* app, Overlay& o, const Art& a, x86::reg32 rows, bool night, bool car, float bright)
+{
+    using namespace standings;
+    const x86::reg32 me = playerRow(app, rows);
+    if (me >= rows)
+        return;
+    const x86::reg32 them = me == 0 ? 1 : me - 1;   // first: the one behind; else the one ahead
+    const x86::reg32 rec = kTable + them * kRowStride;
+    const x86::reg32 theirCar = carOfSlot(app, app->getMemory<x86::reg32>(rec + kRowCar));
+    const x86::reg32 myCar = playerCar(app);
+    float rgb[3];
+    colour(app->getMemory<x86::reg32>(rec + kRowNameColour), rgb);
+
+    const float size = opponentListSize();
+    const float cap = kCap * size, scale = cap / a.font.capTexels, gap = cap * kGapFactor;
+    const std::string place = ordinal(int(me) + 1) + "/" + std::to_string(int(rows));
+    std::string rest = whoOf(app, them, car);
+    if (theirCar && myCar)
+        rest += " - " + distanceText(app, metresBetween(app, myCar, theirCar));
+    const float prismH = cap * kLinePrism;
+    const float slot = 2.0f * kPrismReach / (kPrismBaseY - kPrismTipY) * prismH;   // any turn fits in it
+    const float placeW = hudTextAdvance(a.font, place.c_str()) * scale;
+    const float restW = hudTextAdvance(a.font, rest.c_str()) * scale;
+    const float width = placeW + gap + slot + gap + restW, height = SDL_max(cap, slot);
+    float x0, y0;
+    if (!lineBox(app, width, height, x0, y0))
+        return;
+    writeRect(app, x0, y0, x0 + width, y0 + height);
+
+    const float textTop = y0 + (height - cap) * 0.5f - a.font.capTop * scale;   // the capitals centred in the box
+    addText(o, a, x0, textTop, scale, place, night, bright);
+    float dx = 0.0f, dy = me == 0 ? 1.0f : -1.0f;   // no cars to go by: up to the one ahead, down to the one behind
+    if (theirCar && myCar)
+        towards(app, myCar, theirCar, dx, dy);
+    addTurnedPrism(o, x0 + placeW + gap + slot * 0.5f, y0 + height * 0.5f, prismH, dx, dy, rgb, kPrismAlpha * bright);
+    addText(o, a, x0 + placeW + gap + slot + gap, textTop, scale, rest, night, bright);
+}
+
+/* A marker over each opponent the main view shows this frame. */
+void drawMarkers(win32::WinApplication* app, Overlay& o, const Art& a, x86::reg32 rows, bool night, float bright)
+{
+    using namespace standings;
+    const x86::reg32 myCar = playerCar(app);
+    const x86::sreg32 hudH = x86::sreg32(app->getMemory<x86::reg32>(kHudHeight));
+    if (!myCar || hudH <= 0)
+        return;
+    const float unit = kOverlayUnits / float(hudH);
+    for (int k = 0; k < s_markerCount; ++k)
+    {
+        const Marker& m = s_markers[k];
+        if (m.car == myCar)
+            continue;
+        const x86::reg32 slot = app->getMemory<x86::reg32>(m.car + kCarSlot);
+        x86::reg32 row = rows;
+        for (x86::reg32 r = 0; r < rows; ++r)
+            if (app->getMemory<x86::reg32>(kTable + r * kRowStride + kRowCar) == slot)
+                row = r;
+        if (row >= rows)
+            continue;   // not a racer of the table (a cop, the traffic)
+        const float metres = metresBetween(app, myCar, m.car);
+        if (metres > kMarkerMostMetres)
+            continue;
+        const float near = SDL_clamp(kMarkerShrinkFrom / SDL_max(metres, 1.0f), kMarkerLeast, 1.0f);
+        const float cap = kMarkerCap * opponentListSize() * near, scale = cap / a.font.capTexels;
+        float rgb[3];
+        colour(app->getMemory<x86::reg32>(kTable + row * kRowStride + kRowNameColour), rgb);
+        const std::string text = ordinal(int(row) + 1);   // the place only
+        const float x = m.x * unit, tip = m.y * unit - kMarkerAbove;
+        const float prismH = cap * kMarkerPrism, prismW = prismWidth(prismH);
+        addPrism(o, x - prismW * 0.5f, tip - prismH, prismH, true, rgb, kPrismAlpha * bright);
+        const float textW = hudTextAdvance(a.font, text.c_str()) * scale;
+        const float textTop = tip - prismH - cap * (1.0f + kGapFactor) - a.font.capTop * scale;
+        addText(o, a, x - textW * 0.5f, textTop, scale, text, night, bright);
+    }
+}
+
+void draw(win32::WinApplication* app)
 {
     using namespace standings;
     const x86::reg32 rows = rowsWanted(app);
     const Art* a = art();
-    if (!a)
+    if (!a || rows < 2)
         return;
     auto overlay = std::make_shared<Overlay>();
     overlay->art = a->pictures;
-    panelFurniture(overlay->quads, x0, y0, x1, y1, kPanelAlpha, kGrid);
-    const float rowH = (y1 - y0 - 2.0f * pad()) / float(rows);
-    const float cap = SDL_min(capMost(), rowH * kRowFill);
-    const float scale = cap / a->font.capTexels;
-    const float left = x0 + pad();
-    const float right = x1 - pad();
-    const float turns = hudTextAdvance(a->font, "88") * scale;   // room for two places
-    const float whoX = left + turns + pad() * 0.5f;
-    const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
-    const int column = int(float(clock) / kTicksPerSecond / kColumnSeconds) % 2;
-    char place[8];
-    for (x86::reg32 r = 0; r < rows; ++r)
-    {
-        const x86::reg32 rec = kTable + r * kRowStride;
-        const float lineTop = y0 + pad() + rowH * float(r) + (rowH - cap) * 0.5f - a->font.capTop * scale;
-        float name[3], gapColour[3];
-        colour(app->getMemory<x86::reg32>(rec + kRowNameColour), name);
-        colour(app->getMemory<x86::reg32>(rec + kRowGapColour), gapColour);
-        const std::string folder = carFolder(app, app->getMemory<x86::reg32>(rec + kRowCar));
-        // the place, against the left edge
-        SDL_snprintf(place, sizeof place, "%d", int(r) + 1);
-        const float placeX = left + turns - hudTextAdvance(a->font, place) * scale;
-        addHudText(overlay->quads, *a->pictures, a->font, placeX, lineTop, scale, place, name, 0.85f);
-        // and the time to the one ahead, against the right
-        const std::string gap = gapText(x86::sreg32(app->getMemory<x86::reg32>(rec + kRowGap)));
-        const float gapX = right - hudTextAdvance(a->font, gap.c_str()) * scale;
-        addHudText(overlay->quads, *a->pictures, a->font, gapX, lineTop, scale, gap.c_str(), gapColour, 1.0f);
-        // who: the driver, then the car
-        std::string shown = guestText(app, app->getMemory<x86::reg32>(rec + kRowName));
-        if (column == 1 && !folder.empty())
-            shown = carName(folder);
-        // as much of it as the room between the place and the time holds
-        while (!shown.empty() && hudTextAdvance(a->font, shown.c_str()) * scale > gapX - pad() - whoX)
-            shown.pop_back();
-        addHudText(overlay->quads, *a->pictures, a->font, whoX, lineTop, scale, shown.c_str(), name, 1.0f);
-    }
+    const bool night = app->getMemory<x86::reg32>(kNight) != 0;
+    bool car;
+    float bright;
+    pulse(app, car, bright);
+    drawMarkers(app, *overlay, *a, rows, night, bright);
+    drawLine(app, *overlay, *a, rows, night, car, bright);
     win32::glide2x::overlayFrame(OverlayStandings, std::move(overlay));
 }
 
 }  // namespace
 
-/* Once a frame (onSwap): the list in a race, on its own rectangle. */
+/* The main view's projection of a point over a car (native_particles.cpp's
+ * markOpponents), game pixels: a marker this frame.  Cleared each frame. */
+void standingsClearMarkers()
+{
+    s_markerCount = 0;
+}
+
+void standingsSetMarker(x86::reg32 car, float x, float y)
+{
+    if (s_markerCount < standings::kMostMarkers)
+        s_markers[s_markerCount++] = { car, x, y };
+}
+
+/* Once a frame (onSwap): the line and the markers in a race. */
 void standingsTick(win32::WinApplication* app)
 {
     using namespace standings;
-    float x0, y0, x1, y1;
-    if (!enabled() || !raceIsRunning() || !panelOf(app, x0, y0, x1, y1))
+    if (!enabled() || !raceIsRunning() || rowsWanted(app) < 2)
+    {
+        s_markerCount = 0;
         return;
+    }
     const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
     if (clock != s_lastClock)
         s_clockMovedNs = SDL_GetTicksNS();
     s_lastClock = clock;
-    if (SDL_GetTicksNS() - s_clockMovedNs > kPausedNs)
-        return;   // a pause: the overlay would sit over its menu, and the editor moves the rectangle
-    writeRect(app, x0, y0, x1, y1);
-    draw(app, x0, y0, x1, y1);
+    hideTablePanel(app);   // every frame, whoever laid the table out
+    if (SDL_GetTicksNS() - s_clockMovedNs <= kPausedNs)   // not in a pause: the overlay would sit over its menu
+        draw(app);
+    s_markerCount = 0;   // this frame's projections used: the next frame makes its own
 }
 
 /* Whether the game's own table is the port's to take the place of (hudTable's
  * dispatcher and the rows' hook ask, native_render.cpp). */
 bool standingsDraws(win32::WinApplication* app)
 {
-    float x0, y0, x1, y1;
-    return enabled() && raceIsRunning() && art() && panelOf(app, x0, y0, x1, y1);
+    return enabled() && raceIsRunning() && art() && rowsWanted(app) >= 2;
 }
 
-/* The racers' rows, sub_48ae70: not drawn when the port's list is. */
+/* The racers' rows, sub_48ae70: not drawn when the port's line is. */
 bool standingsRows(win32::WinApplication* app, x86::CPU& cpu)
 {
     if (!standingsDraws(app))
@@ -529,7 +793,8 @@ bool standingsRows(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 /* The HUD menu's Opponent List Size slider (native_frontend_menus.cpp): the
- * list's size, 0.5 to 2, and a new one, kept in nfs3hp.ini when `keep`. */
+ * line's and the markers' size, 0.5 to 2, and a new one, kept in nfs3hp.ini
+ * when `keep`. */
 float standingsSize()
 {
     return opponentListSize();

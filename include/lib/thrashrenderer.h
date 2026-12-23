@@ -181,6 +181,15 @@ public:
         int emissiveLayerMask;
     };
     void drawBackdrop(const BackdropPass& pass);
+    /* Port: an overlay drawn at this point of the frame (glide2x::overlayInFrame),
+     * with the textures of its layer. */
+    struct InFrameOverlay
+    {
+        x86::reg32 afterBatch = 0;
+        int layer = 0;
+        std::shared_ptr<const Overlay> overlay;
+    };
+    void drawOverlayInFrame(std::shared_ptr<const Overlay> overlay, int layer);
     /* The camera's motion over the last tick (glide2x::cameraMotion): R, T and
      * whether they are known, for the motion blur. */
     void setCameraMotion(bool known, const float R[9], const float T[3])
@@ -479,6 +488,7 @@ private:
     void drawBackdropPass(const ThrashDraw& draw, const BackdropPass& pass, int targetW, int targetH,
                           float sx, float sy);
     std::vector<BackdropPass> m_backdropPasses;
+    std::vector<InFrameOverlay> m_inFrameOverlays;
     unsigned int            m_backdropProgram = 0;
     unsigned int            m_backdropArray = 0;
     int                     m_backdropTrackId = -1;

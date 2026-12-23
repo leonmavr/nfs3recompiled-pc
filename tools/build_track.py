@@ -106,7 +106,71 @@ DEFAULT_MATERIALS = {
     "desert_rock": "rock_boulder_dry_diff_2k.jpg",
 }
 
-CROSS_STYLES = ("canyon", "vista", "bridge")
+CROSS_STYLES = ("canyon", "vista", "bridge", "flat_concrete", "canyon_fence", "canyon_stone", "tunnel", "grandstand")
+
+# Rounded-hill cross-section layout for raceway theme (15 cols / 14 quads; 3 curved hill quads each side).
+COLS_HILL = 15
+QUADS_HILL = COLS_HILL - 1
+HC_OUTER_L3 = 0
+HC_OUTER_L2 = 1
+HC_OUTER_L1 = 2
+HC_WALL_L = 3
+HC_VERGE_L = 4
+HC_ROAD_L = 5
+HC_ROAD_CL = 6
+HC_ROAD_CR = 7
+HC_ROAD_R = 8
+HC_VERGE_R = 9
+HC_WALL_R = 10
+HC_OUTER_R1 = 11
+HC_OUTER_R2 = 12
+HC_OUTER_R3 = 13
+
+# Rounded-hill shortcut cross-section layout (22 cols / 21 quads).
+SC_COLS_HILL = 22
+SC_QUADS_HILL = SC_COLS_HILL - 1
+HSC_OUTER_L3 = 0
+HSC_OUTER_L2 = 1
+HSC_OUTER_L1 = 2
+HSC_WALL_L = 3
+HSC_VERGE_L = 4
+HSC_ROAD_L = 5
+HSC_ROAD_R = 6
+HSC_VERGE_R = 7
+HSC_DIV_WL = 8
+HSC_DIV_TOP = 9
+HSC_DIV_WR = 10
+HSC_MAIN_VL = 11
+HSC_MAIN_ROAD_L = 12
+HSC_MAIN_ROAD_CL = 13
+HSC_MAIN_ROAD_CR = 14
+HSC_MAIN_ROAD_R = 15
+HSC_MAIN_VR = 16
+HSC_WALL_R = 17
+HSC_OUTER_R1 = 18
+HSC_OUTER_R2 = 19
+HSC_OUTER_R3 = 20
+
+# Shortcut cross-section layout (18 columns, 17 quads, left -> right).
+SC_COLS = 18
+SC_QUADS = SC_COLS - 1
+SC_C_OUTER_L = 0
+SC_C_WALL_L = 1
+SC_C_VERGE_L = 2
+SC_C_ROAD_L = 3
+SC_C_ROAD_R = 4
+SC_C_VERGE_R = 5
+SC_C_DIV_WL = 6
+SC_C_DIV_TOP = 7
+SC_C_DIV_WR = 8
+SC_C_MAIN_VL = 9
+SC_C_MAIN_ROAD_L = 10
+SC_C_MAIN_ROAD_CL = 11
+SC_C_MAIN_ROAD_CR = 12
+SC_C_MAIN_ROAD_R = 13
+SC_C_MAIN_VR = 14
+SC_C_WALL_R = 15
+SC_C_OUTER_R = 16
 
 THEMES = {
     "alpine": {
@@ -114,6 +178,12 @@ THEMES = {
         "verge": "grass", "wall": "wall_guard", "outer": "rock",
         "road_surf": 0x0A, "verge_surf": 0x83, "outer_surf": 0x0E,
         "preview_road": (68, 138, 86), "preview_verge": (72, 168, 72),
+    },
+    "raceway": {
+        "road_l": "race_road_l", "road_cl": "race_road_cl", "road_cr": "race_road_cr", "road_r": "race_road_r",
+        "verge": "race_grass", "wall": "wall_concrete", "outer": "race_grass_outer",
+        "road_surf": 0x0A, "verge_surf": 0x83, "outer_surf": 0x0E,
+        "preview_road": (56, 64, 72), "preview_verge": (58, 138, 56),
     },
     "snow": {
         "road_l": "snow_road_l", "road_cl": "snow_road_cl", "road_cr": "snow_road_cr", "road_r": "snow_road_r",
@@ -635,6 +705,220 @@ def make_chevron_sign_cutout(size: int) -> Image.Image:
     return img
 
 
+def make_concrete_barrier_wall(concrete: Image.Image) -> Image.Image:
+    """Clean weathered Nürburgring-style concrete racing wall with joints & cap."""
+    img = tint_image(concrete, (0.74, 0.76, 0.78))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    # Top bevel cap
+    draw.rectangle([0, 0, w, max(4, h // 14)], fill=(198, 200, 198, 255))
+    draw.rectangle([0, max(4, h // 14), w, max(6, h // 10)], fill=(96, 100, 104, 255))
+    # Subtle lower tire/grime band
+    draw.rectangle([0, int(h * 0.76), w, h], fill=(104, 106, 102, 255))
+    # Panel seam lines
+    for x in (0, w // 2):
+        draw.rectangle([x, 0, x + max(1, w // 96), h], fill=(82, 85, 88, 255))
+    # Subtle concrete mid-rib
+    draw.rectangle([0, int(h * 0.56), w, int(h * 0.60)], fill=(116, 118, 120, 255))
+    return img
+
+
+def make_chevron_arrow_wall(concrete: Image.Image, direction: str = "right") -> Image.Image:
+    """Concrete racing wall with bold red-and-white corner chevron arrows."""
+    img = make_concrete_barrier_wall(concrete)
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    y0, y1 = int(h * 0.16), int(h * 0.68)
+    cy = (y0 + y1) // 2
+    draw.rectangle([0, y0, w, y1], fill=(244, 244, 240, 255))
+    draw.rectangle([0, y0 - max(2, h // 48), w, y0], fill=(32, 34, 38, 255))
+    draw.rectangle([0, y1, w, y1 + max(2, h // 48)], fill=(32, 34, 38, 255))
+    # Bold red chevrons pointing either right (>>>) or left (<<<)
+    n_chev = 2
+    span = w // n_chev
+    thick = int(span * 0.34)
+    tip = int(span * 0.38)
+    pad_y = max(3, (y1 - y0) // 10)
+    for i in range(n_chev):
+        x0 = i * span + span // 6
+        if direction == "right":
+            pts = [
+                (x0, y0 + pad_y),
+                (x0 + thick, y0 + pad_y),
+                (x0 + thick + tip, cy),
+                (x0 + thick, y1 - pad_y),
+                (x0, y1 - pad_y),
+                (x0 + tip, cy),
+            ]
+        else:
+            xr = x0 + thick + tip
+            pts = [
+                (xr, y0 + pad_y),
+                (xr - thick, y0 + pad_y),
+                (xr - thick - tip, cy),
+                (xr - thick, y1 - pad_y),
+                (xr, y1 - pad_y),
+                (xr - tip, cy),
+            ]
+        draw.polygon(pts, fill=(214, 28, 28, 255))
+    return img
+
+
+def make_metal_fence_wall(grass: Image.Image) -> Image.Image:
+    """Opaque fallback metal racing fence + Armco guardrail over grass bank."""
+    img = tint_image(grass, (0.58, 0.72, 0.54))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    # Catch-fence diamond wire mesh (upper half)
+    step = max(8, w // 12)
+    for x in range(-h, w + h, step):
+        draw.line([(x, 0), (x + h // 2, h // 2)], fill=(158, 166, 174, 255), width=max(1, w // 128))
+        draw.line([(x, h // 2), (x + h // 2, 0)], fill=(142, 150, 158, 255), width=max(1, w // 128))
+    # Top rail
+    draw.rectangle([0, 0, w, max(3, h // 26)], fill=(182, 190, 198, 255))
+    # Vertical steel I-posts
+    pw = max(3, w // 32)
+    for x in (w // 4, 3 * w // 4):
+        draw.rectangle([x - pw, 0, x + pw, h], fill=(118, 126, 134, 255))
+    # Lower galvanized Armco double W-beam guardrail
+    for ry0, ry1 in ((0.48, 0.62), (0.68, 0.82)):
+        ya, yb = int(h * ry0), int(h * ry1)
+        draw.rectangle([0, ya, w, yb], fill=(196, 202, 208, 255))
+        draw.rectangle([0, (ya + yb) // 2 - 1, w, (ya + yb) // 2 + 1], fill=(128, 136, 144, 255))
+        draw.rectangle([0, ya, w, ya + max(1, h // 64)], fill=(228, 232, 236, 255))
+    return img
+
+
+def make_metal_fence_cutout(size: int) -> Image.Image:
+    """Cutout metal racing catch-fence + lower guardrail for chunks[5] / 3D overlay."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Diamond mesh wires (upper 65%)
+    top_h = int(size * 0.66)
+    step = max(8, size // 10)
+    wire_w = max(2, size // 72)
+    for x in range(-size, size * 2, step):
+        draw.line([(x, 0), (x + top_h, top_h)], fill=(176, 184, 192, 255), width=wire_w)
+        draw.line([(x, top_h), (x + top_h, 0)], fill=(162, 170, 178, 255), width=wire_w)
+    # Top and mid horizontal steel rails
+    rail_h = max(3, size // 28)
+    draw.rectangle([0, 0, size, rail_h], fill=(186, 194, 202, 255))
+    draw.rectangle([0, int(size * 0.34), size, int(size * 0.34) + rail_h], fill=(168, 176, 184, 255))
+    # Lower Armco W-beam steel guardrail
+    ya, yb = int(size * 0.60), int(size * 0.86)
+    draw.rectangle([0, ya, size, yb], fill=(196, 202, 208, 255))
+    draw.rectangle([0, (ya + yb) // 2 - max(1, size // 64), size, (ya + yb) // 2 + max(1, size // 64)],
+                   fill=(118, 126, 134, 255))
+    draw.rectangle([0, ya, size, ya + max(2, size // 48)], fill=(230, 234, 238, 255))
+    # Steel posts at edges and middle
+    pw = max(3, size // 28)
+    for x in (0, size // 2, size - pw):
+        draw.rectangle([x, 0, x + pw, size], fill=(112, 118, 126, 255))
+    return img
+
+
+def make_shortcut_road(asphalt: Image.Image, side: str) -> Image.Image:
+    """Lighter weathered gray tarmac with subtle white dashed edge line."""
+    img = tint_image(asphalt, (1.16, 1.15, 1.12))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    lw = max(3, w // 24)
+    y0, y1 = h // 10, int(h * 0.82)
+    if side == "left":
+        draw.rectangle([max(3, w // 18), y0, max(3, w // 18) + lw, y1], fill=(224, 224, 218, 255))
+    elif side == "right":
+        draw.rectangle([w - max(3, w // 18) - lw, y0, w - max(3, w // 18), y1], fill=(224, 224, 218, 255))
+    return img
+
+
+def make_grandstand_seats(concrete: Image.Image) -> Image.Image:
+    """Crisp stadium seating rows (red/light-grey bench tiers + concrete stair aisles)."""
+    img = tint_image(concrete, (0.62, 0.64, 0.68))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    rows = 2
+    rh = h // rows
+    for ry in range(rows):
+        y0 = ry * rh
+        # Dark riser underside
+        draw.rectangle([0, y0, w, y0 + rh // 3], fill=(48, 52, 58, 255))
+        # Continuous seating bench band
+        bench_col = (188, 36, 36, 255) if ry % 2 == 0 else (216, 218, 214, 255)
+        draw.rectangle([0, y0 + rh // 3, w, y0 + int(rh * 0.86)], fill=bench_col)
+        # Subtle seat dividers
+        seat_w = max(8, w // 14)
+        for sx in range(0, w, seat_w):
+            draw.line([(sx, y0 + rh // 3), (sx, y0 + int(rh * 0.86))], fill=(62, 42, 42, 255) if ry % 2 == 0 else (112, 116, 120, 255), width=max(1, w // 160))
+    # Clean concrete stair aisles
+    for ax in (w // 4, 3 * w // 4):
+        aw = max(6, w // 22)
+        draw.rectangle([ax - aw, 0, ax + aw, h], fill=(166, 168, 164, 255))
+        for sy in range(0, h, max(6, h // 12)):
+            draw.line([(ax - aw, sy), (ax + aw, sy)], fill=(108, 110, 108, 255), width=1)
+    return img
+
+
+def make_grandstand_wall(concrete: Image.Image) -> Image.Image:
+    """Clean stadium concrete parapet/fascia with red/white motorsport stripe."""
+    img = tint_image(concrete, (0.78, 0.80, 0.82))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, int(h * 0.12), w, int(h * 0.28)], fill=(188, 34, 34, 255))
+    draw.rectangle([0, int(h * 0.28), w, int(h * 0.36)], fill=(238, 238, 234, 255))
+    draw.rectangle([0, int(h * 0.82), w, h], fill=(92, 96, 100, 255))
+    for x in (0, w // 2):
+        draw.rectangle([x, 0, x + max(1, w // 96), h], fill=(84, 88, 92, 255))
+    return img
+
+
+def make_tunnel_concrete(concrete: Image.Image) -> Image.Image:
+    """Ribbed darker poured concrete for the open-bay pillared tunnel."""
+    img = tint_image(concrete, (0.58, 0.60, 0.63))
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    for y in range(0, h, max(8, h // 6)):
+        draw.line([(0, y), (w, y)], fill=(86, 88, 92, 255), width=max(1, h // 128))
+    for x in (0, w // 2):
+        draw.line([(x, 0), (x, h)], fill=(78, 80, 84, 255), width=max(2, w // 96))
+    return img
+
+
+def make_oak_tree_cutout(size: int, bright: bool = False) -> Image.Image:
+    """Organic leafy German oak silhouette (alpha cutout, 1:1 sprite for distant fallback + 3D replacement)."""
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    rng = np.random.default_rng(301 if not bright else 307)
+    cx = size // 2
+    # Narrower natural oak trunk + subtle root flare + forked boughs
+    tw = max(2, int(size * 0.042))
+    draw.rectangle([cx - tw, int(size * 0.56), cx + tw, size - 1], fill=(78, 56, 38, 255))
+    draw.polygon([(cx - tw, int(size * 0.62)), (cx - int(size * 0.16), int(size * 0.44)),
+                  (cx - int(size * 0.13), int(size * 0.42)), (cx, int(size * 0.56))], fill=(72, 52, 34, 255))
+    draw.polygon([(cx + tw, int(size * 0.60)), (cx + int(size * 0.17), int(size * 0.43)),
+                  (cx + int(size * 0.14), int(size * 0.41)), (cx, int(size * 0.55))], fill=(72, 52, 34, 255))
+    # Many small organic overlapping leaf clusters with shaded bottom and sunlit top
+    base_rgb = np.array((68, 110, 38) if bright else (44, 80, 30), dtype=np.float32)
+    centers = [
+        (0.50, 0.24, 0.13), (0.37, 0.29, 0.12), (0.63, 0.29, 0.12),
+        (0.26, 0.39, 0.11), (0.74, 0.39, 0.11), (0.40, 0.40, 0.13),
+        (0.60, 0.40, 0.13), (0.50, 0.36, 0.14), (0.20, 0.50, 0.09),
+        (0.80, 0.50, 0.09), (0.33, 0.51, 0.11), (0.67, 0.51, 0.11),
+        (0.50, 0.50, 0.12),
+    ]
+    for bx, by, br in centers:
+        for _ in range(11):
+            ox = bx + float(rng.uniform(-br * 0.85, br * 0.85))
+            oy = by + float(rng.uniform(-br * 0.72, br * 0.72))
+            rx = br * float(rng.uniform(0.32, 0.58)) * size
+            ry = br * float(rng.uniform(0.26, 0.50)) * size
+            # Higher clusters catch warmer sunlight
+            shade = 0.72 + 0.52 * max(0.0, min(1.0, (0.60 - oy) / 0.42)) + float(rng.uniform(-0.14, 0.14))
+            col = tuple(int(max(12, min(235, c * shade))) for c in base_rgb) + (255,)
+            px, py = ox * size, oy * size
+            draw.ellipse([px - rx, py - ry, px + rx, py + ry], fill=col)
+    return img
+
+
 def make_pine_tree_cutout(size: int) -> Image.Image:
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -756,6 +1040,69 @@ def build_material_library(
         add_mat("city_wall", make_guardrail_wall(concrete, (215, 218, 224, 255)))
         add_mat("city_outer", tint_image(concrete, (0.54, 0.56, 0.62)))
 
+    if "raceway" in used_themes:
+        race_a = tint_image(resolve_material_image(spec_mats, "asphalt", size, (76, 78, 82), 1), (0.86, 0.87, 0.90))
+        race_g = tint_image(resolve_material_image(spec_mats, "grass", size, (62, 108, 48), 2), (0.84, 1.05, 0.76))
+        race_g_outer = tint_image(resolve_material_image(spec_mats, "grass", size, (56, 98, 44), 2), (0.76, 0.98, 0.70))
+        add_mat("race_road_l", add_edge_kerb_and_line(race_a, "left", (202, 34, 34, 255), (240, 240, 236, 255)))
+        add_mat("race_road_cl", add_center_dash(race_a, "left", (215, 216, 212, 255)))
+        add_mat("race_road_cr", add_center_dash(race_a, "right", (215, 216, 212, 255)))
+        add_mat("race_road_r", add_edge_kerb_and_line(race_a, "right", (202, 34, 34, 255), (240, 240, 236, 255)))
+        add_mat("race_grass", race_g)
+        add_mat("race_grass_outer", race_g_outer)
+        add_mat("wall_concrete", make_concrete_barrier_wall(concrete))
+        add_mat("wall_chevron_right", make_chevron_arrow_wall(concrete, "right"))
+        add_mat("wall_chevron_left", make_chevron_arrow_wall(concrete, "left"))
+        # Real Poly Haven mossy stone-block wall (enhanced via tile-generator).
+        ms_p = ASSETS_TEX_DIR / "raceway1_mossy_stone.png"
+        add_mat("wall_mossy_stone", load_tile_image(ms_p, size) if ms_p.exists() else make_concrete_barrier_wall(concrete))
+        # Real Poly Haven rounded European cobblestones + organic asphalt blend transitions.
+        for cp_key in ("cobble_25", "cobble_50", "cobble_75", "cobble_full"):
+            cp_p = ASSETS_TEX_DIR / f"raceway1_{cp_key}.png"
+            add_mat(cp_key, load_tile_image(cp_p, size) if cp_p.exists() else race_a)
+        add_mat("sc_road_l", make_shortcut_road(race_a, "left"))
+        add_mat("sc_road_r", make_shortcut_road(race_a, "right"))
+        add_mat("tunnel_concrete", make_tunnel_concrete(concrete))
+        # Blender-rendered light-blue & white contoured molded plastic stadium bucket seats.
+        seat_p = ASSETS_TEX_DIR / "raceway1_seats_blue_white.png"
+        if seat_p.exists():
+            add_mat("seats_blue_white", load_tile_image(seat_p, size))
+        else:
+            add_mat("seats_blue_white", make_grandstand_seats(concrete))
+        # Matching light-blue & white stadium fascia parapet wall
+        gwall = tint_image(concrete, (0.80, 0.82, 0.85))
+        gw_d = ImageDraw.Draw(gwall)
+        gw_d.rectangle([0, int(size * 0.14), size, int(size * 0.30)], fill=(54, 152, 232, 255))
+        gw_d.rectangle([0, int(size * 0.30), size, int(size * 0.40)], fill=(238, 242, 246, 255))
+        gw_d.rectangle([0, int(size * 0.82), size, size], fill=(88, 94, 102, 255))
+        add_mat("grandstand_wall", gwall)
+        # 5 Blender-rendered photorealistic far-LOD woodland tree sprites + treeline strip.
+        for sp_name in ("oak_tall", "oak_spread", "birch", "beech", "spruce"):
+            sp_p = ASSETS_TEX_DIR / f"raceway1_card_{sp_name}.png"
+            if sp_p.exists():
+                add_mat(sp_name, load_tile_image(sp_p, size), cutout=True)
+            else:
+                add_mat(sp_name, make_oak_tree_cutout(size, bright=(sp_name in ("oak_spread", "birch"))), cutout=True)
+        fc_p = ASSETS_TEX_DIR / "raceway1_forest_card.png"
+        if fc_p.exists():
+            add_mat("forest_strip", load_tile_image(fc_p, size), cutout=True)
+        else:
+            add_mat("forest_strip", make_oak_tree_cutout(size, bright=False), cutout=True)
+        # Full-detail CC0 German houses (medieval Fachwerk + modern-traditional):
+        # billboard cards replaced by GPU-VBO row meshes within 200 m.
+        for hk, fname in (
+            ("house_fachwerk_a", "raceway1_card_fachwerk_a.png"),
+            ("house_fachwerk_b", "raceway1_card_fachwerk_b.png"),
+            ("house_fachwerk_inn", "raceway1_card_fachwerk_inn.png"),
+            ("house_german_mod_1", "raceway1_card_german_mod_1.png"),
+            ("house_german_mod_2", "raceway1_card_german_mod_2.png"),
+            ("house_german_mod_3", "raceway1_card_german_mod_3.png"),
+            ("house_german_mod_4", "raceway1_card_german_mod_4.png"),
+        ):
+            hp = ASSETS_TEX_DIR / fname
+            if hp.exists():
+                add_mat(hk, load_tile_image(hp, size), cutout=True)
+
     for key, path_str, cutout in extra_tex_paths:
         if key in seen:
             continue
@@ -789,6 +1136,7 @@ def sample_closed_spline(
     jumps: list[dict] | None = None,
     paint: list[dict] | None = None,
     sculpt: list[dict] | None = None,
+    shortcuts: list[dict] | None = None,
 ) -> list[dict]:
     n_cp = len(control_points)
     if n_cp < 4:
@@ -849,6 +1197,8 @@ def sample_closed_spline(
         rec["verge_tex"] = None
         rec["wall_tex"] = None
         rec["outer_tex"] = None
+        rec["surface_preset"] = None
+        rec["shortcut"] = None
         slices.append(rec)
 
     # Apply slice-level paint strokes (theme, style, marker, or custom PNG textures).
@@ -867,6 +1217,8 @@ def sample_closed_spline(
                 sl["style"] = str(stroke["style"]).strip().lower()
             if "marker" in stroke and stroke["marker"] is not None:
                 sl["marker_override"] = bool(stroke["marker"])
+            if "surface_preset" in stroke:
+                sl["surface_preset"] = str(stroke["surface_preset"]).strip().lower() or None
             for tkey in ("road_tex", "verge_tex", "wall_tex", "outer_tex"):
                 if tkey in stroke:
                     sl[tkey] = str(stroke[tkey]).strip() or None
@@ -878,7 +1230,7 @@ def sample_closed_spline(
         if "dy" in sc:
             sl["y"] += float(sc["dy"])
         if "dbank" in sc:
-            sl["bank_deg"] = max(-18.0, min(18.0, sl["bank_deg"] + float(sc["dbank"])))
+            sl["bank_deg"] = max(-22.0, min(22.0, sl["bank_deg"] + float(sc["dbank"])))
         if "droad" in sc:
             sl["road_half"] = max(5.0, min(16.0, sl["road_half"] + float(sc["droad"])))
         if "dwall" in sc:
@@ -920,6 +1272,16 @@ def sample_closed_spline(
             wh = min(wh, 1.25)
         elif style == "bridge":
             wh = min(wh, 1.35)
+        elif style == "flat_concrete":
+            wh = max(1.5, min(wh, 1.85))
+        elif style == "canyon_fence":
+            wh = max(1.5, min(wh, 1.85))
+        elif style == "canyon_stone":
+            wh = max(1.55, min(wh, 1.95))
+        elif style == "tunnel":
+            wh = max(1.3, min(wh, 1.55))
+        elif style == "grandstand":
+            wh = max(1.4, min(wh, 1.65))
 
         slices[s]["pos"] = (slices[s]["x"], slices[s]["y"], slices[s]["z"])
         slices[s]["forward"] = fwd
@@ -946,16 +1308,101 @@ def sample_closed_spline(
             slices[s]["marker_right"] = slices[s]["marker_hint"] or slices[s]["jump_marker"] or curv < -0.008
 
         # Clamp inner terrain skirt width so tight curves never fold over themselves.
-        base_skirt = 35.0
+        is_rw = slices[s].get("theme") == "raceway"
+        base_skirt = 56.0 if is_rw else 35.0
         skirt_l = skirt_r = base_skirt
         if abs(curv) > 1e-4:
             rad = 1.0 / abs(curv)
             if curv > 0:  # turning right -> right side is inside
-                skirt_r = min(base_skirt, max(4.5, 0.78 * rad - slices[s]["right_wall"]))
+                skirt_r = min(base_skirt, max(6.0, 0.78 * rad - slices[s]["right_wall"]))
             else:         # turning left -> left side is inside
-                skirt_l = min(base_skirt, max(4.5, 0.78 * rad - slices[s]["left_wall"]))
+                skirt_l = min(base_skirt, max(6.0, 0.78 * rad - slices[s]["left_wall"]))
         slices[s]["skirt_left"] = skirt_l
         slices[s]["skirt_right"] = skirt_r
+
+    # Smooth longitudinal rounded hill heights (zero sharp terrain wedges across transitions!).
+    raw_hl, raw_hr = [], []
+    for s in range(n_slices):
+        sl = slices[s]
+        st = sl.get("style", "canyon")
+        arc_s = sl["arc"]
+        roll_l = 3.2 * math.sin(arc_s / 145.0 + 0.4) + 1.8 * math.cos(arc_s / 82.0)
+        roll_r = 3.2 * math.cos(arc_s / 138.0 + 0.9) + 1.8 * math.sin(arc_s / 79.0)
+        if st in ("canyon_stone", "canyon_fence"):
+            hl, hr = 11.5 + max(-1.5, roll_l), 11.5 + max(-1.5, roll_r)
+        elif st == "tunnel":
+            hl, hr = 5.5 + 0.5 * roll_l, 5.5 + 0.5 * roll_r
+        elif st == "grandstand":
+            hl, hr = 0.0, 0.0
+        elif st == "flat_concrete":
+            hl, hr = 3.6 + 0.65 * max(-2.0, roll_l), 3.6 + 0.65 * max(-2.0, roll_r)
+        else:
+            hl, hr = 2.5, 2.5
+        raw_hl.append(hl)
+        raw_hr.append(hr)
+    # Gaussian-like circular smoothing kernel (±14 slices ~ 90 m)
+    win = 14
+    weights = [math.exp(-0.5 * (k / 6.5) ** 2) for k in range(-win, win + 1)]
+    w_sum = sum(weights)
+    for s in range(n_slices):
+        sl_h = sum(weights[k + win] * raw_hl[(s + k) % n_slices] for k in range(-win, win + 1)) / w_sum
+        sr_h = sum(weights[k + win] * raw_hr[(s + k) % n_slices] for k in range(-win, win + 1)) / w_sum
+        # Keep grandstand apron flat right next to track (let smooth ramp fade in outside)
+        if slices[s].get("style") == "grandstand":
+            sl_h *= 0.25
+            sr_h *= 0.25
+        slices[s]["hill_h_left"] = max(0.0, sl_h)
+        slices[s]["hill_h_right"] = max(0.0, sr_h)
+
+    # Apply drivable left-side gray shortcut metadata (expanded 18-col cross-section per block).
+    for sc in (shortcuts or []):
+        sb = max(0, int(sc.get("start_block", 0)))
+        eb = min(blocks - 1, int(sc.get("end_block", sb)))
+        if eb < sb:
+            continue
+        s_start = sb * SLICES_PER_BLOCK
+        s_end = (eb + 1) * SLICES_PER_BLOCK  # exclusive upper boundary (last vertex row is s_end)
+        total_sc = max(1, s_end - s_start)
+        max_div = float(sc.get("max_div", sc.get("max_offset", 34.0)))
+        sc_road_half = float(sc.get("road_half", 6.5))
+        sc_verge = float(sc.get("verge", 2.0))
+        mouth = max(2, int(sc.get("mouth_slices", 5)))
+        for s_idx in range(s_start, s_end):
+            k = s_idx - s_start
+            u = k / total_sc
+            u_next = (k + 1) / total_sc
+            # Smooth plateau curve: opens quickly, holds wide middle, closes cleanly at u=0 and u=1.
+            def _sc_params(ut, kk):
+                s_val = max(0.0, math.sin(math.pi * ut))
+                div_w = max_div * (s_val ** 1.05)
+                sc_open = min(1.0, kk / max(1, mouth), (total_sc - kk) / max(1, mouth))
+                # Divider rises only past the entry/exit mouths where it is wide enough.
+                if kk <= mouth or (total_sc - kk) <= mouth or div_w < 2.5:
+                    div_h = 0.0
+                    is_mouth = True
+                else:
+                    ramp_m = min(1.0, (kk - mouth) / 3.0, (total_sc - kk - mouth) / 3.0)
+                    div_h = 1.65 * ramp_m
+                    is_mouth = (div_h < 0.2)
+                return div_w, sc_open, div_h, is_mouth
+            div_w, sc_open, div_h, is_mouth = _sc_params(u, k)
+            slices[s_idx]["shortcut"] = {
+                "block_range": (sb, eb),
+                "div_w": div_w,
+                "sc_open": sc_open,
+                "div_h": div_h,
+                "is_mouth": is_mouth,
+                "road_half": sc_road_half,
+                "verge": sc_verge,
+                "s_start": s_start,
+                "s_end": s_end,
+                "mouth": mouth,
+                "max_div": max_div,
+            }
+            # Ensure outer wall skirt clearance on left accommodates shortcut
+            sc_total_l = div_w + 2.0 * (sc_road_half + sc_verge) * sc_open
+            slices[s_idx]["sc_total_left"] = sc_total_l
+            # Raise slight elevation continuity? Already shares main sl["pos"][1]
 
     return slices
 
@@ -965,27 +1412,177 @@ def skirt_height_delta(style: str, wall_h: float) -> float:
         return -8.0
     if style == "bridge":
         return -12.0
+    if style == "flat_concrete":
+        return wall_h + 0.6
+    if style == "canyon_fence":
+        return wall_h + 8.5
+    if style == "canyon_stone":
+        return wall_h + 9.5
+    if style == "tunnel":
+        return wall_h + 3.2
+    if style == "grandstand":
+        return 0.0
     return wall_h + 2.5
 
 
-def cross_section_points(sl: dict) -> list[tuple[float, float, float]]:
+def _sc_params_at_row(sc_info: dict, s_idx_exact: int) -> tuple[float, float, float, bool]:
+    s_start, s_end = sc_info["s_start"], sc_info["s_end"]
+    total_sc = max(1, s_end - s_start)
+    kk = max(0, min(total_sc, s_idx_exact - s_start))
+    ut = kk / total_sc
+    max_div = sc_info["max_div"]
+    mouth = sc_info["mouth"]
+    s_val = max(0.0, math.sin(math.pi * ut))
+    div_w = max_div * (s_val ** 1.05)
+    sc_open = min(1.0, kk / max(1, mouth), (total_sc - kk) / max(1, mouth))
+    if kk <= mouth or (total_sc - kk) <= mouth or div_w < 2.5:
+        div_h = 0.0
+        is_mouth = True
+    else:
+        ramp_m = min(1.0, (kk - mouth) / 3.0, (total_sc - kk - mouth) / 3.0)
+        div_h = 1.65 * ramp_m
+        is_mouth = (div_h < 0.2)
+    return div_w, sc_open, div_h, is_mouth
+
+
+def hill_height_at(sl: dict, sign: float, extra_m: float) -> float:
+    """Exact height above road level on the 3-segment rounded rolling hill profile."""
+    wh = sl["wall_height"]
+    if sl.get("theme") != "raceway":
+        skirt_w = sl.get("skirt_left" if sign < 0 else "skirt_right", 35.0)
+        oy = skirt_height_delta(sl.get("style", "canyon"), wh)
+        t = max(0.0, min(1.0, extra_m / max(1.0, skirt_w)))
+        return wh + (oy - wh) * t
+    skirt_w = sl.get("skirt_left" if sign < 0 else "skirt_right", 56.0)
+    H = sl.get("hill_h_left" if sign < 0 else "hill_h_right", 6.0)
+    u = max(0.0, min(1.0, extra_m / max(1.0, skirt_w)))
+    # Piecewise linear through the exact vertices: (0,0), (0.28,0.50), (0.62,0.96), (1.0,0.72)
+    pts = ((0.0, 0.0), (0.28, 0.50), (0.62, 0.96), (1.0, 0.72))
+    for i in range(len(pts) - 1):
+        u0, f0 = pts[i]
+        u1, f1 = pts[i + 1]
+        if u <= u1:
+            t = (u - u0) / max(1e-6, u1 - u0)
+            return wh + H * (f0 + (f1 - f0) * t)
+    return wh + H * 0.72
+
+
+def cross_section_points(sl: dict, sc_row_override: tuple[dict, int] | None = None,
+                         hill_mode: bool = False) -> list[tuple[float, float, float]]:
     p, r, n = sl["pos"], sl["right"], sl["normal"]
     rh, lw, rw, wh = sl["road_half"], sl["left_wall"], sl["right_wall"], sl["wall_height"]
     skirt_l, skirt_r = sl.get("skirt_left", 35.0), sl.get("skirt_right", 35.0)
-    outer_y = skirt_height_delta(sl.get("style", "canyon"), wh)
-    profile = [
-        (-lw - skirt_l, outer_y),
-        (-lw - 0.15, wh),
-        (-lw, 0.0),
-        (-rh, 0.0),
-        (-rh * 0.5, 0.0),
-        (0.0, 0.0),
-        (rh * 0.5, 0.0),
-        (rh, 0.0),
-        (rw, 0.0),
-        (rw + 0.15, wh),
-        (rw + skirt_r, outer_y),
-    ]
+    style = sl.get("style", "canyon")
+    outer_y = skirt_height_delta(style, wh)
+    wall_out = 0.18
+
+    if hill_mode:
+        hl = sl.get("hill_h_left", 6.0)
+        hr = sl.get("hill_h_right", 6.0)
+        def _left_hill(edge_x):
+            return [
+                (edge_x - wall_out - skirt_l,        wh + hl * 0.72),
+                (edge_x - wall_out - skirt_l * 0.62, wh + hl * 0.96),
+                (edge_x - wall_out - skirt_l * 0.28, wh + hl * 0.50),
+                (edge_x - wall_out,                  wh),
+            ]
+        def _right_hill(edge_x):
+            return [
+                (edge_x + wall_out,                  wh),
+                (edge_x + wall_out + skirt_r * 0.28, wh + hr * 0.50),
+                (edge_x + wall_out + skirt_r * 0.62, wh + hr * 0.96),
+                (edge_x + wall_out + skirt_r,        wh + hr * 0.72),
+            ]
+        if sc_row_override is not None:
+            sc_info, s_exact = sc_row_override
+            div_w, sc_open, div_h, _ = _sc_params_at_row(sc_info, s_exact)
+            sc_w = 2.0 * sc_info["road_half"] * sc_open
+            sc_v = sc_info["verge"] * sc_open
+            div_cap = min(0.15, div_w * 0.2) if div_h > 0.0 else 0.0
+            sc_r_edge = -lw - div_w
+            sc_l_edge = sc_r_edge - 2.0 * sc_v - sc_w
+            profile = (
+                _left_hill(sc_l_edge)
+                + [
+                    (sc_l_edge, 0.0),
+                    (sc_l_edge + sc_v, 0.0),
+                    (sc_l_edge + sc_v + sc_w * 0.5, 0.0),
+                    (sc_r_edge - sc_v, 0.0),
+                    (sc_r_edge, 0.0),
+                    (sc_r_edge + div_cap, div_h),
+                    (-lw - div_cap, div_h),
+                    (-lw, 0.0),
+                    (-rh, 0.0),
+                    (-rh * 0.5, 0.0),
+                    (0.0, 0.0),
+                    (rh * 0.5, 0.0),
+                    (rh, 0.0),
+                    (rw, 0.0),
+                ]
+                + _right_hill(rw)
+            )
+        else:
+            profile = (
+                _left_hill(-lw)
+                + [
+                    (-lw, 0.0),
+                    (-rh, 0.0),
+                    (-rh * 0.5, 0.0),
+                    (0.0, 0.0),
+                    (rh * 0.5, 0.0),
+                    (rh, 0.0),
+                    (rw, 0.0),
+                ]
+                + _right_hill(rw)
+            )
+        return [
+            (p[0] + lat * r[0] + h * n[0], p[1] + lat * r[1] + h * n[1], p[2] + lat * r[2] + h * n[2])
+            for lat, h in profile
+        ]
+
+    wall_out = 2.0 if style == "canyon_fence" else 0.15
+    if sc_row_override is not None:
+        sc_info, s_exact = sc_row_override
+        div_w, sc_open, div_h, _ = _sc_params_at_row(sc_info, s_exact)
+        sc_w = 2.0 * sc_info["road_half"] * sc_open
+        sc_v = sc_info["verge"] * sc_open
+        div_cap = min(0.15, div_w * 0.2) if div_h > 0.0 else 0.0
+        sc_r_edge = -lw - div_w
+        sc_l_edge = sc_r_edge - 2.0 * sc_v - sc_w
+        profile = [
+            (sc_l_edge - skirt_l, outer_y),
+            (sc_l_edge - wall_out, wh),
+            (sc_l_edge, 0.0),
+            (sc_l_edge + sc_v, 0.0),
+            (sc_l_edge + sc_v + sc_w * 0.5, 0.0),
+            (sc_r_edge - sc_v, 0.0),
+            (sc_r_edge, 0.0),
+            (sc_r_edge + div_cap, div_h),
+            (-lw - div_cap, div_h),
+            (-lw, 0.0),
+            (-rh, 0.0),
+            (-rh * 0.5, 0.0),
+            (0.0, 0.0),
+            (rh * 0.5, 0.0),
+            (rh, 0.0),
+            (rw, 0.0),
+            (rw + wall_out, wh),
+            (rw + skirt_r, outer_y),
+        ]
+    else:
+        profile = [
+            (-lw - skirt_l, outer_y),
+            (-lw - wall_out, wh),
+            (-lw, 0.0),
+            (-rh, 0.0),
+            (-rh * 0.5, 0.0),
+            (0.0, 0.0),
+            (rh * 0.5, 0.0),
+            (rh, 0.0),
+            (rw, 0.0),
+            (rw + wall_out, wh),
+            (rw + skirt_r, outer_y),
+        ]
     return [
         (p[0] + lat * r[0] + h * n[0], p[1] + lat * r[1] + h * n[1], p[2] + lat * r[2] + h * n[2])
         for lat, h in profile
@@ -1109,7 +1706,7 @@ def _uv_quant_for_tris(tri_count: int) -> int:
 
 
 def load_nfs3_mesh(path: Path, scale: float, right, up, fwd, tex_table: TexBlockTable, tex_key: str,
-                   cutout: bool = False, double_sided: bool = False):
+                   cutout: bool = False, double_sided: bool = False, uv_quant: int | None = None):
     raw_v, raw_t = [], []
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     if not lines or lines[0].split()[:2] != ["nfs3-model", "1"]:
@@ -1129,7 +1726,7 @@ def load_nfs3_mesh(path: Path, scale: float, right, up, fwd, tex_table: TexBlock
     if not tris:
         return [], [], []
 
-    quant = _uv_quant_for_tris(len(tris))
+    quant = _uv_quant_for_tris(len(tris)) if uv_quant is None else int(uv_quant)
     flags = 0x04 if cutout else 0x00
 
     used_map: dict[int, int] = {}
@@ -1242,7 +1839,8 @@ def collect_custom_prop_textures(objects_spec: list[dict]) -> list[tuple[str, st
     return list(found.values())
 
 
-def build_object_geometry(obj_spec: dict, sl: dict, tex_table: TexBlockTable):
+def build_object_geometry(obj_spec: dict, sl: dict, tex_table: TexBlockTable,
+                          slices: list[dict] | None = None, sl_idx: int = 0):
     kind_name = str(obj_spec.get("type", "crate")).lower()
     across = float(obj_spec.get("across", 0.0))
     up_off = float(obj_spec.get("up", 0.0))
@@ -1293,6 +1891,277 @@ def build_object_geometry(obj_spec: dict, sl: dict, tex_table: TexBlockTable):
             pack_obj_poly(4, 5, 6, 7, tex_id, double_sided=True),
         ]
         xobj_kind, b16 = 1, 9
+    elif kind_name in ("oak_tall", "oak_spread", "birch", "beech", "spruce"):
+        # 5 varied Blender Sapling woodland species (crossed centre cards, replaced by 3D meshes in thrashmodels.cpp).
+        dims = {
+            "oak_tall":   (6.4, 15.8),
+            "oak_spread": (6.8, 14.0),
+            "birch":      (4.8, 15.2),
+            "beech":      (6.0, 13.0),
+            "spruce":     (4.8, 20.0),
+        }
+        hw0, ht0 = dims[kind_name]
+        mat_key = kind_name if kind_name in tex_table.mat_map else "tree"
+        tex_id = tex_table.get(mat_key, uvs=uv_upright, flags=0x04)
+        hw, ht = hw0 * scale, ht0 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, -hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, -hw, oright, oup, ofwd),
+        ]
+        polys = [
+            pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True),
+            pack_obj_poly(4, 5, 6, 7, tex_id, double_sided=True),
+        ]
+        xobj_kind, b16 = 1, 9
+    elif kind_name == "forest_strip":
+        # Wide upright treeline card replaced by dense 3D forest_hometown.mesh row in thrashmodels.cpp!
+        mat_key = "forest_strip" if "forest_strip" in tex_table.mat_map else "tree"
+        tex_id = tex_table.get(mat_key, uvs=uv_upright, flags=0x04)
+        hw, ht = 14.0 * scale, 16.5 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+        ]
+        polys = [pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True)]
+        xobj_kind, b16 = 0, 9
+    elif kind_name in (
+        "fachwerk_a", "fachwerk_b", "fachwerk_inn",
+        "german_mod_1", "german_mod_2", "german_mod_3", "german_mod_4",
+    ):
+        # Single vertical ground-anchored house card replaced by full-detail 3D GPU-VBO row mesh within 200 m.
+        hdims = {
+            "fachwerk_a":   (16.02, 10.50, "house_fachwerk_a"),
+            "fachwerk_b":   (17.26, 11.20, "house_fachwerk_b"),
+            "fachwerk_inn": (18.55, 13.80, "house_fachwerk_inn"),
+            "german_mod_1": (18.47, 8.40,  "house_german_mod_1"),
+            "german_mod_2": (14.40, 10.40, "house_german_mod_2"),
+            "german_mod_3": (14.81, 8.60,  "house_german_mod_3"),
+            "german_mod_4": (14.03, 9.80,  "house_german_mod_4"),
+        }
+        w0, h0, mat_key = hdims[kind_name]
+        if mat_key not in tex_table.mat_map:
+            mat_key = "tree"
+        tex_id = tex_table.get(mat_key, uvs=uv_upright, flags=0x04)
+        hw, ht = 0.5 * w0 * scale, h0 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+        ]
+        polys = [pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True)]
+        xobj_kind, b16 = 0, 9
+    elif kind_name == "lamp_block":
+        # Batched left+right street lamps spanning span_slices inside 1 xobj (saves object slots!).
+        span_s = max(1, int(obj_spec.get("span_slices", 8)))
+        step_s = max(1, int(obj_spec.get("lamp_step", 4)))
+        metal_tex = tex_table.get("metal")
+        head_tex = tex_table.get("lamp_head")
+        n_all = len(slices) if slices else 1
+        origin_pt = (ox, oy, oz)
+        v_all, p_all = [], []
+        for k in range(0, span_s, step_s):
+            ss = slices[(sl_idx + k) % n_all] if slices else sl
+            pp, rr, ff = ss["pos"], ss["right"], ss["forward"]
+            su = (0.0, 1.0, 0.0)
+            for side_sign in (-1.0, 1.0):
+                edge = (ss["left_wall"] if side_sign < 0 else ss["right_wall"]) + 0.55
+                lx = pp[0] + side_sign * edge * rr[0] - origin_pt[0]
+                ly = pp[1] - origin_pt[1]
+                lz = pp[2] + side_sign * edge * rr[2] - origin_pt[2]
+                arm_dir = -side_sign
+                vv, pp_b = _box_mesh(lx, ly, lz, 0.24 * scale, 6.6 * scale, 0.24 * scale, rr, su, ff, metal_tex)
+                _append_submesh(v_all, p_all, vv, pp_b)
+                vv, pp_b = _box_mesh(lx + arm_dir * 0.95 * scale * rr[0], ly + 6.35 * scale, lz + arm_dir * 0.95 * scale * rr[2],
+                                     1.9 * scale, 0.16 * scale, 0.16 * scale, rr, su, ff, metal_tex)
+                _append_submesh(v_all, p_all, vv, pp_b)
+                vv, pp_b = _box_mesh(lx + arm_dir * 1.75 * scale * rr[0], ly + 6.12 * scale, lz + arm_dir * 1.75 * scale * rr[2],
+                                     0.85 * scale, 0.22 * scale, 0.45 * scale, rr, su, ff, head_tex)
+                _append_submesh(v_all, p_all, vv, pp_b)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = 0, 9
+    elif kind_name in ("oak_a", "oak_b"):
+        # Broad leafy German oak (crossed centre cards, replaced by 3D cambridge_oak in thrashmodels.cpp).
+        mat_key = kind_name if kind_name in tex_table.mat_map else "tree"
+        tex_id = tex_table.get(mat_key, uvs=uv_upright, flags=0x04)
+        hw, ht = 5.6 * scale, 12.2 * scale
+        verts = [
+            _rotate_local_vec(-hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, ht, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(-hw, 0.0, 0.0, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, -hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, ht, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, hw, oright, oup, ofwd),
+            _rotate_local_vec(0.0, 0.0, -hw, oright, oup, ofwd),
+        ]
+        polys = [
+            pack_obj_poly(0, 1, 2, 3, tex_id, double_sided=True),
+            pack_obj_poly(4, 5, 6, 7, tex_id, double_sided=True),
+        ]
+        xobj_kind, b16 = 1, 9
+    elif kind_name == "tunnel_section":
+        # Open-bay concrete pillar-gallery tunnel spanning span_slices (default 8) along slice geometry.
+        conc_key = "tunnel_concrete" if "tunnel_concrete" in tex_table.mat_map else "pillar"
+        conc_tex = tex_table.get(conc_key, uvs=(0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0))
+        pillar_tex = tex_table.get(conc_key, uvs=(0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 0.0, 2.0))
+        light_tex = tex_table.get("lamp_head")
+        span_s = max(2, int(obj_spec.get("span_slices", SLICES_PER_BLOCK)))
+        roof_y = float(obj_spec.get("roof_y", 7.2))
+        roof_thick = float(obj_spec.get("roof_thick", 1.35))
+        pillar_every = max(1, int(obj_spec.get("pillar_step", 2)))
+        n_all = len(slices) if slices else 1
+        origin_pt = (ox, oy, oz)
+        v_all, p_all = [], []
+
+        def _rel(pt):
+            return (pt[0] - origin_pt[0], pt[1] - origin_pt[1], pt[2] - origin_pt[2])
+
+        def _sl_pt(s_i, lat, h):
+            ss = slices[s_i % n_all] if slices else sl
+            pp, rr, nn = ss["pos"], ss["right"], ss["normal"]
+            return _rel((pp[0] + lat * rr[0] + h * nn[0],
+                         pp[1] + lat * rr[1] + h * nn[1],
+                         pp[2] + lat * rr[2] + h * nn[2]))
+
+        # Continuous thick concrete roof slab + side eaves fascia following slice centerline.
+        for k in range(span_s):
+            s0 = (sl_idx + k) % n_all
+            s1 = (sl_idx + k + 1) % n_all
+            ss0 = slices[s0] if slices else sl
+            ss1 = slices[s1] if slices else sl
+            lw0, rw0 = ss0["left_wall"] + 1.9, ss0["right_wall"] + 1.9
+            lw1, rw1 = ss1["left_wall"] + 1.9, ss1["right_wall"] + 1.9
+            # Underside ceiling (facing down toward road)
+            _obj_quad(v_all, p_all,
+                      _sl_pt(s0, -lw0, roof_y), _sl_pt(s0, rw0, roof_y),
+                      _sl_pt(s1, rw1, roof_y), _sl_pt(s1, -lw1, roof_y),
+                      conc_tex, double_sided=True)
+            # Top deck (facing up)
+            _obj_quad(v_all, p_all,
+                      _sl_pt(s0, -lw0, roof_y + roof_thick), _sl_pt(s1, -lw1, roof_y + roof_thick),
+                      _sl_pt(s1, rw1, roof_y + roof_thick), _sl_pt(s0, rw0, roof_y + roof_thick),
+                      conc_tex, double_sided=True)
+            # Left eaves fascia
+            _obj_quad(v_all, p_all,
+                      _sl_pt(s0, -lw0, roof_y + roof_thick), _sl_pt(s0, -lw0, roof_y),
+                      _sl_pt(s1, -lw1, roof_y), _sl_pt(s1, -lw1, roof_y + roof_thick),
+                      conc_tex, double_sided=True)
+            # Right eaves fascia
+            _obj_quad(v_all, p_all,
+                      _sl_pt(s0, rw0, roof_y), _sl_pt(s0, rw0, roof_y + roof_thick),
+                      _sl_pt(s1, rw1, roof_y + roof_thick), _sl_pt(s1, rw1, roof_y),
+                      conc_tex, double_sided=True)
+            # Low concrete parapet curb on outside top edges
+            # Heavy open-bay pillars & transverse ceiling ribs every pillar_every slices
+            if k % pillar_every == 0:
+                sr = ss0["right"]
+                sf = ss0["forward"]
+                su = (0.0, 1.0, 0.0)
+                for side_x in (-(ss0["left_wall"] + 1.05), (ss0["right_wall"] + 1.05)):
+                    base_pt = _sl_pt(s0, side_x, 0.0)
+                    vv, pp = _box_mesh(base_pt[0], base_pt[1], base_pt[2], 1.25, roof_y + 0.15, 1.25, sr, su, sf, pillar_tex)
+                    _append_submesh(v_all, p_all, vv, pp)
+                # Transverse structural beam under ceiling
+                rib_c = _sl_pt(s0, 0.5 * (ss0["right_wall"] - ss0["left_wall"]), roof_y - 0.65)
+                rib_w = ss0["left_wall"] + ss0["right_wall"] + 3.2
+                vv, pp = _box_mesh(rib_c[0], rib_c[1], rib_c[2], rib_w, 0.70, 0.95, sr, su, sf, pillar_tex)
+                _append_submesh(v_all, p_all, vv, pp)
+                # Warm overhead tunnel light fixture every 4 slices
+                if k % (pillar_every * 2) == 0:
+                    lt_c = _sl_pt(s0, 0.0, roof_y - 0.22)
+                    vv, pp = _box_mesh(lt_c[0], lt_c[1], lt_c[2], 2.8, 0.22, 0.65, sr, su, sf, light_tex)
+                    _append_submesh(v_all, p_all, vv, pp)
+        verts, polys = v_all, p_all
+        # Non-collidable visual scenery (kind=0): pillars stand outside left_wall/right_wall,
+        # preventing hardObjects() from projecting the road-spanning bounding hull across the track.
+        xobj_kind, b16 = 0, 4
+    elif kind_name == "grandstand":
+        # Multi-level stadium seating rows facing the track (ready for future 3D audience models).
+        side = str(obj_spec.get("side", "left")).strip().lower()
+        length = float(obj_spec.get("length", 60.0)) * scale
+        tiers = max(3, int(obj_spec.get("tiers", 6)))
+        parapet_h = 1.55
+        step_h = 0.78
+        step_d = 1.25
+        total_d = tiers * step_d + 1.2
+        total_h = parapet_h + tiers * step_h + 0.8
+        # Local +X points AWAY from the track so the tiered seats step upward away from the road.
+        away_sign = -1.0 if side == "left" else 1.0
+        g_away = v_mul(oright, away_sign)
+        g_fwd = v_mul(ofwd, away_sign)
+        seat_key = "seats_blue_white" if "seats_blue_white" in tex_table.mat_map else ("grandstand_seats" if "grandstand_seats" in tex_table.mat_map else "building")
+        wall_key = "grandstand_wall" if "grandstand_wall" in tex_table.mat_map else "pillar"
+        conc_key = "tunnel_concrete" if "tunnel_concrete" in tex_table.mat_map else "pillar"
+        # Tile ~6 molded seats per 3.4 m -> ~19 repeats along 64.8 m bay
+        u_rep = max(4.0, round(length / 3.4))
+        seat_tex = tex_table.get(seat_key, uvs=(0.0, 0.0, u_rep, 0.0, u_rep, 1.0, 0.0, 1.0))
+        wall_tex = tex_table.get(wall_key, uvs=(0.0, 0.0, 4.0, 0.0, 4.0, 1.0, 0.0, 1.0))
+        conc_tex = tex_table.get(conc_key, uvs=(0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0))
+        metal_tex = tex_table.get("metal")
+        v_all, p_all = [], []
+
+        def _gbox(ax, ay, az, sx, sy, sz, tid):
+            cx = ax * g_away[0] + az * g_fwd[0]
+            cz = ax * g_away[2] + az * g_fwd[2]
+            vv, pp = _box_mesh(cx, ay, cz, sx, sy, sz, g_away, oup, g_fwd, tid)
+            _append_submesh(v_all, p_all, vv, pp)
+
+        def _gpt(ax, ay, az):
+            return (ax * g_away[0] + az * g_fwd[0], ay, ax * g_away[2] + az * g_fwd[2])
+
+        # Front concrete parapet wall facing the road (light blue & white motorsport stripe)
+        _gbox(0.35, 0.0, 0.0, 0.70, parapet_h, length, wall_tex)
+        # Concrete step risers + angled 3D molded light-blue & white bucket-seat rows!
+        hl = 0.5 * length
+        for ti in range(tiers):
+            ax0 = 0.70 + ti * step_d
+            ax = ax0 + 0.5 * step_d
+            top_y = parapet_h + (ti + 1) * step_h
+            # Solid poured-concrete terrace deck base
+            _gbox(ax, 0.0, 0.0, step_d + 0.05, top_y - 0.14, length, conc_tex)
+            # 3D contoured L-shaped seat-row strip (angled backrest + horizontal seat pan) facing track (-g_away)
+            pan_y = top_y - 0.04
+            back_top_y = top_y + 0.44
+            _obj_quad(
+                v_all, p_all,
+                _gpt(ax0 + 0.12, pan_y, -hl), _gpt(ax0 + 0.12, pan_y, hl),
+                _gpt(ax0 + 0.72, back_top_y, hl), _gpt(ax0 + 0.72, back_top_y, -hl),
+                seat_tex, double_sided=True,
+            )
+            # Front seat riser edge lip facing track
+            _obj_quad(
+                v_all, p_all,
+                _gpt(ax0 + 0.10, top_y - 0.16, -hl), _gpt(ax0 + 0.10, top_y - 0.16, hl),
+                _gpt(ax0 + 0.12, pan_y, hl), _gpt(ax0 + 0.12, pan_y, -hl),
+                conc_tex, double_sided=True,
+            )
+        # Rear concrete wall
+        _gbox(0.70 + tiers * step_d + 0.6, 0.0, 0.0, 1.2, total_h, length, conc_tex)
+        # Side end-walls (omit interior walls on seamless middle bays via open_ends)
+        if not obj_spec.get("open_end_start", False):
+            _gbox(0.5 * total_d, 0.0, -0.5 * length + 0.35, total_d, total_h + 0.2, 0.70, conc_tex)
+        if not obj_spec.get("open_end_end", False):
+            _gbox(0.5 * total_d, 0.0, 0.5 * length - 0.35, total_d, total_h + 0.2, 0.70, conc_tex)
+        # Rear steel roof columns + cantilevered sloped stadium canopy
+        roof_base_y = total_h + 2.4
+        n_posts = max(3, int(round(length / 15.0)) + 1)
+        for pi in range(n_posts):
+            pz = -0.5 * length + 1.2 + (pi / max(1, n_posts - 1)) * (length - 2.4)
+            _gbox(total_d - 0.7, total_h - 0.2, pz, 0.48, 2.75, 0.48, metal_tex)
+        # Cantilever roof fascia & flat upper canopy shading the top seating rows
+        _gbox(0.52 * total_d, roof_base_y, 0.0, total_d * 0.96, 0.45, length + 0.6, conc_tex)
+        _gbox(0.06 * total_d, roof_base_y - 0.25, 0.0, 0.55, 0.75, length + 0.6, wall_tex)
+        verts, polys = v_all, p_all
+        xobj_kind, b16 = 0, 4
     elif kind_name == "sign":
         tex_id = tex_table.get("sign", uvs=uv_upright, flags=0x04)
         hw, ht = 1.8 * scale, 3.4 * scale
@@ -1385,14 +2254,15 @@ def build_object_geometry(obj_spec: dict, sl: dict, tex_table: TexBlockTable):
                            span, beam_h, 1.0, r, oup, f, banner_tex)
         _append_submesh(v_all, p_all, vv, pp)
         verts, polys = v_all, p_all
-        xobj_kind, b16 = 1, 4
+        xobj_kind, b16 = 0, 4
     elif kind_name in BUILTIN_MODELS:
         meta = BUILTIN_MODELS[kind_name]
         mesh_path = resolve_repo_path(obj_spec.get("file") or meta["file"])
         tex_key = _prop_tex_key(obj_spec.get("texture") or meta["texture"])
         cutout = bool(obj_spec.get("cutout", meta["cutout"]))
         double_sided = bool(obj_spec.get("double_sided", meta["double_sided"]))
-        verts, shades, polys = load_nfs3_mesh(mesh_path, scale, oright, oup, ofwd, tex_table, tex_key, cutout, double_sided)
+        verts, shades, polys = load_nfs3_mesh(mesh_path, scale, oright, oup, ofwd, tex_table, tex_key, cutout, double_sided,
+                                              uv_quant=meta.get("uv_quant"))
         xobj_kind, b16 = int(obj_spec.get("kind", meta["xobj_kind"])), int(meta["b16"])
     elif kind_name == "mesh" and obj_spec.get("file"):
         mesh_path = resolve_repo_path(obj_spec["file"])
@@ -1430,13 +2300,18 @@ def sun_shade(normal: tuple[float, float, float]) -> tuple[int, int, int, int]:
 
 def quad_tex_and_surface(col_idx: int, sl: dict, sl_idx: int, tex_table: TexBlockTable, v_scale: float,
                          collision_markers: bool) -> tuple[int, int]:
-    theme = THEMES.get(sl.get("theme", "alpine"), THEMES["alpine"])
+    theme_name = sl.get("theme", "alpine")
+    theme = THEMES.get(theme_name, THEMES["alpine"])
+    style = sl.get("style", "canyon")
     is_start = (sl_idx == 0)
     road_tex = sl.get("road_tex")
     verge_tex = sl.get("verge_tex")
     wall_tex = sl.get("wall_tex")
     outer_tex = sl.get("outer_tex")
+    surf_preset = sl.get("surface_preset")
     uv_flat = (0.0, v_scale, 1.0, v_scale, 1.0, 0.0, 0.0, 0.0)
+    if col_idx in (C_ROAD_L, C_ROAD_CL, C_ROAD_CR, C_ROAD_R) and not is_start and surf_preset in tex_table.mat_map:
+        return tex_table.get(surf_preset, uvs=uv_flat), theme["road_surf"]
     if col_idx == C_ROAD_L:
         name = "start_l" if is_start else (_paint_tex_key(road_tex) if road_tex else theme["road_l"])
         return tex_table.get(name, uvs=uv_flat), theme["road_surf"]
@@ -1453,13 +2328,163 @@ def quad_tex_and_surface(col_idx: int, sl: dict, sl_idx: int, tex_table: TexBloc
         name = _paint_tex_key(verge_tex) if verge_tex else theme["verge"]
         return tex_table.get(name, uvs=uv_flat), theme["verge_surf"]
     if col_idx == C_WALL_L:
-        name = "wall_marker" if (collision_markers and sl["marker_left"]) else (_paint_tex_key(wall_tex) if wall_tex else theme["wall"])
+        if style == "canyon_stone" and "wall_mossy_stone" in tex_table.mat_map and not wall_tex:
+            return tex_table.get("wall_mossy_stone", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        if style == "canyon_fence" and "race_grass" in tex_table.mat_map and not wall_tex:
+            return tex_table.get("race_grass", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        if collision_markers and sl["marker_left"]:
+            if theme_name == "raceway":
+                cname = "wall_chevron_right" if sl["curvature"] >= 0.0 else "wall_chevron_left"
+                # Forward on left wall is right-on-screen (r0=0 -> r1=v_scale).
+                return tex_table.get(cname, uvs=(v_scale, 0.0, v_scale, 1.0, 0.0, 1.0, 0.0, 0.0)), 0x0E
+            return tex_table.get("wall_marker", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        name = _paint_tex_key(wall_tex) if wall_tex else theme["wall"]
         return tex_table.get(name, uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
     if col_idx == C_WALL_R:
-        name = "wall_marker" if (collision_markers and sl["marker_right"]) else (_paint_tex_key(wall_tex) if wall_tex else theme["wall"])
+        if style == "canyon_stone" and "wall_mossy_stone" in tex_table.mat_map and not wall_tex:
+            return tex_table.get("wall_mossy_stone", uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
+        if style == "canyon_fence" and "race_grass" in tex_table.mat_map and not wall_tex:
+            return tex_table.get("race_grass", uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
+        if collision_markers and sl["marker_right"]:
+            if theme_name == "raceway":
+                cname = "wall_chevron_left" if sl["curvature"] <= 0.0 else "wall_chevron_right"
+                # Forward on right wall is left-on-screen (r1=0 -> r0=v_scale).
+                return tex_table.get(cname, uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
+            return tex_table.get("wall_marker", uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
+        name = _paint_tex_key(wall_tex) if wall_tex else theme["wall"]
         return tex_table.get(name, uvs=(0.0, 1.0, 0.0, 0.0, v_scale, 0.0, v_scale, 1.0)), 0x0E
     name = _paint_tex_key(outer_tex) if outer_tex else theme["outer"]
     return tex_table.get(name, uvs=(0.0, v_scale, 3.0, v_scale, 3.0, 0.0, 0.0, 0.0)), theme["outer_surf"]
+
+
+def sc_quad_tex_and_surface(col_idx: int, sl: dict, sl_idx: int, tex_table: TexBlockTable, v_scale: float,
+                            collision_markers: bool) -> tuple[int, int]:
+    """Texture & surface lookup for 18-col (17-quad) left-side gray shortcut slices."""
+    theme_name = sl.get("theme", "raceway")
+    theme = THEMES.get(theme_name, THEMES["alpine"])
+    style = sl.get("style", "canyon_fence")
+    sc = sl["shortcut"]
+    is_mouth = bool(sc.get("is_mouth", False))
+    uv_flat = (0.0, v_scale, 1.0, v_scale, 1.0, 0.0, 0.0, 0.0)
+    if col_idx == SC_C_OUTER_L:
+        return tex_table.get(theme["outer"], uvs=(0.0, v_scale, 3.0, v_scale, 3.0, 0.0, 0.0, 0.0)), theme["outer_surf"]
+    if col_idx == SC_C_WALL_L:
+        if style == "canyon_stone" and "wall_mossy_stone" in tex_table.mat_map:
+            return tex_table.get("wall_mossy_stone", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        if style == "canyon_fence" and "race_grass" in tex_table.mat_map:
+            return tex_table.get("race_grass", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        return tex_table.get(theme["wall"], uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+    if col_idx in (SC_C_VERGE_L, SC_C_VERGE_R):
+        return tex_table.get(theme["verge"], uvs=uv_flat), theme["verge_surf"]
+    if col_idx == SC_C_ROAD_L:
+        key = "sc_road_l" if "sc_road_l" in tex_table.mat_map else theme["road_l"]
+        return tex_table.get(key, uvs=uv_flat), theme["road_surf"]
+    if col_idx == SC_C_ROAD_R:
+        key = "sc_road_r" if "sc_road_r" in tex_table.mat_map else theme["road_r"]
+        return tex_table.get(key, uvs=uv_flat), theme["road_surf"]
+    if col_idx in (SC_C_DIV_WL, SC_C_DIV_TOP, SC_C_DIV_WR):
+        if is_mouth:
+            # Open entry/exit mouth: flush drivable asphalt!
+            key = "sc_road_r" if col_idx == SC_C_DIV_WL else ("race_road_cl" if "race_road_cl" in tex_table.mat_map else theme["road_cl"])
+            return tex_table.get(key, uvs=uv_flat), theme["road_surf"]
+        if col_idx == SC_C_DIV_TOP:
+            return tex_table.get(theme["outer"], uvs=(0.0, v_scale, 2.0, v_scale, 2.0, 0.0, 0.0, 0.0)), 0x83
+        if style == "canyon_stone" and "wall_mossy_stone" in tex_table.mat_map:
+            return tex_table.get("wall_mossy_stone", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        if style == "canyon_fence" and "race_grass" in tex_table.mat_map:
+            return tex_table.get("race_grass", uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+        return tex_table.get(theme["wall"], uvs=(0.0, 0.0, 0.0, 1.0, v_scale, 1.0, v_scale, 0.0)), 0x0E
+    # Remaining columns map straight to normal C_VERGE_L .. C_OUTER_R
+    normal_col = C_VERGE_L + (col_idx - SC_C_MAIN_VL)
+    return quad_tex_and_surface(normal_col, sl, sl_idx, tex_table, v_scale, collision_markers)
+
+
+HOUSE_FOOTPRINTS = {
+    "fachwerk_a":   (16.02, 11.29),
+    "fachwerk_b":   (17.26, 11.58),
+    "fachwerk_inn": (18.55, 9.60),
+    "german_mod_1": (18.47, 12.28),
+    "german_mod_2": (14.40, 13.82),
+    "german_mod_3": (14.81, 10.75),
+    "german_mod_4": (14.03, 12.90),
+    "building":     (8.50,  6.50),
+}
+
+
+def collect_house_pads(objects_spec: list[dict], slices: list[dict]) -> list[dict]:
+    """Compute gentle raise-only earthworks pads under every placed house."""
+    n_slices = len(slices)
+    pads: list[dict] = []
+    for obj in objects_spec:
+        kind_name = str(obj.get("type", "")).lower()
+        if kind_name not in HOUSE_FOOTPRINTS or obj.get("auto_pad") is False:
+            continue
+        w0, d0 = HOUSE_FOOTPRINTS[kind_name]
+        sl = slices[int(obj["slice"]) % n_slices]
+        across = float(obj.get("across", 0.0))
+        up_off = float(obj.get("up", 0.0))
+        scale = float(obj.get("scale", 1.0))
+        yaw_deg = float(obj.get("yaw", 0.0))
+        p, r, n, f = sl["pos"], sl["right"], sl["normal"], sl["forward"]
+        ox = p[0] + across * r[0] + up_off * n[0]
+        oy = p[1] + across * r[1] + up_off * n[1]
+        oz = p[2] + across * r[2] + up_off * n[2]
+        base_ground_y = p[1] + up_off * n[1]
+        alt_mode = str(obj.get("alt_mode", "rel")).strip().lower()
+        if "altitude" in obj and obj["altitude"] is not None:
+            alt_val = float(obj["altitude"])
+            oy = alt_val if alt_mode == "abs" else oy + alt_val
+        if oy > base_ground_y + 5.0:
+            continue  # intentionally aerial
+        yaw = math.radians(yaw_deg)
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        oright = v_norm((r[0] * cy + f[0] * sy, 0.0, r[2] * cy + f[2] * sy), r)
+        ofwd = v_norm((-r[0] * sy + f[0] * cy, 0.0, -r[2] * sy + f[2] * cy), f)
+        pads.append({
+            "ox": ox, "oy": oy, "oz": oz,
+            "target_y": oy + 0.55,
+            "oright": oright, "ofwd": ofwd,
+            "hx": 0.5 * w0 * scale + 3.2,
+            "hz": 0.5 * d0 * scale + 3.2,
+            "r_blend": 26.0,
+            "side": -1 if across < 0 else 1,
+        })
+    return pads
+
+
+def lift_terrain_point(
+    pt: tuple[float, float, float],
+    side: int,
+    is_wall_top: bool,
+    pads: list[dict],
+) -> tuple[float, float, float]:
+    """Raise-only smooth C1 cosine-blended earthworks lift for outer terrain vertices."""
+    if not pads:
+        return pt
+    px, py, pz = pt
+    best_y = py
+    for pad in pads:
+        if pad["side"] != side:
+            continue
+        limit = max(pad["hx"], pad["hz"]) + pad["r_blend"] + 2.0
+        dx = px - pad["ox"]
+        dz = pz - pad["oz"]
+        if abs(dx) > limit or abs(dz) > limit:
+            continue
+        lx = dx * pad["oright"][0] + dz * pad["oright"][2]
+        lz = dx * pad["ofwd"][0] + dz * pad["ofwd"][2]
+        qx = max(0.0, abs(lx) - pad["hx"])
+        qz = max(0.0, abs(lz) - pad["hz"])
+        dist_out = math.hypot(qx, qz)
+        if dist_out >= pad["r_blend"]:
+            continue
+        if pad["target_y"] <= py:
+            continue
+        w = 1.0 if dist_out <= 0.0 else 0.5 * (1.0 + math.cos(math.pi * dist_out / pad["r_blend"]))
+        cand_y = py + w * (pad["target_y"] - py)
+        if cand_y > best_y:
+            best_y = cand_y
+    return (px, best_y, pz) if best_y > py else pt
 
 
 def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, bool]],
@@ -1473,44 +2498,223 @@ def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, boo
         sl_idx = int(obj["slice"]) % n_slices
         objs_by_block[sl_idx // SLICES_PER_BLOCK].append({**obj, "slice": sl_idx})
 
-    slice_pts = [cross_section_points(sl) for sl in slices]
     track = {"header": port_track.NFS3_HEADER_OPENING + b"\x00" * 24, "blocks": [], "objects": [[]], "lights": []}
 
+    house_pads = collect_house_pads(objects_spec, slices)
+    centres = [
+        tuple(sum(slices[(b * SLICES_PER_BLOCK + r) % n_slices]["pos"][k] for r in range(SLICES_PER_BLOCK)) / SLICES_PER_BLOCK for k in range(3))
+        for b in range(blocks)
+    ]
+
     global_obj_no = 0
-    vis_count = min(blocks, 45)
+    total_objs = 0
+    vis_seq_count = min(blocks, 45)
+    vis_max_count = min(blocks, 160)
     placed_summary = []
+    has_cutout_fence = "fence_metal_cutout" in mat_map
+    use_hill_mode = any(s.get("theme") == "raceway" for s in slices)
 
     for b in range(blocks):
         base_s = b * SLICES_PER_BLOCK
+        block_sc = slices[base_s].get("shortcut")
+        is_sc_block = block_sc is not None
+        if use_hill_mode:
+            b_cols = SC_COLS_HILL if is_sc_block else COLS_HILL
+        else:
+            b_cols = SC_COLS if is_sc_block else COLS
+        b_quads = b_cols - 1
+
         verts_3d, shades = [], []
         xs_all, ys_all, zs_all = [], [], []
         for r in ROW_ORDER:
-            s_idx = (base_s + r) % n_slices
-            pts, sl = slice_pts[s_idx], slices[s_idx]
+            s_exact = base_s + r
+            s_idx = s_exact % n_slices
+            sl = slices[s_idx]
+            pts = cross_section_points(sl, (block_sc, s_exact) if is_sc_block else None, hill_mode=use_hill_mode)
             for c_idx, pt in enumerate(pts):
+                if house_pads:
+                    if use_hill_mode:
+                        if c_idx in (0, 1, 2):
+                            pt = lift_terrain_point(pt, -1, False, house_pads)
+                        elif c_idx == 3:
+                            pt = lift_terrain_point(pt, -1, True, house_pads)
+                        elif c_idx == b_cols - 4:
+                            pt = lift_terrain_point(pt, 1, True, house_pads)
+                        elif c_idx in (b_cols - 3, b_cols - 2, b_cols - 1):
+                            pt = lift_terrain_point(pt, 1, False, house_pads)
+                    else:
+                        if c_idx == 0:
+                            pt = lift_terrain_point(pt, -1, False, house_pads)
+                        elif c_idx == 1:
+                            pt = lift_terrain_point(pt, -1, True, house_pads)
+                        elif c_idx == b_cols - 2:
+                            pt = lift_terrain_point(pt, 1, True, house_pads)
+                        elif c_idx == b_cols - 1:
+                            pt = lift_terrain_point(pt, 1, False, house_pads)
                 verts_3d.append(pt)
                 xs_all.append(pt[0]); ys_all.append(pt[1]); zs_all.append(pt[2])
-                nrm = sl["right"] if c_idx == C_WALL_L else (v_mul(sl["right"], -1.0) if c_idx == C_WALL_R else sl["normal"])
+                if use_hill_mode and not is_sc_block and c_idx == HC_WALL_L:
+                    nrm = sl["right"]
+                elif use_hill_mode and not is_sc_block and c_idx == HC_WALL_R:
+                    nrm = v_mul(sl["right"], -1.0)
+                elif not use_hill_mode and not is_sc_block and c_idx == C_WALL_L:
+                    nrm = sl["right"]
+                elif not use_hill_mode and not is_sc_block and c_idx == C_WALL_R:
+                    nrm = v_mul(sl["right"], -1.0)
+                else:
+                    nrm = sl["normal"]
                 shades.append(sun_shade(nrm))
+
+        # Optional 3D-replaceable metal fence quads along canyon_fence sides in chunks[5] (and [1]/[3]).
+        fence_lo_polys, fence_med_polys, fence_hi_polys = bytearray(), bytearray(), bytearray()
+        if has_cutout_fence:
+            fence_h = 1.90
+            fence_tex_id = tex_table.get("fence_metal_cutout", uvs=(0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0), flags=0x04)
+            # Only emit fence vertices for rows that have canyon_fence on this block.
+            need_fence = any(slices[(base_s + r) % n_slices].get("style") == "canyon_fence" for r in range(SLICES_PER_BLOCK))
+            if need_fence:
+                fence_row_idx: dict[tuple[int, int], tuple[int, int]] = {}  # (r, side_id) -> (top_v, bot_v)
+                def _add_fence_post(r_val: int, side_id: int, lat_x: float):
+                    key = (r_val, side_id)
+                    if key in fence_row_idx:
+                        return fence_row_idx[key]
+                    s_idx = (base_s + r_val) % n_slices
+                    sl = slices[s_idx]
+                    p, rr, nn = sl["pos"], sl["right"], sl["normal"]
+                    pt_bot = (p[0] + lat_x * rr[0], p[1] + lat_x * rr[1], p[2] + lat_x * rr[2])
+                    pt_top = (pt_bot[0] + fence_h * nn[0], pt_bot[1] + fence_h * nn[1], pt_bot[2] + fence_h * nn[2])
+                    v_top = len(verts_3d)
+                    verts_3d.append(pt_top)
+                    verts_3d.append(pt_bot)
+                    sh = sun_shade(nn)
+                    shades.append(sh)
+                    shades.append(sh)
+                    fence_row_idx[key] = (v_top, v_top + 1)
+                    return fence_row_idx[key]
+
+                def _emit_fence_span(buf: bytearray, r0: int, r1: int):
+                    s_exact0 = base_s + r0
+                    sl0 = slices[s_exact0 % n_slices]
+                    if sl0.get("style") != "canyon_fence":
+                        return
+                    s_exact1 = base_s + r1
+                    sl1 = slices[s_exact1 % n_slices]
+                    # Compute fence lateral lines: outer left, outer right, and shortcut divider sides.
+                    def _sides_at(se, slx):
+                        if is_sc_block:
+                            dw, so, dh, ism = _sc_params_at_row(block_sc, se)
+                            sw = 2.0 * block_sc["road_half"] * so
+                            sv = block_sc["verge"] * so
+                            sc_r = -slx["left_wall"] - dw
+                            sc_l = sc_r - 2.0 * sv - sw
+                            out = [(0, sc_l - 0.12), (1, slx["right_wall"] + 0.12)]
+                            if not ism and dh > 0.2:
+                                out.append((2, sc_r + 0.12))
+                                out.append((3, -slx["left_wall"] - 0.12))
+                            return out
+                        return [(0, -slx["left_wall"] - 0.12), (1, slx["right_wall"] + 0.12)]
+
+                    sd0 = dict(_sides_at(s_exact0, sl0))
+                    sd1 = dict(_sides_at(s_exact1, sl1))
+                    for side_id, x0 in sd0.items():
+                        if side_id not in sd1:
+                            continue
+                        x1 = sd1[side_id]
+                        t0, b0 = _add_fence_post(r0, side_id, x0)
+                        t1, b1 = _add_fence_post(r1, side_id, x1)
+                        # Double-sided vertical quad (flag 0x10) with t=0 at top, t=1 at bottom.
+                        buf += struct.pack("<4HHBBH", t0, t1, b1, b0, fence_tex_id, 0, 0x10, 0)
+
+                for r in range(SLICES_PER_BLOCK):
+                    _emit_fence_span(fence_hi_polys, r, r + 1)
+                for r0, r1 in ((0, 2), (2, 4), (4, 6), (6, 8)):
+                    _emit_fence_span(fence_med_polys, r0, r1)
+                for r0, r1 in ((0, 4), (4, 8)):
+                    _emit_fence_span(fence_lo_polys, r0, r1)
 
         vertex_data = b"".join(struct.pack("<3f", *p) for p in verts_3d)
         shading_data = b"".join(struct.pack("<4B", *sh) for sh in shades)
 
-        centre = tuple(sum(slices[(base_s + r) % n_slices]["pos"][k] for r in range(SLICES_PER_BLOCK)) / SLICES_PER_BLOCK for k in range(3))
-        min_x, max_x = min(xs_all), max(xs_all)
-        min_y, max_y = min(ys_all), max(ys_all)
-        min_z, max_z = min(zs_all), max(zs_all)
-        mid_y = 0.5 * (min_y + max_y)
-        bounding = [(min_x, mid_y, max_z), (max_x, mid_y, max_z), (max_x, mid_y, min_z), (min_x, mid_y, min_z)]
+        centre = centres[b]
 
+        # Build objects first so block bounding box covers tall/wide scenery, trees, and houses.
+        xobj_bytes, obj_chunk = bytearray(), []
+        local_ref_idx = 0
+        for obj in objs_by_block[b]:
+            sl = slices[obj["slice"]]
+            origin, xobj_kind, b16, o_verts, o_shades, o_polys, rad_m = build_object_geometry(
+                obj, sl, tex_table, slices=slices, sl_idx=obj["slice"]
+            )
+            ox, oy, oz = origin
+            for vx, vy, vz in o_verts:
+                xs_all.append(ox + vx)
+                ys_all.append(oy + vy)
+                zs_all.append(oz + vz)
+            if xobj_kind == 0:
+                # Explicitly non-collidable visual scenery: cross_type=1 (world-space vertices),
+                # omitted from REFXOBJ so sub_430da0 never falls back to a solid road-center circle.
+                world_verts = [(ox + vx, oy + vy, oz + vz) for vx, vy, vz in o_verts]
+                obj_chunk.append({
+                    "cross_type": 1, "cross_no": 0, "unknown": 0,
+                    "head": struct.pack("<3f", ox, oy, oz), "extra": b"",
+                    "vertices": len(world_verts),
+                    "vertex_data": b"".join(struct.pack("<3f", *p) for p in world_verts),
+                    "shading": b"".join(struct.pack("<4B", *sh) for sh in o_shades),
+                    "polygons": len(o_polys), "poly_data": b"".join(o_polys),
+                })
+            else:
+                rad_word = max(16, min(65535, int(round(rad_m * 16.0))))
+                xobj_bytes += struct.pack(
+                    "<3iHH4B",
+                    to_fixed16(ox), to_fixed16(oy), to_fixed16(oz),
+                    rad_word, global_obj_no, b16, 0, 0, xobj_kind,
+                )
+                obj_chunk.append({
+                    "cross_type": 4, "cross_no": local_ref_idx, "unknown": 0,
+                    "head": struct.pack("<3f", ox, oy, oz), "extra": b"",
+                    "vertices": len(o_verts),
+                    "vertex_data": b"".join(struct.pack("<3f", *p) for p in o_verts),
+                    "shading": b"".join(struct.pack("<4B", *sh) for sh in o_shades),
+                    "polygons": len(o_polys), "poly_data": b"".join(o_polys),
+                })
+                local_ref_idx += 1
+                global_obj_no += 1
+            placed_summary.append({"type": obj.get("type"), "slice": obj["slice"], "x": ox, "y": oy, "z": oz, "kind": xobj_kind})
+            total_objs += 1
+
+        min_x, max_x = min(xs_all) - 12.0, max(xs_all) + 12.0
+        min_y, max_y = min(ys_all), max(ys_all) + 2.0
+        min_z, max_z = min(zs_all) - 12.0, max(zs_all) + 12.0
+        bounding = [
+            (min_x, min_y, max_z),
+            (max_x, max_y, max_z),
+            (max_x, min_y, min_z),
+            (min_x, max_y, min_z),
+        ]
+
+        # Contiguous road neighbours plus all spatially nearby blocks within 560 m across bends.
         nb = [(b, -1)]
         seen_nb = {b}
         step = 1
-        while len(nb) < vis_count and step < blocks:
+        while len(nb) < vis_seq_count and step < blocks:
             for cand in ((b + step) % blocks, (b - step) % blocks):
-                if cand not in seen_nb and len(nb) < vis_count:
+                if cand not in seen_nb and len(nb) < vis_seq_count:
                     nb.append((cand, -1)); seen_nb.add(cand)
             step += 1
+        spatial_cands = []
+        cx0, _, cz0 = centre
+        for cand in range(blocks):
+            if cand in seen_nb:
+                continue
+            d = math.hypot(centres[cand][0] - cx0, centres[cand][2] - cz0)
+            if d <= 560.0:
+                spatial_cands.append((d, cand))
+        spatial_cands.sort()
+        for _, cand in spatial_cands:
+            if len(nb) >= vis_max_count:
+                break
+            nb.append((cand, -1))
+            seen_nb.add(cand)
         while len(nb) < 300:
             nb.append((-1, -1))
         neighbours = b"".join(struct.pack("<hh", a, c) for a, c in nb)
@@ -1520,9 +2724,23 @@ def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, boo
             for r0, r1 in row_pairs:
                 s_idx = (base_s + r0) % n_slices
                 ri0, ri1 = ROW_INDEX[r0], ROW_INDEX[r1]
-                for c in range(QUADS_PER_SLICE):
-                    v0, v1, v2, v3 = ri1 * COLS + c, ri1 * COLS + c + 1, ri0 * COLS + c + 1, ri0 * COLS + c
-                    tex_id, surf = quad_tex_and_surface(c, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
+                for c in range(b_quads):
+                    v0, v1, v2, v3 = ri1 * b_cols + c, ri1 * b_cols + c + 1, ri0 * b_cols + c + 1, ri0 * b_cols + c
+                    if use_hill_mode:
+                        if is_sc_block:
+                            if c <= HSC_OUTER_L1 or c >= HSC_OUTER_R1:
+                                tex_id, surf = tex_table.get(THEMES["raceway"]["outer"], uvs=(0.0, v_scale, 2.0, v_scale, 2.0, 0.0, 0.0, 0.0)), THEMES["raceway"]["outer_surf"]
+                            else:
+                                tex_id, surf = sc_quad_tex_and_surface(c - 2, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
+                        else:
+                            if c <= HC_OUTER_L1 or c >= HC_OUTER_R1:
+                                tex_id, surf = tex_table.get(THEMES["raceway"]["outer"], uvs=(0.0, v_scale, 2.0, v_scale, 2.0, 0.0, 0.0, 0.0)), THEMES["raceway"]["outer_surf"]
+                            else:
+                                tex_id, surf = quad_tex_and_surface(c - 2, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
+                    elif is_sc_block:
+                        tex_id, surf = sc_quad_tex_and_surface(c, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
+                    else:
+                        tex_id, surf = quad_tex_and_surface(c, slices[s_idx], s_idx, tex_table, v_scale, collision_markers)
                     polys += struct.pack("<4HHBBH", v0, v1, v2, v3, tex_id, 0, 0, 0)
                     meta.append((s_idx, c, surf, v0, v1, v2, v3))
             return {"room": len(polys) // 14, "data": bytes(polys)}, meta
@@ -1530,12 +2748,19 @@ def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, boo
         c_lo, _ = build_strip_chunk([(0, 4), (4, 8)], 4.0)
         c_med, _ = build_strip_chunk([(0, 2), (2, 4), (4, 6), (6, 8)], 2.0)
         c_hi, hi_meta = build_strip_chunk([(r, r + 1) for r in range(SLICES_PER_BLOCK)], 1.0)
+        c_lo_f = {"room": len(fence_lo_polys) // 14, "data": bytes(fence_lo_polys)} if fence_lo_polys else None
+        c_med_f = {"room": len(fence_med_polys) // 14, "data": bytes(fence_med_polys)} if fence_med_polys else None
+        c_hi_f = {"room": len(fence_hi_polys) // 14, "data": bytes(fence_hi_polys)} if fence_hi_polys else None
 
         road_vectors, rvec_index = [], {}
         polygon_road = bytearray()
         for s_idx, c, surf, v0, v1, v2, v3 in hi_meta:
             p0, p1, p2 = verts_3d[v0], verts_3d[v1], verts_3d[v2]
-            nrm = slices[s_idx]["normal"] if (C_VERGE_L <= c <= C_VERGE_R) else v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)), slices[s_idx]["normal"])
+            if use_hill_mode:
+                is_flat_col = (HSC_VERGE_L <= c <= HSC_MAIN_VR) if is_sc_block else (HC_VERGE_L <= c <= HC_VERGE_R)
+            else:
+                is_flat_col = (SC_C_VERGE_L <= c <= SC_C_MAIN_VR) if is_sc_block else (C_VERGE_L <= c <= C_VERGE_R)
+            nrm = slices[s_idx]["normal"] if is_flat_col else v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)), slices[s_idx]["normal"])
             fwd = slices[s_idx]["forward"]
             vec6 = (clamp_i16(nrm[0]), clamp_i16(nrm[1]), clamp_i16(nrm[2]),
                     clamp_i16(fwd[0]), clamp_i16(fwd[1]), clamp_i16(fwd[2]))
@@ -1544,39 +2769,19 @@ def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, boo
             polygon_road += bytes([rvec_index[vec6] & 0xFF, surf, 0, 0, 0, 0, 0, 0])
 
         road_data = b"".join(struct.pack("<6h", *v) for v in road_vectors)
-        position_data = b"".join(struct.pack("<4H", s * QUADS_PER_SLICE, QUADS_PER_SLICE, 0xFFFF, 0xFFFF) for s in range(SLICES_PER_BLOCK))
-
-        xobj_bytes, obj_chunk = bytearray(), []
-        for local_idx, obj in enumerate(objs_by_block[b]):
-            sl = slices[obj["slice"]]
-            origin, xobj_kind, b16, o_verts, o_shades, o_polys, rad_m = build_object_geometry(obj, sl, tex_table)
-            rad_word = max(16, min(65535, int(round(rad_m * 16.0))))
-            xobj_bytes += struct.pack(
-                "<3iHH4B",
-                to_fixed16(origin[0]), to_fixed16(origin[1]), to_fixed16(origin[2]),
-                rad_word, global_obj_no, b16, 0, 0, xobj_kind,
-            )
-            obj_chunk.append({
-                "cross_type": 4, "cross_no": local_idx, "unknown": 0,
-                "head": struct.pack("<3f", *origin), "extra": b"",
-                "vertices": len(o_verts), "vertex_data": b"".join(struct.pack("<3f", *p) for p in o_verts),
-                "shading": b"".join(struct.pack("<4B", *sh) for sh in o_shades),
-                "polygons": len(o_polys), "poly_data": b"".join(o_polys),
-            })
-            placed_summary.append({"type": obj.get("type"), "slice": obj["slice"], "x": origin[0], "y": origin[1], "z": origin[2], "kind": xobj_kind})
-            global_obj_no += 1
+        position_data = b"".join(struct.pack("<4H", s * b_quads, b_quads, 0xFFFF, 0xFFFF) for s in range(SLICES_PER_BLOCK))
 
         track["blocks"].append({
             "centre": centre, "bounding": bounding,
             "vertices": len(verts_3d), "hires": len(verts_3d),
-            "lores": 3 * COLS, "medres": 5 * COLS, "dup": len(verts_3d), "object_vertices": 0,
+            "lores": 3 * b_cols, "medres": 5 * b_cols, "dup": len(verts_3d), "object_vertices": 0,
             "vertex_data": vertex_data, "shading": shading_data, "neighbours": neighbours,
             "start_positions": b * SLICES_PER_BLOCK, "positions": SLICES_PER_BLOCK,
             "polygons": len(hi_meta), "road_vectors": len(road_vectors),
-            "xobj": len(obj_chunk), "polyobj": 0, "sounds": 0, "lights": 0,
+            "xobj": local_ref_idx, "polyobj": 0, "sounds": 0, "lights": 0,
             "position_data": position_data, "polygon_road": bytes(polygon_road), "road_data": road_data,
             "xobj_data": bytes(xobj_bytes), "polyobj_data": b"", "sound_data": b"", "light_data": b"",
-            "chunks": [c_lo, None, c_med, None, c_hi, None, None],
+            "chunks": [c_lo, c_lo_f, c_med, c_med_f, c_hi, c_hi_f, None],
             "polyobj_chunks": [None, None, None, None],
             "object_chunks": [obj_chunk, [], [], []],
         })
@@ -1596,7 +2801,7 @@ def build_frd(slices: list[dict], blocks: int, mat_map: dict[str, tuple[int, boo
     port_track.read_nfs3(frd_bytes)
 
     return frd_bytes, {
-        "blocks": blocks, "slices": n_slices, "objects": global_obj_no,
+        "blocks": blocks, "slices": n_slices, "objects": total_objs, "refxobj": global_obj_no,
         "texblocks": len(tex_table.blocks), "arena_used": arena_used,
         "arena_share": arena_used / port_track.ARENA, "placed": placed_summary,
     }
@@ -1615,11 +2820,37 @@ def build_col(slices: list[dict]) -> bytes:
         fx, fy, fz = sl["forward"]
         rx, ry, rz = sl["right"]
         lw, rw = sl["left_wall"], sl["right_wall"]
+        mask = 0x1FC0
+        sc = sl.get("shortcut")
+        if sc is not None:
+            div_w, sc_open, div_h, is_mouth = sc["div_w"], sc["sc_open"], sc["div_h"], sc["is_mouth"]
+            sc_w = 2.0 * sc["road_half"] * sc_open
+            sc_v = sc["verge"] * sc_open
+            sc_r_edge = -lw - div_w
+            sc_l_edge = sc_r_edge - 2.0 * sc_v - sc_w
+            lw = min(120.0, -sc_l_edge)
+            if is_mouth or div_h <= 0.2:
+                mask = 0xFFFF
+            else:
+                # 16 bins across [-lw .. +rw]: bit 15 is leftmost (-lw), bit 0 is rightmost (+rw).
+                total_w = lw + rw
+                m = 0
+                for bit in range(16):
+                    b_left = -lw + (15 - bit) / 16.0 * total_w
+                    b_right = -lw + (16 - bit) / 16.0 * total_w
+                    in_sc = (b_right > sc_l_edge) and (b_left < sc_r_edge)
+                    in_main = (b_right > -sl["left_wall"]) and (b_left < rw)
+                    if in_sc or in_main:
+                        m |= (1 << bit)
+                mask = m if m else 0x1FC0
+        b13 = 0x22  # 2 lanes left, 2 lanes right (matches native_ai_brain.cpp nibble decoding)
+        b17 = min(127, max(4, int(round(lw if sc is not None else sl["road_half"]))))
+        b1b = min(127, max(4, int(round(sl["road_half"]))))
         out += struct.pack("<3i", to_fixed16(px), to_fixed16(py), to_fixed16(pz))
-        out += struct.pack("<HBB", 0x1FC0, 0x11, 0)
-        out += struct.pack("<4b", clamp_i8(nx), clamp_i8(ny), clamp_i8(nz), min(127, int(round(lw + rw))))
-        out += struct.pack("<4b", clamp_i8(fx), clamp_i8(fy), clamp_i8(fz), min(127, int(round(lw))))
-        out += struct.pack("<4b", clamp_i8(rx), clamp_i8(ry), clamp_i8(rz), min(127, int(round(rw))))
+        out += struct.pack("<HBB", mask, 0x11, 0)
+        out += struct.pack("<4b", clamp_i8(nx), clamp_i8(ny), clamp_i8(nz), b13)
+        out += struct.pack("<4b", clamp_i8(fx), clamp_i8(fy), clamp_i8(fz), b17)
+        out += struct.pack("<4b", clamp_i8(rx), clamp_i8(ry), clamp_i8(rz), b1b)
         out += struct.pack("<2i", to_fixed16(lw), to_fixed16(rw))
     assert len(out) == total_size
     return bytes(out)
@@ -1628,7 +2859,7 @@ def build_col(slices: list[dict]) -> bytes:
 def build_speeds(slices: list[dict], reverse: bool = False) -> bytes:
     n = len(slices)
     ordered = list(reversed(slices)) if reverse else slices
-    lat_grip, brake_dec, accel_acc, v_max, v_min = 17.5, 12.0, 8.5, 88.0, 20.0
+    lat_grip, brake_dec, accel_acc, v_max, v_min = 19.5, 13.0, 9.0, 94.0, 22.0
     limits = [v_max if abs(sl["curvature"]) < 1e-4 else max(v_min, min(v_max, math.sqrt(lat_grip / abs(sl["curvature"])))) for sl in ordered]
     speeds = limits[:]
     for _ in range(2):
@@ -1718,6 +2949,24 @@ def render_preview(slices: list[dict], placed: list[dict], speeds_bytes: bytes, 
     n = len(slices)
     for i in range(n):
         s0, s1 = slices[i], slices[(i + 1) % n]
+        # Draw gray shortcut ribbon if present on this slice
+        if s0.get("shortcut") is not None and s1.get("shortcut") is not None:
+            sc0, sc1 = s0["shortcut"], s1["shortcut"]
+            def _sc_edges(slx, scx):
+                sw = 2.0 * scx["road_half"] * scx["sc_open"]
+                sv = scx["verge"] * scx["sc_open"]
+                r_e = -slx["left_wall"] - scx["div_w"] - sv
+                l_e = r_e - sw
+                return l_e, r_e
+            l0, r0 = _sc_edges(s0, sc0)
+            l1, r1 = _sc_edges(s1, sc1)
+            if r0 - l0 > 0.5:
+                draw.polygon([
+                    to_px(s0["pos"][0] + s0["right"][0] * l0, s0["pos"][2] + s0["right"][2] * l0),
+                    to_px(s0["pos"][0] + s0["right"][0] * r0, s0["pos"][2] + s0["right"][2] * r0),
+                    to_px(s1["pos"][0] + s1["right"][0] * r1, s1["pos"][2] + s1["right"][2] * r1),
+                    to_px(s1["pos"][0] + s1["right"][0] * l1, s1["pos"][2] + s1["right"][2] * l1),
+                ], fill=(156, 160, 168))
         road_col = (248, 198, 62) if s0.get("jump_marker") else THEMES.get(s0.get("theme", "alpine"), THEMES["alpine"])["preview_road"]
         draw.polygon([
             to_px(s0["pos"][0] - s0["right"][0] * s0["road_half"], s0["pos"][2] - s0["right"][2] * s0["road_half"]),
@@ -1730,10 +2979,11 @@ def render_preview(slices: list[dict], placed: list[dict], speeds_bytes: bytes, 
                        to_px(s1["pos"][0] + s1["right"][0] * m1, s1["pos"][2] + s1["right"][2] * m1)],
                       fill=(255, 82, 82) if marked else (175, 185, 200), width=2 if marked else 1)
 
-    obj_cols = {"tree": (72, 210, 96), "sign": (248, 208, 48), "lamp": (240, 240, 160), "pillar": (150, 190, 255),
+    obj_cols = {"tree": (72, 210, 96), "oak_a": (46, 146, 56), "oak_b": (88, 186, 62),
+                "sign": (248, 208, 48), "lamp": (240, 240, 160), "pillar": (150, 190, 255),
                 "barrier": (255, 128, 64), "crate": (214, 152, 82), "arch": (255, 255, 255), "haystack": (242, 196, 68),
                 "cow": (235, 235, 245), "corn": (176, 214, 72), "building": (165, 185, 225), "billboard": (248, 128, 168),
-                "zeppelin": (130, 210, 255)}
+                "zeppelin": (130, 210, 255), "tunnel_section": (215, 110, 235), "grandstand": (235, 86, 180)}
     for o in placed:
         ox, oy = to_px(o["x"], o["z"])
         rr = 5 if o["type"] in ("arch", "cow", "haystack", "building") else 3
@@ -1776,27 +3026,148 @@ def pick_slot(requested: str | None) -> Path:
 
 
 def expand_object_rules(spec: dict, slices: list[dict]) -> tuple[list[dict], list[str]]:
-    """Keep ALL explicit user objects first, then fill auto-objects up to 220."""
+    """Keep ALL explicit user objects first, then fill auto-objects up to 460."""
     n = len(slices)
     explicit = list(spec.get("objects", []))
     warnings = []
     auto_list = []
     auto = spec.get("auto_objects", {})
-    if auto.get("trees"):
+
+    def _in_ranges(idx: int, ranges: list) -> bool:
+        for rng in ranges:
+            if len(rng) >= 2:
+                a, b = int(rng[0]) % n, int(rng[1]) % n
+                if (a <= idx <= b) if a <= b else (idx >= a or idx <= b):
+                    return True
+        return False
+
+    if auto.get("tree_clusters"):
+        import random as _rnd
+        rng_t = _rnd.Random(int(auto.get("tree_seed", 4242)))
+        species = list(auto.get("tree_types", ["oak_tall", "oak_spread", "birch", "beech", "spruce"]))
+        exclude_ranges = list(auto.get("tree_exclude_slices", []))
+        push_ranges = list(auto.get("tree_push_ranges", []))
+        cluster_step = max(6, int(auto.get("cluster_step", 24)))
+        for s in range(10, n - 10, cluster_step):
+            for side_sign in (-1.0, 1.0):
+                # ~78% chance of a lush grove on this side (leaves natural meadow clearings!)
+                if rng_t.random() > 0.78:
+                    continue
+                center_s = (s + rng_t.randint(-4, 6)) % n
+                if _in_ranges(center_s, exclude_ranges):
+                    continue
+                grove_size = rng_t.randint(3, 6)
+                base_extra = rng_t.uniform(5.5, 22.0)
+                for gi in range(grove_size):
+                    idx_s = (center_s + rng_t.randint(-4, 4)) % n
+                    if _in_ranges(idx_s, exclude_ranges):
+                        continue
+                    sl = slices[idx_s]
+                    if side_sign < 0 and sl.get("shortcut") is not None:
+                        wall = sl["left_wall"] + sl.get("sc_total_left", 0.0)
+                    else:
+                        wall = sl["left_wall"] if side_sign < 0 else sl["right_wall"]
+                    eff_extra = max(4.2, min(46.0, base_extra + rng_t.uniform(-3.0, 14.0)))
+                    for rng in push_ranges:
+                        if len(rng) >= 3:
+                            a, b, push_d = int(rng[0]) % n, int(rng[1]) % n, float(rng[2])
+                            if (a <= idx_s <= b) if a <= b else (idx_s >= a or idx_s <= b):
+                                eff_extra = max(eff_extra, push_d + rng_t.uniform(0.0, 12.0))
+                    up_y = hill_height_at(sl, side_sign, eff_extra)
+                    ttype = rng_t.choice(species)
+                    sc = rng_t.uniform(0.82, 1.38)
+                    auto_list.append({
+                        "type": ttype, "slice": idx_s,
+                        "across": round(side_sign * (wall + eff_extra), 2),
+                        "up": round(up_y - 0.35, 2),
+                        "scale": round(sc, 2),
+                    })
+        # Background 3D forest strips along hill crests for lush continuous woodland depth!
+        if auto.get("forest_strips"):
+            strip_step = max(14, int(auto.get("forest_strip_step", 48)))
+            for s in range(18, n - 18, strip_step):
+                for side_sign in (-1.0, 1.0):
+                    idx_s = (s + (0 if side_sign < 0 else strip_step // 2)) % n
+                    if _in_ranges(idx_s, exclude_ranges):
+                        continue
+                    sl = slices[idx_s]
+                    if side_sign < 0 and sl.get("shortcut") is not None:
+                        wall = sl["left_wall"] + sl.get("sc_total_left", 0.0)
+                    else:
+                        wall = sl["left_wall"] if side_sign < 0 else sl["right_wall"]
+                    eff_extra = 28.0
+                    for rng in push_ranges:
+                        if len(rng) >= 3:
+                            a, b, push_d = int(rng[0]) % n, int(rng[1]) % n, float(rng[2])
+                            if (a <= idx_s <= b) if a <= b else (idx_s >= a or idx_s <= b):
+                                eff_extra = max(eff_extra, push_d + 16.0)
+                    up_y = hill_height_at(sl, side_sign, eff_extra)
+                    auto_list.append({
+                        "type": "forest_strip", "slice": idx_s,
+                        "across": round(side_sign * (wall + eff_extra), 2),
+                        "up": round(up_y - 0.5, 2),
+                        "yaw": 90.0,
+                        "scale": 1.05,
+                    })
+    elif auto.get("trees"):
         step = max(2, int(auto.get("tree_step", 14)))
         extra = float(auto.get("tree_offset", 4.5))
+        tree_types = list(auto.get("tree_types", ["tree"]))
+        exclude_ranges = list(auto.get("tree_exclude_slices", []))
+        push_ranges = list(auto.get("tree_push_ranges", []))
+        second_row = bool(auto.get("tree_second_row", False))
+        second_offset = float(auto.get("tree_second_offset", 16.0))
+        second_step = max(4, int(auto.get("tree_second_step", step * 2)))
         for s in range(0, n, step):
             if s < 6 or s > n - 6:
                 continue
             for idx_s, sign in ((s, -1.0), ((s + step // 2) % n, 1.0)):
+                if _in_ranges(idx_s, exclude_ranges):
+                    continue
                 sl = slices[idx_s]
-                wall = sl["left_wall"] if sign < 0 else sl["right_wall"]
+                # On shortcut slices, push left-side trees past the outer shortcut wall!
+                if sign < 0 and sl.get("shortcut") is not None:
+                    wall = sl["left_wall"] + sl.get("sc_total_left", 0.0)
+                else:
+                    wall = sl["left_wall"] if sign < 0 else sl["right_wall"]
+                eff_extra = extra + (4.0 * (((s * 3 + (1 if sign > 0 else 0)) % 3) / 2.0) if second_row else 0.0)
+                for rng in push_ranges:
+                    if len(rng) >= 3:
+                        a, b, push_d = int(rng[0]) % n, int(rng[1]) % n, float(rng[2])
+                        if (a <= idx_s <= b) if a <= b else (idx_s >= a or idx_s <= b):
+                            eff_extra = max(eff_extra, push_d)
                 skirt_w = sl.get("skirt_left" if sign < 0 else "skirt_right", 35.0)
                 outer_y = skirt_height_delta(sl.get("style", "canyon"), sl["wall_height"])
-                t_skirt = max(0.0, min(1.0, extra / max(1.0, skirt_w)))
+                t_skirt = max(0.0, min(1.0, eff_extra / max(1.0, skirt_w)))
                 up_y = sl["wall_height"] + (outer_y - sl["wall_height"]) * t_skirt
-                sc = 0.9 + 0.30 * (((s * (7 if sign < 0 else 11)) % 5) / 4.0)
-                auto_list.append({"type": "tree", "slice": idx_s, "across": sign * (wall + extra), "up": round(up_y, 2), "scale": round(sc, 2)})
+                sc = 0.88 + 0.36 * (((s * (7 if sign < 0 else 11)) % 5) / 4.0)
+                ttype = tree_types[(idx_s // max(1, step // 2) + (0 if sign < 0 else 1)) % len(tree_types)]
+                auto_list.append({"type": ttype, "slice": idx_s, "across": sign * (wall + eff_extra), "up": round(up_y, 2), "scale": round(sc, 2)})
+        if second_row:
+            for s in range(step // 3, n, second_step):
+                if s < 8 or s > n - 8:
+                    continue
+                for idx_s, sign in ((s, -1.0), ((s + second_step // 2) % n, 1.0)):
+                    if _in_ranges(idx_s, exclude_ranges):
+                        continue
+                    sl = slices[idx_s]
+                    if sign < 0 and sl.get("shortcut") is not None:
+                        wall = sl["left_wall"] + sl.get("sc_total_left", 0.0)
+                    else:
+                        wall = sl["left_wall"] if sign < 0 else sl["right_wall"]
+                    eff_extra = second_offset + 6.0 * (((s * 5 + (2 if sign > 0 else 0)) % 4) / 3.0)
+                    for rng in push_ranges:
+                        if len(rng) >= 3:
+                            a, b, push_d = int(rng[0]) % n, int(rng[1]) % n, float(rng[2])
+                            if (a <= idx_s <= b) if a <= b else (idx_s >= a or idx_s <= b):
+                                eff_extra = max(eff_extra, push_d + 8.0)
+                    skirt_w = sl.get("skirt_left" if sign < 0 else "skirt_right", 35.0)
+                    outer_y = skirt_height_delta(sl.get("style", "canyon"), sl["wall_height"])
+                    t_skirt = max(0.0, min(1.0, eff_extra / max(1.0, skirt_w)))
+                    up_y = sl["wall_height"] + (outer_y - sl["wall_height"]) * t_skirt
+                    sc = 1.05 + 0.35 * (((s * (13 if sign < 0 else 17)) % 5) / 4.0)
+                    ttype = tree_types[(idx_s + (1 if sign < 0 else 0)) % len(tree_types)]
+                    auto_list.append({"type": ttype, "slice": idx_s, "across": sign * (wall + eff_extra), "up": round(up_y, 2), "scale": round(sc, 2)})
     if auto.get("corner_signs"):
         step = max(2, int(auto.get("sign_step", 8)))
         thresh = float(auto.get("sign_curvature", 0.011))
@@ -1815,7 +3186,7 @@ def expand_object_rules(spec: dict, slices: list[dict]) -> tuple[list[dict], lis
             auto_list.append({"type": "lamp", "slice": s % n, "across": -(sl["road_half"] + 1.4), "scale": 1.0})
             auto_list.append({"type": "lamp", "slice": s % n, "across": (sl["road_half"] + 1.4), "scale": 1.0})
 
-    cap = 220
+    cap = int(auto.get("object_cap", 460))
     if len(explicit) >= cap:
         warnings.append(f"{len(explicit)} explicit objects reached the {cap} cap; auto-objects skipped.")
         return explicit, warnings
@@ -1851,7 +3222,8 @@ def build_track_from_spec(
         else bool(spec.get("collision_markers", True))
     )
 
-    slices = sample_closed_spline(spec["control_points"], blocks, spec.get("jumps", []), spec.get("paint", []), spec.get("sculpt", []))
+    slices = sample_closed_spline(spec["control_points"], blocks, spec.get("jumps", []),
+                                  spec.get("paint", []), spec.get("sculpt", []), spec.get("shortcuts", []))
     used_themes = {s.get("theme", "alpine") for s in slices}
     objects_spec, warnings = expand_object_rules(spec, slices)
     extra_tex = collect_custom_prop_textures(objects_spec) + collect_painted_textures(slices)
@@ -1864,7 +3236,7 @@ def build_track_from_spec(
     col_bytes = build_col(slices)
 
     max_jump = max((float(j.get("height", 0.0)) for j in spec.get("jumps", [])), default=0.0)
-    sim_ceiling = max(24.0, max_jump * 3.0) if max_jump > 0 else 10.0
+    sim_ceiling = max(65.0, max_jump * 4.5) if max_jump > 0 else 10.0
     simhts_bytes = struct.pack(f"<{len(slices)}f", *([sim_ceiling] * len(slices)))
     speedsf_bytes = build_speeds(slices, reverse=False)
     speedsr_bytes = build_speeds(slices, reverse=True)
@@ -1923,6 +3295,11 @@ def build_track_from_spec(
                     img_hi.save(tp_path)
 
     ys = [s["pos"][1] for s in slices]
+    mat_hashes = {
+        mat_name: f"{qfs_hashes[idx - HORIZON_SLOTS][0]}_{qfs_hashes[idx - HORIZON_SLOTS][1]:08x}.png"
+        for mat_name, (idx, _) in mat_map.items()
+        if idx >= HORIZON_SLOTS
+    }
     return {
         "name": name, "base": base, "base_name": SKYBOX_NAMES[base],
         "horizon": horizon_slot, "horizon_name": SKYBOX_NAMES[horizon_slot],
@@ -1937,6 +3314,7 @@ def build_track_from_spec(
         "arena_used": stats["arena_used"], "arena_total": port_track.ARENA,
         "arena_share": stats["arena_share"], "placed": stats["placed"],
         "warnings": warnings,
+        "mat_hashes": mat_hashes,
     }
 
 
@@ -1963,6 +3341,12 @@ def main():
     print(f"[BUILD] {res['name']}: {res['blocks']} blocks ({res['slices']} slices), base={res['base']} ({res['base_name']}), horizon={res['horizon']} ({res['horizon_name']})")
     print(f"[BUILD] loop={res['loop_m']:.1f} m, slice={res['spacing_m']:.2f} m, altitude={res['min_y']:.1f}..{res['max_y']:.1f} m, max_bank={res['max_bank']:.1f} deg, themes={','.join(res['themes'])}")
     print(f"[BUILD] QFS={res['textures']} textures (8 HOR + {res['textures']-8} track, {res['qfs_bytes']} B), FRD={res['frd_bytes']} B (arena {res['arena_used']}/{res['arena_total']} = {res['arena_share']:.1%}, texblocks {res['texblocks']}/{MAX_TEXBLOCKS}, {res['objects']} objects), COL={res['col_bytes']} B")
+    for mk in ("oak_a", "oak_b", "oak_tall", "oak_spread", "birch", "beech", "spruce", "forest_strip",
+               "house_fachwerk_a", "house_fachwerk_b", "house_fachwerk_inn",
+               "house_german_mod_1", "house_german_mod_2", "house_german_mod_3", "house_german_mod_4",
+               "fence_metal_cutout"):
+        if mk in res.get("mat_hashes", {}):
+            print(f"[BUILD] hash {mk} -> {res['mat_hashes'][mk]}")
     for w in res["warnings"]:
         print(f"[WARN] {w}")
     if args.preview:

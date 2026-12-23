@@ -48,7 +48,19 @@
 64_bf8d0cdd.png trk007_167.mesh trk007_167.png   # The Summit's thin snowy pine (trk007 #167)
 64_fd35df92.png trk008_174.mesh trk008_174.png   # Empire City's city tree (trk008 #174)
 128_4f9c15cc.png trk008_176.mesh trk008_176.png   # Empire City's tall park tree (trk008 #176)
-128_582dfae7.png trk012_19.mesh trk012_19.png centre   # Alpine Circuit's pine (trk012 #19)
+128_d6ede2a7.png raceway1_oak_tall.mesh raceway1_oak_tall.png centre   # Raceway #1 tall oak
+128_ea19afb8.png raceway1_oak_spread.mesh raceway1_oak_spread.png centre   # Raceway #1 spreading oak
+128_5c9b5581.png raceway1_birch.mesh raceway1_birch.png centre   # Raceway #1 silver birch
+128_fcac345a.png raceway1_beech.mesh raceway1_beech.png centre   # Raceway #1 beech
+128_52d708e9.png raceway1_spruce.mesh raceway1_spruce.png centre   # Raceway #1 spruce
+128_80c9b073.png forest_hometown.mesh raceway1_forest.png row t1 0.95 10.0 16.0 22.0   # Raceway #1 summer forest strip
+128_1d612876.png fachwerk_house_a.mesh fachwerk_house_a.png row t1 1.0 16.02 10.50 14.70   # Raceway #1 CC0 German house A
+128_3ae69312.png fachwerk_house_b.mesh fachwerk_house_b.png row t1 1.0 17.26 11.20 15.68   # Raceway #1 CC0 German house B
+128_c19743ff.png fachwerk_inn.mesh fachwerk_inn.png row t1 1.0 18.55 13.80 19.32   # Raceway #1 CC0 German Gasthof/Inn
+128_d1207f68.png german_mod_1.mesh german_mod_1.png row t1 1.0 18.47 8.40 11.76   # Raceway #1 CC0 modern-traditional German bungalow
+128_022d4038.png german_mod_2.mesh german_mod_2.png row t1 1.0 14.40 10.40 14.56   # Raceway #1 CC0 Eifel stone Landhaus
+128_c1b976b5.png german_mod_3.mesh german_mod_3.png row t1 1.0 14.81 8.60 12.04   # Raceway #1 CC0 burgundy-roof cottage
+128_e882bd34.png german_mod_4.mesh german_mod_4.png row t1 1.0 14.03 9.80 13.72   # Raceway #1 CC0 red-brick gable house
 64_a3953a5b.png trk001_186.mesh trk001_186.png   # Redrock Ridge's saguaro cactus alias (trk001 #187)
 64_01593c19.png trk005_220.mesh trk005_220.png   # Lost Canyons' saguaro cactus alias (trk005 #221)
 64_390c8004.png corn_row.mesh corn.png row s1 1.0 2.0 1.9 3.0 keep   # Hometown's corn field (trk000 #73, its wall): rows of corn (tools/make_corn.py), the card grass (make_corn_wall.py)

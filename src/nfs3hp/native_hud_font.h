@@ -39,6 +39,16 @@ float hudTextAdvance(const HudFont& font, const char* text);
 void addHudText(std::vector<OverlayQuad>& quads, const OverlayArt& art, const HudFont& font, float x, float y,
                 float scale, const char* text, const float colour[3], float alpha);
 
+/* The HUD's NFS Velocity font (native_velocity_font.cpp), from the atlas
+ * tools/make_velocity_font.py bakes: read into `out`'s font slot and `font`,
+ * drawn as the HUD's font is (hudTextAdvance, addHudText).  A letter's code
+ * plus kVelocityGlow is its blurred glow; velocityGlowText draws `text`'s
+ * glows, to go under the same text drawn after it. */
+constexpr unsigned kVelocityGlow = 128;
+bool readVelocityFont(OverlayArt& out, HudFont& font);
+void velocityGlowText(std::vector<OverlayQuad>& quads, const OverlayArt& art, const HudFont& font, float x, float y,
+                      float scale, const char* text, const float colour[3], float alpha);
+
 }  // namespace nfs3hp
 
 #endif

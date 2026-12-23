@@ -22,6 +22,8 @@ import argparse
 import http.server
 import io
 import json
+import math
+import struct
 import sys
 import threading
 import urllib.parse
@@ -120,8 +122,14 @@ def scan_assets() -> dict:
         "styles": list(build_track.CROSS_STYLES),
         "themeColors": {k: f"rgb({v['preview_road'][0]},{v['preview_road'][1]},{v['preview_road'][2]})"
                         for k, v in build_track.THEMES.items()},
-        "objectTypes": ["arch", "lamp", "tree", "sign", "barrier", "crate", "pillar",
-                        "building", "billboard", "zeppelin", "haystack", "cow", "corn", "mesh", "obj"],
+        "objectTypes": [
+            "fachwerk_a", "fachwerk_b", "fachwerk_inn",
+            "german_mod_1", "german_mod_2", "german_mod_3", "german_mod_4",
+            "oak_tall", "oak_spread", "birch", "beech", "spruce", "forest_strip", "tree",
+            "lamp", "lamp_block", "grandstand", "tunnel_section", "arch",
+            "sign", "barrier", "crate", "pillar", "building", "billboard",
+            "zeppelin", "haystack", "cow", "corn", "mesh", "obj",
+        ],
         "materialSlots": ["asphalt", "grass", "rock", "wall", "wood", "concrete",
                           "snow", "dirt", "desert_rock", "tree", "sign"],
     }
@@ -135,17 +143,71 @@ def list_specs_and_slots() -> dict:
     return {"specs": specs, "slots": [f"trk{i:03d}" for i in range(9, 25)]}
 
 
+_MESH_BIN_CACHE: dict[str, bytes] = {}
+
+
+def load_mesh_bin(rel_path: str) -> bytes | None:
+    """Parse an nfs3-model 1 .mesh strictly inside assets/ into packed little-endian float32
+    triangle vertices (8 floats = 32 bytes/vert: x, y, z, u, v, nx, ny, nz)."""
+    target = (ROOT / rel_path).resolve()
+    allowed = (ROOT / "assets").resolve()
+    if not target.is_relative_to(allowed) or not target.is_file() or target.suffix.lower() != ".mesh":
+        return None
+    key = str(target)
+    if key in _MESH_BIN_CACHE:
+        return _MESH_BIN_CACHE[key]
+    raw_v, raw_t = [], []
+    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or lines[0].split()[:2] != ["nfs3-model", "1"]:
+        return None
+    for line in lines[1:]:
+        w = line.split()
+        if not w:
+            continue
+        if w[0] == "v" and len(w) >= 6:
+            raw_v.append((float(w[1]), float(w[2]), float(w[3]), float(w[4]), float(w[5])))
+        elif w[0] == "t" and len(w) >= 5:
+            raw_t.append((int(w[1]), int(w[2]), int(w[3]), int(w[4])))
+    lod0 = [t for t in raw_t if t[3] == 0]
+    tris = lod0 if lod0 else raw_t
+    out = bytearray(len(tris) * 3 * 32)
+    off = 0
+    nv = len(raw_v)
+    for a, b, c, _ in tris:
+        if a >= nv or b >= nv or c >= nv:
+            continue
+        va, vb, vc = raw_v[a], raw_v[b], raw_v[c]
+        e1x, e1y, e1z = vb[0] - va[0], vb[1] - va[1], vb[2] - va[2]
+        e2x, e2y, e2z = vc[0] - va[0], vc[1] - va[1], vc[2] - va[2]
+        nx = e1y * e2z - e1z * e2y
+        ny = e1z * e2x - e1x * e2z
+        nz = e1x * e2y - e1y * e2x
+        nl = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nl > 1e-6:
+            inv = 1.0 / nl
+            nx, ny, nz = nx * inv, ny * inv, nz * inv
+        else:
+            nx, ny, nz = 0.0, 1.0, 0.0
+        for vv in (va, vb, vc):
+            struct.pack_into("<8f", out, off, vv[0], vv[1], vv[2], vv[3], vv[4], nx, ny, nz)
+            off += 32
+    data = bytes(out[:off])
+    _MESH_BIN_CACHE[key] = data
+    return data
+
+
 def load_asset_image(rel_path: str, size: int = 64) -> bytes | None:
-    """Serve PNG thumbnail (64) or exact square power-of-two WebGL texture (256) strictly from assets/ or import/."""
+    """Serve PNG thumbnail (64) or square power-of-two WebGL texture (up to 1024) strictly from assets/ or import/."""
     target = (ROOT / rel_path).resolve()
     allowed = ((ROOT / "assets").resolve(), (ROOT / "import").resolve())
     if not any(target.is_relative_to(base) for base in allowed) or not target.is_file():
         return None
-    size = max(32, min(256, int(size)))
+    size = max(32, min(1024, int(size)))
     img = Image.open(target).convert("RGBA")
     if size >= 128:
-        # Exact square power-of-two for WebGL 1.0 gl.REPEAT + mipmaps.
-        img = img.resize((size, size), Image.Resampling.LANCZOS)
+        # Exact square power-of-two for WebGL 1.0 gl.REPEAT + mipmaps (skip resize when already exact).
+        if img.size != (size, size):
+            img = img.resize((size, size), Image.Resampling.LANCZOS)
     else:
         img.thumbnail((size, size), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
@@ -320,7 +382,11 @@ const $ = s => document.querySelector(s);
 const $$ = s => Array.from(document.querySelectorAll(s));
 
 const OBJ_COLORS = {
-  arch:"#f8f8f8", lamp:"#f2ec96", tree:"#48c86a", sign:"#f5cc38", barrier:"#ff7d3b",
+  fachwerk_a:"#e0865c", fachwerk_b:"#9aa7b8", fachwerk_inn:"#c96a48",
+  german_mod_1:"#b87a64", german_mod_2:"#8e9aa8", german_mod_3:"#a64d5c", german_mod_4:"#c46d4e",
+  oak_tall:"#3b9e4b", oak_spread:"#52b858", birch:"#b8d97c", beech:"#4a9968", spruce:"#246b42", forest_strip:"#2f7d42",
+  arch:"#f8f8f8", lamp:"#f2ec96", lamp_block:"#ffd86b", grandstand:"#54a8ff", tunnel_section:"#9aa4b2",
+  tree:"#48c86a", sign:"#f5cc38", barrier:"#ff7d3b",
   crate:"#c9904c", pillar:"#72b2ff", building:"#9cb4ec", billboard:"#ff7fb4", zeppelin:"#7ad6ff",
   haystack:"#e6b83e", cow:"#eef2f8", corn:"#a2cf48", mesh:"#d886ff", obj:"#ff74b4",
 };
@@ -348,13 +414,14 @@ let state = {
   brushTarget: "auto", brushTex: "assets/textures/wood_planks_diff_2k.jpg", brushSize: 16,
   sculptMode: "raise", sculptRadius: 18, sculptStrength: 1.0,
   jumpHeight: 4.5, jumpLength: 18, jumpRatio: 0.65,
-  placeType: "haystack", placeFile: "", placeTex: "", placeScale: 1.0, placeYaw: 0,
+  placeType: "fachwerk_a", placeFile: "", placeTex: "", placeScale: 1.0, placeYaw: 0,
   placeAlt: 0, placeAltMode: "rel",
   camSlice: 0, camYaw: 0, camPitch: 0.24, camDist: 20, cruise: false, followSel: true,
   undoStack: [], redoStack: [], cam2d: { x: 250, z: 160, scale: 0.7 },
   spline: [], speeds: [], cpSlices: [], crossCache: [], sliceBounds: [],
   diag: { selfHits: [], steep: [], tight: [] },
   hoverSlice: -1, hoverAcross: 0, hoverUp: 0, hoverSurface: "road_tex", hoverSource: "",
+  gizmoMode: null, gizmoHover: null, gizmoData: null,
 };
 
 function sliceDelta(a, b, ns) {
@@ -425,9 +492,9 @@ function buildPlaceObjectSpec(slice, across, upOverride = null) {
   const ns = state.spline.length;
   const sIdx = ((Math.round(slice) % ns) + ns) % ns;
   const s = state.spline[sIdx];
-  const isArch = state.placeType === "arch";
-  const acr = isArch ? 0 : Math.round(across * 10) / 10;
-  const up = isArch ? 0 : (upOverride !== null ? Math.round(upOverride * 10) / 10 : autoUpForAcross(s, acr));
+  const isCentered = state.placeType === "arch" || state.placeType === "tunnel_section" || state.placeType === "lamp_block";
+  const acr = isCentered ? 0 : Math.round(across * 10) / 10;
+  const up = isCentered ? 0 : (upOverride !== null ? Math.round(upOverride * 10) / 10 : autoUpForAcross(s, acr));
   const entry = {
     type: state.placeType,
     slice: sIdx,
@@ -436,6 +503,21 @@ function buildPlaceObjectSpec(slice, across, upOverride = null) {
     yaw: Math.round(((state.placeYaw % 360) + 360) % 360),
     scale: Math.round(state.placeScale * 100) / 100,
   };
+  if (state.placeType === "lamp_block") {
+    entry.span_slices = 8;
+    entry.lamp_step = 4;
+    entry.kind = 0;
+  } else if (state.placeType === "tunnel_section") {
+    entry.span_slices = 8;
+    entry.kind = 0;
+  } else if (state.placeType === "grandstand") {
+    entry.side = acr < 0 ? "left" : "right";
+    entry.length = 64.0;
+    entry.tiers = 6;
+    entry.kind = 0;
+  } else if (state.placeType === "arch" || state.placeType === "forest_strip" || state.placeType.startsWith("fachwerk_") || state.placeType.startsWith("german_mod_")) {
+    entry.kind = 0;
+  }
   if (state.placeAltMode === "abs" || Math.abs(state.placeAlt) >= 0.05) {
     entry.altitude = Math.round(state.placeAlt * 10) / 10;
     if (state.placeAltMode === "abs") entry.alt_mode = "abs";
@@ -470,13 +552,24 @@ function updateHudHints() {
     }
   } else if (state.tool === "obj") {
     const altLbl = state.placeAltMode === "abs" ? `Y=${state.placeAlt}m` : (Math.abs(state.placeAlt) >= 0.05 ? `${state.placeAlt>=0?"+":""}${state.placeAlt}m` : "ground");
-    glHint.textContent = `+Obj: ${state.placeType} (alt=${altLbl}, yaw=${Math.round(state.placeYaw)}°, scale=${state.placeScale.toFixed(1)}) • Click: stamp • R/F: alt • Q/E: yaw • [/]: scale • Right-drag: orbit`;
-    mapHint.textContent = `+Obj: ${state.placeType} (alt=${altLbl}, yaw=${Math.round(state.placeYaw)}°) • Click: stamp • R/F: alt • Q/E: yaw • [/]: scale`;
+    glHint.textContent = `+Obj: ${state.placeType} (alt=${altLbl}, yaw=${Math.round(state.placeYaw)}°, scale=${state.placeScale.toFixed(1)}) • Click: stamp • R/F: alt • Q/E: yaw • [/]: scale • Right-drag: orbit • Esc: Move/Deselect`;
+    mapHint.textContent = `+Obj: ${state.placeType} (alt=${altLbl}, yaw=${Math.round(state.placeYaw)}°) • Click: stamp • R/F: alt • Q/E: yaw • [/]: scale • Esc: Move/Deselect`;
+  } else if (state.gizmoMode === "pan") {
+    glHint.textContent = `Panning object • Move mouse to pan • Click to place • Esc: stop panning`;
+    mapHint.textContent = `Panning object • Move mouse to pan • Click to place • Esc: stop panning`;
+  } else if (state.gizmoMode === "rotate") {
+    const o = state.spec?.objects?.[state.selObj];
+    const yLbl = o ? `${Math.round(Number(o.yaw || 0))}°` : "";
+    glHint.textContent = `Rotating object (${yLbl}) • Move mouse around ring (Shift: 15°) • Click to finish • Esc: stop rotating`;
+    mapHint.textContent = `Rotating object (${yLbl}) • Move mouse around ring (Shift: 15°) • Click to finish • Esc: stop rotating`;
   } else if (state.tool === "addcp") {
     glHint.textContent = `+CP • Left-click track: insert control point • Right-drag: orbit • W/S: drive`;
     mapHint.textContent = `+CP • Click track to insert control point • Right-drag: pan`;
+  } else if (state.selObj >= 0) {
+    glHint.textContent = `Object selected • Click 4-way arrow: pan • Drag/click ring: rotate • Esc: deselect • Drag bg: orbit`;
+    mapHint.textContent = `Object selected • Click 4-way arrow: pan • Drag/click ring: rotate • Esc: deselect`;
   } else {
-    glHint.textContent = `Move • Drag: orbit • Wheel: zoom • W/S: drive • A/D: yaw`;
+    glHint.textContent = `Move • Click obj: select • Drag: orbit • Wheel: zoom • W/S: drive • A/D: yaw`;
     mapHint.textContent = `Move CPs/obj/jumps • Right-drag: pan • Wheel: zoom • Right-click obj/jump: del`;
   }
 }
@@ -500,14 +593,144 @@ function catmull(p0, p1, p2, p3, t) {
   const t2 = t * t, t3 = t2 * t;
   return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
 }
-function skirtHeightDelta(style, wh) { return style === "vista" ? -8.0 : (style === "bridge" ? -12.0 : wh + 2.5); }
+const HOUSE_FOOTPRINTS = {
+  fachwerk_a:   [16.02, 11.29],
+  fachwerk_b:   [17.26, 11.58],
+  fachwerk_inn: [18.55, 9.60],
+  german_mod_1: [18.47, 12.28],
+  german_mod_2: [14.40, 13.82],
+  german_mod_3: [14.81, 10.75],
+  german_mod_4: [14.03, 12.90],
+  building:     [8.50,  6.50],
+};
+function isHillMode(sl = state.spline) {
+  return sl.some(s => s.theme === "raceway");
+}
+function skirtHeightDelta(style, wh) {
+  if (style === "vista") return -8.0;
+  if (style === "bridge") return -12.0;
+  if (style === "flat_concrete") return wh + 0.6;
+  if (style === "canyon_fence") return wh + 8.5;
+  if (style === "canyon_stone") return wh + 9.5;
+  if (style === "tunnel") return wh + 3.2;
+  if (style === "grandstand") return 0.0;
+  return wh + 2.5;
+}
+function hillHeightAt(sl, sign, extraM) {
+  const wh = sl.wall_height;
+  if (sl.theme !== "raceway") {
+    const skirtW = sign < 0 ? (sl.skirt_l || 35.0) : (sl.skirt_r || 35.0);
+    const oy = skirtHeightDelta(sl.style || "canyon", wh);
+    const t = Math.max(0, Math.min(1, extraM / Math.max(1.0, skirtW)));
+    return wh + (oy - wh) * t;
+  }
+  const skirtW = sign < 0 ? (sl.skirt_l || 56.0) : (sl.skirt_r || 56.0);
+  const H = sign < 0 ? (sl.hill_h_left ?? 6.0) : (sl.hill_h_right ?? 6.0);
+  const u = Math.max(0, Math.min(1, extraM / Math.max(1.0, skirtW)));
+  const pts = [[0.0, 0.0], [0.28, 0.50], [0.62, 0.96], [1.0, 0.72]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [u0, f0] = pts[i], [u1, f1] = pts[i + 1];
+    if (u <= u1) {
+      const t = (u - u0) / Math.max(1e-6, u1 - u0);
+      return wh + H * (f0 + (f1 - f0) * t);
+    }
+  }
+  return wh + H * 0.72;
+}
 function autoUpForAcross(sl, across) {
   const wall = across < 0 ? sl.lw : sl.rw;
   const dist = Math.abs(across) - wall;
   if (dist <= 0.05) return 0;
-  const outer = skirtHeightDelta(sl.style || "canyon", sl.wall_height);
-  const t = Math.max(0, Math.min(1, dist / 35.0));
-  return Math.round((sl.wall_height + (outer - sl.wall_height) * t) * 10) / 10;
+  return Math.round(hillHeightAt(sl, across < 0 ? -1 : 1, dist) * 10) / 10;
+}
+function collectHousePads(objects, sl) {
+  const ns = sl.length;
+  if (!ns || !objects || !objects.length) return [];
+  const pads = [];
+  for (const o of objects) {
+    const t = String(o.type || "").toLowerCase();
+    const fp = HOUSE_FOOTPRINTS[t];
+    if (!fp || o.auto_pad === false) continue;
+    const s = sl[((parseInt(o.slice || 0) % ns) + ns) % ns];
+    const acr = Number(o.across || 0), upOff = Number(o.up || 0), sc = Number(o.scale || 1);
+    const ox = s.x + acr * s.right[0] + upOff * s.normal[0];
+    let oy = s.y + acr * s.right[1] + upOff * s.normal[1];
+    const oz = s.z + acr * s.right[2] + upOff * s.normal[2];
+    const baseGroundY = s.y + upOff * s.normal[1];
+    if (o.altitude !== undefined && o.altitude !== null) {
+      const alt = Number(o.altitude || 0);
+      oy = o.alt_mode === "abs" ? alt : oy + alt;
+    }
+    if (oy > baseGroundY + 5.0) continue;
+    const yaw = (Number(o.yaw || 0) * Math.PI) / 180, cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const oright = norm3(s.right[0]*cy + s.fwd[0]*sy, 0, s.right[2]*cy + s.fwd[2]*sy);
+    const ofwd = norm3(-s.right[0]*sy + s.fwd[0]*cy, 0, -s.right[2]*sy + s.fwd[2]*cy);
+    pads.push({
+      ox, oy, oz, targetY: oy + 0.55, oright, ofwd,
+      hx: 0.5 * fp[0] * sc + 3.2, hz: 0.5 * fp[1] * sc + 3.2,
+      rBlend: 26.0, side: acr < 0 ? -1 : 1,
+    });
+  }
+  return pads;
+}
+function liftTerrainPoint(pt, side, isWallTop, pads) {
+  const px = pt[0], py = pt[1], pz = pt[2];
+  let bestY = py;
+  for (const pad of pads) {
+    if (pad.side !== side) continue;
+    const limit = Math.max(pad.hx, pad.hz) + pad.rBlend + 2.0;
+    const dx = px - pad.ox, dz = pz - pad.oz;
+    if (Math.abs(dx) > limit || Math.abs(dz) > limit) continue;
+    const lx = dx * pad.oright[0] + dz * pad.oright[2];
+    const lz = dx * pad.ofwd[0] + dz * pad.ofwd[2];
+    const qx = Math.max(0, Math.abs(lx) - pad.hx);
+    const qz = Math.max(0, Math.abs(lz) - pad.hz);
+    const distOut = Math.hypot(qx, qz);
+    if (distOut >= pad.rBlend || pad.targetY <= py) continue;
+    const w = distOut <= 0 ? 1.0 : 0.5 * (1.0 + Math.cos(Math.PI * distOut / pad.rBlend));
+    const candY = py + w * (pad.targetY - py);
+    if (candY > bestY) bestY = candY;
+  }
+  return bestY > py ? [px, bestY, pz] : pt;
+}
+function applyHouseTerrainPads(cpCache, sl, objects) {
+  const pads = collectHousePads(objects, sl);
+  if (!pads.length) return;
+  for (let i = 0; i < cpCache.length; i++) {
+    const pts = cpCache[i], nCols = pts.length;
+    if (nCols === 15) {
+      for (const c of [0, 1, 2]) pts[c] = liftTerrainPoint(pts[c], -1, false, pads);
+      pts[3] = liftTerrainPoint(pts[3], -1, true, pads);
+      pts[11] = liftTerrainPoint(pts[11], 1, true, pads);
+      for (const c of [12, 13, 14]) pts[c] = liftTerrainPoint(pts[c], 1, false, pads);
+    } else if (nCols === 11) {
+      pts[0] = liftTerrainPoint(pts[0], -1, false, pads);
+      pts[1] = liftTerrainPoint(pts[1], -1, true, pads);
+      pts[9] = liftTerrainPoint(pts[9], 1, true, pads);
+      pts[10] = liftTerrainPoint(pts[10], 1, false, pads);
+    }
+  }
+}
+function refreshSliceBounds(cpCache) {
+  const ns = cpCache.length;
+  state.sliceBounds = new Array(ns);
+  for (let i = 0; i < ns; i++) {
+    const p0 = cpCache[i], p1 = cpCache[(i + 1) % ns];
+    const nCols = p0.length;
+    let cx = 0, cy = 0, cz = 0;
+    for (let c = 0; c < nCols; c++) {
+      cx += p0[c][0] + p1[c][0]; cy += p0[c][1] + p1[c][1]; cz += p0[c][2] + p1[c][2];
+    }
+    cx /= (2 * nCols); cy /= (2 * nCols); cz /= (2 * nCols);
+    let r2 = 0;
+    for (let c = 0; c < nCols; c++) {
+      const d0 = (p0[c][0]-cx)**2 + (p0[c][1]-cy)**2 + (p0[c][2]-cz)**2;
+      const d1 = (p1[c][0]-cx)**2 + (p1[c][1]-cy)**2 + (p1[c][2]-cz)**2;
+      if (d0 > r2) r2 = d0;
+      if (d1 > r2) r2 = d1;
+    }
+    state.sliceBounds[i] = { cx, cy, cz, r2 };
+  }
 }
 function segIntersect(a, b, c, d) {
   const ccw = (p, q, r) => (r.z - p.z) * (q.x - p.x) > (q.z - p.z) * (r.x - p.x);
@@ -552,7 +775,8 @@ function recomputeSpline() {
     const f = Math.max(0, Math.min(1, (tgt - arc[di]) / Math.max(1e-6, arc[di + 1] - arc[di])));
     const rec = { s, theme: f < 0.5 ? a.theme : b.theme, style: f < 0.5 ? a.style : b.style,
                   marker_hint: a.marker || b.marker, marker_override: null, jump_marker: false,
-                  road_tex: null, verge_tex: null, wall_tex: null, outer_tex: null, arc: tgt, total, spacing };
+                  road_tex: null, verge_tex: null, wall_tex: null, outer_tex: null, surface_preset: null,
+                  arc: tgt, total, spacing };
     for (const k of keys) rec[k] = a[k] + (b[k] - a[k]) * f;
     out.push(rec);
   }
@@ -566,6 +790,7 @@ function recomputeSpline() {
       if (st.theme) sl.theme = st.theme;
       if (st.style) sl.style = st.style;
       if (st.marker !== undefined && st.marker !== null) sl.marker_override = !!st.marker;
+      if (st.surface_preset) sl.surface_preset = st.surface_preset;
       for (const tk of ["road_tex", "verge_tex", "wall_tex", "outer_tex"]) {
         if (tk in st) sl[tk] = st[tk] || null;
       }
@@ -628,16 +853,45 @@ function recomputeSpline() {
       out[s].marker_l = out[s].marker_hint || out[s].jump_marker || curv > 0.008;
       out[s].marker_r = out[s].marker_hint || out[s].jump_marker || curv < -0.008;
     }
-    let slw = 35, srw = 35;
+    const isRw = out[s].theme === "raceway";
+    const baseSkirt = isRw ? 56.0 : 35.0;
+    let slw = baseSkirt, srw = baseSkirt;
     if (Math.abs(curv) > 1e-4) {
       const rad = 1 / Math.abs(curv);
-      if (curv > 0) srw = Math.min(35, Math.max(4.5, 0.78 * rad - out[s].rw));
-      else slw = Math.min(35, Math.max(4.5, 0.78 * rad - out[s].lw));
+      if (curv > 0) srw = Math.min(baseSkirt, Math.max(isRw ? 6.0 : 4.5, 0.78 * rad - out[s].rw));
+      else slw = Math.min(baseSkirt, Math.max(isRw ? 6.0 : 4.5, 0.78 * rad - out[s].lw));
     }
     out[s].skirt_l = slw; out[s].skirt_r = srw;
     if (Math.abs(curv) > 1e-4 && (1 / Math.abs(curv)) < 22) tight.push(s);
     if (Math.abs(out[(s + 1) % ns].y - out[s].y) / Math.max(spacing, 1e-6) > 0.18) steep.push(s);
     spds.push(Math.abs(curv) < 1e-4 ? 88 : Math.max(20, Math.min(88, Math.sqrt(17.5 / Math.abs(curv)))));
+  }
+  // Smooth longitudinal rolling hill heights (matches build_track.py).
+  const rawHL = new Array(ns), rawHR = new Array(ns);
+  for (let s = 0; s < ns; s++) {
+    const sl = out[s], st = sl.style || "canyon", arcS = sl.arc;
+    const rollL = 3.2 * Math.sin(arcS / 145.0 + 0.4) + 1.8 * Math.cos(arcS / 82.0);
+    const rollR = 3.2 * Math.cos(arcS / 138.0 + 0.9) + 1.8 * Math.sin(arcS / 79.0);
+    let hl = 2.5, hr = 2.5;
+    if (st === "canyon_stone" || st === "canyon_fence") { hl = 11.5 + Math.max(-1.5, rollL); hr = 11.5 + Math.max(-1.5, rollR); }
+    else if (st === "tunnel") { hl = 5.5 + 0.5 * rollL; hr = 5.5 + 0.5 * rollR; }
+    else if (st === "grandstand") { hl = 0.0; hr = 0.0; }
+    else if (st === "flat_concrete") { hl = 3.6 + 0.65 * Math.max(-2.0, rollL); hr = 3.6 + 0.65 * Math.max(-2.0, rollR); }
+    rawHL[s] = hl; rawHR[s] = hr;
+  }
+  const hWin = 14, hWeights = [];
+  let hWSum = 0;
+  for (let k = -hWin; k <= hWin; k++) { const w = Math.exp(-0.5 * (k / 6.5) ** 2); hWeights.push(w); hWSum += w; }
+  for (let s = 0; s < ns; s++) {
+    let slH = 0, srH = 0;
+    for (let k = -hWin; k <= hWin; k++) {
+      const idx = ((s + k) % ns + ns) % ns, w = hWeights[k + hWin];
+      slH += w * rawHL[idx]; srH += w * rawHR[idx];
+    }
+    slH /= hWSum; srH /= hWSum;
+    if (out[s].style === "grandstand") { slH *= 0.25; srH *= 0.25; }
+    out[s].hill_h_left = Math.max(0, slH);
+    out[s].hill_h_right = Math.max(0, srH);
   }
   for (let p = 0; p < 2; p++) for (let i = ns - 1; i >= 0; i--) spds[i] = Math.min(spds[i], Math.sqrt(spds[(i + 1) % ns] ** 2 + 24 * spacing));
   for (let p = 0; p < 2; p++) for (let i = 0; i < ns; i++) spds[i] = Math.min(spds[i], Math.sqrt(spds[(i - 1 + ns) % ns] ** 2 + 17 * spacing));
@@ -652,7 +906,7 @@ function recomputeSpline() {
   if (selfHits.length) issues.push(`X:${selfHits.length}`);
   if (tight.length) issues.push(`tight:${tight.length}`);
   if (steep.length) issues.push(`steep:${steep.length}`);
-  if (nObj > 200) issues.push(`obj:${nObj}/220`);
+  if (nObj > 490) issues.push(`obj:${nObj}/490`);
   const badge = $("#diagBadge");
   badge.textContent = issues.length ? issues.join(" ") : `OK (${nObj} obj)`;
   badge.className = issues.length ? "warn" : "";
@@ -664,23 +918,8 @@ function recomputeSpline() {
   });
   state.spline = out;
   state.crossCache = out.map(crossPts);
-  state.sliceBounds = new Array(ns);
-  for (let i = 0; i < ns; i++) {
-    const p0 = state.crossCache[i], p1 = state.crossCache[(i + 1) % ns];
-    let cx = 0, cy = 0, cz = 0;
-    for (let c = 0; c < 11; c++) {
-      cx += p0[c][0] + p1[c][0]; cy += p0[c][1] + p1[c][1]; cz += p0[c][2] + p1[c][2];
-    }
-    cx /= 22; cy /= 22; cz /= 22;
-    let r2 = 0;
-    for (let c = 0; c < 11; c++) {
-      const d0 = (p0[c][0]-cx)**2 + (p0[c][1]-cy)**2 + (p0[c][2]-cz)**2;
-      const d1 = (p1[c][0]-cx)**2 + (p1[c][1]-cy)**2 + (p1[c][2]-cz)**2;
-      if (d0 > r2) r2 = d0;
-      if (d1 > r2) r2 = d1;
-    }
-    state.sliceBounds[i] = { cx, cy, cz, r2 };
-  }
+  applyHouseTerrainPads(state.crossCache, out, state.spec.objects || []);
+  refreshSliceBounds(state.crossCache);
   const rng = $("#glSliceRange"); rng.max = Math.max(0, ns - 1);
   if (state.camSlice >= ns) state.camSlice = 0;
   rng.value = state.camSlice;
@@ -773,7 +1012,42 @@ function getGLTex(url, cutout = false) {
 }
 
 function matUrl(key) { return `/api/mat?key=${encodeURIComponent(key)}`; }
-function assetTexUrl(rel) { return `/api/asset?path=${encodeURIComponent(rel)}&size=256`; }
+function assetTexUrl(rel, size = 256) { return `/api/asset?path=${encodeURIComponent(rel)}&size=${size}`; }
+
+const mesh3DCache = {};
+function getMesh3D(relPath) {
+  if (!relPath) return null;
+  if (mesh3DCache[relPath] !== undefined) return mesh3DCache[relPath];
+  mesh3DCache[relPath] = null;
+  fetch(`/api/mesh?path=${encodeURIComponent(relPath)}`)
+    .then(r => (r.ok ? r.arrayBuffer() : null))
+    .then(buf => {
+      if (!buf || !buf.byteLength) return;
+      mesh3DCache[relPath] = new Float32Array(buf);
+      rebuild3D();
+    })
+    .catch(() => {});
+  return null;
+}
+
+function pushMesh3D(arr, mf, ox, oy, oz, reach, height, r, u, f) {
+  const rx = r[0], ry = r[1], rz = r[2];
+  const ux = u[0], uy = u[1], uz = u[2];
+  const fx = f[0], fy = f[1], fz = f[2];
+  for (let i = 0; i < mf.length; i += 8) {
+    const lx = mf[i] * reach, ly = mf[i + 1] * height, lz = mf[i + 2] * reach;
+    const nx = mf[i + 5], ny = mf[i + 6], nz = mf[i + 7];
+    arr.push(
+      ox + lx*rx + ly*ux + lz*fx,
+      oy + lx*ry + ly*uy + lz*fy,
+      oz + lx*rz + ly*uz + lz*fz,
+      mf[i + 3], mf[i + 4],
+      nx*rx + ny*ux + nz*fx,
+      nx*ry + ny*uy + nz*fy,
+      nx*rz + ny*uz + nz*fz,
+    );
+  }
+}
 
 function pushTri(arr, p0, p1, p2, u0, v0, u1, v1, u2, v2, n) {
   arr.push(p0[0], p0[1], p0[2], u0, v0, n[0], n[1], n[2],
@@ -830,18 +1104,46 @@ function crossPtsWithStyle(s, styleOverride) {
   const rh = s.road_half, lw = s.lw, rw = s.rw;
   let wh = s.wall_height;
   if (st === "vista") wh = Math.min(wh, 1.25);
-  if (st === "bridge") wh = Math.min(wh, 1.35);
+  else if (st === "bridge") wh = Math.min(wh, 1.35);
+  else if (st === "flat_concrete") wh = Math.max(1.5, Math.min(wh, 1.85));
+  else if (st === "canyon_fence") wh = Math.max(1.5, Math.min(wh, 1.85));
+  else if (st === "canyon_stone") wh = Math.max(1.55, Math.min(wh, 1.95));
+  else if (st === "tunnel") wh = Math.max(1.3, Math.min(wh, 1.55));
+  else if (st === "grandstand") wh = Math.max(1.4, Math.min(wh, 1.65));
   wh = Math.max(1.1, wh);
-  const oy = skirtHeightDelta(st, wh);
-  const prof = [[-lw-s.skirt_l,oy],[-lw-0.15,wh],[-lw,0],[-rh,0],[-rh*0.5,0],[0,0],[rh*0.5,0],[rh,0],[rw,0],[rw+0.15,wh],[rw+s.skirt_r,oy]];
+  let prof;
+  if (isHillMode()) {
+    const hl = s.hill_h_left ?? 6.0, hr = s.hill_h_right ?? 6.0, wo = 0.18;
+    const slL = s.skirt_l || 56.0, slR = s.skirt_r || 56.0;
+    prof = [
+      [-lw - wo - slL,        wh + hl * 0.72],
+      [-lw - wo - slL * 0.62, wh + hl * 0.96],
+      [-lw - wo - slL * 0.28, wh + hl * 0.50],
+      [-lw - wo,              wh],
+      [-lw, 0], [-rh, 0], [-rh*0.5, 0], [0, 0], [rh*0.5, 0], [rh, 0], [rw, 0],
+      [rw + wo,               wh],
+      [rw + wo + slR * 0.28,  wh + hr * 0.50],
+      [rw + wo + slR * 0.62,  wh + hr * 0.96],
+      [rw + wo + slR,         wh + hr * 0.72],
+    ];
+  } else {
+    const oy = skirtHeightDelta(st, wh);
+    prof = [[-lw-s.skirt_l,oy],[-lw-0.15,wh],[-lw,0],[-rh,0],[-rh*0.5,0],[0,0],[rh*0.5,0],[rh,0],[rw,0],[rw+0.15,wh],[rw+s.skirt_r,oy]];
+  }
   return prof.map(([lat, h]) => [p[0]+lat*r[0]+h*n[0], p[1]+lat*r[1]+h*n[1], p[2]+lat*r[2]+h*n[2]]);
 }
 function crossPts(s) { return crossPtsWithStyle(s, s.style); }
 
 function objRadiusForType(o) {
   const sc = Number(o.scale || 1);
-  const map = { arch: 5.5, lamp: 1.4, tree: 3.4, sign: 2.0, barrier: 2.5, crate: 1.5, pillar: 1.6,
-                building: 5.8, billboard: 3.6, zeppelin: 6.5, haystack: 1.5, cow: 1.4, corn: 2.0 };
+  const map = {
+    fachwerk_a: 8.5, fachwerk_b: 9.0, fachwerk_inn: 10.0,
+    german_mod_1: 10.0, german_mod_2: 8.5, german_mod_3: 8.5, german_mod_4: 8.0,
+    oak_tall: 5.0, oak_spread: 5.4, birch: 4.0, beech: 4.8, spruce: 4.0, forest_strip: 11.0,
+    lamp_block: 8.0, grandstand: 14.0, tunnel_section: 14.0,
+    arch: 5.5, lamp: 1.4, tree: 3.4, sign: 2.0, barrier: 2.5, crate: 1.5, pillar: 1.6,
+    building: 5.8, billboard: 3.6, zeppelin: 6.5, haystack: 1.5, cow: 1.4, corn: 2.0,
+  };
   return (map[o.type] || 1.8) * sc;
 }
 
@@ -864,6 +1166,81 @@ function emitObject3D(bucketFn, o, sl, ns) {
     const hw = 4.4*sc, ht = 8.8*sc, d = bucketFn(matUrl("tree"), true);
     pushQuad(d, [ox-hw*r[0],oy+ht,oz-hw*r[2]], [ox+hw*r[0],oy+ht,oz+hw*r[2]], [ox+hw*r[0],oy,oz+hw*r[2]], [ox-hw*r[0],oy,oz-hw*r[2]], 0,0,1,0,1,1,0,1, f);
     pushQuad(d, [ox-hw*f[0],oy+ht,oz-hw*f[2]], [ox+hw*f[0],oy+ht,oz+hw*f[2]], [ox+hw*f[0],oy,oz+hw*f[2]], [ox-hw*f[0],oy,oz-hw*f[2]], 0,0,1,0,1,1,0,1, r);
+  } else if (t === "oak_tall" || t === "oak_spread" || t === "birch" || t === "beech" || t === "spruce") {
+    const dims = { oak_tall:[6.4,15.8], oak_spread:[6.8,14.0], birch:[4.8,15.2], beech:[6.0,13.0], spruce:[4.8,20.0] };
+    const [hw0, ht0] = dims[t], hw = hw0*sc, ht = ht0*sc, d = bucketFn(matUrl(t), true);
+    pushQuad(d, [ox-hw*r[0],oy+ht,oz-hw*r[2]], [ox+hw*r[0],oy+ht,oz+hw*r[2]], [ox+hw*r[0],oy,oz+hw*r[2]], [ox-hw*r[0],oy,oz-hw*r[2]], 0,0,1,0,1,1,0,1, f);
+    pushQuad(d, [ox-hw*f[0],oy+ht,oz-hw*f[2]], [ox+hw*f[0],oy+ht,oz+hw*f[2]], [ox+hw*f[0],oy,oz+hw*f[2]], [ox-hw*f[0],oy,oz-hw*f[2]], 0,0,1,0,1,1,0,1, r);
+  } else if (t === "forest_strip") {
+    const hw = 14.0*sc, ht = 16.5*sc, d = bucketFn(matUrl("forest_strip"), true);
+    pushQuad(d, [ox-hw*r[0],oy+ht,oz-hw*r[2]], [ox+hw*r[0],oy+ht,oz+hw*r[2]], [ox+hw*r[0],oy,oz+hw*r[2]], [ox-hw*r[0],oy,oz-hw*r[2]], 0,0,1,0,1,1,0,1, f);
+  } else if (t === "fachwerk_a" || t === "fachwerk_b" || t === "fachwerk_inn" ||
+             t === "german_mod_1" || t === "german_mod_2" || t === "german_mod_3" || t === "german_mod_4") {
+    const hmap = {
+      fachwerk_a:   { w: 16.02, h: 10.50, d: 11.29, mat: "house_fachwerk_a",   mesh: "assets/trees/fachwerk_house_a.mesh", tex: "assets/trees/fachwerk_house_a.png" },
+      fachwerk_b:   { w: 17.26, h: 11.20, d: 11.58, mat: "house_fachwerk_b",   mesh: "assets/trees/fachwerk_house_b.mesh", tex: "assets/trees/fachwerk_house_b.png" },
+      fachwerk_inn: { w: 18.55, h: 13.80, d: 9.60,  mat: "house_fachwerk_inn", mesh: "assets/trees/fachwerk_inn.mesh",     tex: "assets/trees/fachwerk_inn.png" },
+      german_mod_1: { w: 18.47, h: 8.40,  d: 12.28, mat: "house_german_mod_1", mesh: "assets/trees/german_mod_1.mesh",     tex: "assets/trees/german_mod_1.png" },
+      german_mod_2: { w: 14.40, h: 10.40, d: 13.82, mat: "house_german_mod_2", mesh: "assets/trees/german_mod_2.mesh",     tex: "assets/trees/german_mod_2.png" },
+      german_mod_3: { w: 14.81, h: 8.60,  d: 10.75, mat: "house_german_mod_3", mesh: "assets/trees/german_mod_3.mesh",     tex: "assets/trees/german_mod_3.png" },
+      german_mod_4: { w: 14.03, h: 9.80,  d: 12.90, mat: "house_german_mod_4", mesh: "assets/trees/german_mod_4.mesh",     tex: "assets/trees/german_mod_4.png" },
+    };
+    const hm = hmap[t], hw = 0.5*hm.w*sc, ht = hm.h*sc;
+    const mf = getMesh3D(hm.mesh);
+    if (mf) {
+      // Actual full-detail 3D mesh with pre-baked Cycles AO shadows & 1024x1024 photographic atlas!
+      pushMesh3D(bucketFn(assetTexUrl(hm.tex, 1024), false), mf, ox, oy, oz, hw, ht, r, u, f);
+    } else {
+      const dCard = bucketFn(matUrl(hm.mat), true);
+      pushQuad(dCard, [ox-hw*r[0],oy+ht,oz-hw*r[2]], [ox+hw*r[0],oy+ht,oz+hw*r[2]], [ox+hw*r[0],oy,oz+hw*r[2]], [ox-hw*r[0],oy,oz-hw*r[2]], 0,0,1,0,1,1,0,1, f);
+      pushBox(bucketFn(matUrl("concrete")), ox, oy, oz, hm.w*0.85*sc, hm.h*0.55*sc, hm.d*0.85*sc, r, u, f);
+    }
+  } else if (t === "lamp_block") {
+    const spanS = Math.max(1, parseInt(o.span_slices || 8)), stepS = Math.max(1, parseInt(o.lamp_step || 4));
+    const baseIdx = ((parseInt(o.slice || 0) % ns) + ns) % ns;
+    const bMetal = bucketFn(matUrl("metal")), bHead = bucketFn(matUrl("lamp_head"));
+    for (let k = 0; k < spanS; k += stepS) {
+      const ss = sl[(baseIdx + k) % ns];
+      for (const sideSign of [-1, 1]) {
+        const edge = (sideSign < 0 ? ss.lw : ss.rw) + 0.55;
+        const lx = ss.x + sideSign*edge*ss.right[0], ly = ss.y, lz = ss.z + sideSign*edge*ss.right[2];
+        const ad = -sideSign;
+        pushBox(bMetal, lx, ly, lz, 0.24*sc, 6.6*sc, 0.24*sc, ss.right, u, ss.fwd);
+        pushBox(bMetal, lx+ad*0.95*sc*ss.right[0], ly+6.35*sc, lz+ad*0.95*sc*ss.right[2], 1.9*sc, 0.16*sc, 0.16*sc, ss.right, u, ss.fwd);
+        pushBox(bHead,  lx+ad*1.75*sc*ss.right[0], ly+6.12*sc, lz+ad*1.75*sc*ss.right[2], 0.85*sc, 0.22*sc, 0.45*sc, ss.right, u, ss.fwd);
+      }
+    }
+  } else if (t === "grandstand") {
+    const side = String(o.side || (acr < 0 ? "left" : "right")).toLowerCase();
+    const awaySign = side === "left" ? -1 : 1;
+    const len = Number(o.length || 60)*sc, tiers = Math.max(3, parseInt(o.tiers || 6));
+    const parapetH = 1.55, stepH = 0.78, stepD = 1.25, totalD = tiers*stepD + 1.2, totalH = parapetH + tiers*stepH + 0.8;
+    const gAway = [r[0]*awaySign, r[1]*awaySign, r[2]*awaySign];
+    const gFwd  = [f[0]*awaySign, f[1]*awaySign, f[2]*awaySign];
+    const seatUrl = matUrl("seats_blue_white");
+    const wallUrl = matUrl("grandstand_wall");
+    const concUrl = matUrl("tunnel_concrete");
+    pushBox(bucketFn(wallUrl), ox + 0.35*gAway[0], oy, oz + 0.35*gAway[2], 0.70, parapetH, len, gAway, u, gFwd);
+    for (let ti = 0; ti < tiers; ti++) {
+      const ax = 0.70 + (ti + 0.5)*stepD, topY = parapetH + (ti + 1)*stepH;
+      pushBox(bucketFn(concUrl), ox + ax*gAway[0], oy, oz + ax*gAway[2], stepD + 0.05, topY - 0.14, len, gAway, u, gFwd);
+      pushBox(bucketFn(seatUrl), ox + ax*gAway[0], oy + topY - 0.14, oz + ax*gAway[2], stepD*0.75, 0.36, len, gAway, u, gFwd);
+    }
+    pushBox(bucketFn(concUrl), ox + (0.70 + tiers*stepD + 0.6)*gAway[0], oy, oz + (0.70 + tiers*stepD + 0.6)*gAway[2], 1.2, totalH, len, gAway, u, gFwd);
+    pushBox(bucketFn(concUrl), ox + 0.52*totalD*gAway[0], oy + totalH + 2.4, oz + 0.52*totalD*gAway[2], totalD*0.96, 0.45, len + 0.6, gAway, u, gFwd);
+    pushBox(bucketFn(wallUrl), ox + 0.06*totalD*gAway[0], oy + totalH + 2.15, oz + 0.06*totalD*gAway[2], 0.55, 0.75, len + 0.6, gAway, u, gFwd);
+  } else if (t === "tunnel_section") {
+    const spanS = Math.max(1, parseInt(o.span_slices || 8));
+    const baseIdx = ((parseInt(o.slice || 0) % ns) + ns) % ns;
+    const bConc = bucketFn(matUrl("tunnel_concrete"));
+    for (let k = 0; k < spanS; k += 2) {
+      const ss = sl[(baseIdx + k) % ns];
+      const roofY = 6.6*sc;
+      pushBox(bConc, ss.x - (ss.lw + 0.7)*ss.right[0], ss.y, ss.z - (ss.lw + 0.7)*ss.right[2], 1.1, roofY + 0.8, 1.1, ss.right, u, ss.fwd);
+      pushBox(bConc, ss.x + (ss.rw + 0.7)*ss.right[0], ss.y, ss.z + (ss.rw + 0.7)*ss.right[2], 1.1, roofY + 0.8, 1.1, ss.right, u, ss.fwd);
+      const span = ss.lw + ss.rw + 2.6, mid = (ss.rw - ss.lw)*0.5;
+      pushBox(bConc, ss.x + mid*ss.right[0], ss.y + roofY, ss.z + mid*ss.right[2], span, 0.9, Math.max(6.0, ss.spacing*2.15), ss.right, u, ss.fwd);
+    }
   } else if (t === "sign") {
     const hw = 1.8*sc, ht = 3.4*sc;
     pushQuad(bucketFn(matUrl("sign"), true), [ox-hw*r[0],oy+ht,oz-hw*r[2]], [ox+hw*r[0],oy+ht,oz+hw*r[2]], [ox+hw*r[0],oy,oz+hw*r[2]], [ox-hw*r[0],oy,oz-hw*r[2]], 0,0,1,0,1,1,0,1, f);
@@ -919,23 +1296,31 @@ function rebuild3D() {
     return buckets[k].data;
   };
   const cpCache = sl.map(crossPts);
+  applyHouseTerrainPads(cpCache, sl, state.spec.objects || []);
+  state.crossCache = cpCache;
+  refreshSliceBounds(cpCache);
+  const nCols = cpCache.length ? cpCache[0].length : 11;
+  const nQuads = nCols - 1, cOff = (nCols === 15) ? 2 : 0;
 
   for (let i = 0; i < ns; i++) {
     const s = sl[i], p0 = cpCache[i], p1 = cpCache[(i + 1) % ns];
     const th = tmap[s.theme] || tmap.alpine;
     const isStart = i === 0;
-    for (let c = 0; c < 10; c++) {
+    for (let c = 0; c < nQuads; c++) {
+      const mc = c - cOff;
       let url, u0=0,v0=1,u1=1,v1=1,u2=1,v2=0,u3=0,v3=0, nrm = s.normal;
-      if (c === 3) url = isStart ? matUrl("start_l") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_l));
-      else if (c === 4) url = isStart ? matUrl("start_c") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_cl));
-      else if (c === 5) url = isStart ? matUrl("start_c") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_cr));
-      else if (c === 6) url = isStart ? matUrl("start_r") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_r));
-      else if (c === 2 || c === 7) url = s.verge_tex ? assetTexUrl(s.verge_tex) : matUrl(th.verge);
-      else if (c === 1) {
-        url = (useMarkers && s.marker_l) ? matUrl("wall_marker") : (s.wall_tex ? assetTexUrl(s.wall_tex) : matUrl(th.wall));
+      if (mc >= 3 && mc <= 6 && !isStart && !s.road_tex && s.surface_preset) {
+        url = matUrl(s.surface_preset);
+      } else if (mc === 3) url = isStart ? matUrl("start_l") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_l));
+      else if (mc === 4) url = isStart ? matUrl("start_c") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_cl));
+      else if (mc === 5) url = isStart ? matUrl("start_c") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_cr));
+      else if (mc === 6) url = isStart ? matUrl("start_r") : (s.road_tex ? assetTexUrl(s.road_tex) : matUrl(th.road_r));
+      else if (mc === 2 || mc === 7) url = s.verge_tex ? assetTexUrl(s.verge_tex) : matUrl(th.verge);
+      else if (mc === 1) {
+        url = (useMarkers && s.marker_l) ? matUrl("wall_marker") : (s.wall_tex ? assetTexUrl(s.wall_tex) : (s.style === "canyon_stone" ? matUrl("wall_mossy_stone") : matUrl(th.wall)));
         u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right;
-      } else if (c === 8) {
-        url = (useMarkers && s.marker_r) ? matUrl("wall_marker") : (s.wall_tex ? assetTexUrl(s.wall_tex) : matUrl(th.wall));
+      } else if (mc === 8) {
+        url = (useMarkers && s.marker_r) ? matUrl("wall_marker") : (s.wall_tex ? assetTexUrl(s.wall_tex) : (s.style === "canyon_stone" ? matUrl("wall_mossy_stone") : matUrl(th.wall)));
         u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]];
       } else {
         url = s.outer_tex ? assetTexUrl(s.outer_tex) : matUrl(th.outer);
@@ -1020,6 +1405,284 @@ function getCameraFrame3D() {
   return { eye, tgt, x, y, z, aspect, fovY };
 }
 
+function getMvp3D(canvas) {
+  const { eye, tgt } = getCamera3D();
+  return mulM4(perspLH(60 * Math.PI / 180, Math.max(0.1, canvas.width / Math.max(1, canvas.height)), 0.5, 650), lookAtLH(eye, tgt));
+}
+
+function project3D(pt, mvp, w, h) {
+  const x = pt[0], y = pt[1], z = pt[2];
+  const cx = mvp[0]*x + mvp[4]*y + mvp[8]*z + mvp[12];
+  const cy = mvp[1]*x + mvp[5]*y + mvp[9]*z + mvp[13];
+  const cw = mvp[3]*x + mvp[7]*y + mvp[11]*z + mvp[15];
+  if (cw <= 0.1) return null;
+  return { x: (cx / cw * 0.5 + 0.5) * w, y: (0.5 - cy / cw * 0.5) * h, w: cw };
+}
+
+function rayFromClient3D(clientX, clientY) {
+  const canvas = $("#glCanvas"), rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return null;
+  const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+  const fr = getCameraFrame3D();
+  const tanHalf = Math.tan(fr.fovY * 0.5);
+  const vx = ndcX * fr.aspect * tanHalf, vy = ndcY * tanHalf;
+  const dir = norm3(
+    fr.x[0]*vx + fr.y[0]*vy + fr.z[0],
+    fr.x[1]*vx + fr.y[1]*vy + fr.z[1],
+    fr.x[2]*vx + fr.y[2]*vy + fr.z[2]
+  );
+  return { eye: fr.eye, dir, rect };
+}
+
+function rayGroundXZ(clientX, clientY, planeY) {
+  const ray = rayFromClient3D(clientX, clientY);
+  if (!ray || Math.abs(ray.dir[1]) < 1e-4) return null;
+  const t = (planeY - ray.eye[1]) / ray.dir[1];
+  if (t <= 0.2 || t > 800) return null;
+  return [ray.eye[0] + ray.dir[0]*t, ray.eye[2] + ray.dir[2]*t];
+}
+
+function distPtSeg2D(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, len2 = dx*dx + dy*dy;
+  if (len2 < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax)*dx + (py - ay)*dy) / len2));
+  return Math.hypot(px - (ax + t*dx), py - (ay + t*dy));
+}
+
+function getSelectedObjPose() {
+  const objs = state.spec?.objects, sl = state.spline, ns = sl.length;
+  if (!objs || !ns || state.selObj < 0 || state.selObj >= objs.length) return null;
+  const o = objs[state.selObj];
+  const s = sl[((parseInt(o.slice || 0) % ns) + ns) % ns];
+  const acr = Number(o.across || 0), upOff = Number(o.up || 0);
+  const ox = s.x + acr*s.right[0] + upOff*s.normal[0];
+  const gy = s.y + acr*s.right[1] + upOff*s.normal[1];
+  const oz = s.z + acr*s.right[2] + upOff*s.normal[2];
+  let oy = gy;
+  if (o.altitude !== undefined && o.altitude !== null) {
+    const alt = Number(o.altitude || 0);
+    oy = o.alt_mode === "abs" ? alt : oy + alt;
+  }
+  const yaw = (Number(o.yaw || 0) * Math.PI) / 180, cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const srFlat = norm3(s.right[0], 0, s.right[2]);
+  const sfFlat = norm3(s.fwd[0], 0, s.fwd[2]);
+  const r = norm3(srFlat[0]*cy + sfFlat[0]*sy, 0, srFlat[2]*cy + sfFlat[2]*sy);
+  const f = norm3(-srFlat[0]*sy + sfFlat[0]*cy, 0, -srFlat[2]*sy + sfFlat[2]*cy);
+  const ringR = Math.max(5.5, objRadiusForType(o) * 1.05);
+  const arrowL = Math.max(4.0, ringR * 0.62);
+  return { o, s, ox, oy, oz, gy, sr: srFlat, sf: sfFlat, r, f, ringR, arrowL };
+}
+
+function pickGizmo3D(clientX, clientY) {
+  const pose = getSelectedObjPose();
+  if (!pose) return null;
+  const canvas = $("#glCanvas"), rect = canvas.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return null;
+  const mx = clientX - rect.left, my = clientY - rect.top;
+  const mvp = getMvp3D(canvas);
+  const gy = pose.gy + 0.28;
+  const c2 = project3D([pose.ox, gy, pose.oz], mvp, rect.width, rect.height);
+  if (!c2) return null;
+  if (Math.hypot(mx - c2.x, my - c2.y) <= 16) return "pan";
+  const dirs = [pose.sr, [-pose.sr[0],0,-pose.sr[2]], pose.sf, [-pose.sf[0],0,-pose.sf[2]]];
+  for (const d of dirs) {
+    const tip = project3D([pose.ox + d[0]*pose.arrowL, gy, pose.oz + d[2]*pose.arrowL], mvp, rect.width, rect.height);
+    if (tip && (Math.hypot(mx - tip.x, my - tip.y) <= 16 || distPtSeg2D(mx, my, c2.x, c2.y, tip.x, tip.y) <= 12)) {
+      return "pan";
+    }
+  }
+  const knob = project3D([pose.ox + pose.f[0]*pose.ringR, gy, pose.oz + pose.f[2]*pose.ringR], mvp, rect.width, rect.height);
+  if (knob && Math.hypot(mx - knob.x, my - knob.y) <= 16) return "rotate";
+  const segs = 32;
+  let prev = null;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const pt = project3D([pose.ox + Math.cos(a)*pose.ringR, gy - 0.04, pose.oz + Math.sin(a)*pose.ringR], mvp, rect.width, rect.height);
+    if (prev && pt && distPtSeg2D(mx, my, prev.x, prev.y, pt.x, pt.y) <= 11) return "rotate";
+    prev = pt;
+  }
+  return null;
+}
+
+function objBoundsForType(o) {
+  const sc = Number(o.scale || 1);
+  const t = o.type;
+  if (t === "fachwerk_a") return { w: 16.02*sc, h: 10.50*sc, d: 11.29*sc };
+  if (t === "fachwerk_b") return { w: 17.26*sc, h: 11.20*sc, d: 11.58*sc };
+  if (t === "fachwerk_inn") return { w: 18.55*sc, h: 13.80*sc, d: 9.60*sc };
+  if (t === "german_mod_1") return { w: 18.47*sc, h: 8.40*sc,  d: 12.28*sc };
+  if (t === "german_mod_2") return { w: 14.40*sc, h: 10.40*sc, d: 13.82*sc };
+  if (t === "german_mod_3") return { w: 14.81*sc, h: 8.60*sc,  d: 10.75*sc };
+  if (t === "german_mod_4") return { w: 14.03*sc, h: 9.80*sc,  d: 12.90*sc };
+  if (t === "oak_tall") return { w: 12.8*sc, h: 15.8*sc, d: 12.8*sc };
+  if (t === "oak_spread") return { w: 13.6*sc, h: 14.0*sc, d: 13.6*sc };
+  if (t === "birch") return { w: 9.6*sc, h: 15.2*sc, d: 9.6*sc };
+  if (t === "beech") return { w: 12.0*sc, h: 13.0*sc, d: 12.0*sc };
+  if (t === "spruce") return { w: 9.6*sc, h: 20.0*sc, d: 9.6*sc };
+  if (t === "forest_strip") return { w: 28.0*sc, h: 16.5*sc, d: 4.0*sc };
+  if (t === "tree") return { w: 8.8*sc, h: 8.8*sc, d: 8.8*sc };
+  if (t === "grandstand") return { w: 12.0*sc, h: 10.0*sc, d: Number(o.length || 60)*sc };
+  if (t === "tunnel_section") return { w: 32.0*sc, h: 8.0*sc, d: 48.0*sc };
+  if (t === "arch") return { w: 32.0*sc, h: 9.5*sc, d: 3.0*sc };
+  if (t === "lamp" || t === "lamp_block") return { w: 3.0*sc, h: 6.8*sc, d: 3.0*sc };
+  const rad = objRadiusForType(o);
+  return { w: rad*2, h: Math.max(3.5, rad*2.2), d: rad*2 };
+}
+
+function rayObbHit(eye, dir, cx, cy, cz, hx, hy, hz, r, u, f) {
+  const rel = [eye[0] - cx, eye[1] - cy, eye[2] - cz];
+  const axes = [r, u, f], half = [hx, hy, hz];
+  let tMin = -1e18, tMax = 1e18;
+  for (let i = 0; i < 3; i++) {
+    const oA = dot3(rel, axes[i]);
+    const dA = dot3(dir, axes[i]);
+    if (Math.abs(dA) < 1e-6) {
+      if (oA < -half[i] || oA > half[i]) return -1;
+    } else {
+      let t1 = (-half[i] - oA) / dA;
+      let t2 = (half[i] - oA) / dA;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return -1;
+    }
+  }
+  const tEnter = tMin > 0.2 ? tMin : tMax;
+  return tEnter > 0.2 ? tEnter : -1;
+}
+
+function pickObject3D(clientX, clientY) {
+  const objs = state.spec?.objects || [], sl = state.spline, ns = sl.length;
+  if (!ns || !objs.length) return -1;
+  const ray = rayFromClient3D(clientX, clientY);
+  if (!ray) return -1;
+  let best = -1, bestT = 450;
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i], s = sl[((parseInt(o.slice || 0) % ns) + ns) % ns];
+    const acr = Number(o.across || 0), upOff = Number(o.up || 0);
+    const ox = s.x + acr*s.right[0] + upOff*s.normal[0];
+    let oy = s.y + acr*s.right[1] + upOff*s.normal[1];
+    const oz = s.z + acr*s.right[2] + upOff*s.normal[2];
+    if (o.altitude !== undefined && o.altitude !== null) {
+      const alt = Number(o.altitude || 0);
+      oy = o.alt_mode === "abs" ? alt : oy + alt;
+    }
+    const yaw = (Number(o.yaw || 0) * Math.PI) / 180, cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const r = norm3(s.right[0]*cy + s.fwd[0]*sy, 0, s.right[2]*cy + s.fwd[2]*sy);
+    const f = norm3(-s.right[0]*sy + s.fwd[0]*cy, 0, -s.right[2]*sy + s.fwd[2]*cy);
+    const b = objBoundsForType(o);
+    const t = rayObbHit(ray.eye, ray.dir, ox, oy + 0.5*b.h, oz, 0.5*b.w, 0.5*b.h, 0.5*b.d, r, [0, 1, 0], f);
+    if (t > 0 && t < bestT) { bestT = t; best = i; }
+  }
+  if (best >= 0) return best;
+  // Fallback: screen-space dot check for very distant or thin objects (poles)
+  const canvas = $("#glCanvas"), rect = ray.rect;
+  const mx = clientX - rect.left, my = clientY - rect.top;
+  const mvp = getMvp3D(canvas);
+  let bestD = 24;
+  for (let i = 0; i < objs.length; i++) {
+    const o = objs[i], s = sl[((parseInt(o.slice || 0) % ns) + ns) % ns];
+    const acr = Number(o.across || 0), upOff = Number(o.up || 0);
+    const ox = s.x + acr*s.right[0] + upOff*s.normal[0];
+    const gy = s.y + acr*s.right[1] + upOff*s.normal[1];
+    const oz = s.z + acr*s.right[2] + upOff*s.normal[2];
+    const p = project3D([ox, gy + 2.0, oz], mvp, rect.width, rect.height);
+    if (!p) continue;
+    const d = Math.hypot(mx - p.x, my - p.y);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+function pickGizmo2D(sx, sy, mapCanvas) {
+  const pose = getSelectedObjPose();
+  if (!pose) return null;
+  const [px, py] = w2s(pose.ox, pose.oz, mapCanvas);
+  const ringPx = Math.max(22, pose.ringR * state.cam2d.scale);
+  const arrowPx = Math.max(16, ringPx * 0.62);
+  if (Math.hypot(sx - px, sy - py) <= 13) return "pan";
+  const dirs2 = [[pose.sr[0], -pose.sr[2]], [-pose.sr[0], pose.sr[2]], [pose.sf[0], -pose.sf[2]], [-pose.sf[0], pose.sf[2]]];
+  for (const [dx, dy] of dirs2) {
+    const l = Math.hypot(dx, dy) || 1;
+    const tx = px + (dx / l) * arrowPx, ty = py + (dy / l) * arrowPx;
+    if (Math.hypot(sx - tx, sy - ty) <= 12 || distPtSeg2D(sx, sy, px, py, tx, ty) <= 9) return "pan";
+  }
+  const fLen = Math.hypot(pose.f[0], pose.f[2]) || 1;
+  const kx = px + (pose.f[0] / fLen) * ringPx, ky = py - (pose.f[2] / fLen) * ringPx;
+  if (Math.hypot(sx - kx, sy - ky) <= 13) return "rotate";
+  if (Math.abs(Math.hypot(sx - px, sy - py) - ringPx) <= 8) return "rotate";
+  return null;
+}
+
+function startGizmoTransform(mode, src, clientX, clientY) {
+  const pose = getSelectedObjPose();
+  if (!pose) return;
+  let gx = pose.ox, gz = pose.oz;
+  if (src === "3d") {
+    const hit = rayGroundXZ(clientX, clientY, pose.gy);
+    if (hit) [gx, gz] = hit;
+  } else {
+    const rect = mapEl.getBoundingClientRect();
+    [gx, gz] = s2w(clientX - rect.left, clientY - rect.top, mapEl);
+  }
+  const dx = gx - pose.ox, dz = gz - pose.oz;
+  const compF = dx * pose.sf[0] + dz * pose.sf[2];
+  const compR = dx * pose.sr[0] + dz * pose.sr[2];
+  state.gizmoMode = mode;
+  state.gizmoData = {
+    src, startClientX: clientX, startClientY: clientY,
+    startGX: gx, startGZ: gz, objX: pose.ox, objZ: pose.oz,
+    planeY: pose.gy, startYaw: Number(pose.o.yaw || 0),
+    startCursorYawRad: Math.atan2(-compR, compF),
+    sf: pose.sf, sr: pose.sr,
+    moved: false, dragged: false, snap: JSON.stringify(state.spec),
+  };
+  updateHudHints(); draw3D(); drawMap();
+}
+
+function applyGizmoMove(src, clientX, clientY, shiftKey) {
+  const d = state.gizmoData, mode = state.gizmoMode;
+  const o = state.spec?.objects?.[state.selObj];
+  if (!d || !mode || !o || d.src !== src) return;
+  if (Math.hypot(clientX - d.startClientX, clientY - d.startClientY) > 10) d.dragged = true;
+  let gx, gz;
+  if (src === "3d") {
+    const hit = rayGroundXZ(clientX, clientY, d.planeY);
+    if (!hit) return;
+    [gx, gz] = hit;
+  } else {
+    const rect = mapEl.getBoundingClientRect();
+    [gx, gz] = s2w(clientX - rect.left, clientY - rect.top, mapEl);
+  }
+  if (!d.moved) {
+    state.undoStack.push(d.snap); state.redoStack = []; d.moved = true;
+  }
+  if (mode === "pan") {
+    const nx = d.objX + (gx - d.startGX), nz = d.objZ + (gz - d.startGZ);
+    const h = nearestSlice(nx, nz), s = state.spline[h.slice];
+    o.slice = h.slice; o.across = h.across; o.up = autoUpForAcross(s, h.across);
+  } else if (mode === "rotate") {
+    const dx = gx - d.objX, dz = gz - d.objZ;
+    if (Math.hypot(dx, dz) > 0.25) {
+      const compF = dx * d.sf[0] + dz * d.sf[2];
+      const compR = dx * d.sr[0] + dz * d.sr[2];
+      const curYawRad = Math.atan2(-compR, compF);
+      let deg = d.startYaw + ((curYawRad - d.startCursorYawRad) * 180) / Math.PI;
+      deg = ((deg % 360) + 360) % 360;
+      o.yaw = shiftKey ? Math.round(deg / 15) * 15 % 360 : Math.round(deg);
+    }
+  }
+  rebuild3D(); drawMap(); drawElev(); updateHudHints();
+}
+
+function stopGizmoTransform() {
+  const had = !!state.gizmoMode;
+  state.gizmoMode = null;
+  state.gizmoData = null;
+  if (had) { renderSidebar(); updateHudHints(); draw3D(); drawMap(); }
+}
+
 function rayTriHit(orig, dir, v0, v1, v2) {
   const e1 = sub3(v1, v0), e2 = sub3(v2, v0);
   const h = cross3(dir, e2);
@@ -1061,7 +1724,8 @@ function pick3D(clientX, clientY) {
     const perp2 = ox*ox + oy*oy + oz*oz - proj*proj;
     if (perp2 > bd.r2 + 9.0) continue;
     const p0 = state.crossCache[i], p1 = state.crossCache[(i + 1) % ns];
-    for (let c = 0; c < 10; c++) {
+    const nCols = p0.length, nQuads = nCols - 1, cOff = (nCols === 15) ? 2 : 0;
+    for (let c = 0; c < nQuads; c++) {
       const t1 = rayTriHit(eye, dir, p1[c], p1[c+1], p0[c+1]);
       if (t1 > 0 && t1 < bestT) { bestT = t1; bestSlice = i; bestCol = c; }
       const t2 = rayTriHit(eye, dir, p1[c], p0[c+1], p0[c]);
@@ -1074,9 +1738,11 @@ function pick3D(clientX, clientY) {
   const rel = [pos[0]-s.x, pos[1]-s.y, pos[2]-s.z];
   const across = Math.round(dot3(rel, s.right) * 10) / 10;
   const up = Math.round(dot3(rel, s.normal) * 10) / 10;
-  const surface = (bestCol >= 3 && bestCol <= 6) ? "road_tex"
-    : (bestCol === 2 || bestCol === 7) ? "verge_tex"
-    : (bestCol === 1 || bestCol === 8) ? "wall_tex" : "outer_tex";
+  const cOff = (state.crossCache[bestSlice].length === 15) ? 2 : 0;
+  const mc = bestCol - cOff;
+  const surface = (mc >= 3 && mc <= 6) ? "road_tex"
+    : (mc === 2 || mc === 7) ? "verge_tex"
+    : (mc === 1 || mc === 8) ? "wall_tex" : "outer_tex";
   return { slice: bestSlice, col: bestCol, t: bestT, pos, across, up, surface };
 }
 
@@ -1205,17 +1871,19 @@ function drawBrushOverlay3D() {
     if (state.tool === "paint") {
       const half = Math.floor(state.brushSize / 2);
       const effTarget = state.brushTarget === "auto" ? (state.hoverSurface || "road_tex") : state.brushTarget;
-      let cols = [0,1,2,3,4,5,6,7,8,9];
+      const nCols = state.crossCache.length ? state.crossCache[0].length : 11;
+      const nQuads = nCols - 1, cOff = (nCols === 15) ? 2 : 0;
+      let cols = Array.from({ length: nQuads }, (_, i) => i);
       let outlineCol = [0.25, 0.95, 1.0];
       if (state.brushMode === "marker") {
-        cols = [1, 8];
+        cols = [1 + cOff, 8 + cOff];
         outlineCol = state.brushMarker ? [1.0, 0.35, 0.35] : [0.78, 0.84, 0.92];
       } else if (state.brushMode === "tex") {
         outlineCol = [0.95, 0.45, 1.0];
-        if (effTarget === "road_tex") cols = [3,4,5,6];
-        else if (effTarget === "verge_tex") cols = [2,7];
-        else if (effTarget === "wall_tex") cols = [1,8];
-        else cols = [0,9];
+        if (effTarget === "road_tex") cols = [3+cOff,4+cOff,5+cOff,6+cOff];
+        else if (effTarget === "verge_tex") cols = [2+cOff,7+cOff];
+        else if (effTarget === "wall_tex") cols = [1+cOff,8+cOff];
+        else cols = cols.filter(c => (c - cOff) <= 0 || (c - cOff) >= 9);
       }
       const pBuckets = {};
       const pBucket = (url, cutout = false) => {
@@ -1226,12 +1894,12 @@ function drawBrushOverlay3D() {
       const liftPt = (pt, nrm, amt) => [pt[0]+nrm[0]*amt, pt[1]+nrm[1]*amt, pt[2]+nrm[2]*amt];
       const outlineArr = [];
       const edgeRuns = [];
-      if (state.brushMode === "theme" || state.brushMode === "style") edgeRuns.push([0, 10]);
-      else if (state.brushMode === "marker") { edgeRuns.push([1, 2]); edgeRuns.push([8, 9]); }
-      else if (effTarget === "road_tex") edgeRuns.push([3, 7]);
-      else if (effTarget === "verge_tex") { edgeRuns.push([2, 3]); edgeRuns.push([7, 8]); }
-      else if (effTarget === "wall_tex") { edgeRuns.push([1, 2]); edgeRuns.push([8, 9]); }
-      else { edgeRuns.push([0, 1]); edgeRuns.push([9, 10]); }
+      if (state.brushMode === "theme" || state.brushMode === "style") edgeRuns.push([0, nQuads]);
+      else if (state.brushMode === "marker") { edgeRuns.push([1+cOff, 2+cOff]); edgeRuns.push([8+cOff, 9+cOff]); }
+      else if (effTarget === "road_tex") edgeRuns.push([3+cOff, 7+cOff]);
+      else if (effTarget === "verge_tex") { edgeRuns.push([2+cOff, 3+cOff]); edgeRuns.push([7+cOff, 8+cOff]); }
+      else if (effTarget === "wall_tex") { edgeRuns.push([1+cOff, 2+cOff]); edgeRuns.push([8+cOff, 9+cOff]); }
+      else { edgeRuns.push([0, 1+cOff]); edgeRuns.push([9+cOff, nQuads]); }
 
       const styleOv = state.brushMode === "style" ? state.brushStyle : null;
       const ptsAt = idx => styleOv ? crossPtsWithStyle(sl[idx], styleOv) : state.crossCache[idx];
@@ -1240,24 +1908,25 @@ function drawBrushOverlay3D() {
         const s = sl[i0], p0 = ptsAt(i0), p1 = ptsAt(i1);
         const th = tmap[state.brushMode === "theme" ? state.brushTheme : s.theme] || tmap.alpine;
         for (const c of cols) {
+          const mc = c - cOff;
           let url, u0=0,v0=1,u1=1,v1=1,u2=1,v2=0,u3=0,v3=0, nrm = s.normal;
           if (state.brushMode === "tex") {
             url = assetTexUrl(state.brushTex);
-            if (c === 1) { u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
-            else if (c === 8) { u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]]; }
-            else if (c === 0 || c === 9) { u1=3; u2=3; }
+            if (mc === 1) { u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
+            else if (mc === 8) { u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]]; }
+            else if (mc <= 0 || mc >= 9) { u1=3; u2=3; }
           } else if (state.brushMode === "marker") {
             url = state.brushMarker ? matUrl("wall_marker") : matUrl(th.wall);
-            if (c === 1) { u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
+            if (mc === 1) { u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
             else { u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]]; }
           } else {
-            if (c === 3) url = matUrl(th.road_l);
-            else if (c === 4) url = matUrl(th.road_cl);
-            else if (c === 5) url = matUrl(th.road_cr);
-            else if (c === 6) url = matUrl(th.road_r);
-            else if (c === 2 || c === 7) url = matUrl(th.verge);
-            else if (c === 1) { url = matUrl(th.wall); u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
-            else if (c === 8) { url = matUrl(th.wall); u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]]; }
+            if (mc === 3) url = matUrl(th.road_l);
+            else if (mc === 4) url = matUrl(th.road_cl);
+            else if (mc === 5) url = matUrl(th.road_cr);
+            else if (mc === 6) url = matUrl(th.road_r);
+            else if (mc === 2 || mc === 7) url = matUrl(th.verge);
+            else if (mc === 1) { url = matUrl(th.wall); u0=0;v0=0; u1=0;v1=1; u2=1;v2=1; u3=1;v3=0; nrm = s.right; }
+            else if (mc === 8) { url = matUrl(th.wall); u0=0;v0=1; u1=0;v1=0; u2=1;v2=0; u3=1;v3=1; nrm = [-s.right[0],-s.right[1],-s.right[2]]; }
             else { url = matUrl(th.outer); u1=3; u2=3; }
           }
           const lp0a = liftPt(p0[c], nrm, 0.07), lp0b = liftPt(p0[c+1], nrm, 0.07);
@@ -1282,30 +1951,32 @@ function drawBrushOverlay3D() {
       const prev = computeSculptPreview(hs);
       if (prev.length > 1) {
         const col = sculptModeColor(state.sculptMode);
+        const sOff = (prev[0].nextPts.length === 15) ? 2 : 0;
+        const rL = 3 + sOff, rR = 7 + sOff;
         const ghostArr = [], rimArr = [], baseArr = [], strutArr = [];
         for (let i = 0; i < prev.length - 1; i++) {
           const a = prev[i], b = prev[i + 1];
-          for (let c = 2; c <= 7; c++) {
+          for (let c = 2 + sOff; c <= 7 + sOff; c++) {
             pushQuad(ghostArr, b.nextPts[c], b.nextPts[c+1], a.nextPts[c+1], a.nextPts[c], 0,0, 1,0, 1,1, 0,1, a.nextSl.normal);
           }
           // Ghost rim outline
-          pushRibbonStrip(rimArr, a.nextPts[3], b.nextPts[3], 0.24, a.nextSl.normal);
-          pushRibbonStrip(rimArr, a.nextPts[7], b.nextPts[7], 0.24, a.nextSl.normal);
+          pushRibbonStrip(rimArr, a.nextPts[rL], b.nextPts[rL], 0.24, a.nextSl.normal);
+          pushRibbonStrip(rimArr, a.nextPts[rR], b.nextPts[rR], 0.24, a.nextSl.normal);
           // Ground footprint outline
           const lift = n => [n[0]+a.origSl.normal[0]*0.15, n[1]+a.origSl.normal[1]*0.15, n[2]+a.origSl.normal[2]*0.15];
-          pushRibbonStrip(baseArr, lift(a.origPts[3]), lift(b.origPts[3]), 0.18, a.origSl.normal);
-          pushRibbonStrip(baseArr, lift(a.origPts[7]), lift(b.origPts[7]), 0.18, a.origSl.normal);
+          pushRibbonStrip(baseArr, lift(a.origPts[rL]), lift(b.origPts[rL]), 0.18, a.origSl.normal);
+          pushRibbonStrip(baseArr, lift(a.origPts[rR]), lift(b.origPts[rR]), 0.18, a.origSl.normal);
           // Vertical delta struts every 2 slices
           if (i % 2 === 0 || i === prev.length - 2) {
-            pushRibbonStrip(strutArr, a.origPts[3], a.nextPts[3], 0.10, a.origSl.fwd);
-            pushRibbonStrip(strutArr, a.origPts[7], a.nextPts[7], 0.10, a.origSl.fwd);
+            pushRibbonStrip(strutArr, a.origPts[rL], a.nextPts[rL], 0.10, a.origSl.fwd);
+            pushRibbonStrip(strutArr, a.origPts[rR], a.nextPts[rR], 0.10, a.origSl.fwd);
           }
         }
         const fA = prev[0], fB = prev[prev.length - 1];
-        pushRibbonStrip(rimArr, fA.nextPts[3], fA.nextPts[7], 0.24, fA.nextSl.normal);
-        pushRibbonStrip(rimArr, fB.nextPts[3], fB.nextPts[7], 0.24, fB.nextSl.normal);
+        pushRibbonStrip(rimArr, fA.nextPts[rL], fA.nextPts[rR], 0.24, fA.nextSl.normal);
+        pushRibbonStrip(rimArr, fB.nextPts[rL], fB.nextPts[rR], 0.24, fB.nextSl.normal);
         const mid = prev[Math.floor(prev.length / 2)];
-        pushRibbonStrip(rimArr, mid.nextPts[3], mid.nextPts[7], 0.30, mid.nextSl.normal);
+        pushRibbonStrip(rimArr, mid.nextPts[rL], mid.nextPts[rR], 0.30, mid.nextSl.normal);
         drawOverlayArray(ghostArr, { tint: col, alpha: 0.48, unlit: 0.25 });
         drawOverlayArray(baseArr, { tint: [1, 1, 1], alpha: 0.55, unlit: 1.0 });
         drawOverlayArray(strutArr, { tint: col, alpha: 0.78, unlit: 1.0 });
@@ -1340,15 +2011,99 @@ function drawBrushOverlay3D() {
 
     } else if (state.tool === "addcp") {
       const s = sl[hs];
+      const aOff = (state.crossCache[hs].length === 15) ? 2 : 0;
       const cpArr = [];
       pushBox(cpArr, s.x, s.y, s.z, 0.9, 13, 0.9, s.right, [0,1,0], s.fwd);
-      pushRibbonStrip(cpArr, state.crossCache[hs][3], state.crossCache[hs][7], 0.30, s.normal);
+      pushRibbonStrip(cpArr, state.crossCache[hs][3 + aOff], state.crossCache[hs][7 + aOff], 0.30, s.normal);
       drawOverlayArray(cpArr, { tint: [1.0, 0.82, 0.22], alpha: 0.92, unlit: 0.8 });
     }
   }
 
   gl.depthMask(true);
   gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.disable(gl.BLEND);
+  gl.uniform1f(glLoc.uAlpha, 1.0);
+  gl.uniform1f(glLoc.uUnlit, 0.0);
+}
+
+function drawObjectGizmo3D() {
+  const pose = getSelectedObjPose();
+  if (!pose) return;
+  const { ox, gy, oz, sr, sf, f, ringR, arrowL } = pose;
+  const yRing = gy + 0.24, yArrow = gy + 0.28;
+  const panActive = state.gizmoMode === "pan", panHov = state.gizmoHover === "pan";
+  const rotActive = state.gizmoMode === "rotate", rotHov = state.gizmoHover === "rotate";
+  const panCol = panActive ? [1.0, 0.90, 0.25] : (panHov ? [0.35, 1.0, 0.65] : [0.22, 0.92, 1.0]);
+  const rotCol = rotActive ? [1.0, 0.96, 0.60] : (rotHov ? [1.0, 0.88, 0.35] : [1.0, 0.65, 0.18]);
+  const up = [0, 1, 0];
+
+  gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.depthMask(false);
+
+  // 2D ground rotation ring (flat circular ribbon)
+  const ringArr = [], segs = 36, halfW = rotActive || rotHov ? 0.34 : 0.24;
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const ri = ringR - halfW, ro = ringR + halfW;
+    pushQuad(ringArr,
+      [ox + c0*ri, yRing, oz + s0*ri], [ox + c0*ro, yRing, oz + s0*ro],
+      [ox + c1*ro, yRing, oz + s1*ro], [ox + c1*ri, yRing, oz + s1*ri],
+      0,0,1,0,1,1,0,1, up);
+  }
+  // 8 subtle compass ticks
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a), pa = -sa, pb = ca;
+    const ti = ringR - 0.55, to = ringR + 0.55, hw = 0.12;
+    pushQuad(ringArr,
+      [ox + ca*ti - pa*hw, yRing+0.01, oz + sa*ti - pb*hw], [ox + ca*ti + pa*hw, yRing+0.01, oz + sa*ti + pb*hw],
+      [ox + ca*to + pa*hw, yRing+0.01, oz + sa*to + pb*hw], [ox + ca*to - pa*hw, yRing+0.01, oz + sa*to - pb*hw],
+      0,0,1,0,1,1,0,1, up);
+  }
+  // Thin facing pointer from center to rotation knob
+  const rSide = [-f[2], 0, f[0]], pw = 0.14;
+  pushQuad(ringArr,
+    [ox - rSide[0]*pw, yRing+0.02, oz - rSide[2]*pw], [ox + rSide[0]*pw, yRing+0.02, oz + rSide[2]*pw],
+    [ox + f[0]*ringR + rSide[0]*pw, yRing+0.02, oz + f[2]*ringR + rSide[2]*pw],
+    [ox + f[0]*ringR - rSide[0]*pw, yRing+0.02, oz + f[2]*ringR - rSide[2]*pw],
+    0,0,1,0,1,1,0,1, up);
+  drawOverlayArray(ringArr, { tint: rotCol, alpha: rotActive ? 0.98 : 0.86, unlit: 1.0 });
+
+  // Prominent facing rotation knob on top of the ring
+  const knobArr = [];
+  pushBox(knobArr, ox + f[0]*ringR, yRing - 0.1, oz + f[2]*ringR, 1.45, 0.95, 1.45, rSide, up, f);
+  drawOverlayArray(knobArr, { tint: rotCol, alpha: 0.98, unlit: 1.0 });
+
+  // 4-direction pan arrows + center hub
+  const panArr = [];
+  const hub = 0.85;
+  pushQuad(panArr,
+    [ox - hub, yArrow, oz - hub], [ox + hub, yArrow, oz - hub],
+    [ox + hub, yArrow, oz + hub], [ox - hub, yArrow, oz + hub],
+    0,0,1,0,1,1,0,1, up);
+  const dirs = [sr, [-sr[0],0,-sr[2]], sf, [-sf[0],0,-sf[2]]];
+  const shaftW = panActive || panHov ? 0.44 : 0.36;
+  const headW = panActive || panHov ? 1.25 : 1.08, headL = 1.45;
+  const shaftEnd = Math.max(1.2, arrowL - headL);
+  for (const d of dirs) {
+    const p = [-d[2], 0, d[0]];
+    pushQuad(panArr,
+      [ox - p[0]*shaftW, yArrow, oz - p[2]*shaftW], [ox + p[0]*shaftW, yArrow, oz + p[2]*shaftW],
+      [ox + d[0]*shaftEnd + p[0]*shaftW, yArrow, oz + d[2]*shaftEnd + p[2]*shaftW],
+      [ox + d[0]*shaftEnd - p[0]*shaftW, yArrow, oz + d[2]*shaftEnd - p[2]*shaftW],
+      0,0,1,0,1,1,0,1, up);
+    // Arrowhead triangle packed as degenerate quad
+    const b0 = [ox + d[0]*shaftEnd - p[0]*headW, yArrow+0.01, oz + d[2]*shaftEnd - p[2]*headW];
+    const b1 = [ox + d[0]*shaftEnd + p[0]*headW, yArrow+0.01, oz + d[2]*shaftEnd + p[2]*headW];
+    const tip = [ox + d[0]*arrowL, yArrow+0.01, oz + d[2]*arrowL];
+    pushQuad(panArr, b0, b1, tip, tip, 0,0,1,0,1,1,0,1, up);
+  }
+  drawOverlayArray(panArr, { tint: panCol, alpha: panActive ? 0.98 : 0.90, unlit: 1.0 });
+
+  gl.depthMask(true);
+  gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.BLEND);
   gl.uniform1f(glLoc.uAlpha, 1.0);
   gl.uniform1f(glLoc.uUnlit, 0.0);
@@ -1367,8 +2122,7 @@ function draw3D() {
   gl.clearColor(atmo.skyBot[0]/255, atmo.skyBot[1]/255, atmo.skyBot[2]/255, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  const { eye, tgt } = getCamera3D();
-  const mvp = mulM4(perspLH(60 * Math.PI / 180, canvas.width / canvas.height, 0.5, 650), lookAtLH(eye, tgt));
+  const mvp = getMvp3D(canvas);
   gl.useProgram(glProg);
   gl.uniformMatrix4fv(glLoc.uMVP, false, mvp);
   gl.uniform3f(glLoc.uFogCol, atmo.fog[0]/255, atmo.fog[1]/255, atmo.fog[2]/255);
@@ -1395,6 +2149,7 @@ function draw3D() {
   }
 
   drawBrushOverlay3D();
+  drawObjectGizmo3D();
   $("#glSliceLbl").textContent = `Slice ${Math.round(state.camSlice)}`;
 }
 
@@ -1408,8 +2163,20 @@ const glCanvasEl = $("#glCanvas");
 glCanvasEl.addEventListener("contextmenu", e => e.preventDefault());
 glCanvasEl.addEventListener("mousedown", e => {
   const ns = state.spline.length;
+  if (e.button === 0 && state.gizmoMode) {
+    stopGizmoTransform();
+    return;
+  }
+  if (e.button === 0 && state.selObj >= 0 && (state.tool === "move" || state.tool === "obj")) {
+    const gHit = pickGizmo3D(e.clientX, e.clientY);
+    if (gHit) {
+      startGizmoTransform(gHit, "3d", e.clientX, e.clientY);
+      return;
+    }
+  }
   if (e.button === 2 || e.button === 1 || e.altKey || state.tool === "move") {
-    glDrag = { kind: "orbit", x: e.clientX, y: e.clientY, yaw: state.camYaw, pitch: state.camPitch };
+    glDrag = { kind: "orbit", x: e.clientX, y: e.clientY, yaw: state.camYaw, pitch: state.camPitch,
+               clickSelect: e.button === 0 && !e.altKey && state.tool === "move" };
     return;
   }
   if (!ns || e.button !== 0) return;
@@ -1454,6 +2221,10 @@ glCanvasEl.addEventListener("mouseleave", () => {
   if (!glDrag) { state.hoverSlice = -1; draw3D(); drawMap(); drawElev(); }
 });
 window.addEventListener("mousemove", e => {
+  if (state.gizmoMode && state.gizmoData && state.gizmoData.src === "3d") {
+    applyGizmoMove("3d", e.clientX, e.clientY, e.shiftKey);
+    return;
+  }
   if (glDrag && glDrag.kind === "orbit") {
     state.camYaw = glDrag.yaw + (e.clientX - glDrag.x) * 0.008;
     state.camPitch = Math.max(-0.72, Math.min(1.25, glDrag.pitch + (e.clientY - glDrag.y) * 0.006));
@@ -1464,6 +2235,19 @@ window.addEventListener("mousemove", e => {
   const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
   if (!inside && !glDrag) return;
   if (!state.spline.length) return;
+  if (!glDrag && inside && state.selObj >= 0 && (state.tool === "move" || state.tool === "obj")) {
+    const gh = pickGizmo3D(e.clientX, e.clientY);
+    if (gh !== state.gizmoHover) {
+      state.gizmoHover = gh;
+      glCanvasEl.style.cursor = gh === "pan" ? "move" : (gh === "rotate" ? "grab" : "");
+      draw3D(); drawMap();
+    }
+    if (gh) return;
+  } else if (!glDrag && inside && state.tool === "move") {
+    glCanvasEl.style.cursor = pickObject3D(e.clientX, e.clientY) >= 0 ? "pointer" : "";
+  } else if (glCanvasEl.style.cursor) {
+    glCanvasEl.style.cursor = "";
+  }
   const hit = pick3D(e.clientX, e.clientY);
   if (hit) {
     state.hoverSlice = hit.slice; state.hoverAcross = hit.across; state.hoverUp = hit.up;
@@ -1481,7 +2265,20 @@ window.addEventListener("mousemove", e => {
     draw3D(); drawMap();
   }
 });
-window.addEventListener("mouseup", () => {
+window.addEventListener("mouseup", e => {
+  if (state.gizmoMode && state.gizmoData && state.gizmoData.src === "3d") {
+    if (state.gizmoData.dragged) stopGizmoTransform();
+    return;
+  }
+  if (glDrag && glDrag.kind === "orbit" && glDrag.clickSelect && Math.hypot(e.clientX - glDrag.x, e.clientY - glDrag.y) < 6) {
+    const idx = pickObject3D(e.clientX, e.clientY);
+    if (idx >= 0) {
+      state.selObj = idx;
+      switchTab("objects");
+      updateHudHints();
+      renderAll();
+    }
+  }
   const hadStroke = glDrag && (glDrag.kind === "paint" || glDrag.kind === "sculpt");
   stopSculptTimer();
   endPaintStroke();
@@ -1700,6 +2497,40 @@ function drawMap() {
     ctx.strokeStyle = "#09131e"; ctx.lineWidth = 2; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.font = "bold 10px system-ui,sans-serif"; ctx.fillText(String(idx), px+8, py+3);
   });
+
+  // Selected object 4-direction pan arrows & 2D ground rotation ring
+  const pose = getSelectedObjPose();
+  if (pose) {
+    const [px, py] = w2s(pose.ox, pose.oz, c);
+    const ringPx = Math.max(22, pose.ringR * state.cam2d.scale);
+    const arrowPx = Math.max(16, ringPx * 0.62);
+    const panActive = state.gizmoMode === "pan", panHov = state.gizmoHover === "pan";
+    const rotActive = state.gizmoMode === "rotate", rotHov = state.gizmoHover === "rotate";
+    const panCol = panActive ? "#ffe640" : (panHov ? "#59ffa6" : "#38ebff");
+    const rotCol = rotActive ? "#fff599" : (rotHov ? "#ffe059" : "#ffa62e");
+    // 2D rotation circle
+    ctx.strokeStyle = rotCol; ctx.lineWidth = rotActive || rotHov ? 3.0 : 2.2;
+    ctx.beginPath(); ctx.arc(px, py, ringPx, 0, Math.PI * 2); ctx.stroke();
+    // Facing yaw pointer + knob
+    const fLen = Math.hypot(pose.f[0], pose.f[2]) || 1;
+    const kx = px + (pose.f[0] / fLen) * ringPx, ky = py - (pose.f[2] / fLen) * ringPx;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(kx, ky); ctx.stroke();
+    ctx.fillStyle = rotCol; ctx.beginPath(); ctx.arc(kx, ky, 6.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#111"; ctx.lineWidth = 1.5; ctx.stroke();
+    // 4-direction pan arrows
+    ctx.strokeStyle = panCol; ctx.fillStyle = panCol; ctx.lineWidth = panActive || panHov ? 3.0 : 2.3;
+    const dirs2 = [[pose.sr[0], -pose.sr[2]], [-pose.sr[0], pose.sr[2]], [pose.sf[0], -pose.sf[2]], [-pose.sf[0], pose.sf[2]]];
+    for (const [dx, dy] of dirs2) {
+      const l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+      const tx = px + ux * arrowPx, ty = py + uy * arrowPx;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(tx, ty); ctx.stroke();
+      const bx = tx - ux * 6.5, by = ty - uy * 6.5;
+      ctx.beginPath(); ctx.moveTo(tx, ty);
+      ctx.lineTo(bx - uy * 4.5, by + ux * 4.5);
+      ctx.lineTo(bx + uy * 4.5, by - ux * 4.5);
+      ctx.closePath(); ctx.fill();
+    }
+  }
 }
 
 function elevMetrics() {
@@ -2129,7 +2960,7 @@ function renderSidebar() {
   const objs = sp.objects || (sp.objects = []);
   const needFile = state.placeType === "mesh" || state.placeType === "obj";
   $("#tab-objects").innerHTML = `
-    <div class="hint">Hover 3D or 2D track for a live textured 3D ghost preview &mdash; <b>Left-click</b> to stamp! <b>R/F</b> altitude, <b>Q/E</b> yaw, <b>[</b>/<b>]</b> scale.</div>
+    <div class="hint">Hover 3D or 2D track for a live textured 3D ghost preview &mdash; <b>Left-click</b> to stamp! <b>R/F</b> altitude, <b>Q/E</b> yaw, <b>[</b>/<b>]</b> scale, <b>Esc</b> Move/Deselect.</div>
     <div class="sec">Object Brush Palette</div>
     <div class="objGrid">
       ${a.objectTypes.map(t => `<div class="objCard ${state.placeType===t?"active":""}" data-otype="${t}"><div class="objDot" style="background:${OBJ_COLORS[t]||"#ccc"}"></div><span>${t}</span></div>`).join("")}
@@ -2149,7 +2980,7 @@ function renderSidebar() {
     ${needFile ? `
       <div class="field"><label>.mesh / .obj File</label><select id="fObjFile"><option value="">(choose model)</option>${a.models.map(m=>`<option value="${m}" ${state.placeFile===m?"selected":""}>${m}</option>`).join("")}</select></div>
       <div class="texRow"><img class="thumb" src="${thumbUrl(state.placeTex)}" onerror="this.style.opacity=.2"><div class="field" style="margin:0;"><label>Texture PNG/JPG</label><select id="fObjTex"><option value="">(default)</option>${a.textures.map(t=>`<option value="${t}" ${state.placeTex===t?"selected":""}>${t}</option>`).join("")}</select></div></div>` : ""}
-    <div class="sec">Placed Objects (${objs.length}/220)</div>
+    <div class="sec">Placed Objects (${objs.length}/490)</div>
     ${objs.map((o, i) => `
       <div class="card ${i===state.selObj?"sel":""}">
         <div class="card-head" data-selobj="${i}"><span>${o.type} @ s${o.slice} (${Number(o.across||0).toFixed(1)}m${formatAltBadge(o)?", "+formatAltBadge(o):""})</span><button class="danger" data-delobj="${i}">&times;</button></div>
@@ -2158,7 +2989,7 @@ function renderSidebar() {
             <button data-snap="-out">L Out</button><button data-snap="-vrg">L Vrg</button>
             <button data-snap="ctr">Ctr</button><button data-snap="+vrg">R Vrg</button><button data-snap="+out">R Out</button>
           </div>
-          <div class="field"><label>Across <b>${Number(o.across||0).toFixed(1)} m</b></label><input data-of="across" type="range" min="-28" max="28" step="0.5" value="${Number(o.across||0)}"></div>
+          <div class="field"><label>Across <b>${Number(o.across||0).toFixed(1)} m</b></label><input data-of="across" type="range" min="-60" max="60" step="0.5" value="${Number(o.across||0)}"></div>
           <div class="field"><label>Yaw <b>${Number(o.yaw||0).toFixed(0)}&deg;</b></label><input data-of="yaw" type="range" min="0" max="360" step="5" value="${Number(o.yaw||0)}"></div>
           <div class="row2">
             <div class="field"><label>Scale <b>${Number(o.scale??1).toFixed(1)}</b></label><input data-of="scale" type="range" min="0.3" max="3.0" step="0.1" value="${Number(o.scale??1)}"></div>
@@ -2170,7 +3001,7 @@ function renderSidebar() {
           </div>
           <div class="field"><input id="slObjAlt" type="range" min="-20" max="200" step="0.5" value="${Number(o.altitude??0)}"></div>
           <div class="row2">
-            <select id="fObjKind"><option value="1" ${(o.kind??1)==1?"selected":""}>Solid</option><option value="2" ${o.kind==2?"selected":""}>Knockable Sign</option></select>
+            <select id="fObjKind"><option value="0" ${(o.kind??1)==0?"selected":""}>Scenery (No Collision)</option><option value="1" ${(o.kind??1)==1?"selected":""}>Solid</option><option value="2" ${(o.kind??1)==2?"selected":""}>Knockable Sign</option></select>
             <div style="display:flex;gap:8px;align-items:center;"><label class="check"><input id="fObjCut" type="checkbox" ${o.cutout?"checked":""}>Cut</label><label class="check"><input id="fObjDS" type="checkbox" ${o.double_sided?"checked":""}>2S</label></div>
           </div>` : ""}
       </div>`).join("")}
@@ -2336,7 +3167,21 @@ const mapEl = $("#map");
 mapEl.oncontextmenu = e => e.preventDefault();
 mapEl.onmousemove = e => {
   const rect = mapEl.getBoundingClientRect(), sx = e.clientX-rect.left, sy = e.clientY-rect.top;
+  if (state.gizmoMode && state.gizmoData && state.gizmoData.src === "2d") {
+    applyGizmoMove("2d", e.clientX, e.clientY, e.shiftKey);
+    return;
+  }
   const [wx, wz] = s2w(sx, sy, mapEl);
+  if (!drag && state.selObj >= 0 && (state.tool === "move" || state.tool === "obj")) {
+    const gh = pickGizmo2D(sx, sy, mapEl);
+    if (gh !== state.gizmoHover) {
+      state.gizmoHover = gh;
+      mapEl.style.cursor = gh === "pan" ? "move" : (gh === "rotate" ? "grab" : "");
+      drawMap(); draw3D();
+    }
+  } else if (mapEl.style.cursor) {
+    mapEl.style.cursor = "";
+  }
   if (state.spline.length) {
     const h = nearestSlice(wx, wz), s = state.spline[h.slice];
     state.hoverSlice = h.slice; state.hoverAcross = h.across;
@@ -2376,6 +3221,17 @@ mapEl.onmouseleave = () => { if (!drag) { state.hoverSlice = -1; drawMap(); draw
 mapEl.onmousedown = e => {
   const rect = mapEl.getBoundingClientRect(), sx = e.clientX-rect.left, sy = e.clientY-rect.top;
   const [wx, wz] = s2w(sx, sy, mapEl), sl = state.spline, ns = sl.length;
+  if (e.button === 0 && state.gizmoMode) {
+    stopGizmoTransform();
+    return;
+  }
+  if (e.button === 0 && state.selObj >= 0 && (state.tool === "move" || state.tool === "obj")) {
+    const gHit = pickGizmo2D(sx, sy, mapEl);
+    if (gHit) {
+      startGizmoTransform(gHit, "2d", e.clientX, e.clientY);
+      return;
+    }
+  }
   if (e.button === 1) { drag = { kind:"pan", x:e.clientX, y:e.clientY, cx:state.cam2d.x, cz:state.cam2d.z }; return; }
   if (e.button === 2) {
     if (ns) {
@@ -2426,8 +3282,13 @@ mapEl.onmousedown = e => {
       let hitJ = -1, bdJ = 14;
       (state.spec.jumps||[]).forEach((j, i) => { const s = sl[((parseInt(j.slice||0)%ns)+ns)%ns], [px, py] = w2s(s.x, s.z, mapEl); const d = Math.hypot(px-sx, py-sy); if (d < bdJ) { bdJ = d; hitJ = i; } });
       if (hitJ >= 0) { state.selJump = hitJ; drag = { kind:"jump", idx:hitJ, moved:false, snap:JSON.stringify(state.spec) }; focus3DOnSlice(state.spec.jumps[hitJ].slice); switchTab("sculpt"); renderAll(); return; }
-      let hitO = -1, bdO = 13;
-      (state.spec.objects||[]).forEach((o, i) => { const s = sl[((parseInt(o.slice||0)%ns)+ns)%ns], [px, py] = w2s(s.x+s.rx*Number(o.across||0), s.z+s.rz*Number(o.across||0), mapEl); const d = Math.hypot(px-sx, py-sy); if (d < bdO) { bdO = d; hitO = i; } });
+      let hitO = -1, bdO = 1e9;
+      (state.spec.objects||[]).forEach((o, i) => {
+        const s = sl[((parseInt(o.slice||0)%ns)+ns)%ns], [px, py] = w2s(s.x+s.rx*Number(o.across||0), s.z+s.rz*Number(o.across||0), mapEl);
+        const rad = Math.max(14, objRadiusForType(o) * state.cam2d.scale);
+        const d = Math.hypot(px-sx, py-sy);
+        if (d <= rad && d < bdO) { bdO = d; hitO = i; }
+      });
       if (hitO >= 0) { state.selObj = hitO; drag = { kind:"obj", idx:hitO, moved:false, snap:JSON.stringify(state.spec) }; focus3DOnSlice(state.spec.objects[hitO].slice); switchTab("objects"); renderAll(); return; }
     }
     drag = { kind:"pan", x:e.clientX, y:e.clientY, cx:state.cam2d.x, cz:state.cam2d.z };
@@ -2473,6 +3334,10 @@ window.addEventListener("mousemove", e => {
   recomputeSpline(); rebuild3D(); drawElev(); drawMap();
 });
 window.addEventListener("mouseup", () => {
+  if (state.gizmoMode && state.gizmoData && state.gizmoData.src === "2d") {
+    if (state.gizmoData.dragged) stopGizmoTransform();
+    return;
+  }
   const hadStroke = drag && drag.moved;
   stopSculptTimer();
   endPaintStroke();
@@ -2504,6 +3369,25 @@ $("#btnFit").onclick = fitView; $("#btnUndo").onclick = undo; $("#btnRedo").oncl
 $("#btnSave").onclick = saveSpec; $("#btnBuild").onclick = buildTrackNow;
 
 window.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (state.gizmoMode) {
+      stopGizmoTransform();
+      return;
+    }
+    state.selObj = -1;
+    state.selJump = -1;
+    state.gizmoHover = null;
+    state.tool = "move";
+    syncToolBtns();
+    updateHudHints();
+    renderSidebar();
+    draw3D();
+    drawMap();
+    drawElev();
+    return;
+  }
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
@@ -2664,6 +3548,18 @@ def make_handler(editor: EditorState):
                 size = int(qs.get("size", ["64"])[0])
                 self._send_png(load_asset_image(qs.get("path", [""])[0], size))
                 return
+            if parsed.path == "/api/mesh":
+                data = load_mesh_bin(qs.get("path", [""])[0])
+                if not data:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=300")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if parsed.path == "/api/preview3d":
                 slice_i = int(qs.get("slice", ["0"])[0])
                 orbit = float(qs.get("orbit", ["0"])[0])
@@ -2695,9 +3591,12 @@ def make_handler(editor: EditorState):
                     editor.spec_path.parent.mkdir(parents=True, exist_ok=True)
                     editor.spec_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
                     result = build_track.build_track_from_spec(
-                        payload, slot=editor.slot, write_texturepack=True,
+                        payload, slot=editor.slot, write_texturepack=True, overwrite_texturepack=True,
                         source_label=f"edit_track.py:{editor.spec_path.name}",
                     )
+                    stale_rec = editor.track_dir() / "records.dat"
+                    if stale_rec.exists():
+                        stale_rec.unlink()
                     editor.invalidate_preview()
                     self._send_json({"ok": True, "result": {k: v for k, v in result.items() if k != "placed"}})
                     return
@@ -2727,7 +3626,10 @@ def make_handler(editor: EditorState):
 
 def main():
     parser = argparse.ArgumentParser(description="Live 3D WebGL Track Studio for NFS3 (v3).")
-    parser.add_argument("spec", type=Path, nargs="?", default=TRACKS_SPEC_DIR / "alpine_circuit.json",
+    default_spec = TRACKS_SPEC_DIR / "raceway_1.json"
+    if not default_spec.exists():
+        default_spec = TRACKS_SPEC_DIR / "alpine_circuit.json"
+    parser.add_argument("spec", type=Path, nargs="?", default=default_spec,
                         help="Track JSON spec file (created if missing)")
     parser.add_argument("--slot", default="trk012", help="Target track slot (e.g. trk012; must be >= 9)")
     parser.add_argument("--port", type=int, default=0, help="HTTP port (0 = auto free port)")

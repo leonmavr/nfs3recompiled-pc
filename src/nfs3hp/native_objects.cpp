@@ -950,7 +950,10 @@ int objectTouch(win32::WinApplication* app, x86::reg32 ebp)
     if (!refs || index >= app->getMemory<x86::reg32>(block + kBlockRefCount))
         return game;
     const x86::reg32 ref = refs + index * kRefSize;
-    if ((app->getMemory<x86::reg8>(ref + kRefKind) & 0xf) != kKindSolid || kindOf(app, block, index, ref) != Kind::Other)
+    const x86::reg8 kind = app->getMemory<x86::reg8>(ref + kRefKind) & 0xf;
+    if (kind == 0)
+        return 0;   // explicitly non-collidable visual scenery: never fall back to the game's circle test
+    if (kind != kKindSolid || kindOf(app, block, index, ref) != Kind::Other)
         return game;
     const Model& model = s_kinds[ref];
     if (!model.found || model.walls.empty())

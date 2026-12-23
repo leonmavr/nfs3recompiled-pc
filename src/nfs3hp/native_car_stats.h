@@ -15,6 +15,11 @@ void setCarStatsFolder(const std::string& folder);
 /* A car screen's pass (car1, car2): the stats of the car at `place` to be shown. */
 void carStatsShown(win32::WinApplication* app, x86::reg32 place);
 
+/* The Car Tuning screen's pass: the car at `place`, tuned by the seven
+ * settings as its sliders have them (engine, brake balance, steering, gear
+ * ratio, suspension, aero, tires): its bars with the tuning's change. */
+void carStatsTuning(win32::WinApplication* app, x86::reg32 place, const float tuning[7]);
+
 /* Once a frame (onSwap): the bars, while a car screen is up. */
 void carStatsTick(win32::WinApplication* app);
 

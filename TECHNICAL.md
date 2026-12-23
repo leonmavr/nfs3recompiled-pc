@@ -2041,6 +2041,22 @@ each, `s_carPages`) are marked as they are noted and cleared with them at the
 swap: a vertex on no marked page is no car's at once, and one on a marked page
 is looked up as before, so the answers are the same (2026-11-21).
 
+**The vinyl editor** (`NFS_VINYLS`, `native_vinyl_menu.cpp`; the decals
+themselves are `native_vinyls.cpp`). The car screens' Vinyl row opens it. While
+it is open `drawItems` leaves out the screen's buttons, lists and car name
+(`vinylMenuHidesItem`), the title reads Vinyls, and the car slides left
+(`slideCar`, the `obj3d` item's place), clear of the panel on the right. It is
+drawn with the game's own widgets: a drop-down list's box, three `[button]`
+items in the places of RACE, Options and Exit Game, and the triangle and hue
+bar of the `[colorwheel]` window for the colour of a strip or a mono decal. The
+decals' pictures are an overlay drawn within the frame
+(`glide2x::overlayInFrame`), under the pointer. The game makes an Up or Down
+key of each notch of the wheel, which scrolled the list while the wheel scaled
+a decal over the car: those keys are let go (`kWheelKeyMs`). Save writes the
+car's decals to `vinyls/<name>.vinyl` beside `nfs3hp.ini`, as text: each by its
+catalog id, placed in shares of the car's size, so Load puts the set on any
+car.
+
 ### Longer headlights
 
 The headlights' patch on the road (`sub_491bc0`, `roadLightNative`) lit at
@@ -2448,81 +2464,70 @@ twice as close, 0.1 to 5). `NFS_MINIMAP=off` keeps the game's own map.
   once a second where the map is and how the nodes lie against the player's
   car, and once per track the nodes' extents.
 
-### The opponents' list
+### The nearest opponent and the opponents' markers
 
-The game's standings table in the HUD -- the panel of `sub_481c50` with the rows
-of `sub_48ae70` over it -- is replaced by the port's own (`native_standings.cpp`,
-`NFS_OPPONENT_LIST=off` for the game's): a translucent panel of the HUD's navy
-with faint grid lines and a metal corner piece at each corner, the minimap's
-furniture and sprites and its opacity (`native_minimap.cpp`'s `panelFurniture`,
-`minimapSprites`, `kPanelAlpha`), so the race shows through it as it does
-through the map. A row is a racer, in the game's own order, first first: the
-place, then the driver's name in the game's own colour for it, and against the
-right the time to the player, in the colour the game gives that -- red for the
-cars ahead of the player, green for those behind, white and dashes for the
-player's own row.
+The game's standings table is not drawn in a race (`native_standings.cpp`,
+`NFS_OPPONENT_LIST`, on; 2026-12-20, in place of the port's earlier list):
+hudTable's dispatcher and `standingsRows` leave its panel (`sub_481c50`) and
+rows (`sub_48ae70`) out, as they did for the list -- the table in any
+precision (leaving it out does no arithmetic; the game's own `sub_481c50` would
+lay its metal frame and navy fill out round the line each frame), and the
+frame's and fill's quads (`[0x791b18]` + 0x400 a player, `[0x791ad4]` + 0x80)
+are collapsed to a point each frame (`hideTablePanel`), as the map's are. In its place, in the HUD's
+NFS Velocity font (below):
 
-- **What it reads.** The game's table: `[0x7254f8]` rows from `0x7254fc`, 24
-  bytes each -- +0 the driver's name, a string; +4 its colour, 0xAARRGGBB;
-  +8 the gap in 1/64 s ticks, signed, which `sub_485a60` works out against the
-  player's car and leaves 0 for until the race's eighth second; +0xc the gap's
-  colour (0xffa01010 ahead, 0xff008c00 behind, 0xfff0f0f0 the player's);
-  +0x10 the arrested flag; +0x14 the car's id. A driver's colour too dark for
-  the navy is lifted to `kTintLeast` of its brightest channel, its hue kept.
-- **The car column.** The list cycles what sits between the place and the time:
-  the driver's name, then the car. A row keeps its car's place among the loaded
-  cars (row +0x14, which the table fills from the car's own `+0x1f0`), so the
-  car is found by that place among the race's racers (`0x5efc48`) and its folder
-  is that car's own copy of the name (`+0x1e4`). The folder's `fedata.eng` names
-  it: its text holds the car's code, then a header, then its strings -- make,
-  model, its full name, its figures -- each ending at a NUL with a u32 offset to
-  it from `0x2f` on (`kFedataStrings`). The first four letters of its make and
-  its model, the two cut to thirteen characters in all -- "Jagu XK8", "Lamb
-  Diablo S", "Merc CLK-GTR". A text whose table does not read is taken as runs of
-  letters between the header's bytes (as `tools/import_car.py` does, which reads
-  the table the same way), and a folder with no text at all is shown as it is.
-  Each half is shown for `kColumnSeconds` of the race's clock.
-- **Where.** From the element's box in the player's HUD layout
-  (`0x6fbc74 + player x 0x348`, element 13 of 23, four floats: top, left,
-  bottom, right, of `[0x7cdac8]` by `[0x7cdacc]`): the box's left edge, as wide
-  as the game's own table (`[0x7925c8]`), as tall as its rows (`kRowUnits`
-  each) and kept to the box's bottom or its top, whichever the table keeps to
-  (the racer's flags at `0x7256c4 + player x 92`, bit 0x10). So the HUD options
-  move it as they moved the game's list. The element's rectangle
-  (`0x749758 + player x 23 x 16 + 13 x 16`) is then written as that panel every
-  frame of the race, and the HUD editor frames and drags it there: it falls back
-  on the element's rectangle for a table that draws nothing, and the drag writes
-  the box from it.
-- **Why nothing shifts.** The game placed its rows from the panel's top and
-  bottom as `sub_481c50` last worked them out, while the editor moves the
-  element's rectangle, so the table lagged a frame behind a drag. The port's
-  panel and rows are both worked out from the box each frame, so the list is
-  drawn exactly where the editor's frame stands at every moment of a drag.
-- **Size.** The panel, its rows and its padding are `kListScale` (1.081:
-  1.175, then x1.15, then x0.8, 2026-12-13) times what they were, and the
-  letters `kLetterScale` (1.224: 1.2, x1.2, x0.85) times the size they had.
-  On top of both, the player's size: **Opponent List Size**, a slider the
-  race's HUD menu (`pshud`, pause -> Heads Up Display) is given under
-  Position... (`kListSizeRow`, read by `loadMenus` as if the `.MNU` had it, laid
-  out as Map Scale's), Small 0.5 to Large 2, 1 by default. The list follows it
-  while it moves (`fe::opponentListSizeFrame`, every frame of the menus, from
-  `menuLoop`), and a changed size is kept in `nfs3hp.ini` as
-  `NFS_OPPONENT_LIST_SIZE` once the screen is left. The panel
-  is as big as that wants even where the element's box is smaller: from the
-  box's left edge and its top or bottom, its rows at full height, and moved
-  back onto the HUD where it would leave it (`panelOf`); the element's
-  rectangle is then the panel's, so the editor frames and drags the whole of it.
-- **Drawn** as a layer of the overlay set for one frame at a time
-  (`glide2x::overlayFrame`, `OverlayStandings`), in the HUD's own font
-  (`native_hud_font.cpp`) -- the place and the gap right-aligned, the name as
-  much of itself as the room between them holds. The game's panel and rows are
-  left out meanwhile: `hudTable`'s dispatcher returns at once when the port's
-  list is drawn, and `standingsRows`, a hook at `sub_48ae70`'s top
-  (`tools/apply_native_render.py`), does the same for the rows. Nothing is drawn
-  while the race's clock stands -- a pause, the editor included -- so the
-  overlay never sits over a menu.
-- Split screen and a cop's speeders list keep the game's own. `NFS_OPPONENT_LIST=off`
-  keeps them too.
+- **The line**, where the HUD's layout puts the table's element (13): its left
+  edge, and its top or bottom, whichever the table keeps to (its flags' bit
+  `0x10`), as the earlier list was placed (`lineBox`), so the HUD menu's
+  positions move it; the element's rectangle is made the line's (`writeRect`),
+  which the editor frames and drags. One opponent only -- the one behind when the player is first, else the
+  one ahead -- as `2ND/8 <prism> WILD ONE - 124 M`: the player's place and the
+  racers' count, the minimap's prism in the opponent's colour (`kLinePrism`)
+  pointing towards it -- the player's car facing up, its right to the right, as
+  the minimap's rotating view (`towards`); turned about the middle of the
+  sprite's drawn texels as two free triangles (`addTurnedPrism`) in a square
+  slot twice its tip's reach (`kPrismReach`), so no turn meets the letters --
+  the opponent's name or car, and the straight distance between the two cars.
+- **The markers**: over each opponent the main view shows, a small prism
+  pointing down at it in its colour, and over that its place only (`3RD`). `markOpponents`
+  (`native_particles.cpp`) projects a point 1.4 m over each racer along its up,
+  as `markTargets` projects the EMP's boxes (the view's matrix at `+0x44`, its
+  place at `+0x38`, the projection at `[0x56009c..a8]`), and hands the ones
+  that fall on the picture in front of the camera to `standingsSetMarker`, in
+  the game's pixels. None past `kMarkerMostMetres` (400 m); nearer than
+  `kMarkerShrinkFrom` (60 m) full size, smaller beyond, down to `kMarkerLeast`.
+- **The pulse** (`kPulseSeconds`, 1.8 s, on the race's clock): both bright in
+  the middle of a pulse and dim (`kPulseLeast`) at its ends, where the name
+  and the car change places.
+- **The colours**: white by day; by night (`[0x6fd4c8]`) light green over a
+  green glow (`kNightText`, `kNightGlow`).
+- **Units**: as the speedometer -- the layout's kind at `+0x6fbc68` 3 or 4 is
+  Kph (`sub_4703a0` takes the metric figures for those), 1 or 2 Mph: metres,
+  kilometres from 1000 m; or feet, miles from 1000 ft.
+- **Who**: the game's table (`0x7254f8` rows from `0x7254fc`, 24 bytes each, by
+  place): the driver's name, its colour (a dark one lifted to `kTintLeast`) and
+  the car's id, its place among the loaded cars (`+0x14`, the car's own at
+  `+0x1f0`), which gives the car, its place (`+0x98`) and its folder
+  (`+0x1e4`), whose `fedata.eng` names it: four letters of the make and the
+  model, as much as `kCarNameMost` holds ("JAG XK8").
+
+The HUD menu's **Opponent List Size** slider (`NFS_OPPONENT_LIST_SIZE`, 0.5 to
+2) sizes the line and the markers. The table's element (13) is given the
+line's rectangle, so the HUD editor frames it there. Split screen and a cop's
+speeders keep the game's own table.
+
+**The NFS Velocity font.** The font of the AIR TIME, SLIPSTREAMING, etc.
+labels (those are finished pictures, `assets/actions/`), from
+`assets/fonts/NFSVelocity.ttf` (Leo's dots repo). It has only capitals (its
+lower case are capitals too), the digits, the space and `! % ' + , - . / :`;
+anything else is drawn as a space. `tools/make_velocity_font.py` bakes it
+(64 px) into `assets/fonts/velocity-atlas.png` and `velocity-atlas.txt`: each
+letter white over a soft dark edge, and at its code plus 128 a blurred white
+copy, the night glow (`--preview PATH` writes a sample by day and by night).
+`native_velocity_font.cpp` reads them into the same `HudFont` as the game's
+own font (`readVelocityFont`), so `hudTextAdvance` and `addHudText` draw it;
+`velocityGlowText` draws a text's glows. `CMakeLists.txt` copies
+`assets/fonts` beside the executable.
 
 ### Texture packs: the road's asphalt
 
@@ -5213,6 +5218,55 @@ blank text; it takes the record's name where a car is loaded there
 id byte at `+0x31c` — instead of by place, so a place and an id stop meaning
 the same number, and that is the next piece of work here.
 
+### Engine sounds
+
+`tools/engine_sound.py` makes a car's engine sound from sliders and puts it in
+the game; no recordings. With no arguments it serves an editor on this machine
+and opens the browser: pick a car, start the engine, move the sliders, *Save
+preset* and *Install in game*. From the command line:
+
+    python3 tools/engine_sound.py list                   # each car, its engine, what its bank holds
+    python3 tools/engine_sound.py install fogt zonf      # or --added: every car but the game's own
+    python3 tools/engine_sound.py restore fogt
+    python3 tools/engine_sound.py render fogt --out DIR  # WAVs: five speeds, on and off the throttle
+
+`tools/engine_sounds/presets.json` has a family of settings per kind of engine
+and one line a car on top of it. The game's own cars have presets too but are
+not touched without `--stock`. The first install keeps the car's banks in
+`gamedata/carsounds_original/<car>/`, which `game_assets.sh pack` packs with
+the rest of `gamedata/`. `import_car.py --remove` takes that folder and the
+car's preset out with the car, and puts both in its zip.
+
+**What the game plays.** `car.bnk`, in the car's `car.viv`: patch 0 the engine
+on the throttle and 1 off it (loops), 2 a gear change, 3 the horn, which the
+tool keeps. A car without patch 1 falls silent as the throttle closes -- 24 of
+the added cars were like that. `sub_4117a0` and `sub_417390` play both loops
+all the time: the smoothed throttle (`[car+0x508]`) crossfades them through the
+table at `0x552a38`, and the revs bend both (`sub_4e97e4`) by
+
+    p     = revs * 127 / (redline + 2000), 0 to 100      (+1000 for an automatic)
+    pitch = 2 ^ (((60 - root) + (p - 64) * range / 64) / 12)
+
+`root` and `range` being the patch's tags 7 and 10 (`sub_502cb0`). So a bank has
+one loop a state, not one a speed band. The tool fits root, range and the revs
+the loop is made at to the engine's real pitch, between the two gearboxes:
+within about 3 semitones from a third of the redline up. An idle still sounds
+about an octave high; the retail cars are the same (the Diablo SV's pitch goes
+3.4 to 1 from idle to redline, its revs 7.1 to 1). A loop per speed band would need the port to play the
+engine itself (`native_mixer.cpp`); `render` writes the loops for one, each
+with its revs in `states.json`.
+
+**The gear change in every view.** The game plays patch 2 only in the cockpit:
+`sub_416d90` stops unless the view's mode (`sub_423b00`) is 1. `shiftSound`
+(`src/nfs3hp/native_shift_sound.cpp`, `tools/apply_shift_sound.py`) lets it on
+in the other views for the player's own car, at the volume steps and the fade
+by distance that `sub_417390` gives the engine. Not in split screen.
+`NFS_SHIFT_SOUND` (1; `0`/`off` for the cockpit only).
+
+An opponent's bend is 10 lower, and it has one loop (`ocar.bnk`, or
+`ocard.bnk` for 3D sound); `scar.bnk` is the split-screen bank. All four are
+written.
+
 ### Porting a track from High Stakes
 
 Need For Speed: High Stakes (NFS4) is this game's engine a version on, and its
@@ -5640,6 +5694,53 @@ outlier (past Q3 + 1.5 IQR of the field, such as `mack`'s 720 km/h) does not
 set the best; its bar is just full.
 `tools/car_stats.py --write` measures them from each car's `carp.txt` into
 `gamedata/carstats.txt`:
+
+**The car's tuning, and its stats as it is tuned.** The Car Tuning screen's
+seven sliders (`cedbasic`) edit seven floats at `0x5e10e0` -- engine 0..2,
+brake balance -0.2..0.2, steering 0.8..1.2, gear ratio 0.85..1.15, suspension
+0.5..1.5, aero 0..2, tires 0..2 (least `[0x55d05c]`, most `[0x55d040]`,
+defaults 1, 0, 1, 1, 1, 1, 1 at `[0x55d024]`), written as each slider moves
+(`onSettingMoved`). A race (`sub_4dcbc0`) copies the player's to `0x6fd30c`
+(`0x6fd378` the second player's), and `sub_473710` copies those to the car's
+race record at `+0x40` -- in a single-player race, not in the race kinds 1 and
+2, which take the defaults. `sub_4a78d6` then applies them to the car's
+physics (`car+0x528`; through `[ebp-4]`, the record's `+0x40`, which is why a
+search for `[car+0x220]` and an offset misses it), each only where it is not
+its default:
+
+- engine `e`: each of the 41 torque points `i` (256 rpm apart, `+0x114`) plus
+  `(e - 1) x -0.1 x torque x (mid - i) / (top - mid)`, `mid` the point of
+  (minimum rpm + redline) / 2 and `top` the redline's (each `>> 8`, `+ 3`):
+  for `e` over 1 less at the low end, more at the top; the top speed
+  (`+0x1c8`) times `1 + (e - 1) x 0.1` (`[0x53dc68..70]`);
+- gear ratio `g`: every gear's ratio (`+0x94`) times `g`, the top speed over
+  `g`, and the gears' rpm figures made again from them;
+- aero `a`: downforce (`+0x24c`) times `1 + (a + -1) x 0.25`, the top speed
+  over `1 + (a - 1) x 0.05` (`[0x53dc5c..64]`);
+- steering `s`: `+0x23c` times `s`, `+0x234` times `(s - 1) x 0.625 + 1`
+  (clamped 0.46..0.56), `+0x258` plus `(1 - s) x 0.5` of itself;
+- brake balance `b`: the front bias (`+0x1dc`) less `b`, plus 0.05 with ABS
+  (`[0x6fd490]`), clamped 0.3..0.75;
+- suspension `k`: `+0x254` times `k` (clamped 0.3..0.7, less 0.05 with ABS),
+  `+0x294` over a function of `k` (`sub_4ea920`).
+
+Tires are read while driving (`sub_4ac...`, `sub_4ae...`), not here. A flag at
+`[0x6fd4fc] & 1` multiplies the torque and the top speed by 1.75 -- a cheat's,
+left out of everything below.
+
+The screen shows it (`tuningStatsFrame`, each frame of the menus, and
+`carStatsTuning`, `native_car_stats.cpp`): the car's three bars at the
+screen's top right (`kTuneLeft`, `kTuneTop`), its own stat in yellow and the
+tuning's change past it -- green a gain, red a loss -- with the change in per
+cent. Top speed is the car's times the three factors above. Acceleration is
+the car's times the tuned pull over the untuned, each summed from rest to the
+lower of the two top speeds (the best gear's torque x efficiency x rpm per
+m/s at each speed, from the car's loose `carp.txt`; a 21-point curve at 500
+rpm is made the game's 41), so a higher gear ratio shows more pull and less
+top speed, as the game's help says. Handling, which the brakes, steering,
+suspension, aero and tires change, stays the car's own: its stat is
+`tools/car_handling.py`'s corner model, not worked out in the game.
+
 
 - **acceleration**: the area under the car's acceleration curve (the game's
   own table, acceleration against speed) from 0 to its top speed, so both
@@ -6100,7 +6201,7 @@ the next time the game starts.
 | `NFS_NITRO_AI` | on | `0`/`off`: the opponents have no nitro of their own (Nitro). |
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
 | `NFS_OPPONENT_LIST` | on | `0`/`off`: the game's own standings table instead of the port's list. |
-| `NFS_OPPONENT_LIST_SIZE` | `1` | The opponent list's size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
+| `NFS_OPPONENT_LIST_SIZE` | `1` | The nearest opponent's line and the markers' size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
 | `NFS_KNOCK_TREES` | on (`1`) | `0`/`off`: trees and lamp posts stand as the game has them, solid (Trees and lamp posts knocked down). |
 | `NFS_TREE_MASS` | `1` | Times 150 kg: how much a tree slows the car that knocks it down; `0` for none. |
 | `NFS_LAMP_MASS` | `1` | Times 70 kg: the same for a lamp post. |
@@ -6113,6 +6214,7 @@ the next time the game starts.
 | `NFS_AIR_PITCH` | `0.2` | How much the pedals tip the player's car in the air: the brake the nose up, the throttle down; up to `3`, `0`/`off` none (Steering in the air). |
 | `NFS_SOUND_TRACE` | off | `1`: every sound the game starts (`sub_4182b0`) as a `[SOUND]` line -- the race clock, the bank's handle, the patch, the note and volume, and whether the weather is rain or snow -- to compare a dry lap with a rainy one when a sound is missing (the brake/handbrake squeal in rain, 2026-11-28). |
 | `NFS_CRASH_SOUND` | on | `0`/`off`: the game's crash and scrape sounds as they were, none of the port's crash, no pitch by the hit. |
+| `NFS_SHIFT_SOUND` | `1` | The gear change heard in every view, as loud against the engine as in the cockpit (Engine sounds). Up to `2`: louder outside the cockpit. `0`/`off`: the cockpit view only, as the game had it. |
 | `NFS_SELF_RIGHT` | on (`1`) | `0`/`off`: no soft gyroscope; a car toppled on its side may stay there. A number up to 3: how strongly cars are turned back upright (Cars right themselves). |
 | `NFS_AIR_ROLL_CTRL` | `0.35` | How much the brake with a turn key rolls the player's car in the air (right rolls it right); it depends on the car's mass; up to `3`, `0`/`off` none (Steering in the air). |
 | `NFS_AIR_ROLL_DAMP` | on (`1`) | `0`/`off`: cars keep their roll in the air, as the game has it. A number up to 3: how fast it dies away (Cars roll less in the air). |

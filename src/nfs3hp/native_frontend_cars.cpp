@@ -487,7 +487,8 @@ x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
     const bool isCop = guest.call(kCarOneColour, fe::args({ carPlace })) != 0;
     const std::string folder = carFolderOfPlace(guest.app(), int(carPlace));
     fe::vinylMenuCarFrame(guest, menu, folder, isCop);
-    carStatsShown(guest.app(), carPlace);   // port: its stats under the turning car
+    if (!fe::vinylMenuIsOpen())
+        carStatsShown(guest.app(), carPlace);   // port: its stats under the turning car
     guest.call(0x426870);
     fitShowcase(guest, menu, screen);
     if (Item colours = fe::findItem(guest, menu, screen.colours))
@@ -1641,6 +1642,22 @@ std::uint32_t paintFromSettings()
 
 namespace fe
 {
+/* Port: each frame of the menus, while the Car Tuning screen is up: the tuned
+ * car and its seven settings as the sliders have them now (kTuning, written as
+ * each moves, onSettingMoved), for its stats' bars (native_car_stats.cpp). */
+void tuningStatsFrame(Guest& guest, x86::reg32 menu)
+{
+    if (menu == 0 || menu != guest.dword(kTuningMenu))
+        return;
+    const x86::reg32 player = guest.dword(kTunedPlayer);
+    if (player == 0)
+        return;
+    float tuning[kSettings];
+    for (std::uint32_t i = 0; i < kSettings; ++i)
+        tuning[i] = guest.floatAt(kTuning + 4 * i);
+    carStatsTuning(guest.app(), guest.dword(player), tuning);
+}
+
 bool installPaintList(Guest& guest)
 {
     if (s_paintChoice != 0)

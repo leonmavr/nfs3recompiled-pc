@@ -257,6 +257,11 @@ void opponentDifficultyFrame(Guest& guest, x86::reg32 menu);
 bool installTimeOfDayList(Guest& guest);
 void timeOfDayFrame(Guest& guest, x86::reg32 menu);
 
+/* Port: the Car Tuning screen's stats, the tuned car's bars changing as its
+ * sliders move (native_frontend_cars.cpp, native_car_stats.cpp); every frame
+ * of the menus. */
+void tuningStatsFrame(Guest& guest, x86::reg32 menu);
+
 /* sub_442a40: the screen's item by its codelink. */
 Item findItem(Guest& guest, x86::reg32 menu, const GuestString& codelink);
 /* sub_4d1850: a line of the language's text, by its number. */

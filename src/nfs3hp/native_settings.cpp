@@ -173,6 +173,7 @@ each one does.
 [What you feel of the race]
 # NFS_CRASH_SHAKE = 2
 # NFS_CRASH_SOUND = on
+# NFS_SHIFT_SOUND = 1
 # NFS_KNOCK_TREES = 1
 # NFS_TREE_MASS = 1
 # NFS_LAMP_MASS = 1

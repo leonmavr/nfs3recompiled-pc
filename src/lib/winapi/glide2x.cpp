@@ -309,6 +309,14 @@ bool overlayFrame(int layer, std::shared_ptr<const Overlay> overlay)
     return true;
 }
 
+bool overlayInFrame(int layer, std::shared_ptr<const Overlay> overlay)
+{
+    if (!s_directRenderer)
+        return false;
+    s_directRenderer->drawOverlayInFrame(std::move(overlay), layer);
+    return true;
+}
+
 void motion(float speed, bool night, float nitro)
 {
     if (s_directRenderer)

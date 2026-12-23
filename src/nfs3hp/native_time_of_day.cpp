@@ -85,7 +85,7 @@ struct RGB
 
 struct TimeOfDaySpec
 {
-    // Celestial body (sun during 06..18, moon during 20..04, none during 05 & 19)
+    // Celestial body (sun during 05..18, moon during 20..04, none during 19)
     bool hasCelestial;
     bool isSun;
     float azimuthDeg;   // 90 = East, 180 = South/noon, 270 = West
@@ -169,23 +169,23 @@ constexpr TimeOfDaySpec kSpecs[kTimeOfDayHours] = {
       { 0.20f, 0.22f, 0.28f }, 7, 10, 15,
       0.95f, 0.98f, 1.06f, 0.88f, 1.01f, 0.38f, 0.90f },
 
-    // 05:00 - Pre-dawn Twilight (no sun/moon disc; warm eastern horizon glow)
-    { false, true, 80.0f, -4.0f, 0.0f, 0xffffffffu,
-      0.0f, { 1.0f, 0.65f, 0.40f },
-      { 20, 26, 56 }, { 125, 76, 70 }, { 62, 52, 74 }, { 28, 34, 58 }, { 18, 16, 22 }, { 10, 10, 16 }, { 52, 44, 56 },
-      { 0.56f, 0.44f, 0.52f }, 24, 26, 36,
-      { 22, 25, 36 }, { 48, 44, 52 }, { 38, 40, 48 }, { 36, 38, 46 },
-      { 0.30f, 0.31f, 0.36f }, 16, 18, 24,
-      0.98f, 0.96f, 1.05f, 0.94f, 1.00f, 0.42f, 0.35f },
+    // 05:00 - Blue Hour (sun barely peeking on eastern horizon, lights still ON, crisp blue dawn light)
+    { true, true, 82.0f, 1.8f, 340.0f, 0xc8ffdcbcu,
+      0.22f, { 0.82f, 0.86f, 1.00f },
+      { 14, 28, 66 }, { 122, 132, 164 }, { 44, 72, 122 }, { 20, 38, 78 }, { 14, 20, 34 }, { 8, 12, 22 }, { 42, 54, 74 },
+      { 0.42f, 0.56f, 0.80f }, 26, 36, 52,
+      { 18, 26, 44 }, { 48, 58, 76 }, { 32, 42, 60 }, { 34, 42, 54 },
+      { 0.28f, 0.35f, 0.48f }, 18, 24, 34,
+      0.88f, 0.96f, 1.13f, 0.92f, 1.02f, 0.48f, 0.35f },
 
-    // 06:00 - Sunrise
-    { true, true, 90.0f, 6.0f, 380.0f, 0xffffb068u,
-      1.30f, { 1.00f, 0.60f, 0.28f },
-      { 54, 88, 150 }, { 252, 168, 92 }, { 210, 152, 124 }, { 96, 120, 162 }, { 68, 52, 34 }, { 98, 72, 44 }, { 176, 136, 110 },
-      { 1.00f, 0.78f, 0.60f }, 78, 64, 52,
-      { 62, 66, 80 }, { 112, 102, 104 }, { 94, 96, 106 }, { 98, 96, 102 },
-      { 0.52f, 0.50f, 0.54f }, 52, 52, 58,
-      1.07f, 0.99f, 0.91f, 1.06f, 1.02f, 0.85f, 0.0f },
+    // 06:00 - Cool Dawn / Early Sunrise (between 05:00 blue hour and 07:00 early morning)
+    { true, true, 90.0f, 6.0f, 360.0f, 0xffffdfb8u,
+      0.95f, { 1.00f, 0.84f, 0.66f },
+      { 36, 72, 138 }, { 222, 192, 162 }, { 122, 152, 190 }, { 64, 96, 152 }, { 44, 50, 56 }, { 60, 62, 68 }, { 126, 136, 152 },
+      { 0.84f, 0.86f, 0.94f }, 66, 74, 88,
+      { 52, 62, 82 }, { 100, 108, 120 }, { 82, 92, 108 }, { 88, 94, 104 },
+      { 0.46f, 0.50f, 0.58f }, 46, 52, 62,
+      0.96f, 0.99f, 1.06f, 0.98f, 1.01f, 0.78f, 0.0f },
 
     // 07:00 - Early Morning
     { true, true, 102.0f, 16.0f, 320.0f, 0xffffd898u,
@@ -199,63 +199,63 @@ constexpr TimeOfDaySpec kSpecs[kTimeOfDayHours] = {
     // 08:00 - Morning
     { true, true, 115.0f, 28.0f, 300.0f, 0xfffef0d0u,
       1.00f, { 1.00f, 0.86f, 0.64f },
-      { 90, 156, 228 }, { 236, 224, 192 }, { 182, 206, 220 }, { 142, 186, 222 }, { 106, 96, 24 }, { 178, 148, 100 }, { 172, 182, 188 },
+      { 90, 156, 228 }, { 236, 224, 192 }, { 182, 206, 220 }, { 142, 186, 222 }, { 106, 96, 24 }, { 178, 148, 100 }, { 176, 178, 180 },
       { 1.00f, 0.98f, 0.94f }, 96, 94, 90,
-      { 98, 108, 120 }, { 148, 152, 158 }, { 138, 142, 150 }, { 144, 148, 154 },
+      { 98, 108, 120 }, { 148, 152, 158 }, { 138, 142, 150 }, { 146, 148, 151 },
       { 0.70f, 0.73f, 0.77f }, 72, 75, 80,
       1.02f, 1.00f, 0.98f, 1.02f, 1.00f, 0.96f, 0.0f },
 
     // 09:00 - Mid Morning
     { true, true, 130.0f, 41.0f, 285.0f, 0xfffff5e0u,
       0.95f, { 1.00f, 0.91f, 0.74f },
-      { 98, 166, 236 }, { 228, 228, 212 }, { 184, 210, 230 }, { 154, 196, 228 }, { 112, 104, 22 }, { 190, 158, 106 }, { 164, 180, 194 },
+      { 98, 166, 236 }, { 228, 228, 212 }, { 184, 210, 230 }, { 154, 196, 228 }, { 112, 104, 22 }, { 190, 158, 106 }, { 172, 176, 182 },
       { 1.00f, 1.00f, 0.98f }, 98, 98, 96,
-      { 106, 116, 128 }, { 156, 160, 166 }, { 146, 150, 158 }, { 152, 156, 162 },
+      { 106, 116, 128 }, { 156, 160, 166 }, { 146, 150, 158 }, { 152, 155, 158 },
       { 0.74f, 0.77f, 0.81f }, 75, 78, 84,
       1.01f, 1.00f, 0.99f, 1.00f, 1.00f, 0.98f, 0.0f },
 
     // 10:00 - Late Morning
     { true, true, 146.0f, 54.0f, 270.0f, 0xfffff8e8u,
       0.92f, { 1.00f, 0.94f, 0.82f },
-      { 100, 170, 240 }, { 220, 228, 228 }, { 186, 214, 234 }, { 166, 202, 232 }, { 115, 106, 20 }, { 198, 162, 108 }, { 160, 178, 196 },
+      { 100, 170, 240 }, { 220, 228, 228 }, { 186, 214, 234 }, { 166, 202, 232 }, { 115, 106, 20 }, { 198, 162, 108 }, { 172, 177, 184 },
       { 1.00f, 1.00f, 1.00f }, 100, 100, 99,
-      { 112, 122, 134 }, { 160, 164, 170 }, { 152, 156, 164 }, { 156, 160, 166 },
+      { 112, 122, 134 }, { 160, 164, 170 }, { 152, 156, 164 }, { 155, 158, 161 },
       { 0.76f, 0.79f, 0.83f }, 76, 78, 84,
       1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 0.0f },
 
     // 11:00 - Almost Noon
     { true, true, 162.0f, 65.0f, 270.0f, 0xfffff8e8u,
       0.90f, { 1.00f, 0.95f, 0.84f },
-      { 98, 170, 242 }, { 214, 226, 236 }, { 188, 214, 236 }, { 172, 206, 234 }, { 117, 108, 18 }, { 204, 164, 108 }, { 158, 178, 198 },
+      { 98, 170, 242 }, { 214, 226, 236 }, { 188, 214, 236 }, { 172, 206, 234 }, { 117, 108, 18 }, { 204, 164, 108 }, { 173, 179, 186 },
       { 1.00f, 1.00f, 1.00f }, 100, 100, 100,
-      { 116, 126, 138 }, { 164, 168, 174 }, { 156, 160, 166 }, { 160, 164, 170 },
+      { 116, 126, 138 }, { 164, 168, 174 }, { 156, 160, 166 }, { 156, 159, 163 },
       { 0.78f, 0.81f, 0.85f }, 76, 78, 84,
       1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 0.0f },
 
     // 12:00 - High Noon
     { true, true, 180.0f, 72.0f, 270.0f, 0xfffff8e8u,
       0.90f, { 1.00f, 0.96f, 0.86f },
-      { 96, 168, 242 }, { 208, 224, 240 }, { 190, 216, 236 }, { 178, 208, 234 }, { 118, 108, 18 }, { 208, 166, 108 }, { 158, 178, 198 },
+      { 96, 168, 242 }, { 208, 224, 240 }, { 190, 216, 236 }, { 178, 208, 234 }, { 118, 108, 18 }, { 208, 166, 108 }, { 174, 180, 187 },
       { 1.00f, 1.00f, 1.00f }, 100, 100, 100,
-      { 116, 126, 138 }, { 164, 168, 174 }, { 156, 160, 166 }, { 160, 164, 170 },
+      { 116, 126, 138 }, { 164, 168, 174 }, { 156, 160, 166 }, { 156, 159, 163 },
       { 0.78f, 0.81f, 0.85f }, 76, 78, 84,
       1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 0.0f },
 
     // 13:00 - Early Afternoon
     { true, true, 198.0f, 66.0f, 270.0f, 0xfffff8e8u,
       0.90f, { 1.00f, 0.95f, 0.84f },
-      { 102, 170, 240 }, { 214, 224, 230 }, { 188, 214, 232 }, { 168, 202, 230 }, { 117, 107, 17 }, { 206, 162, 104 }, { 156, 174, 190 },
+      { 102, 170, 240 }, { 214, 224, 230 }, { 188, 214, 232 }, { 168, 202, 230 }, { 117, 107, 17 }, { 206, 162, 104 }, { 170, 175, 181 },
       { 1.00f, 1.00f, 1.00f }, 100, 100, 100,
-      { 114, 124, 136 }, { 162, 166, 172 }, { 154, 158, 164 }, { 158, 162, 168 },
+      { 114, 124, 136 }, { 162, 166, 172 }, { 154, 158, 164 }, { 155, 158, 161 },
       { 0.77f, 0.80f, 0.84f }, 76, 78, 84,
       1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 0.0f },
 
     // 14:00 - Classic NFS3 Afternoon
     { true, true, 214.0f, 54.0f, 270.0f, 0xfffff4dfu,
       0.96f, { 1.00f, 0.92f, 0.76f },
-      { 110, 174, 238 }, { 224, 216, 174 }, { 180, 202, 216 }, { 138, 182, 216 }, { 117, 106, 15 }, { 207, 153, 98 }, { 150, 160, 168 },
+      { 110, 174, 238 }, { 224, 216, 174 }, { 180, 202, 216 }, { 138, 182, 216 }, { 117, 106, 15 }, { 207, 153, 98 }, { 160, 162, 164 },
       { 1.00f, 0.99f, 0.95f }, 100, 100, 98,
-      { 110, 120, 132 }, { 158, 162, 168 }, { 150, 154, 160 }, { 154, 158, 164 },
+      { 110, 120, 132 }, { 158, 162, 168 }, { 150, 154, 160 }, { 153, 156, 159 },
       { 0.75f, 0.78f, 0.82f }, 75, 77, 83,
       1.01f, 1.00f, 0.99f, 1.01f, 1.00f, 1.00f, 0.0f },
 
@@ -264,7 +264,7 @@ constexpr TimeOfDaySpec kSpecs[kTimeOfDayHours] = {
       1.04f, { 1.00f, 0.87f, 0.65f },
       { 106, 166, 232 }, { 232, 210, 156 }, { 178, 196, 212 }, { 132, 174, 210 }, { 110, 98, 16 }, { 198, 146, 90 }, { 158, 160, 162 },
       { 1.00f, 0.96f, 0.88f }, 99, 96, 92,
-      { 104, 114, 126 }, { 154, 156, 162 }, { 144, 148, 156 }, { 150, 152, 158 },
+      { 104, 114, 126 }, { 154, 156, 162 }, { 144, 148, 156 }, { 149, 151, 155 },
       { 0.72f, 0.75f, 0.79f }, 74, 76, 82,
       1.02f, 1.00f, 0.97f, 1.02f, 1.01f, 0.98f, 0.0f },
 
@@ -772,7 +772,7 @@ void applyTimeOfDayOnTrackLoad(win32::WinApplication* app)
                     app->getMemory<x86::reg8>(base + off + 1),
                     app->getMemory<x86::reg8>(base + off + 0),
                 };
-                const RGB blended = lerpRGB(orig, fog, 0.85f);
+                const RGB blended = lerpRGB(orig, fog, 0.96f);
                 app->getMemory<x86::reg8>(base + off + 2) = blended.r;
                 app->getMemory<x86::reg8>(base + off + 1) = blended.g;
                 app->getMemory<x86::reg8>(base + off + 0) = blended.b;
@@ -832,7 +832,7 @@ void tintCloudDomeVertices(win32::WinApplication* app)
     float tr, tg, tb;
     if (starfield)
     {
-        const float starDim = (hour == 19 || hour == 5) ? 0.55f : (hour == 20 || hour == 4) ? 0.80f : 1.0f;
+        const float starDim = (hour == 5) ? 0.25f : (hour == 19) ? 0.55f : (hour == 20 || hour == 4) ? 0.80f : 1.0f;
         tr = 0.92f * starDim;
         tg = 0.95f * starDim;
         tb = 1.00f * starDim;
@@ -1067,17 +1067,31 @@ void computeBackdropLighting(int hour, bool wet,
         ambientColor[0] = wet ? 0.008f : 0.012f;
         ambientColor[1] = wet ? 0.010f : 0.018f;
         ambientColor[2] = wet ? 0.016f : 0.034f;
-        sunColor[0] = wet ? 0.005f : 0.028f;
-        sunColor[1] = wet ? 0.007f : 0.038f;
-        sunColor[2] = wet ? 0.012f : 0.062f;
+        sunColor[0] = wet ? 0.005f : 0.032f;
+        sunColor[1] = wet ? 0.007f : 0.044f;
+        sunColor[2] = wet ? 0.012f : 0.072f;
         rimColor[0] = 0.04f; rimColor[1] = 0.06f; rimColor[2] = 0.12f;
         rimStrength = wet ? 0.0f : 0.06f;
         fogDensity = wet ? 0.42f : 0.12f;
         emissiveStrength = 0.48f;
     }
-    else if (hour == 5 || hour == 19)
+    else if (hour == 5)
     {
-        // Pre-dawn / dusk twilight: deep indigo-violet silhouettes with warm horizon glow.
+        // Blue hour pre-dawn: cool cobalt silhouettes, subtle pale blue-silver dawn rim, lights still on.
+        ambientColor[0] = wet ? 0.042f : 0.055f;
+        ambientColor[1] = wet ? 0.058f : 0.088f;
+        ambientColor[2] = wet ? 0.092f : 0.165f;
+        sunColor[0] = wet ? 0.025f : 0.10f;
+        sunColor[1] = wet ? 0.032f : 0.13f;
+        sunColor[2] = wet ? 0.048f : 0.19f;
+        rimColor[0] = 0.42f; rimColor[1] = 0.58f; rimColor[2] = 0.88f;
+        rimStrength = wet ? 0.0f : 0.24f;
+        fogDensity = wet ? 0.48f : 0.18f;
+        emissiveStrength = 0.40f;
+    }
+    else if (hour == 19)
+    {
+        // Dusk twilight: deep indigo-violet silhouettes with warm horizon glow.
         ambientColor[0] = wet ? 0.045f : 0.065f;
         ambientColor[1] = wet ? 0.050f : 0.058f;
         ambientColor[2] = wet ? 0.072f : 0.115f;
@@ -1103,15 +1117,29 @@ void computeBackdropLighting(int hour, bool wet,
         fogDensity = wet ? 0.45f : 0.14f;
         emissiveStrength = 0.46f;
     }
-    else if (hour == 6 || hour == 18)
+    else if (hour == 6)
     {
-        // Sunrise / sunset: warm directional sun + cool purple-blue shadows + golden ridge rim.
-        ambientColor[0] = wet ? 0.18f : 0.24f;
-        ambientColor[1] = wet ? 0.18f : 0.22f;
-        ambientColor[2] = wet ? 0.22f : 0.34f;
-        sunColor[0] = wet ? 0.14f : 0.95f;
-        sunColor[1] = wet ? 0.13f : 0.56f;
-        sunColor[2] = wet ? 0.15f : 0.28f;
+        // Cool dawn between blue hour and early morning: cool blue shadows with soft pale-gold sunrise.
+        ambientColor[0] = wet ? 0.16f : 0.16f;
+        ambientColor[1] = wet ? 0.18f : 0.21f;
+        ambientColor[2] = wet ? 0.24f : 0.34f;
+        sunColor[0] = wet ? 0.13f : 0.76f;
+        sunColor[1] = wet ? 0.14f : 0.68f;
+        sunColor[2] = wet ? 0.17f : 0.56f;
+        rimColor[0] = 0.92f; rimColor[1] = 0.80f; rimColor[2] = 0.66f;
+        rimStrength = wet ? 0.0f : 0.30f;
+        fogDensity = wet ? 0.50f : 0.15f;
+        emissiveStrength = 0.12f;
+    }
+    else if (hour == 18)
+    {
+        // Sunset: warm directional sun + cool purple-blue shadows + golden ridge rim.
+        ambientColor[0] = wet ? 0.18f : 0.19f;
+        ambientColor[1] = wet ? 0.18f : 0.20f;
+        ambientColor[2] = wet ? 0.22f : 0.33f;
+        sunColor[0] = wet ? 0.14f : 1.10f;
+        sunColor[1] = wet ? 0.13f : 0.62f;
+        sunColor[2] = wet ? 0.15f : 0.30f;
         rimColor[0] = 1.00f; rimColor[1] = 0.58f; rimColor[2] = 0.26f;
         rimStrength = wet ? 0.0f : 0.46f;
         fogDensity = wet ? 0.52f : 0.16f;
@@ -1121,12 +1149,12 @@ void computeBackdropLighting(int hour, bool wet,
     {
         // Golden hour / early morning.
         const float warm = (hour == 17) ? 1.0f : 0.65f;
-        ambientColor[0] = wet ? 0.26f : 0.28f + 0.04f * (1.0f - warm);
-        ambientColor[1] = wet ? 0.28f : 0.30f + 0.05f * (1.0f - warm);
-        ambientColor[2] = wet ? 0.32f : 0.40f + 0.04f * (1.0f - warm);
-        sunColor[0] = wet ? 0.18f : 0.88f;
-        sunColor[1] = wet ? 0.19f : 0.72f - 0.10f * warm;
-        sunColor[2] = wet ? 0.22f : 0.52f - 0.14f * warm;
+        ambientColor[0] = wet ? 0.26f : 0.24f + 0.04f * (1.0f - warm);
+        ambientColor[1] = wet ? 0.28f : 0.26f + 0.05f * (1.0f - warm);
+        ambientColor[2] = wet ? 0.32f : 0.36f + 0.04f * (1.0f - warm);
+        sunColor[0] = wet ? 0.18f : 0.88f + 0.12f * warm;
+        sunColor[1] = wet ? 0.19f : 0.72f - 0.10f * warm + 0.08f * warm;
+        sunColor[2] = wet ? 0.22f : 0.52f - 0.14f * warm + 0.04f * warm;
         rimColor[0] = 1.00f; rimColor[1] = 0.72f; rimColor[2] = 0.40f;
         rimStrength = wet ? 0.0f : (0.18f + 0.16f * warm);
         fogDensity = wet ? 0.48f : 0.10f;
@@ -1135,12 +1163,12 @@ void computeBackdropLighting(int hour, bool wet,
     else
     {
         // Clear daylight (08..15) or cool overcast diffuse in rain.
-        ambientColor[0] = wet ? 0.36f : 0.32f;
-        ambientColor[1] = wet ? 0.39f : 0.38f;
-        ambientColor[2] = wet ? 0.44f : 0.48f;
-        sunColor[0] = wet ? 0.20f : 0.82f;
-        sunColor[1] = wet ? 0.22f : 0.80f;
-        sunColor[2] = wet ? 0.25f : 0.76f;
+        ambientColor[0] = wet ? 0.36f : 0.26f;
+        ambientColor[1] = wet ? 0.39f : 0.33f;
+        ambientColor[2] = wet ? 0.44f : 0.45f;
+        sunColor[0] = wet ? 0.20f : 0.98f;
+        sunColor[1] = wet ? 0.22f : 0.95f;
+        sunColor[2] = wet ? 0.25f : 0.88f;
         rimColor[0] = 0.95f; rimColor[1] = 0.92f; rimColor[2] = 0.82f;
         rimStrength = wet ? 0.0f : 0.08f;
         fogDensity = wet ? 0.50f : 0.06f;
@@ -1227,10 +1255,11 @@ bool queueTimeOfDayBackdrop(win32::WinApplication* app, x86::reg32 view)
     pass.horizonOpp[1] = float(hOpp.g) / 255.0f;
     pass.horizonOpp[2] = float(hOpp.b) / 255.0f;
 
-    // Blend bottom fade toward shadowed horizon haze rather than yellow earthTop.
-    pass.earthColor[0] = pass.horizonOpp[0] * 0.32f;
-    pass.earthColor[1] = pass.horizonOpp[1] * 0.34f;
-    pass.earthColor[2] = pass.horizonOpp[2] * 0.38f;
+    // Balanced, slightly desaturated valley-floor tone matching horizonSide without blue bias.
+    const float sideL = 0.299f * pass.horizonSide[0] + 0.587f * pass.horizonSide[1] + 0.114f * pass.horizonSide[2];
+    pass.earthColor[0] = (0.55f * pass.horizonSide[0] + 0.45f * sideL) * 0.34f;
+    pass.earthColor[1] = (0.55f * pass.horizonSide[1] + 0.45f * sideL) * 0.34f;
+    pass.earthColor[2] = (0.55f * pass.horizonSide[2] + 0.45f * sideL) * 0.35f;
 
     computeBackdropLighting(hour, wet, pass.sunColor, pass.ambientColor,
                             pass.rimColor, pass.rimStrength,
@@ -1263,7 +1292,13 @@ x86::reg32 timeOfDayHorizonVertexColor(win32::WinApplication* app)
         g = wet ? 0.07f : 0.12f;
         b = wet ? 0.10f : 0.19f;
     }
-    else if (hour == 5 || hour == 19)
+    else if (hour == 5)
+    {
+        r = wet ? 0.20f : 0.24f;
+        g = wet ? 0.24f : 0.33f;
+        b = wet ? 0.34f : 0.50f;
+    }
+    else if (hour == 19)
     {
         r = wet ? 0.22f : 0.34f;
         g = wet ? 0.22f : 0.25f;
@@ -1275,7 +1310,13 @@ x86::reg32 timeOfDayHorizonVertexColor(win32::WinApplication* app)
         g = wet ? 0.13f : 0.19f;
         b = wet ? 0.18f : 0.28f;
     }
-    else if (hour == 6 || hour == 18)
+    else if (hour == 6)
+    {
+        r = wet ? 0.46f : 0.72f;
+        g = wet ? 0.50f : 0.78f;
+        b = wet ? 0.58f : 0.90f;
+    }
+    else if (hour == 18)
     {
         r = wet ? 0.50f : 1.00f;
         g = wet ? 0.48f : 0.68f;

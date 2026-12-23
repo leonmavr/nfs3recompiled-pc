@@ -50,7 +50,7 @@ struct PlacedVinyl
     float normal[3] = { 0.0f, 1.0f, 0.0f };
     float scale = 0.55f;
     float angle = 0.0f;   // radians
-    int colorIndex = 0;   // 0..7 (used when catalog entry is tintable)
+    float color[3] = { 0.94f, 0.94f, 0.92f };   // any colour, 0 to 1 (used when the catalog entry is tintable)
     bool symmetry = true;
     bool mirrorX = false; // horizontal flip
     bool flipY = false;   // vertical upside-down flip
@@ -75,8 +75,24 @@ const std::vector<PlacedVinyl>& currentCarVinylLayers();
 void setVinylGhostPreview(const PlacedVinyl* ghost);
 bool addCarVinylLayer(const PlacedVinyl& layer);
 bool removeCarVinylLayerAt(const float pos[3], const float normal[3]);
-bool undoCarVinylLayer();
+/* The car's vinyls as they were before the last change (a decal placed or
+ * removed, all cleared, a set loaded), up to kUndoSteps back. */
+bool undoCarVinyls();
+bool canUndoCarVinyls();
 void clearCarVinylLayers();
+
+/* Vinyl sets: a car's decals kept as a text file, `vinyls/<name>.vinyl` beside
+ * nfs3hp.ini, to load on any car and in any game after.  Decals are named by
+ * their catalog id and placed in shares of the car's size, so a set fits
+ * whatever car it is loaded on. */
+constexpr std::size_t kVinylSetNameLength = 20;
+bool vinylSetNameChar(char c);
+std::vector<std::string> vinylSetNames();
+bool vinylSetExists(const std::string& name);
+bool saveVinylSet(const std::string& name);
+/* False, the car's vinyls as they were, where the file cannot be read;
+ * `skipped` counts its decals that are not in the catalog (or do not fit). */
+bool loadVinylSet(const std::string& name, int& skipped);
 
 /* 3D surface raycast / triangle hit test against the showroom car at 640x480 menu point. */
 bool pickCarSurfaceAtMenuPoint(win32::WinApplication* app, float menuX, float menuY,

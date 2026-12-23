@@ -51,10 +51,13 @@ the menus show as two identical entries.
 `--remove` takes cars out: the folder and its car-specific showcase art and
 slide are zipped into `--backup` (default the system's temporary folder, so
 nothing is lost) and then deleted, and its line comes out of
-gamedata/carorder.txt with it.
+gamedata/carorder.txt with it.  Its engine sound goes too: the banks are in the
+folder, and engine_sound.py's preset and the car's old banks
+(gamedata/carsounds_original/<car>/) are zipped and taken out with it.
 """
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import struct
@@ -65,6 +68,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engine_sound_files  # noqa: E402
 from extract_viv import entries, extract  # noqa: E402
 
 ID_AT = 0x18
@@ -288,7 +292,8 @@ def car_art_files(game, folder):
 
 
 def remove(game, names, backup, dry):
-    """Back up and remove each car folder and its car-specific art."""
+    """Back up and remove each car folder, its car-specific art and what is kept
+    of its engine sound outside the folder (engine_sound_files.py)."""
     carmodel = find(game, "gamedata") / "carmodel"
     order = find(find(game, "gamedata"), "carorder.txt")
     gone, missing = [], []
@@ -297,12 +302,15 @@ def remove(game, names, backup, dry):
         if folder is None or not folder.is_dir() or folder.name.lower() == "traffic":
             missing.append(wanted)
             continue
+        sound_files, preset = engine_sound_files.kept_of(carmodel, folder.name)
         archive = Path(backup) / ("carmodel-%s-%s.zip" % (folder.name, time.strftime("%Y%m%d-%H%M%S")))
         art, retained = car_art_files(game, folder)
         if dry:
             print("%s: would zip to %s and remove" % (folder.name, archive))
             for file in art:
                 print("    would remove %s" % file.relative_to(game))
+            if sound_files or preset:
+                print("    would remove its engine sound's preset and its old banks (%d files)" % len(sound_files))
             for file, other_names in retained:
                 print("    %s retained: car ID also used by %s" %
                       (file.relative_to(game), ", ".join(other_names)))
@@ -315,9 +323,14 @@ def remove(game, names, backup, dry):
                     zipped.write(file, str(Path(folder.name) / file.relative_to(folder)))
             for file in art:
                 zipped.write(file, str(file.relative_to(game)))
+            for file in sound_files:
+                zipped.write(file, str(file.relative_to(game)))
+            if preset:
+                zipped.writestr("engine_sound_preset.json", json.dumps({folder.name.lower(): preset}, indent=2) + "\n")
         shutil.rmtree(folder)
         for file in art:
             file.unlink()
+        engine_sound_files.forget(carmodel, folder.name)
         print("%s: %s (%s)" % (folder.name, archive, "and removed" if not dry else ""))
         for file, other_names in retained:
             print("    %s retained: car ID also used by %s" %

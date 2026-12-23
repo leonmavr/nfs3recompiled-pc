@@ -1,12 +1,15 @@
 #include "native_vinyls.h"
 #include "native_vinyl_menu.h"
+#include "native_settings.h"
 #include <lib/winapp.h>
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -236,11 +239,93 @@ bool s_catalogLoaded = false;
 std::vector<VinylCatalogEntry> s_catalog;
 
 std::unordered_map<std::string, std::vector<PlacedVinyl>> s_carLayers;
+constexpr std::size_t kUndoSteps = 64;
+std::unordered_map<std::string, std::vector<std::vector<PlacedVinyl>>> s_carHistory;   // each car's, oldest first
 std::vector<PlacedVinyl> s_emptyLayers;
 std::string s_currentCarFolder;
 bool s_currentCarIsCop = false;
 bool s_hasGhost = false;
 PlacedVinyl s_ghost;
+
+std::string currentCarKey()
+{
+    return s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
+}
+
+/* The current car's decals about to change: kept for undoCarVinyls. */
+void rememberLayers()
+{
+    const std::string key = currentCarKey();
+    auto& history = s_carHistory[key];
+    if (history.size() >= kUndoSteps)
+        history.erase(history.begin());
+    history.push_back(s_carLayers[key]);
+}
+
+/* ---------------------------------------------------------------------------
+ * Vinyl sets on disk
+ * ------------------------------------------------------------------------- */
+namespace vinylset
+{
+constexpr const char* kFolder = "vinyls/";
+constexpr const char* kExtension = ".vinyl";
+constexpr const char* kHeader = "nfs3-vinyl-set";
+constexpr int kVersion = 1;
+constexpr const char* kDecal = "decal";
+// What a decal read from a file is kept within.
+constexpr float kPlaceMost = 2.0f;      // shares of the car's half size
+constexpr float kScaleLeast = 0.05f, kScaleMost = 4.0f;
+constexpr float kAngleMost = 6.2831853f;
+
+std::string folder()
+{
+    const std::string& ini = settingsFile();
+    const std::size_t slash = ini.find_last_of('/');
+    if (slash != std::string::npos)
+        return ini.substr(0, slash + 1) + kFolder;
+    const char* base = SDL_GetBasePath();
+    return std::string(base ? base : "") + kFolder;
+}
+
+bool validName(const std::string& name)
+{
+    return !name.empty() && name.size() <= kVinylSetNameLength && name.front() != ' ' && name.back() != ' '
+           && std::all_of(name.begin(), name.end(), vinylSetNameChar);
+}
+
+std::string path(const std::string& name)
+{
+    return folder() + name + kExtension;
+}
+
+/* The numbers after a decal's id, in the order they are written. */
+bool readDecal(std::istringstream& in, PlacedVinyl& p)
+{
+    unsigned rgb = 0;
+    int symmetry = 0, mirror = 0, flip = 0;
+    std::string colour;
+    if (!(in >> p.pos[0] >> p.pos[1] >> p.pos[2] >> p.normal[0] >> p.normal[1] >> p.normal[2] >> p.scale >> p.angle
+          >> colour >> symmetry >> mirror >> flip))
+        return false;
+    if (colour.size() != 7 || std::sscanf(colour.c_str(), "#%6x", &rgb) != 1)
+        return false;
+    for (float value : { p.pos[0], p.pos[1], p.pos[2], p.normal[0], p.normal[1], p.normal[2], p.scale, p.angle })
+        if (!std::isfinite(value))
+            return false;
+    for (int i = 0; i < 3; ++i)
+    {
+        p.pos[i] = std::clamp(p.pos[i], -kPlaceMost, kPlaceMost);
+        p.normal[i] = std::clamp(p.normal[i], -1.0f, 1.0f);
+        p.color[i] = float(rgb >> (16 - 8 * i) & 0xff) / 255.0f;
+    }
+    p.scale = std::clamp(p.scale, kScaleLeast, kScaleMost);
+    p.angle = std::clamp(p.angle, -kAngleMost, kAngleMost);
+    p.symmetry = symmetry != 0;
+    p.mirrorX = mirror != 0;
+    p.flipY = flip != 0;
+    return true;
+}
+}  // namespace vinylset
 
 void ensureState()
 {
@@ -272,7 +357,7 @@ void seedDemoLayers(std::vector<PlacedVinyl>& layers)
         l.normal[0] = 0.0f; l.normal[1] = 1.0f; l.normal[2] = 0.0f;
         l.scale = 0.58f;
         l.angle = 0.0f;
-        l.colorIndex = 0; // White
+        vinylColorRgb(0, l.color); // White
         l.symmetry = false;
         layers.push_back(l);
     }
@@ -284,7 +369,7 @@ void seedDemoLayers(std::vector<PlacedVinyl>& layers)
         l.normal[0] = 1.0f; l.normal[1] = 0.0f; l.normal[2] = 0.0f;
         l.scale = 0.85f;
         l.angle = 0.0f;
-        l.colorIndex = 0;
+        vinylColorRgb(0, l.color);
         l.symmetry = true;
         l.mirrorX = config().testDemoFlip;
         layers.push_back(l);
@@ -297,7 +382,7 @@ void seedDemoLayers(std::vector<PlacedVinyl>& layers)
         l.normal[0] = 0.0f; l.normal[1] = 1.0f; l.normal[2] = 0.0f;
         l.scale = 0.58f;
         l.angle = 0.0f;
-        l.colorIndex = 0;
+        vinylColorRgb(0, l.color);
         l.symmetry = false;
         l.flipY = config().testDemoFlip;
         layers.push_back(l);
@@ -320,7 +405,7 @@ void seedDemoLayers(std::vector<PlacedVinyl>& layers)
                 l.normal[2] = 0.0f;
                 l.scale = 0.24f;
                 l.angle = float(i) * 0.2f;
-                l.colorIndex = i % kVinylColorCount;
+                vinylColorRgb(i % kVinylColorCount, l.color);
                 l.symmetry = (i % 3 == 0);
                 layers.push_back(l);
             }
@@ -493,7 +578,7 @@ void buildActiveLayers(std::vector<win32::glide2x::VinylLayer>& out)
     const auto& cat = vinylCatalog();
     if (cat.empty())
         return;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
+    const std::string key = currentCarKey();
     auto it = s_carLayers.find(key);
     auto pushLayer = [&](const PlacedVinyl& p) {
         if (out.size() >= std::size_t(win32::glide2x::kMaxVinylLayers + 1))
@@ -508,7 +593,7 @@ void buildActiveLayers(std::vector<win32::glide2x::VinylLayer>& out)
         l.angle = p.angle;
         l.uvRect[0] = e.uvRect[0]; l.uvRect[1] = e.uvRect[1];
         l.uvRect[2] = e.uvRect[2]; l.uvRect[3] = e.uvRect[3];
-        vinylColorRgb(p.colorIndex, l.color);
+        std::copy(p.color, p.color + 3, l.color);
         l.aspect = e.aspect;
         l.tintable = e.tintable;
         l.strip = e.strip;
@@ -621,7 +706,7 @@ const std::vector<PlacedVinyl>& currentCarVinylLayers()
 {
     if (s_currentCarIsCop)
         return s_emptyLayers;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
+    const std::string key = currentCarKey();
     auto it = s_carLayers.find(key);
     return it == s_carLayers.end() ? s_emptyLayers : it->second;
 }
@@ -649,10 +734,11 @@ bool addCarVinylLayer(const PlacedVinyl& layer)
 {
     if (!vinylsEnabled() || s_currentCarIsCop)
         return false;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
+    const std::string key = currentCarKey();
     auto& layers = s_carLayers[key];
     if (layers.size() >= std::size_t(win32::glide2x::kMaxVinylLayers))
         return false;
+    rememberLayers();
     layers.push_back(layer);
     syncVinylToRenderer();
     return true;
@@ -662,7 +748,7 @@ bool removeCarVinylLayerAt(const float pos[3], const float /*normal*/[3])
 {
     if (!vinylsEnabled() || s_currentCarIsCop)
         return false;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
+    const std::string key = currentCarKey();
     auto it = s_carLayers.find(key);
     if (it == s_carLayers.end() || it->second.empty())
         return false;
@@ -687,6 +773,7 @@ bool removeCarVinylLayerAt(const float pos[3], const float /*normal*/[3])
             best = i;
         }
     }
+    rememberLayers();
     if (best >= 0)
         layers.erase(layers.begin() + best);
     else
@@ -695,28 +782,139 @@ bool removeCarVinylLayerAt(const float pos[3], const float /*normal*/[3])
     return true;
 }
 
-bool undoCarVinylLayer()
+bool canUndoCarVinyls()
 {
     if (!vinylsEnabled() || s_currentCarIsCop)
         return false;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
-    auto it = s_carLayers.find(key);
-    if (it == s_carLayers.end() || it->second.empty())
+    const auto it = s_carHistory.find(currentCarKey());
+    return it != s_carHistory.end() && !it->second.empty();
+}
+
+bool undoCarVinyls()
+{
+    if (!canUndoCarVinyls())
         return false;
-    it->second.pop_back();
+    const std::string key = currentCarKey();
+    auto& history = s_carHistory[key];
+    s_carLayers[key] = std::move(history.back());
+    history.pop_back();
     syncVinylToRenderer();
     return true;
 }
 
 void clearCarVinylLayers()
 {
-    if (!vinylsEnabled())
+    if (!vinylsEnabled() || currentCarVinylLayers().empty())
         return;
-    const std::string key = s_currentCarFolder.empty() ? std::string("__default__") : s_currentCarFolder;
-    auto it = s_carLayers.find(key);
-    if (it != s_carLayers.end())
-        it->second.clear();
+    rememberLayers();
+    s_carLayers[currentCarKey()].clear();
     syncVinylToRenderer();
+}
+
+bool vinylSetNameChar(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_';
+}
+
+std::vector<std::string> vinylSetNames()
+{
+    std::vector<std::string> names;
+    int count = 0;
+    const std::string pattern = std::string("*") + vinylset::kExtension;
+    char** files = SDL_GlobDirectory(vinylset::folder().c_str(), pattern.c_str(), 0, &count);
+    for (int i = 0; files && i < count; ++i)
+    {
+        std::string name = files[i];
+        name.resize(name.size() - std::strlen(vinylset::kExtension));
+        if (vinylset::validName(name))
+            names.push_back(std::move(name));
+    }
+    SDL_free(files);
+    std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+        const int order = SDL_strcasecmp(a.c_str(), b.c_str());
+        return order != 0 ? order < 0 : a < b;
+    });
+    return names;
+}
+
+bool vinylSetExists(const std::string& name)
+{
+    return vinylset::validName(name) && SDL_GetPathInfo(vinylset::path(name).c_str(), nullptr);
+}
+
+bool saveVinylSet(const std::string& name)
+{
+    const std::vector<PlacedVinyl>& layers = currentCarVinylLayers();
+    if (!vinylsEnabled() || layers.empty() || !vinylset::validName(name))
+        return false;
+    const auto& cat = vinylCatalog();
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << vinylset::kHeader << ' ' << vinylset::kVersion << '\n'
+        << "# made on " << currentCarKey() << "; a decal a line, the first at the bottom:\n"
+        << "# decal id  x y z  normal  scale  angle  colour  symmetry mirror flip\n";
+    for (const PlacedVinyl& p : layers)
+    {
+        if (p.catalogIndex < 0 || std::size_t(p.catalogIndex) >= cat.size())
+            continue;
+        char colour[8];
+        SDL_snprintf(colour, sizeof colour, "#%02x%02x%02x", int(std::lround(std::clamp(p.color[0], 0.0f, 1.0f) * 255.0f)),
+                     int(std::lround(std::clamp(p.color[1], 0.0f, 1.0f) * 255.0f)),
+                     int(std::lround(std::clamp(p.color[2], 0.0f, 1.0f) * 255.0f)));
+        out << vinylset::kDecal << ' ' << cat[std::size_t(p.catalogIndex)].id << ' ' << p.pos[0] << ' ' << p.pos[1] << ' '
+            << p.pos[2] << ' ' << p.normal[0] << ' ' << p.normal[1] << ' ' << p.normal[2] << ' ' << p.scale << ' '
+            << p.angle << ' ' << colour << ' ' << int(p.symmetry) << ' ' << int(p.mirrorX) << ' ' << int(p.flipY) << '\n';
+    }
+    // Written whole beside the old file, then put in its place.
+    const std::string path = vinylset::path(name), made = path + ".new", text = out.str();
+    if (!SDL_CreateDirectory(vinylset::folder().c_str()) || !SDL_SaveFile(made.c_str(), text.data(), text.size())
+        || !SDL_RenamePath(made.c_str(), path.c_str()))
+    {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[VINYL] %s not written: %s", path.c_str(), SDL_GetError());
+        return false;
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[VINYL] saved %zu decals to %s", layers.size(), path.c_str());
+    return true;
+}
+
+bool loadVinylSet(const std::string& name, int& skipped)
+{
+    skipped = 0;
+    if (!vinylsEnabled() || s_currentCarIsCop || !vinylset::validName(name))
+        return false;
+    const std::string path = vinylset::path(name);
+    std::ifstream in(path);
+    std::string word, line;
+    int version = 0;
+    if (!(in >> word >> version) || word != vinylset::kHeader || version != vinylset::kVersion)
+    {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[VINYL] %s is not a vinyl set of version %d", path.c_str(),
+                    vinylset::kVersion);
+        return false;
+    }
+    std::vector<PlacedVinyl> layers;
+    while (std::getline(in, line))
+    {
+        std::istringstream fields(line);
+        fields.imbue(std::locale::classic());
+        std::string id;
+        if (!(fields >> word) || word != vinylset::kDecal)
+            continue;
+        PlacedVinyl p;
+        if (!(fields >> id) || (p.catalogIndex = findVinylCatalogIndex(id.c_str())) < 0 || !vinylset::readDecal(fields, p)
+            || layers.size() >= std::size_t(win32::glide2x::kMaxVinylLayers))
+        {
+            ++skipped;
+            continue;
+        }
+        layers.push_back(p);
+    }
+    rememberLayers();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[VINYL] loaded %zu decals from %s, %d skipped", layers.size(), path.c_str(),
+                skipped);
+    s_carLayers[currentCarKey()] = std::move(layers);
+    syncVinylToRenderer();
+    return true;
 }
 
 bool pickCarSurfaceAtMenuPoint(win32::WinApplication* app, float menuX, float menuY,

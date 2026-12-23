@@ -20,27 +20,33 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [ ] Remove the opponent list (`native_standings.cpp`). In its place, one line
   for the nearest opponent (2026-12-20):
   - At the bottom right of the screen: the opponent's position (1st, 2nd,
-    3rd, ...), then the car or the name, then the distance.
+    3rd, ...), then the car or the name, then the distance - but ONLY one
+    opponent. If first, the opponent behind (2nd). Else, the opponent in front.
+    Show it like : <player position>th/<total cars> <prism pointer but bigger,
+    same color as opponent> <Opponent name/car - car shortened like we shorten
+    already in list> - <distance in units, based on imperial/metric in options>
   - The line pulses. At each pulse it changes between the opponent's name and
     car.
   - White by day, glowing green by night (not the opponent's colour).
   - In the NFS Velocity font, the font of the AIR TIME, SLIPSTREAMING, etc.
-    labels. Those labels are finished pictures (`assets/actions/*-day.png`,
-    `*-night.png`), so the font file is not in the repo yet. It is
-    `NFSVelocity.ttf` in Leo's dots repo:
-    https://github.com/leonmavr/dots/blob/master/.local/share/fonts/NfsVelocity/NFSVelocity.ttf
-    Copy it to `assets/fonts/`. Names and distances change, so text must be
-    drawn at run time: bake a glyph atlas from the TTF with a tool (as
-    `assets/radio/vfd-font.png` is baked for the radio) and draw it in the HUD
-    pass. The markers over the opponents use the same atlas.
-  - This replaces the old opponent list fixes (bigger list, 4-letter car
-    brands, the extra metallic rectangle behind it).
+    labels, baked into a glyph atlas by a tool and drawn in the HUD pass. The
+    markers over the opponents use the same atlas.
+  - Done (2026-12-20), to be tested: `native_standings.cpp` (the line),
+    `assets/fonts/` + `tools/make_velocity_font.py` + `native_velocity_font.cpp`
+    (the font), TECHNICAL.md "The nearest opponent and the opponents' markers".
+    Units follow the speedometer setting (Kph: metres/km; Mph: feet/miles).
 - [ ] Markers over opponents on the screen (2026-12-20): a small pyramid that
   points down above each opponent that is visible on the screen, with the
   position, the car or the name, and the distance. It pulses and changes
   between name and car at each pulse, as the nearest-opponent line does. Same
   font and colours as that line. No marker for an opponent that is not visible
   on the screen.
+  - Done (2026-12-20), to be tested: `markOpponents` (`native_particles.cpp`)
+    projects a point over each racer; `drawMarkers` (`native_standings.cpp`).
+    Up to 400 m away, smaller with distance.
+  - Leo (2026-12-20): the markers show the place only ("2ND"); the line follows
+    the HUD positions (the table's element, as the old list did); the table's
+    metal frame and fill are hidden. To be tested.
 - [ ] Replace the 3,2,1,GO spinning text when race is beginning with a move race-relaced UI,
   such as a LED panel with circular lamps lighting 3,2,1,GO. You can remove it
   and add a native one, however keep the 3,2,1 voice sound and the cadence at

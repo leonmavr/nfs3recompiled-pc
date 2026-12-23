@@ -73,10 +73,10 @@ constexpr unsigned kDepthTrial = 300;     // corners held to the formula before 
 constexpr float kNearPixels = 110.0f;     // a tree this tall on the screen gets its near-only triangles
 constexpr float kAlphaRef = 0.5f;         // the leaves cut out where their alpha is below
 constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
-constexpr double kTreeFar = 180.0;        // m: individual 3D tree cards farther than this fall back to 2D
-constexpr double kObjectFar = 220.0;      // m: world objects farther than this are skipped
-constexpr double kRowFar = 200.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
-constexpr double kFenceFar = 100.0;       // m: a fence card farther than this is drawn flat by the game
+constexpr double kTreeFar = 460.0;        // m: individual 3D tree cards farther than this fall back to 2D
+constexpr double kObjectFar = 460.0;      // m: world objects farther than this are skipped
+constexpr double kRowFar = 480.0;         // m: a field's or a forest's card farther than this is the game's (drawModelRow)
+constexpr double kFenceFar = 260.0;       // m: a fence card farther than this is drawn flat by the game
 constexpr x86::reg32 kModelAddress = 0xfff00000u;   // the textures' addresses: past any of the game's
 constexpr int kMostSide = 4096;
 
@@ -1014,8 +1014,8 @@ void ThrashRenderer::setWorldObjects(const WorldObject* objects, int count, doub
  * the world's objects, each at its frame of its animation. */
 void ThrashRenderer::drawWorldExtras()
 {
-    constexpr double kRowNear = 160.0;     // m: known patches drawn this near
-    constexpr double kRowForget = 450.0;   // m: and forgotten this far
+    constexpr double kRowNear = 480.0;     // m: known patches drawn this near
+    constexpr double kRowForget = 650.0;   // m: and forgotten this far
     ModelSet& set = *m_models;
     if (!set.known && set.stale && s_cameraSource)
     {
@@ -1048,8 +1048,8 @@ void ThrashRenderer::drawWorldExtras()
             intoView(set.matrix, set.move, p.up, up, false);
             intoView(set.matrix, set.move, p.right, right, false);
             const double z = std::max(1.0, foot[2]);
-            const double halfSpan = std::fabs(set.centreX / set.scaleX) * z + p.reach * 2.5 + p.height * 0.5;
-            if (foot[2] > -(p.height + 2.0 * p.reach) && std::fabs(foot[0]) <= halfSpan && set.rowsDrawn.insert(it->first).second)
+            const double halfSpan = std::fabs(set.centreX / set.scaleX) * z + p.reach * 3.5 + p.height;
+            if (foot[2] > -(p.height + 3.0 * p.reach) && std::fabs(foot[0]) <= halfSpan && set.rowsDrawn.insert(it->first).second)
                 drawModel(p.model, foot, up, right, p.reach, p.height, p.rgb);
         }
         ++it;
@@ -1138,6 +1138,7 @@ void ThrashRenderer::emitModelTriangle(const ModelCorner (&corners)[3])
             out[i].v = float(c.t * w);
             out[i].color = c.color;
             out[i].combine[2] = 0;
+            std::memset(out[i].carPos, 0, sizeof out[i].carPos);
         }
         finishTriangle(out);
         if (set.trace)
@@ -1377,6 +1378,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         out.v = float(c.t * w);
         out.color = c.color;
         out.combine[2] = 0;
+        std::memset(out.carPos, 0, sizeof out.carPos);
     }
     for (std::size_t k = 0; k < m.lod.size(); ++k)
     {

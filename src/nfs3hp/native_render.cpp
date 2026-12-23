@@ -17087,15 +17087,20 @@ bool standingsDraws(win32::WinApplication* app);
 
 bool hudTable(win32::WinApplication* app, x86::CPU& cpu)
 {
-    if (nativeOriginalRunning() || !singlePrecision(cpu) || !renderNativeOn(0x481c50))
+    if (nativeOriginalRunning() || !renderNativeOn(0x481c50))
         return false;
+    // The port's own line (native_standings.cpp): no table of the game's, in any
+    // precision -- leaving it out does no arithmetic, and the game's own
+    // sub_481c50 would lay its frame and fill out again round the line each
+    // frame (no arguments; eax's is the player, unused on the way out).
     if (!nativeChecking() && standingsDraws(app))
     {
-        // the port's own list: no panel of the game's (no arguments; eax's is the player, unused on the way out)
         cpu.eax = 0;
         cpu.esp += 4;
         return true;
     }
+    if (!singlePrecision(cpu))
+        return false;
     if (nativeChecking())
     {
         static void* state = nullptr;

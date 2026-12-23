@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engine sound editor</title>
+<style>
+:root{--bg:#141923;--panel:#1d2432;--card:#232c3d;--ctrl:#2b354a;--hover:#37445e;--line:#34415a;--accent:#4d8cff;--hot:#ff9f43;--red:#ef5b5b;--text:#eef2f8;--muted:#9aa8c0;--good:#4cc38a}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif;display:grid;grid-template-columns:250px minmax(0,1fr);overflow:hidden}
+button,select,input[type=search]{font:inherit;color:inherit;background:var(--ctrl);border:1px solid var(--line);border-radius:6px;padding:7px 12px}
+button{cursor:pointer}button:hover:not(:disabled){background:var(--hover)}button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--accent);border-color:var(--accent);color:#07122b;font-weight:600}button.main:hover:not(:disabled){background:#6ea2ff}
+button.on,button.on:hover:not(:disabled){background:var(--hot);border-color:var(--hot);color:#2a1600;font-weight:600}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+aside{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+aside header{padding:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+input[type=search]{width:100%;min-width:0}
+h1{font-size:16px;margin:0}
+aside label{color:var(--muted);display:flex;gap:7px;align-items:center;font-size:13px}
+#cars{overflow:auto;flex:1;padding:0 8px 12px}
+#cars button{display:block;width:100%;text-align:left;background:none;border-color:transparent;padding:6px 9px;margin:1px 0}
+#cars button:hover{background:var(--card)}
+#cars button[aria-current=true]{background:var(--card);border-color:var(--accent)}
+#cars small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cars b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cars i{font-style:normal;float:right;font-size:11px;margin-left:6px;color:var(--good)}#cars i.edit{color:var(--hot)}
+main{overflow:auto;padding:18px 24px 40px;min-width:0}
+.top{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;justify-content:space-between}
+h2{margin:0;font-size:22px;line-height:1.2}
+.sub{color:var(--muted);margin-top:3px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#say{min-height:21px;margin:8px 0 4px;color:var(--good)}#say.bad{color:var(--red)}
+.deck{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:14px}
+.meter{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;align-items:center}
+#rpm{font-size:38px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1}
+#rpm+span{color:var(--muted)}
+canvas{width:100%;height:92px;display:block;background:#10151e;border-radius:6px}
+.drive{display:grid;grid-template-columns:90px minmax(0,1fr) 74px;gap:9px 12px;align-items:center}
+output{font-variant-numeric:tabular-nums;color:var(--muted);text-align:right;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--accent);height:20px;margin:0}
+.drive input{accent-color:var(--hot)}
+.states{display:grid;grid-template-columns:auto repeat(5,minmax(0,1fr));gap:6px;align-items:center}
+.states span{color:var(--muted);font-size:13px;padding-right:6px}.states button{padding:6px 4px;font-size:13px}
+#groups{columns:330px;column-gap:14px;margin-top:14px}
+fieldset{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 14px 12px;margin:0 0 14px;min-width:0;break-inside:avoid}
+legend{font-weight:600;padding:0 6px}
+.knob{display:grid;grid-template-columns:118px minmax(0,1fr) 50px;gap:10px;align-items:center;min-height:30px}
+.knob label{font-size:13px}.knob.set label{color:var(--hot)}
+.note{color:var(--muted);font-size:13px;margin:0}
+@media(max-width:760px){body{grid-template-columns:1fr;overflow:auto;height:auto}aside{max-height:260px}main{overflow:visible;padding:16px}.meter{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Engine sound editor</h1>
+    <input type="search" id="find" placeholder="Find a car" aria-label="Find a car">
+    <label><input type="checkbox" id="stock"> Show the game's own cars</label>
+  </header>
+  <nav id="cars" aria-label="Cars"></nav>
+</aside>
+<main>
+  <div class="top">
+    <div><h2 id="title">Loading…</h2><div class="sub" id="engine"></div></div>
+    <div class="row">
+      <button id="save">Save preset</button>
+      <button id="install" class="main">Install in game</button>
+      <button id="restore">Restore original</button>
+    </div>
+  </div>
+  <div id="say" role="status"></div>
+  <section class="deck" aria-label="Listen">
+    <div class="meter">
+      <div><div id="rpm">0</div><span>rpm</span></div>
+      <canvas id="scope" role="img" aria-label="Spectrum of what is playing"></canvas>
+    </div>
+    <div class="row">
+      <button id="play" class="main">Start engine</button>
+      <button id="blip" title="Or hold the space bar">Hold to rev</button>
+      <button id="gears">Drive through the gears</button>
+      <button id="shift">Gear change</button>
+      <button id="compare" aria-pressed="false">Hear the car's current sound</button>
+      <label for="box" style="margin-left:auto">Gearbox</label><select id="box" title="The game pitches an automatic higher"><option value="automatic">Automatic</option><option value="manual">Manual</option></select>
+    </div>
+    <div class="drive">
+      <label for="revs">Revs</label><input type="range" id="revs"><output id="revsOut"></output>
+      <label for="gas">Throttle</label><input type="range" id="gas" min="0" max="100" value="100"><output id="gasOut"></output>
+    </div>
+    <div class="states" id="states"></div>
+    <p class="note" id="pitch"></p>
+  </section>
+  <div class="row" style="margin-top:16px">
+    <label for="layout">Engine</label><select id="layout"></select>
+    <label for="from">Start from</label><select id="from"></select>
+    <button id="again">New variation</button>
+    <button id="reset">Undo changes</button>
+  </div>
+  <div id="groups"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const api = async (path, body) => {
+  const r = await fetch(path, body && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+  const out = await r.json()
+  if (!r.ok) throw new Error(out.error || 'The tool did not answer')
+  return out
+}
+const say = (text, bad) => { $('say').textContent = text; $('say').className = bad ? 'bad' : '' }
+let S, car, edits = {}, heard = null
+let audio, analyser, bus, voices = null, solo = null, sounds = null, current = null, comparing = false
+let revs = 1000, gas = 0, rev = null, trip = null, running = false, job = 0, timer
+
+// ---- the game's rules (engine_sound.py: bend_at, play_rate, play_as_game)
+const bendAt = r => Math.max(0, Math.min(100, Math.floor(r * 127 / (car.redline + S.margin[$('box').value]))))
+const rateOf = (bend, s) => 2 ** (((60 - s.root) * 100 + Math.floor((bend - 64) * s.range * 100 / 64)) / 1200)
+const volume = (share, bend) => S.table[share] / 127 * Math.min(1, (bend + 40) / 140)
+
+function decode(b64, rate = S.rate) {
+  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), pcm = new Int16Array(raw.buffer)
+  const buffer = audio.createBuffer(1, pcm.length, rate), out = buffer.getChannelData(0)
+  for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768
+  return buffer
+}
+function wake() {
+  if (!audio) {
+    audio = new AudioContext()
+    bus = audio.createGain(); bus.gain.value = .6
+    analyser = audio.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = .7
+    bus.connect(analyser).connect(audio.destination)
+  }
+  return audio.resume()
+}
+function voice(s) {
+  const source = audio.createBufferSource(), gain = audio.createGain()
+  source.buffer = s.buffer; source.loop = true
+  if (s.loop) { source.loopStart = s.loop[0] / s.buffer.sampleRate; source.loopEnd = (s.loop[1] + 1) / s.buffer.sampleRate }
+  gain.gain.value = 0
+  source.connect(gain).connect(bus); source.start()
+  return {source, gain, s}
+}
+function fade(list) {
+  for (const v of list) { v.gain.gain.cancelScheduledValues(audio.currentTime); v.gain.gain.setTargetAtTime(0, audio.currentTime, .015); v.source.stop(audio.currentTime + .12) }
+}
+const playing = () => comparing ? current : sounds
+function start() {
+  if (solo) { fade([solo]); solo = null; mark() }
+  if (voices) fade(Object.values(voices))
+  voices = null
+  const set = playing()
+  if (!running || !set) return
+  voices = {}
+  for (const k of ['on', 'off']) if (set[k]) voices[k] = voice(set[k])
+  tune()
+}
+function tune() {
+  if (!voices) return
+  const bend = bendAt(revs), at = Math.round(gas * 127), now = audio.currentTime
+  for (const [k, share] of [['on', at], ['off', 128 - at]]) {
+    const v = voices[k]; if (!v) continue
+    v.source.playbackRate.setTargetAtTime(rateOf(bend, v.s), now, .012)
+    v.gain.gain.setTargetAtTime(volume(share, bend), now, .02)
+  }
+}
+function once(k) {
+  const s = playing() && playing()[k]; if (!s) return say('This car has no sound for a gear change.')
+  const source = audio.createBufferSource(); source.buffer = s.buffer; source.connect(bus); source.start()
+}
+
+// ---- rendering
+async function render() {
+  const mine = ++job, name = car.name
+  try {
+    await wake()
+    const out = await api('/api/render', {car: name, params: params()})
+    if (mine !== job || name !== car.name) return
+    sounds = {}
+    for (const k of ['on', 'off', 'shift']) sounds[k] = {...out[k], buffer: decode(out[k].pcm)}
+    heard = out; told()
+    if (!comparing) start()
+  } catch (e) { say(e.message, true) }
+}
+function told() {
+  const out = heard; if (!out) return $('pitch').textContent = ''
+  const near = out.heard[$('box').value].map(h => `${Math.round(h.rpm)} rpm sounds like ${Math.round(h.heard / 10) * 10}`)
+  $('pitch').textContent = `The game bends one loop, made at ${Math.round(out.on.revs)} rpm, to every speed (range ${out.on.range} semitones): ${near.join(', ')}.`
+}
+const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (running || solo) { if (running) render(); else again() } else sounds = null }, 90) }
+const params = () => edits[car.name] || car.params
+function change(key, value) {
+  edits[car.name] = {...params(), [key]: value}
+  if (comparing) compare(false)
+  show(key); list(); later()
+}
+
+// ---- one state, made at its own revs
+async function hold(revsWanted, on, button) {
+  if (solo && solo.button === button) { fade([solo]); solo = null; return mark() }
+  stop()
+  await wake()
+  const mine = ++job
+  try {
+    const out = await api('/api/state', {car: car.name, params: params(), revs: revsWanted, on})
+    if (mine !== job) return
+    if (solo) fade([solo])
+    solo = voice({buffer: decode(out.pcm)})
+    Object.assign(solo, {button, again: () => hold(revsWanted, on, null).then(() => { if (solo) { solo.button = button; mark() } })})
+    solo.gain.gain.setTargetAtTime(.8, audio.currentTime, .02)
+    revs = out.revs; gas = on ? 1 : 0; meters(); mark()
+  } catch (e) { say(e.message, true) }
+}
+const again = () => solo && solo.again()
+const mark = () => { for (const b of $('states').querySelectorAll('button')) b.classList.toggle('on', !!solo && solo.button === b) }
+
+// ---- running it
+async function run() {
+  await wake()
+  if (solo) { fade([solo]); solo = null; mark() }
+  running = true; $('play').textContent = 'Stop engine'
+  if (!sounds) await render(); else start()
+}
+function stop() {
+  running = false; trip = null; rev = null; $('play').textContent = 'Start engine'; $('gears').classList.remove('on')
+  if (voices) fade(Object.values(voices)); voices = null
+  if (solo) { fade([solo]); solo = null; mark() }
+}
+const press = async down => {
+  if (down && !running) await run()
+  trip = null; $('gears').classList.remove('on')
+  rev = down ? 1 : 0; $('blip').classList.toggle('on', down)
+}
+let last = 0
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now
+  if (car && running) {
+    if (rev !== null) {                               // out of gear: the revs follow the throttle
+      gas += (rev - gas) * Math.min(1, dt * 14)
+      revs += (rev ? car.redline * 1.1 : -car.redline * .55) * dt
+      if (revs > car.redline) revs = car.redline * .965          // the limiter
+      if (revs < car.idle) { revs = car.idle; if (!rev) rev = null }
+    } else if (trip) {
+      trip.t += dt
+      const [length, from, to, foot, bang] = trip.legs[trip.i], u = Math.min(1, trip.t / length)
+      if (!trip.said && bang) once('shift')
+      trip.said = true
+      revs = from + (to - from) * (foot ? 1 - (1 - u) ** 1.5 : u)
+      gas += (foot - gas) * Math.min(1, dt * 16)
+      if (u >= 1) { trip.i++; trip.t = 0; trip.said = false; if (trip.i >= trip.legs.length) { trip = null; $('gears').classList.remove('on') } }
+    }
+    if (rev !== null || trip) { tune(); meters() }
+  }
+  scope(); requestAnimationFrame(frame)
+}
+async function drive() {
+  if (trip) { trip = null; return $('gears').classList.remove('on') }
+  if (!running) await run()
+  const top = car.redline * .985, legs = [[.7, car.idle, car.idle, 0]]
+  let low = car.idle
+  for (let g = 0; g < 5; g++) {
+    legs.push([1.1 + .55 * g, low, top, 1])
+    if (g < 4) { low = car.redline * (.62 + .04 * g); legs.push([.16, top, low, 0, true]) }
+  }
+  legs.push([3, top, Math.max(car.idle, car.redline * .3), 0])
+  rev = null; trip = {legs, i: 0, t: 0, said: false}; $('gears').classList.add('on')
+}
+async function compare(on) {
+  comparing = on
+  $('compare').setAttribute('aria-pressed', on); $('compare').classList.toggle('on', on)
+  if (on) {
+    try {
+      await wake()
+      const name = car.name, out = await api('/api/bank', {car: name})
+      if (name !== car.name || !comparing) return
+      current = {}
+      for (const k in out) if (out[k]) current[k] = {...out[k], buffer: decode(out[k].pcm, out[k].rate)}
+      if (car.holds === 'no bank') say('This car brings no engine sound of its own: this is the common one the game gives it.')
+      if (!current.on && !current.off) { say('This bank has no engine loops.'); return compare(false) }
+      if (!current.off) say('The current sound has no off-throttle loop, so it fades out as you lift.')
+      if (!running) return run()
+      start()
+    } catch (e) { say(e.message, true); comparing = false; $('compare').classList.remove('on') }
+  } else if (running) { if (sounds) start(); else render() }
+}
+
+// ---- the page
+function meters() {
+  $('rpm').textContent = Math.round(revs / 10) * 10
+  $('revs').value = revs; $('revsOut').textContent = Math.round(revs)
+  $('gas').value = gas * 100; $('gasOut').textContent = Math.round(gas * 100) + ' %'
+}
+function scope() {
+  const c = $('scope'), w = c.clientWidth * devicePixelRatio | 0, h = c.clientHeight * devicePixelRatio | 0
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h }
+  const g = c.getContext('2d'); g.clearRect(0, 0, w, h)
+  if (!analyser) return
+  const bins = new Uint8Array(analyser.frequencyBinCount); analyser.getByteFrequencyData(bins)
+  const hz = audio.sampleRate / analyser.fftSize, n = 90
+  for (let i = 0; i < n; i++) {
+    const a = 30 * (11000 / 30) ** (i / n) / hz, b = Math.max(a + 1, 30 * (11000 / 30) ** ((i + 1) / n) / hz)
+    let top = 0; for (let k = a | 0; k < b; k++) top = Math.max(top, bins[k] || 0)
+    const y = top / 255 * h
+    g.fillStyle = i / n < .4 ? '#ff9f43' : '#4d8cff'; g.fillRect(i * w / n, h - y, w / n - 1.5 * devicePixelRatio, y)
+  }
+}
+const text = (s, v) => s.step >= 1 ? String(Math.round(v)) : Number(v).toFixed(s.step >= .1 ? 1 : 2)
+function show(only) {
+  const p = params()
+  $('layout').value = p.layout
+  for (const s of S.sliders) {
+    if (only && only !== s.key) continue
+    const k = $('k_' + s.key); k.value = p[s.key]
+    $('o_' + s.key).textContent = s.key === 'range' && !p.range ? 'fit' : text(s, p[s.key])
+    k.closest('.knob').classList.toggle('set', Math.abs(p[s.key] - car.params[s.key]) > 1e-9)
+  }
+  $('reset').disabled = !edits[car.name]
+}
+function list() {
+  const find = $('find').value.toLowerCase(), all = $('stock').checked, box = $('cars')
+  const seen = S.cars.filter(c => (all || !c.stock) && (c.name + ' ' + c.title + ' ' + c.engine).toLowerCase().includes(find))
+  box.replaceChildren(...seen.map(c => {
+    const b = document.createElement('button'), t = document.createElement('b'), e = document.createElement('small'), i = document.createElement('i')
+    t.textContent = c.title; e.textContent = c.name + ' · ' + c.engine
+    i.textContent = edits[c.name] ? 'edited' : c.installed ? 'installed' : ''; i.className = edits[c.name] ? 'edit' : ''
+    b.append(i, t, e); b.setAttribute('aria-current', !!car && c.name === car.name); b.onclick = () => pick(c)
+    return b
+  }))
+  if (!seen.length) box.textContent = 'No car matches.'
+}
+function pick(c, keep) {
+  const was = running && !keep
+  if (!keep) { stop(); sounds = current = null; comparing = false; $('compare').classList.remove('on'); say('') }
+  car = c
+  $('title').textContent = c.title; $('engine').textContent = `${c.engine} · ${Math.round(c.idle)} to ${Math.round(c.redline)} rpm · gamedata/carmodel/${c.name}`
+  $('restore').disabled = !c.installed
+  $('revs').min = Math.round(c.idle * .8); $('revs').max = Math.round(c.redline)
+  if (!keep) { revs = c.idle; gas = 0; heard = null; told(); meters() }
+  $('states').replaceChildren()
+  for (const [word, on] of [['On throttle', true], ['Off throttle', false]]) {
+    const s = document.createElement('span'); s.textContent = word; $('states').append(s)
+    for (const [name, share] of S.states) {
+      const r = share === null ? c.idle * 1.05 : c.redline * share, b = document.createElement('button')
+      b.textContent = `${name} ${Math.round(r / 10) * 10}`; b.title = 'The engine made fresh at these revs, not bent by the game'
+      b.onclick = () => hold(r, on, b); $('states').append(b)
+    }
+  }
+  show(); list(); if (was) run()
+}
+async function act(path, done, more = {}) {
+  const c = car
+  for (const b of ['save', 'install', 'restore']) $(b).disabled = true
+  try {
+    const now = await api(path, {car: c.name, params: edits[c.name] || c.params, ...more})
+    Object.assign(c, now)
+    if (path === '/api/save') delete edits[c.name]
+    say(done)
+  } catch (e) { say(e.message, true) }
+  for (const b of ['save', 'install']) $(b).disabled = false
+  $('restore').disabled = !car.installed
+  if (car === c) pick(c, true); else list()
+}
+$('save').onclick = () => act('/api/save', 'Preset saved in tools/engine_sounds/presets.json.')
+$('install').onclick = () => {
+  if (car.stock && !confirm(car.title + ' is one of the game\'s own cars. Replace its sound? Its original is kept.')) return
+  act('/api/install', 'Installed. The next race in this car plays it.', {stock: car.stock})
+}
+$('restore').onclick = () => act('/api/restore', 'The car has its original sounds back.')
+$('play').onclick = () => running ? stop() : run()
+$('blip').onpointerdown = e => { e.target.setPointerCapture(e.pointerId); press(true) }
+$('blip').onpointerup = $('blip').onpointercancel = () => press(false)
+addEventListener('keydown', e => { if (e.code === 'Space' && !/INPUT|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); if (!e.repeat) press(true) } })
+addEventListener('keyup', e => { if (e.code === 'Space' && rev === 1) press(false) })
+$('gears').onclick = drive
+$('shift').onclick = async () => { await wake(); if (!playing()) await render(); once('shift') }
+$('compare').onclick = () => compare(!comparing)
+$('revs').oninput = () => { rev = trip = null; $('gears').classList.remove('on'); revs = +$('revs').value; meters(); tune() }
+$('gas').oninput = () => { rev = trip = null; $('gears').classList.remove('on'); gas = $('gas').value / 100; meters(); tune() }
+$('layout').onchange = () => change('layout', $('layout').value)
+$('from').onchange = () => { const c = S.cars.find(x => x.name === $('from').value); $('from').value = ''; if (c) { edits[car.name] = {...(edits[c.name] || c.params)}; if (comparing) compare(false); show(); list(); later() } }
+$('again').onclick = () => change('seed', 1 + Math.floor(Math.random() * 9998))
+$('reset').onclick = () => { delete edits[car.name]; show(); list(); later() }
+$('box').onchange = () => { told(); tune() }
+$('find').oninput = list; $('stock').onchange = list
+addEventListener('beforeunload', e => { if (Object.keys(edits).length) e.preventDefault() })
+
+api('/api/start').then(out => {
+  S = out
+  for (const k in S.layouts) $('layout').append(new Option(S.layouts[k], k))
+  $('from').append(new Option('another car…', ''), ...S.cars.map(c => new Option(c.title + ' (' + c.name + ')', c.name)))
+  const boxes = {}
+  for (const s of S.sliders) {
+    if (!boxes[s.group]) { const f = boxes[s.group] = document.createElement('fieldset'), l = document.createElement('legend'); l.textContent = s.group; f.append(l); $('groups').append(f) }
+    const d = document.createElement('div'); d.className = 'knob'; d.title = s.help + ' Double-click for the saved value.'
+    d.innerHTML = `<label for="k_${s.key}"></label><input type="range" id="k_${s.key}" min="${s.min}" max="${s.max}" step="${s.step}"><output id="o_${s.key}"></output>`
+    d.firstChild.textContent = s.label
+    d.children[1].oninput = e => change(s.key, +e.target.value)
+    d.ondblclick = () => change(s.key, car.params[s.key])
+    boxes[s.group].append(d)
+  }
+  const first = S.cars.find(c => c.name === S.first) || S.cars.find(c => !c.stock) || S.cars[0]
+  if (first.stock) $('stock').checked = true
+  pick(first); requestAnimationFrame(frame)
+}).catch(e => { $('title').textContent = 'The editor could not start'; say(e.message, true) })
+</script>
+</body>
+</html>

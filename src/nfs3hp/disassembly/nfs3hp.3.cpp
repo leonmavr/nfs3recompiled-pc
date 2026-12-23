@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_shift_sound.py): defined in native_shift_sound.cpp.
+void shiftSound(win32::WinApplication* app, x86::reg32 frame, x86::reg32& mode, x86::reg32& volume);
 // Port (tools/apply_crash_feel.py): defined in native_crash.cpp.
 void crashNote(win32::WinApplication* app, x86::reg32 patch, x86::reg32 frame);
 // Port (tools/apply_native_frontend.py): defined in native_frontend_cars.cpp.
@@ -33904,6 +33906,7 @@ L_0x00416e00:
     cpu.reload();
     if (cpu.terminate) return;
     // 00416e17  83f801                 +cmp eax, 1
+    shiftSound(app, cpu.ebp, cpu.eax, cpu.ecx); /* port: the gear change in every view (tools/apply_shift_sound.py) */
     {
         x86::reg32 tmp1 = cpu.eax;
         x86::reg32 tmp2 = x86::reg32(x86::sreg32(1 /*0x1*/));
