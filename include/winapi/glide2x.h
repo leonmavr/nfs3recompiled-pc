@@ -145,6 +145,33 @@ void paint(int effect);
 /* The paint of the car whose parts are drawn next: one of those, or -1 for the
  * one chosen (paint above).  An opponent's in a race (native_body.cpp). */
 void carPaint(int effect);
+/* Multi-layer projected decal vinyls (NFS_VINYLS). */
+constexpr int kMaxVinylLayers = 128;
+struct VinylLayer
+{
+    float pos[3] = {};
+    float normal[3] = { 0.0f, 1.0f, 0.0f };
+    float scale = 0.5f;
+    float angle = 0.0f;       // radians
+    float uvRect[4] = {};     // u0, v0, u1, v1 in vinyl-atlas.png
+    float color[3] = { 1.0f, 1.0f, 1.0f };
+    float aspect = 1.0f;      // original width / height
+    bool tintable = false;
+    bool strip = false;
+    bool symmetry = true;
+    bool mirrorX = false;
+    bool flipY = false;
+};
+
+/* The vinyl stripe pattern of the car whose parts are drawn next (NFS_VINYLS). */
+void carVinyl(int pattern);
+/* Live vinyl style for the car selection menu (preview and apply). */
+void vinylStyle(int pattern, float r, float g, float b, bool customColor, bool symmetry);
+/* Projected decal layers for the car currently being drawn (0..kMaxVinylLayers). */
+void vinylLayers(const VinylLayer* layers, int count);
+/* Stages a companion RG8 primary-paint mask for the next texture upload to
+ * `tmuAddress`, regardless of screen-fit mode (loading screens fit to 4:3). */
+void pendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg);
 /* The world's up in the main view, for the height fog; on false, none known. */
 void level(bool known, const float up[3]);
 /* The lightning in night rain (native_lightning.cpp): the whole picture's flash,

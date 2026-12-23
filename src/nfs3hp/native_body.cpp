@@ -1,5 +1,6 @@
 #include <nfs3hp.h>
 #include "native_guest.h"
+#include "native_vinyls.h"
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <cmath>
@@ -217,8 +218,10 @@ constexpr int kEffects = 6;   // gloss, chrome, matte, iridescent, candy, pearl
 int s_drawn[body::kSlots] = {};
 bool s_racing = false;
 
-int forPart(win32::WinApplication* app, x86::reg32 matrix)
+int forPart(win32::WinApplication* app, x86::reg32 matrix, int* outSlot = nullptr, bool* outIsCop = nullptr)
 {
+    if (outSlot)
+        *outSlot = -1;
     const bool racing = raceIsRunning();
     if (racing && !s_racing)
     {
@@ -240,6 +243,10 @@ int forPart(win32::WinApplication* app, x86::reg32 matrix)
             same = given[i] == axes[i];
         if (!same)
             continue;
+        if (outSlot)
+            *outSlot = int(k);
+        if (outIsCop)
+            *outIsCop = (app->getMemory<x86::reg8>(car + 0x200) & 0x20) != 0;
         const x86::sreg32 players = x86::sreg32(app->getMemory<x86::reg32>(0x6fd518));
         for (x86::sreg32 p = 0; p < players && p < 2; ++p)
             if (app->getMemory<x86::reg32>(0x5efa48 + x86::reg32(p) * 4) == car)
@@ -259,7 +266,10 @@ bool bodyMotionPart(win32::WinApplication* app, x86::CPU& cpu)
     static bool s_inner = false;   // the original, called from here
     if (s_inner)
         return false;
-    win32::glide2x::carPaint(paint::forPart(app, app->getMemory<x86::reg32>(cpu.esp + 4)));
+    int carSlot = -1;
+    bool isCop = false;
+    win32::glide2x::carPaint(paint::forPart(app, app->getMemory<x86::reg32>(cpu.esp + 4), &carSlot, &isCop));
+    noteCarPartVinyl(app, cpu.eax, cpu.edx, carSlot, isCop);
     if (setting() <= 0.0f)
         return false;
     const x86::reg32 entry = cpu.esp;

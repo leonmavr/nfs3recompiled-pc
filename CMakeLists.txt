@@ -273,6 +273,15 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/leaves"
         COMMENT "Copying leaf sprites beside nfs3hp"
         VERBATIM)
+    set(VINYL_ATLAS "${NFS_ROOT_DIR}/assets/vinyls/vinyl-atlas.png")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${VINYL_ATLAS}")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/vinyls/manifest.txt")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/vinyls"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/vinyls"
+        COMMENT "Copying vinyl decal atlas beside nfs3hp"
+        VERBATIM)
     set(MINIMAP_ATLAS "${NFS_ROOT_DIR}/assets/minimap/minimap-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${MINIMAP_ATLAS}")
     add_custom_command(TARGET nfs3hp POST_BUILD

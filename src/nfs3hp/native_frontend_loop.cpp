@@ -1,5 +1,7 @@
 #include "native_frontend.h"
 #include "native_track_imports.h"
+#include "native_vinyls.h"
+#include "native_vinyl_menu.h"
 #include <iterator>
 
 /* The menu loop and what it moves through: the screen shown, its items drawn
@@ -1412,6 +1414,24 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
     else
         guest.setDword(kCurrentMenu, kMenus);
 
+    if (const char* testCar1 = SDL_getenv("NFS_VINYLS_TEST_CAR1");
+        testCar1 && *testCar1 && SDL_strcmp(testCar1, "0") != 0 && history == 0 && afterRace == 0)
+    {
+        static bool s_jumpedCar1 = false;
+        if (!s_jumpedCar1)
+        {
+            s_jumpedCar1 = true;
+            const x86::reg32 nameBuf = guest.frame() + 8;
+            guest.setByte(nameBuf + 0, 'c');
+            guest.setByte(nameBuf + 1, 'a');
+            guest.setByte(nameBuf + 2, 'r');
+            guest.setByte(nameBuf + 3, '1');
+            guest.setByte(nameBuf + 4, 0);
+            if (const x86::reg32 car1 = guest.call(kMenuByName, fe::args({ nameBuf })))
+                guest.setDword(kCurrentMenu, car1);
+        }
+    }
+
     while (running)
     {
         // Port: the tracks' list and [0x6fd4ac] in step before a screen shows
@@ -1452,6 +1472,8 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
                 guest.setDword(action, guest.call(kDrawItems, fe::args({ guest.dword(kCurrentMenu) })));
                 if ((guest.call(kDialogShown) & 0xff) != 0)
                     guest.setDword(action, guest.call(kDialogPass));
+                if (vinylsEnabled())
+                    fe::drawVinylMenu(guest, guest.dword(kCurrentMenu));
                 guest.call(kPassItems, fe::args({ guest.dword(kCurrentMenu) }));
                 guest.call(kPresentFrame);
                 const std::uint8_t noHelp = guest.byte(kNoHelpFlags);
@@ -1461,31 +1483,56 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             }
             if (guest.dword(action) == 0)
             {
-                // The network screens hold the mouse only while connected with no network race set up.
-                if (guest.word(kNetworkGame) != 0 || guest.dword(kNetworkConnected) == 0)
-                    guest.setDword(kMouseBlocked, 0);
-                const x86::reg32 underMouse = guest.call(kItemUnderMouse, fe::args({ guest.dword(kCurrentMenu) }));
-                const x86::reg32 current = guest.dword(kCurrentMenu);
-                const std::int16_t was = selected(guest, current);
-                if (x86::reg32(std::int32_t(was)) != underMouse
-                    && guest.call(kSelectable, fe::args({ x86::reg32(std::int32_t(was)), current })) != 0)
+                if (vinylsEnabled() && fe::vinylMenuIsOpen())
                 {
-                    guest.call(kItemChanged);
-                    const x86::reg32 shown = guest.dword(kCurrentMenu);
-                    guest.setWord(shown + kPrevious, guest.word(shown + fe::menu::kSelected));
+                    const std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
+                    fe::handleVinylMenuInput(guest, guest.dword(kCurrentMenu), key);
                 }
-                setSelected(guest, guest.dword(kCurrentMenu),
-                            underMouse == x86::reg32(-1) ? kNoItem : std::int32_t(std::int16_t(underMouse)));
-                const std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
-                if (key != 0)
+                else
                 {
-                    const x86::reg32 code = x86::reg32(std::int32_t(std::int16_t(key)));
-                    if ((guest.call(kDialogShown) & 0xff) != 0)
-                        guest.setDword(action, guest.call(kDialogKey, fe::args({ code })));
-                    else
-                        guest.setDword(action, guest.call(kHandleKey, fe::args({ guest.dword(kCurrentMenu), code })));
-                    if (guest.call(kWaitWhileSuspended, fe::args({ guest.dword(kCurrentMenu), action })) != 0)
-                        continue;
+                    // The network screens hold the mouse only while connected with no network race set up.
+                    if (guest.word(kNetworkGame) != 0 || guest.dword(kNetworkConnected) == 0)
+                        guest.setDword(kMouseBlocked, 0);
+                    const x86::reg32 underMouse = guest.call(kItemUnderMouse, fe::args({ guest.dword(kCurrentMenu) }));
+                    const x86::reg32 current = guest.dword(kCurrentMenu);
+                    const std::int16_t was = selected(guest, current);
+                    if (x86::reg32(std::int32_t(was)) != underMouse
+                        && guest.call(kSelectable, fe::args({ x86::reg32(std::int32_t(was)), current })) != 0)
+                    {
+                        guest.call(kItemChanged);
+                        const x86::reg32 shown = guest.dword(kCurrentMenu);
+                        guest.setWord(shown + kPrevious, guest.word(shown + fe::menu::kSelected));
+                    }
+                    setSelected(guest, guest.dword(kCurrentMenu),
+                                underMouse == x86::reg32(-1) ? kNoItem : std::int32_t(std::int16_t(underMouse)));
+                    const std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
+                    if (key != 0)
+                    {
+                        bool openedVinyl = false;
+                        if (vinylsEnabled() && !currentVinylCarIsCop() && key == kKeyEnter
+                            && (guest.call(kDialogShown) & 0xff) == 0)
+                        {
+                            const std::int16_t sel = selected(guest, current);
+                            const x86::reg32 item = sel != kNoItem ? menuItem(guest, current, sel) : 0;
+                            const x86::reg32 codelink = item ? guest.dword(item + fe::item::kCodelink) : 0;
+                            if ((codelink && guest.holds(codelink, "CAR_VINYL"))
+                                || fe::vinylMenuHitSummary(guest, current))
+                            {
+                                fe::openVinylMenu(guest);
+                                openedVinyl = true;
+                            }
+                        }
+                        if (!openedVinyl)
+                        {
+                            const x86::reg32 code = x86::reg32(std::int32_t(std::int16_t(key)));
+                            if ((guest.call(kDialogShown) & 0xff) != 0)
+                                guest.setDword(action, guest.call(kDialogKey, fe::args({ code })));
+                            else
+                                guest.setDword(action, guest.call(kHandleKey, fe::args({ guest.dword(kCurrentMenu), code })));
+                            if (guest.call(kWaitWhileSuspended, fe::args({ guest.dword(kCurrentMenu), action })) != 0)
+                                continue;
+                        }
+                    }
                 }
             }
 
@@ -1525,6 +1572,8 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
         }
 
         // The screen left.
+        if (fe::vinylMenuIsOpen())
+            fe::closeVinylMenu(false);
         if (guest.dword(kScreenShapes) != 0)
         {
             guest.call(kFree, fe::args({ guest.dword(kScreenShapes) }));

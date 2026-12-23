@@ -5,6 +5,7 @@
 #include <lib/effectparticle.h>
 #include <lib/overlay.h>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <array>
@@ -14,16 +15,36 @@
 namespace win32
 {
 
-/* 32 bytes: position and Glide's depth, the colour, s/w, t/w and 1/w, and the
- * colour and alpha combine factors (0 or 1) and whether it is fogged. */
+constexpr int kMaxThrashVinylLayers = 128;
+constexpr int kVinylDataTexWidth = 256; // holds up to 128 placed + 1 live ghost preview
+struct ThrashVinylLayer
+{
+    float pos[3] = {};
+    float normal[3] = { 0.0f, 1.0f, 0.0f };
+    float scale = 0.5f;
+    float angle = 0.0f;
+    float uvRect[4] = {};
+    float color[3] = { 1.0f, 1.0f, 1.0f };
+    float aspect = 1.0f;
+    bool tintable = false;
+    bool strip = false;
+    bool symmetry = true;
+    bool mirrorX = false;
+    bool flipY = false;
+};
+
+/* 40 bytes: position and Glide's depth, the colour, s/w, t/w and 1/w, the
+ * colour and alpha combine factors (0 or 1), facing and fogged, and normalized
+ * car-local coordinates for procedural vinyl projection (NFS_VINYLS). */
 struct ThrashVertex
 {
     float           x, y, z;
     x86::reg32      color;
     float           u, v, oow;
     x86::reg8       combine[4];
+    std::int16_t    carPos[4];
 };
-static_assert(sizeof(ThrashVertex) == 32, "the attribute offsets in thrashrenderer.cpp assume this layout");
+static_assert(sizeof(ThrashVertex) == 40, "the attribute offsets in thrashrenderer.cpp assume this layout");
 
 struct ThrashDraw;
 
@@ -73,6 +94,12 @@ public:
     /* The paint of the car whose parts are drawn now (glide2x::carPaint): one
      * of m_paint's, or -1 for the one chosen in the menus. */
     void setCarPaint(int paint);
+    /* Port: procedural & projected decal car vinyls (glide2x::carVinyl / vinylLayers, NFS_VINYLS). */
+    void setCarVinyl(int pattern);
+    void setVinylStyle(int pattern, float r, float g, float b, bool customColor, bool symmetry);
+    void setVinylLayers(const ThrashVinylLayer* layers, int count);
+    void setPendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg);
+    bool vinylsEnabled() const { return m_vinylsEnabled; }
     /* Port: whether the texture selected is a car's shadow, which
      * native_thrash.cpp stretches away from the sun. */
     bool drawingShadow() const { return m_textureShadow; }
@@ -328,6 +355,14 @@ private:
         bool car;               // a car's or an effect's: casts no object shadow (postProcess's shadows)
         bool carBody = false;   // a car's own surface (setCarSurface): 0 into the picture's alpha
         int paint = -1;         // that car's paint effect (setCarPaint), -1 the one chosen (m_paint)
+        int vinyl = 0;          // that car's vinyl pattern (setCarVinyl, NFS_VINYLS), 0 none
+        bool vinylSymmetry = true;
+        bool vinylCustomColor = false;
+        float vinylColor[3] = { 0.94f, 0.94f, 0.92f };
+        int vinylLayerSet = -1; // index into ThrashDraw::vinylLayerSets, -1 none
+        int vinylLayerCount = 0;
+        bool hasPaintMask = false; // companion RG8 paintable/seam mask available for batch.texture
+        float bodyLuma = 0.5f;  // average luminance of primary paintable texels for auto vinyl contrast
         bool decal;             // a car's shadow on the road: no depth, the road's alpha kept
         bool light;             // a lamp's glow: drawn into the light layer too (initPost)
         bool wetLight = false;  // a light on a wet road (glw4, the 4444 strip): never the HUD's start
@@ -368,6 +403,8 @@ private:
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
         int model = -1;         // a 3D model drawn for it (thrashmodels.cpp), -1 for none
+        bool hasPaintMask = false;
+        float bodyLuma = 0.5f;
     };
 
     void initGl();
@@ -508,11 +545,33 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn;
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
+            carPos, vinyl, vinylSymmetry, vinylColor, paintMask,
+            vinylAtlas, vinylLayerCount, vinylData;
     } m_locations;
     unsigned int            m_detailTexture = 0;
     bool                    m_carSurface = false;   // the game thread's
     int                     m_carPaint = -1;        // the game thread's (setCarPaint)
+    int                     m_carVinyl = 0;         // the game thread's (setCarVinyl)
+    bool                    m_vinylsEnabled = false;
+    int                     m_vinylPattern = 0;
+    bool                    m_vinylSymmetry = true;
+    bool                    m_vinylCustomColor = false;
+    float                   m_vinylColor[3] = { 0.94f, 0.94f, 0.92f };
+    std::vector<ThrashVinylLayer> m_vinylLayers;
+    int                     m_vinylLayerCount = 0;
+    bool                    m_vinylLayerSetDirty = true;
+    std::vector<std::vector<ThrashVinylLayer>> m_vinylLayerSets;
+    unsigned int            m_vinylAtlas = 0;       // GL thread: 2048x2048 RGBA8 decal atlas on unit 6
+    unsigned int            m_vinylDataTex = 0;     // GL thread: 256x5 RGBA32F layer data texture on unit 7
+    bool                    m_vinylAtlasTried = false;
+    std::vector<unsigned int> m_glPaintMasks;       // GL thread: companion RG8 paint masks, indexed like m_glTextures
+    unsigned int            m_dummyPaintMask = 0;   // GL thread: 1x1 RG8 {0, 204} fallback
+    bool                    m_textureHasPaintMask = false;
+    float                   m_textureBodyLuma = 0.5f;
+    x86::reg32              m_pendingMaskAddress = 0;
+    x86::reg32              m_pendingMaskSize = 0;
+    std::vector<x86::reg8>  m_pendingMaskRG;
     bool                    m_textureShadow = false;
     bool                    m_textureWetStreak = false;
     bool                    m_texturePool = false;

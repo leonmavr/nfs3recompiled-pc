@@ -3,6 +3,8 @@
 #include "native_settings.h"
 #include "native_car_classes.h"
 #include "native_car_stats.h"
+#include "native_vinyl_menu.h"
+#include "native_vinyls.h"
 #include <winapi/glide2x.h>
 #include <array>
 #include <cctype>
@@ -459,17 +461,44 @@ bool oneColour(Guest& guest, x86::reg32 car)
  * last pass, put on the cars and into nfs3hp.ini (NFS_PAINT). */
 void applyPaintChoice(Guest& guest);
 
+Item findMenuCodelink(Guest& guest, x86::reg32 menu, const char* codelink)
+{
+    if (menu != 0 && codelink)
+    {
+        const std::uint32_t last = guest.dword(0x660bac);
+        for (std::uint32_t index = guest.word(menu + fe::menu::kFirstItem); index <= last && index < 2000; ++index)
+        {
+            const x86::reg32 item = fe::item::kTable + index * fe::item::kSize;
+            if (guest.dword(item + fe::item::kType) == 0)
+                break;
+            const x86::reg32 name = guest.dword(item + fe::item::kCodelink);
+            if (name != 0 && guest.holds(name, codelink))
+                return Item(guest, item);
+        }
+    }
+    return Item(guest, 0);
+}
+
 /* sub_426e20, sub_426f80: car1's and car2's every pass. */
 x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
 {
     applyPaintChoice(guest);
-    carStatsShown(guest.app(), guest.dword(screen.car));   // port: its stats under the turning car
+    const x86::reg32 carPlace = guest.dword(screen.car);
+    const bool isCop = guest.call(kCarOneColour, fe::args({ carPlace })) != 0;
+    const std::string folder = carFolderOfPlace(guest.app(), int(carPlace));
+    fe::vinylMenuCarFrame(guest, menu, folder, isCop);
+    carStatsShown(guest.app(), carPlace);   // port: its stats under the turning car
     guest.call(0x426870);
     fitShowcase(guest, menu, screen);
     if (Item colours = fe::findItem(guest, menu, screen.colours))
         greyAndHide(guest, colours, oneColour(guest, screen.car));
     if (Item button = fe::findItem(guest, menu, kColourButton))
         grey(button, oneColour(guest, screen.car));
+    if (vinylsEnabled())
+    {
+        if (Item vinylBtn = findMenuCodelink(guest, menu, "CAR_VINYL"))
+            grey(vinylBtn, isCop);
+    }
     return 0;
 }
 

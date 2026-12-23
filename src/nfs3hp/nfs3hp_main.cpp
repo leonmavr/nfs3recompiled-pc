@@ -28,6 +28,7 @@
 #include "native_car_handling.h"
 #include "native_car_classes.h"
 #include "native_car_stats.h"
+#include "native_vinyl_menu.h"
 #include <unordered_map>
 #include <vector>
 #ifdef __ANDROID__
@@ -2330,6 +2331,11 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
     switch (event->type)
     {
     case SDL_EVENT_MOUSE_WHEEL:
+        if (nfs3hp::fe::vinylMenuIsOpen())
+        {
+            nfs3hp::fe::vinylMenuWheel(event->wheel.y, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+            return true;
+        }
         // A droplist open on a menu scrolls with it (native_droplist.cpp).
         nfs3hp::dropListWheel(event->wheel.y);
         return true;
@@ -2349,7 +2355,19 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
         switch (event->button.button)
         {
         case SDL_BUTTON_LEFT:   bit = 1; break;
-        case SDL_BUTTON_RIGHT:  bit = 2; break;
+        case SDL_BUTTON_RIGHT:
+            if (nfs3hp::fe::vinylMenuIsOpen())
+            {
+                if (event->button.down)
+                {
+                    nfs3hp::fe::vinylMenuRightClick();
+                    return true;
+                }
+                if ((s_desktopButtons & 2) == 0)
+                    return true;
+            }
+            bit = 2;
+            break;
         case SDL_BUTTON_MIDDLE: bit = 4; break;
         default: return true;
         }

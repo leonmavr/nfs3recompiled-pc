@@ -232,6 +232,32 @@ void carPaint(int effect)
         s_directRenderer->setCarPaint(effect);
 }
 
+void carVinyl(int pattern)
+{
+    if (s_directRenderer)
+        s_directRenderer->setCarVinyl(pattern);
+}
+
+void vinylStyle(int pattern, float r, float g, float b, bool customColor, bool symmetry)
+{
+    if (s_directRenderer)
+        s_directRenderer->setVinylStyle(pattern, r, g, b, customColor, symmetry);
+}
+
+void vinylLayers(const VinylLayer* layers, int count)
+{
+    if (!s_directRenderer)
+        return;
+    static_assert(sizeof(VinylLayer) == sizeof(ThrashVinylLayer), "VinylLayer layout mismatch");
+    s_directRenderer->setVinylLayers(reinterpret_cast<const ThrashVinylLayer*>(layers), count);
+}
+
+void pendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg)
+{
+    if (s_directRenderer)
+        s_directRenderer->setPendingPaintMask(tmuAddress, size, std::move(rg));
+}
+
 void level(bool known, const float up[3])
 {
     if (s_directRenderer)

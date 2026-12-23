@@ -1,6 +1,7 @@
 #include "native_frontend.h"
 #include "native_ai_brain.h"
 #include "native_track_imports.h"
+#include "native_vinyls.h"
 #include <SDL3/SDL.h>
 #include <cstdlib>
 #include <cstring>
@@ -463,6 +464,17 @@ constexpr PaintRowEntry kPaintRow[] = {
 };
 constexpr std::int32_t kPaintRow_ = 4;
 
+/* Port: the Vinyl button added right under Effect on car1/car2 when
+ * NFS_VINYLS is enabled (native_vinyl_menu.cpp). */
+constexpr PaintRowEntry kVinylRow[] = {
+    { "[button]", "" },     { "x", "8" },
+    { "y", "0" },           { "priority", "9" },
+    { "codelink", "CAR_VINYL" },
+    { "text", "Vinyl" },    { "buttontype", "tab" },
+    { "listpos", "0" },     { "listoff", "0" },
+    { "ypos", "4" },        { "align", "0" },
+};
+
 /* Port: the tuning screen's (cedbasic) eighth slider, Nitro, after Tires, read
  * as if the .MNU had it there.  The screen has no room for another row at the
  * 35 pixels it keeps: Set Defaults stands on the last row of the table
@@ -683,7 +695,12 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
         };
 
         // Port: the car screens' Effect row, after their colour (kPaintRow).
+        // When NFS_VINYLS is enabled, also place Vinyl right under Effect:
+        // Transmission (1), Color (2), Effect (3), Vinyl (4), Comparison (5),
+        // Showcase (6), Car Tuning (7).
         const bool carScreen = paintList && isCarScreen(guest, guest.dword(menu + fe::menu::kName));
+        const bool addVinyl = carScreen && vinylsEnabled();
+        std::string carSection;
         bool afterColour = false;
         x86::reg32 paintFirst = 0, paintLast = 0;
         auto addPaintRow = [&]() {
@@ -692,8 +709,17 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
             for (const PaintRowEntry& line : kPaintRow)
             {
                 putText(guest, keyBuffer, line.key);
-                putText(guest, valueBuffer, line.value);
+                putText(guest, valueBuffer, (addVinyl && std::strcmp(line.key, "ypos") == 0) ? "3" : line.value);
                 entry();
+            }
+            if (addVinyl)
+            {
+                for (const PaintRowEntry& line : kVinylRow)
+                {
+                    putText(guest, keyBuffer, line.key);
+                    putText(guest, valueBuffer, line.value);
+                    entry();
+                }
             }
             paintLast = guest.dword(kLastItem);
             putText(guest, keyBuffer, key);
@@ -877,11 +903,19 @@ x86::reg32 loadMenus(Guest& guest, x86::reg32 name, x86::reg32 reset)
                 else if (guest.holds(keyBuffer, "codelink"))
                     afterPosition = guest.holds(valueBuffer, "POSITION");
             }
-            if (carScreen && paintFirst == 0 && guest.byte(keyBuffer) == '[')
+            if (carScreen && guest.byte(keyBuffer) == '[')
             {
-                if (afterColour)
+                if (paintFirst == 0 && afterColour)
                     addPaintRow();
                 afterColour = guest.holds(keyBuffer, "[carclrselect]");
+                carSection = guestText(guest, keyBuffer);
+            }
+            else if (addVinyl && (carSection == "[button]" || carSection == "[cascade]")
+                     && guest.holds(keyBuffer, "ypos"))
+            {
+                const int row = std::atoi(guestText(guest, valueBuffer).c_str());
+                if (row == 2 || row == 3)
+                    putText(guest, valueBuffer, std::to_string(row - 1));
             }
             if (tuningScreen && !nitroAdded)
             {

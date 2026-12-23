@@ -1,6 +1,7 @@
 #include <lib/winapp.h>
 #include "native_thrash.h"
 #include "native_time_of_day.h"
+#include "native_vinyls.h"
 #include "thrash.h"
 #include <lib/gliderenderer.h>
 #include <lib/thrashrenderer.h>
@@ -834,6 +835,13 @@ void textureUpdateNative(win32::WinApplication* app, x86::CPU& cpu)
     if (texels != 0)
     {
         put(app, record + 0x10, texels);
+        if (vinylsEnabled())
+        {
+            x86::reg32 side = 0;
+            std::vector<x86::reg8> rg;
+            if (takePendingCarPaintMask(texels, side, rg))
+                win32::glide2x::pendingPaintMask(at(app, record + 0x14), side, std::move(rg));
+        }
         gl::texDownloadMipMap(app, cpu, 0, at(app, record + 0x14), at(app, record + 0x18), record);
     }
     if (palette != 0)
@@ -2051,6 +2059,7 @@ void thrashBatchVertex(win32::WinApplication* app, x86::reg32 in, float zScale, 
               | x86::reg32(x86::reg8(colourAt(app, in, 0x13))) << 24;
     // Port: how squarely a car's reflecting vertex faces the view, 0 for any other.
     out.combine[2] = carFacing(in);
+    carLocalPos(in, out.carPos);
 }
 
 /* The same vertex as ThrashRenderer's corner: what its drawTriangle keeps of

@@ -42,6 +42,7 @@ PFNGLUNIFORM4FPROC               glUniform4f;
 PFNGLUNIFORM3IPROC               glUniform3i;
 PFNGLUNIFORM1FPROC               glUniform1f;
 PFNGLUNIFORM1FVPROC              glUniform1fv;
+PFNGLUNIFORM4FVPROC              glUniform4fv;
 NfsCullFaceProc                  glCullFace;
 NfsFrontFaceProc                 glFrontFace;
 NfsScissorProc                   glScissor;
@@ -129,6 +130,7 @@ void loadGlFunctions()
     load(glUniform3i,               "glUniform3i");
     load(glUniform1f,               "glUniform1f");
     load(glUniform1fv,              "glUniform1fv");
+    load(glUniform4fv,              "glUniform4fv");
     load(glCullFace,                "glCullFace");
     load(glFrontFace,               "glFrontFace");
     load(glScissor,                 "glScissor");

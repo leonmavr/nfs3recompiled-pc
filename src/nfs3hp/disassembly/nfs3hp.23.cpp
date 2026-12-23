@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_vinyls.py): defined in native_vinyls.cpp.
+void noteCarPaintMask(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_body_motion.py): defined in native_body.cpp.
 bool bodyMotionPart(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_loading.py): defined in native_loading.cpp.
@@ -3543,6 +3545,7 @@ void Application::sub_49cd00(WinApplication* __restrict app, x86::CPU& cpu_)
   NFS2_USE(cpu);
   NFS2_USE(app);
     // 0049cd00  56                     -push esi
+    noteCarPaintMask(app, cpu.sync()); /* port: capture car00.tga paint mask (tools/apply_vinyls.py) */
     app->getMemory<x86::reg32>(cpu.esp-4) = cpu.esi;
     cpu.esp -= 4;
     // 0049cd01  57                     -push edi

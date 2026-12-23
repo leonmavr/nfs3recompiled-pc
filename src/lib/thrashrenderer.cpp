@@ -39,11 +39,13 @@ static const char g_vertexShader[] = ""
 "in vec4 g_color;"
 "in vec3 g_texCoord;"
 "in vec4 g_combine;"
+"in vec4 g_carPos;"
 "out vec3 v_texCoord;"
 "out vec4 v_color;"
 "out float v_fog;"
 "flat out vec4 v_combine;"
 "out float v_facing;"
+"out vec4 v_carPos;"
 "uniform mat4 u_transform;"
 "uniform float u_fogW[64];"
 "uniform float u_fogTable[64];"
@@ -66,6 +68,7 @@ static const char g_vertexShader[] = ""
 "    v_combine = g_combine;"
 "    v_facing = g_combine.p;"
 "    v_color = g_color;"
+"    v_carPos = g_carPos * vec4(1.25, 1.25, 1.25, 1.0) * g_texCoord.p;"
 "    v_fog = g_combine.q > 0.5 ? fogFactor(g_texCoord.p) : 0.0;"
 "    gl_Position = u_transform * vec4(g_position, 1.0);"
 "}";
@@ -85,6 +88,7 @@ static const char g_fragmentShader[] =
 "flat in vec4 v_combine;"
 "in float v_facing;"
 "in float v_fog;"
+"in vec4 v_carPos;"
 "layout (location=0) out vec4 o_color;"
 "uniform sampler2D u_texture;"
 "uniform vec3 u_fogColor;"
@@ -107,6 +111,13 @@ static const char g_fragmentShader[] =
 "uniform float u_carShine;"
 "uniform int u_paint;"        /* NFS_PAINT: 0 the game's gloss, 1 chrome, 2 matte, 3 iridescent, 4 candy, 5 pearl */
 "uniform int u_paintPass;"    /* 1 a car's body, 2 its reflection, 0 anything else */
+"uniform int u_vinyl;"        /* NFS_VINYLS: 0 none, 1 twin, 2 offset, 3 side, 4 single, 5 combo, 6 diagonal, 7 chevron */
+"uniform int u_vinylSymmetry;" /* 1 symmetric (mirrored across x=0), 0 asymmetric */
+"uniform vec3 u_vinylColor;"
+"uniform sampler2D u_paintMask;"
+"uniform sampler2D u_vinylAtlas;"
+"uniform int u_vinylLayerCount;"
+"uniform sampler2D u_vinylData;" /* 256x5 RGBA32F: row0=pos+scale, 1=norm+ang, 2=uvRect, 3=col+tint, 4=aspect+strip+sym+flip */
 "uniform float u_nightLift;"   /* the mirror's world at night: the composite's lift (u_nightLift there) */
 "uniform float u_haze;"
 "uniform float u_headlight;"
@@ -213,6 +224,144 @@ static const char g_fragmentShader[] =
 "    float blend = smoothstep(1.0, 0.6, rho);"
 "    if (blend >= 1.0) return sharp;"
 "    return mix(textureGrad(u_texture, uv, gx, gy), sharp, blend);"
+"}"
+"float vinylBand(float coord, float center, float halfWidth)"
+"{"
+"    float aa = max(fwidth(coord) * 0.75, 0.002);"
+"    return 1.0 - smoothstep(halfWidth - aa, halfWidth + aa, abs(coord - center));"
+"}"
+"float evalVinyl(int pattern, vec3 p, vec3 cn, int sym)"
+"{"
+"    float topWrap = smoothstep(0.75, 0.45, abs(cn.x)) * smoothstep(-0.62, -0.48, p.y);"
+"    float sideWrap = smoothstep(0.35, 0.65, abs(cn.x));"
+"    float sideOne = smoothstep(0.35, 0.65, -cn.x) * step(p.x, 0.05);"
+"    if (pattern == 1) {"
+"        float x = sym != 0 ? abs(p.x) : p.x;"
+"        float c = sym != 0 ? 0.165 : -0.165;"
+"        float pin = sym != 0 ? 0.31 : -0.31;"
+"        float s = max(vinylBand(x, c, 0.105), vinylBand(x, pin, 0.015));"
+"        return s * topWrap;"
+"    }"
+"    if (pattern == 2) {"
+"        float x = sym != 0 ? abs(p.x) : p.x;"
+"        float c = sym != 0 ? 0.24 : -0.24;"
+"        float pin = sym != 0 ? 0.075 : -0.075;"
+"        float s = max(vinylBand(x, c, 0.115), vinylBand(x, pin, 0.028));"
+"        return s * topWrap;"
+"    }"
+"    if (pattern == 3) {"
+"        float az = abs(p.z);"
+"        float zaa = max(fwidth(az) * 0.75, 0.004);"
+"        float zcap = 1.0 - smoothstep(0.88 - zaa, 0.88 + zaa, az);"
+"        float s = max(vinylBand(p.y, -0.22, 0.095), max(vinylBand(p.y, -0.075, 0.020), vinylBand(p.y, -0.365, 0.020)));"
+"        return s * zcap * (sym != 0 ? sideWrap : sideOne);"
+"    }"
+"    if (pattern == 4) {"
+"        float s = max(vinylBand(p.x, 0.0, 0.18), vinylBand(abs(p.x), 0.235, 0.020));"
+"        return s * topWrap;"
+"    }"
+"    if (pattern == 5) {"
+"        float top = vinylBand(abs(p.x), 0.165, 0.100) * topWrap;"
+"        float az = abs(p.z);"
+"        float zaa = max(fwidth(az) * 0.75, 0.004);"
+"        float zcap = 1.0 - smoothstep(0.88 - zaa, 0.88 + zaa, az);"
+"        float side = max(vinylBand(p.y, -0.22, 0.095), max(vinylBand(p.y, -0.075, 0.020), vinylBand(p.y, -0.365, 0.020))) * zcap * (sym != 0 ? sideWrap : sideOne);"
+"        return max(top, side);"
+"    }"
+"    if (pattern == 6) {"
+"        float coord = p.z * 0.85 + p.y * 0.52;"
+"        float s = max(vinylBand(coord, -0.30, 0.065), max(vinylBand(coord, -0.06, 0.050), vinylBand(coord, 0.16, 0.038)));"
+"        float ycap = smoothstep(-0.54, -0.49, p.y) * (1.0 - smoothstep(0.42, 0.47, p.y));"
+"        return s * ycap * (sym != 0 ? sideWrap : sideOne);"
+"    }"
+"    if (pattern == 7) {"
+"        float coord = p.z - (sym != 0 ? abs(p.x) : p.x) * 1.15;"
+"        float zaa = max(fwidth(p.z) * 0.75, 0.004);"
+"        float zgate = smoothstep(-0.35 - zaa, -0.35 + zaa, p.z);"
+"        float chev = max(vinylBand(coord, 0.28, 0.095), vinylBand(coord, 0.05, 0.055)) * zgate;"
+"        float center = vinylBand(p.x, 0.0, 0.028);"
+"        return max(chev, center) * topWrap;"
+"    }"
+"    return 0.0;"
+"}"
+"vec4 evalProjectedCopy(vec3 p, vec3 cn, vec3 anchor, vec3 anorm, float scale, float angle,"
+"                       vec4 uvRect, vec3 tint, float tintable, float isStrip, float aspect, float flipBits)"
+"{"
+"    vec3 aa = abs(anorm);"
+"    float face = 0.0;"
+"    vec2 uv01 = vec2(-1.0);"
+"    float endFade = 1.0;"
+"    float cs = cos(angle), sn = sin(angle);"
+"    if (aa.x >= 0.55) {"
+"        float sgn = anorm.x >= 0.0 ? 1.0 : -1.0;"
+"        face = smoothstep(0.32, 0.62, abs(cn.x)) * smoothstep(-0.08, 0.08, p.x * sgn);"
+"        if (isStrip > 0.5) {"
+"            float u = (1.0 - p.z) * 0.5;"
+"            if (sgn < 0.0) u = 1.0 - u;"
+"            float halfH = max(scale * 0.36, 0.035);"
+"            float v = 0.5 - (p.y - anchor.y) * 0.62 / (2.0 * halfH);"
+"            endFade = 1.0 - smoothstep(0.92, 0.99, abs(p.z));"
+"            uv01 = vec2(u, v);"
+"        } else {"
+"            float sideSign = sgn > 0.0 ? 1.0 : -1.0;"
+"            vec2 d = vec2((p.z - anchor.z) * 2.2 * sideSign, (p.y - anchor.y) * 0.62);"
+"            float rAng = angle * (sgn > 0.0 ? 1.0 : -1.0);"
+"            float rc = cos(rAng), rs = sin(rAng);"
+"            vec2 rot = vec2(d.x * rc - d.y * rs, d.x * rs + d.y * rc);"
+"            float span = max(scale * 0.68, 0.06);"
+"            float halfW = span * (aspect >= 1.0 ? 1.0 : max(aspect, 0.25));"
+"            float halfH = span * (aspect >= 1.0 ? 1.0 / max(aspect, 0.25) : 1.0);"
+"            uv01 = vec2(0.5 + rot.x / (2.0 * halfW), 0.5 - rot.y / (2.0 * halfH));"
+"        }"
+"    } else if (aa.z >= 0.72) {"
+"        float sgn = anorm.z >= 0.0 ? 1.0 : -1.0;"
+"        face = smoothstep(0.42, 0.72, abs(cn.z)) * smoothstep(-0.08, 0.08, p.z * sgn);"
+"        if (isStrip > 0.5) {"
+"            float u = 0.5 + p.x * 0.5;"
+"            float halfH = max(scale * 0.36, 0.035);"
+"            float v = 0.5 - (p.y - anchor.y) * 0.62 / (2.0 * halfH);"
+"            endFade = 1.0 - smoothstep(0.92, 0.99, abs(p.x));"
+"            uv01 = vec2(u, v);"
+"        } else {"
+"            float frontSign = sgn >= 0.0 ? 1.0 : -1.0;"
+"            vec2 d = vec2((p.x - anchor.x) * frontSign, (p.y - anchor.y) * 0.62);"
+"            vec2 rot = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);"
+"            float span = max(scale * 0.62, 0.06);"
+"            float halfW = span * (aspect >= 1.0 ? 1.0 : max(aspect, 0.25));"
+"            float halfH = span * (aspect >= 1.0 ? 1.0 / max(aspect, 0.25) : 1.0);"
+"            uv01 = vec2(0.5 + rot.x / (2.0 * halfW), 0.5 - rot.y / (2.0 * halfH));"
+"        }"
+"    } else {"
+"        face = smoothstep(0.76, 0.42, abs(cn.x)) * smoothstep(-0.62, -0.46, p.y) * smoothstep(0.28, 0.56, abs(cn.y));"
+"        if (isStrip > 0.5) {"
+"            float u = (1.0 - p.z) * 0.5;"
+"            float halfW = max(scale * 0.45, 0.035);"
+"            float v = 0.5 + (p.x - anchor.x) / (2.0 * halfW);"
+"            endFade = 1.0 - smoothstep(0.94, 0.995, abs(p.z));"
+"            uv01 = vec2(u, v);"
+"        } else {"
+"            vec2 d = vec2(p.x - anchor.x, (p.z - anchor.z) * 2.2);"
+"            vec2 rot = vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);"
+"            float span = max(scale * 0.70, 0.06);"
+"            float halfW = span * (aspect >= 1.0 ? 1.0 : max(aspect, 0.25));"
+"            float halfH = span * (aspect >= 1.0 ? 1.0 / max(aspect, 0.25) : 1.0);"
+"            uv01 = vec2(0.5 + rot.x / (2.0 * halfW), 0.5 + rot.y / (2.0 * halfH));"
+"        }"
+"    }"
+"    if (face <= 0.001 || endFade <= 0.001) return vec4(0.0);"
+"    if (uv01.x < 0.0 || uv01.x > 1.0 || uv01.y < 0.0 || uv01.y > 1.0) return vec4(0.0);"
+"    float edgeMask = 1.0;"
+"    vec2 aaUv = max(fwidth(uv01), vec2(0.002));"
+"    edgeMask *= smoothstep(0.0, aaUv.x, uv01.x) * smoothstep(0.0, aaUv.x, 1.0 - uv01.x);"
+"    edgeMask *= smoothstep(0.0, aaUv.y, uv01.y) * smoothstep(0.0, aaUv.y, 1.0 - uv01.y);"
+"    vec2 suv = uv01;"
+"    if (mod(floor(flipBits + 0.5), 2.0) > 0.5) suv.x = 1.0 - suv.x;"
+"    if (flipBits >= 1.5) suv.y = 1.0 - suv.y;"
+"    vec2 auv = mix(uvRect.xy, uvRect.zw, clamp(suv, vec2(0.002), vec2(0.998)));"
+"    vec4 tex = texture(u_vinylAtlas, auv);"
+"    vec3 rgb = tintable > 0.5 ? tint : tex.rgb;"
+"    float a = tex.a * face * endFade * edgeMask;"
+"    return vec4(rgb, a);"
 "}"
 "void main()"
 "{"
@@ -421,6 +570,45 @@ static const char g_fragmentShader[] =
  * x in the view (envMapLoop), says which -- most towards the edges, where the
  * body turns from the eye, and softly over the flats; with a soft gloss on it.  Added, the pale tints only
  * whitened a light car (2026-11-26); a factor recolours it. */
+"    if ((u_vinylLayerCount > 0 || u_vinyl > 0) && u_paintPass == 1 && v_combine.s > 0.5) {"
+"        vec4 carP = v_carPos / max(v_texCoord.p, 1e-6);"
+"        if (carP.w > 0.5) {"
+"            vec2 maskSample = texture(u_paintMask, uv).rg;"
+"            float paintMask = smoothstep(0.42, 0.62, maskSample.r);"
+"            if (paintMask > 0.001) {"
+"                vec3 phys = carP.xyz * vec3(1.0, 0.62, 2.2);"
+"                vec3 n = cross(dFdx(phys), dFdy(phys));"
+"                vec3 cn = dot(n, n) > 1e-12 ? normalize(n) : vec3(0.0, 1.0, 0.0);"
+"                float panelShade = mix(1.0, maskSample.g * 1.25, 0.65);"
+"                if (u_vinylLayerCount > 0) {"
+"                    for (int li = 0; li < u_vinylLayerCount; ++li) {"
+"                        if (li >= 256) break;"
+"                        vec4 a = texelFetch(u_vinylData, ivec2(li, 0), 0);"
+"                        vec4 b = texelFetch(u_vinylData, ivec2(li, 1), 0);"
+"                        vec4 c = texelFetch(u_vinylData, ivec2(li, 2), 0);"
+"                        vec4 d = texelFetch(u_vinylData, ivec2(li, 3), 0);"
+"                        vec4 e = texelFetch(u_vinylData, ivec2(li, 4), 0);"
+"                        vec4 s1 = evalProjectedCopy(carP.xyz, cn, a.xyz, b.xyz, a.w, b.w, c, d.rgb, d.w, e.y, e.x, e.w);"
+"                        if (s1.a > 0.002)"
+"                            color.rgb = mix(color.rgb, s1.rgb * panelShade * v_color.rgb, s1.a * paintMask);"
+"                        if (e.z > 0.5 && (abs(a.x) >= 0.025 || abs(b.x) >= 0.55)) {"
+"                            vec3 ma = vec3(-a.x, a.y, a.z);"
+"                            vec3 mb = vec3(-b.x, b.y, b.z);"
+"                            vec4 s2 = evalProjectedCopy(carP.xyz, cn, ma, mb, a.w, -b.w, c, d.rgb, d.w, e.y, e.x, e.w);"
+"                            if (s2.a > 0.002)"
+"                                color.rgb = mix(color.rgb, s2.rgb * panelShade * v_color.rgb, s2.a * paintMask);"
+"                        }"
+"                    }"
+"                } else {"
+"                    float stripe = evalVinyl(u_vinyl, carP.xyz, cn, u_vinylSymmetry);"
+"                    if (stripe > 0.001) {"
+"                        vec3 vinylLit = u_vinylColor * panelShade * v_color.rgb;"
+"                        color.rgb = mix(color.rgb, vinylLit, stripe * paintMask);"
+"                    }"
+"                }"
+"            }"
+"        }"
+"    }"
 "    vec3 chrome = vec3(-1.0);"
 "    if (u_paint != 0 && u_paintPass != 0) {"
 "        float luma = dot(color.rgb, vec3(0.299, 0.587, 0.114));"
@@ -904,6 +1092,7 @@ struct ThrashDraw
     std::vector<ThrashRenderer::BackdropPass> backdropPasses;
     std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
     std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
+    std::vector<std::vector<ThrashVinylLayer>> vinylLayerSets;
     std::vector<std::array<float, 64>>  fogTables;
     float                               fogColor[3];
     float                               wetness;
@@ -934,6 +1123,129 @@ static void fogW(float (&w)[64])
 {
     for (int i = 0; i < 64; ++i)
         w[i] = float(std::pow(2.0, 3.0 + double(i >> 2)) / double(8 - (i & 3)));
+}
+
+static bool parseVinylColor(const char* name, float (&rgb)[3])
+{
+    if (!name || !*name || SDL_strcasecmp(name, "auto") == 0)
+        return false;
+    if (SDL_strcasecmp(name, "white") == 0) { rgb[0] = 0.94f; rgb[1] = 0.94f; rgb[2] = 0.92f; return true; }
+    if (SDL_strcasecmp(name, "black") == 0) { rgb[0] = 0.10f; rgb[1] = 0.10f; rgb[2] = 0.12f; return true; }
+    if (SDL_strcasecmp(name, "red") == 0) { rgb[0] = 0.85f; rgb[1] = 0.12f; rgb[2] = 0.10f; return true; }
+    if (SDL_strcasecmp(name, "blue") == 0) { rgb[0] = 0.10f; rgb[1] = 0.34f; rgb[2] = 0.88f; return true; }
+    if (SDL_strcasecmp(name, "gold") == 0 || SDL_strcasecmp(name, "yellow") == 0)
+        { rgb[0] = 0.95f; rgb[1] = 0.78f; rgb[2] = 0.15f; return true; }
+    if (SDL_strcasecmp(name, "silver") == 0 || SDL_strcasecmp(name, "grey") == 0 || SDL_strcasecmp(name, "gray") == 0)
+        { rgb[0] = 0.75f; rgb[1] = 0.77f; rgb[2] = 0.80f; return true; }
+    if (SDL_strcasecmp(name, "orange") == 0) { rgb[0] = 0.96f; rgb[1] = 0.42f; rgb[2] = 0.08f; return true; }
+    if (SDL_strcasecmp(name, "green") == 0) { rgb[0] = 0.12f; rgb[1] = 0.72f; rgb[2] = 0.24f; return true; }
+    if (SDL_strcasecmp(name, "cyan") == 0) { rgb[0] = 0.10f; rgb[1] = 0.82f; rgb[2] = 0.90f; return true; }
+    if (name[0] == '#' && SDL_strlen(name) == 7)
+    {
+        auto hexVal = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        int vals[6];
+        for (int i = 0; i < 6; ++i)
+        {
+            vals[i] = hexVal(name[1 + i]);
+            if (vals[i] < 0) return false;
+        }
+        rgb[0] = float((vals[0] << 4) | vals[1]) / 255.0f;
+        rgb[1] = float((vals[2] << 4) | vals[3]) / 255.0f;
+        rgb[2] = float((vals[4] << 4) | vals[5]) / 255.0f;
+        return true;
+    }
+    return false;
+}
+
+static void parseVinylConfig(bool& enabled, int& pattern, bool& symmetry, bool& customColor, float (&rgb)[3],
+                             std::string& label)
+{
+    enabled = true;
+    pattern = 0;
+    symmetry = true;
+    customColor = false;
+    rgb[0] = 0.94f; rgb[1] = 0.94f; rgb[2] = 0.92f;
+    label = "menu (none)";
+    const char* env = SDL_getenv("NFS_VINYLS");
+    if (!env || !*env)
+        return;
+    std::string raw(env);
+    std::string patPart = raw;
+    std::string colPart;
+    std::string symPart;
+    const std::size_t colon1 = raw.find(':');
+    if (colon1 != std::string::npos)
+    {
+        patPart = raw.substr(0, colon1);
+        const std::size_t colon2 = raw.find(':', colon1 + 1);
+        if (colon2 != std::string::npos)
+        {
+            colPart = raw.substr(colon1 + 1, colon2 - colon1 - 1);
+            symPart = raw.substr(colon2 + 1);
+        }
+        else
+        {
+            colPart = raw.substr(colon1 + 1);
+        }
+    }
+    if (SDL_strcasecmp(patPart.c_str(), "0") == 0 || SDL_strcasecmp(patPart.c_str(), "off") == 0
+        || SDL_strcasecmp(patPart.c_str(), "false") == 0)
+    { enabled = false; pattern = 0; label = "off"; return; }
+    if (patPart.empty() || SDL_strcasecmp(patPart.c_str(), "1") == 0 || SDL_strcasecmp(patPart.c_str(), "on") == 0)
+    { pattern = 0; label = "menu (none)"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "none") == 0)
+    { pattern = 0; label = "none"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "dual") == 0 || SDL_strcasecmp(patPart.c_str(), "twin") == 0)
+    { pattern = 1; label = "twin"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "offset") == 0 || SDL_strcasecmp(patPart.c_str(), "asym") == 0
+             || SDL_strcasecmp(patPart.c_str(), "asymmetric") == 0)
+    { pattern = 2; symmetry = false; label = "offset"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "side") == 0 || SDL_strcasecmp(patPart.c_str(), "rocker") == 0
+             || SDL_strcasecmp(patPart.c_str(), "sill") == 0)
+    { pattern = 3; label = "side"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "single") == 0 || SDL_strcasecmp(patPart.c_str(), "center") == 0
+             || SDL_strcasecmp(patPart.c_str(), "broad") == 0)
+    { pattern = 4; label = "single"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "combo") == 0 || SDL_strcasecmp(patPart.c_str(), "racing") == 0
+             || SDL_strcasecmp(patPart.c_str(), "rally") == 0 || SDL_strcasecmp(patPart.c_str(), "full") == 0)
+    { pattern = 5; label = "combo"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "diagonal") == 0 || SDL_strcasecmp(patPart.c_str(), "slash") == 0
+             || SDL_strcasecmp(patPart.c_str(), "drift") == 0)
+    { pattern = 6; label = "diagonal"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "chevron") == 0 || SDL_strcasecmp(patPart.c_str(), "hood") == 0
+             || SDL_strcasecmp(patPart.c_str(), "v") == 0)
+    { pattern = 7; label = "chevron"; }
+    else if (SDL_strcasecmp(patPart.c_str(), "random") == 0 || SDL_strcasecmp(patPart.c_str(), "mix") == 0
+             || SDL_strcasecmp(patPart.c_str(), "all") == 0)
+    { pattern = 8; label = "random"; }
+    if (!colPart.empty())
+    {
+        if (SDL_strcasecmp(colPart.c_str(), "sym") == 0 || SDL_strcasecmp(colPart.c_str(), "symon") == 0)
+            symmetry = true;
+        else if (SDL_strcasecmp(colPart.c_str(), "asym") == 0 || SDL_strcasecmp(colPart.c_str(), "symoff") == 0)
+            symmetry = false;
+        else
+        {
+            customColor = parseVinylColor(colPart.c_str(), rgb);
+            if (customColor)
+                label += ":" + colPart;
+        }
+    }
+    if (!symPart.empty())
+    {
+        if (SDL_strcasecmp(symPart.c_str(), "sym") == 0 || SDL_strcasecmp(symPart.c_str(), "on") == 0
+            || SDL_strcasecmp(symPart.c_str(), "1") == 0)
+            symmetry = true;
+        else if (SDL_strcasecmp(symPart.c_str(), "asym") == 0 || SDL_strcasecmp(symPart.c_str(), "off") == 0
+                 || SDL_strcasecmp(symPart.c_str(), "0") == 0)
+            symmetry = false;
+        label += symmetry ? ":sym" : ":asym";
+    }
 }
 
 ThrashRenderer::ThrashRenderer(Renderer* renderer)
@@ -977,8 +1289,11 @@ ThrashRenderer::ThrashRenderer(Renderer* renderer)
 {
     m_fogColor[0] = m_fogColor[1] = m_fogColor[2] = 0.f;
     m_fogTables.assign(1, std::array<float, 64>());
+    std::string vinylLabel;
+    parseVinylConfig(m_vinylsEnabled, m_vinylPattern, m_vinylSymmetry, m_vinylCustomColor, m_vinylColor, vinylLabel);
     glthread::post(m_renderer, [this]() { initGl(); });
     glthread::finish();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] car vinyls: %s", vinylLabel.c_str());
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] native THRASH renderer: a texture of OpenGL's for each of the game's");
 }
 
@@ -991,6 +1306,16 @@ ThrashRenderer::~ThrashRenderer()
             if (texture)
                 glDeleteTextures(1, &texture);
         m_glTextures.clear();
+        for (unsigned int& mask : m_glPaintMasks)
+            if (mask)
+                glDeleteTextures(1, &mask);
+        m_glPaintMasks.clear();
+        if (m_dummyPaintMask)
+            glDeleteTextures(1, &m_dummyPaintMask);
+        if (m_vinylAtlas)
+            glDeleteTextures(1, &m_vinylAtlas);
+        if (m_vinylDataTex)
+            glDeleteTextures(1, &m_vinylDataTex);
         glDeleteSamplers(4, m_samplers);
         if (m_reflection)
             glDeleteTextures(1, &m_reflection);
@@ -1247,6 +1572,13 @@ void ThrashRenderer::initGl()
     glUniform1f(m_locations.carShine, 0.0f);
     glUniform1i(m_locations.paint, m_paint);
     glUniform1i(m_locations.paintPass, 0);
+    glUniform1i(m_locations.vinyl, 0);
+    glUniform1i(m_locations.vinylSymmetry, m_vinylSymmetry ? 1 : 0);
+    glUniform3f(m_locations.vinylColor, m_vinylColor[0], m_vinylColor[1], m_vinylColor[2]);
+    glUniform1i(m_locations.paintMask, 5);
+    glUniform1i(m_locations.vinylAtlas, 6);
+    glUniform1i(m_locations.vinylData, 7);
+    glUniform1i(m_locations.vinylLayerCount, 0);
     glUniform1f(m_locations.haze, 0.0f);
     glUniform1i(m_locations.sky, 3);
     glUniform1f(m_locations.headlight, 0.0f);
@@ -1257,6 +1589,19 @@ void ThrashRenderer::initGl()
     glUniform1i(m_locations.reflection, 2);
     glUniform1f(m_locations.wet, 0.0f);
     glUseProgram(0);
+    {
+        const x86::reg8 dummy[2] = { 0, 204 };
+        glGenTextures(1, &m_dummyPaintMask);
+        glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, 1, 1, 0, GL_RG, GL_UNSIGNED_BYTE, dummy);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     initPost();
 }
 
@@ -1313,6 +1658,7 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.color = glGetAttribLocation(m_program, "g_color");
     m_locations.texCoord = glGetAttribLocation(m_program, "g_texCoord");
     m_locations.combine = glGetAttribLocation(m_program, "g_combine");
+    m_locations.carPos = glGetAttribLocation(m_program, "g_carPos");
     // The leaves' depth (g_leafFragmentShader): the same corners, at the same places.
     {
         const GLuint leafVertex = compileShader(GL_VERTEX_SHADER, "", g_leafVertexShader);
@@ -1373,6 +1719,18 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.carShine = glGetUniformLocation(m_program, "u_carShine");
     m_locations.paint = glGetUniformLocation(m_program, "u_paint");
     m_locations.paintPass = glGetUniformLocation(m_program, "u_paintPass");
+    m_locations.vinyl = glGetUniformLocation(m_program, "u_vinyl");
+    m_locations.vinylSymmetry = glGetUniformLocation(m_program, "u_vinylSymmetry");
+    m_locations.vinylColor = glGetUniformLocation(m_program, "u_vinylColor");
+    m_locations.paintMask = glGetUniformLocation(m_program, "u_paintMask");
+    m_locations.vinylAtlas = glGetUniformLocation(m_program, "u_vinylAtlas");
+    m_locations.vinylData = glGetUniformLocation(m_program, "u_vinylData");
+    m_locations.vinylLayerCount = glGetUniformLocation(m_program, "u_vinylLayerCount");
+    if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "[VINYL] shader locs carPos=%d vinyl=%d vinylColor=%d paintMask=%d atlas=%d layerCount=%d data=%d",
+                    m_locations.carPos, m_locations.vinyl, m_locations.vinylColor, m_locations.paintMask,
+                    m_locations.vinylAtlas, m_locations.vinylLayerCount, m_locations.vinylData);
     m_locations.nightLift = glGetUniformLocation(m_program, "u_nightLift");
     m_locations.haze = glGetUniformLocation(m_program, "u_haze");
     m_locations.headlight = glGetUniformLocation(m_program, "u_headlight");
@@ -2068,6 +2426,29 @@ void ThrashRenderer::flush()
     batch.car = m_carSurface || (!m_textureShadow && (m_textureFormat == TF_ARGB_8888 || m_textureFormat == TF_ARGB_4444));
     batch.carBody = m_carSurface;
     batch.paint = m_carSurface ? m_carPaint : -1;
+    batch.vinyl = (m_vinylsEnabled && m_carSurface) ? (m_carVinyl > 0 ? m_carVinyl : m_vinylPattern) : 0;
+    batch.vinylSymmetry = m_vinylSymmetry;
+    batch.vinylCustomColor = m_vinylCustomColor;
+    batch.vinylColor[0] = m_vinylColor[0];
+    batch.vinylColor[1] = m_vinylColor[1];
+    batch.vinylColor[2] = m_vinylColor[2];
+    if (m_vinylsEnabled && m_carSurface && m_vinylLayerCount > 0)
+    {
+        if (m_vinylLayerSetDirty || m_vinylLayerSets.empty())
+        {
+            m_vinylLayerSets.push_back(m_vinylLayers);
+            m_vinylLayerSetDirty = false;
+        }
+        batch.vinylLayerSet = int(m_vinylLayerSets.size()) - 1;
+        batch.vinylLayerCount = m_vinylLayerCount;
+    }
+    else
+    {
+        batch.vinylLayerSet = -1;
+        batch.vinylLayerCount = 0;
+    }
+    batch.hasPaintMask = m_textureHasPaintMask;
+    batch.bodyLuma = m_textureBodyLuma;
     batch.decal = m_textureShadow;
     batch.light = m_textureLight;
     batch.wetLight = m_textureWetStreak;
@@ -2082,6 +2463,10 @@ void ThrashRenderer::flush()
     {
         batch.car = batch.carBody = batch.carShine = false;
         batch.paint = -1;
+        batch.vinyl = 0;
+        batch.vinylLayerSet = -1;
+        batch.vinylLayerCount = 0;
+        batch.hasPaintMask = false;
         batch.decal = batch.light = batch.wetLight = batch.pool = batch.skid = batch.sign = batch.glass
             = batch.skipDraw = false;
         batch.leaves = false;
@@ -2251,6 +2636,9 @@ void ThrashRenderer::renderPending()
     draw->backdropPasses.swap(m_backdropPasses);
     draw->modelInstances.swap(m_modelInstances);
     draw->modelGroups.swap(m_modelGroups);
+    draw->vinylLayerSets.swap(m_vinylLayerSets);
+    m_vinylLayerSets.clear();
+    m_vinylLayerSetDirty = true;
     m_modelGroupStart = 0;
     draw->fogTables = m_fogTables;
     std::copy(m_fogColor, m_fogColor + 3, draw->fogColor);
@@ -6031,6 +6419,12 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     glVertexAttribPointer(m_locations.combine, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(ThrashVertex),
                           (const void*)offsetof(ThrashVertex, combine));
     glEnableVertexAttribArray(m_locations.combine);
+    if (m_locations.carPos >= 0)
+    {
+        glVertexAttribPointer(m_locations.carPos, 4, GL_SHORT, GL_TRUE, sizeof(ThrashVertex),
+                              (const void*)offsetof(ThrashVertex, carPos));
+        glEnableVertexAttribArray(m_locations.carPos);
+    }
     glUniform3f(m_locations.fogColor, draw.fogColor[0], draw.fogColor[1], draw.fogColor[2]);
     glUniform1f(m_locations.alphaRef, draw.alphaTestRef);
     glUniform3i(m_locations.chromaKeyColor, GLint(draw.chromaKeyColor >> 16 & 0xff),
@@ -6040,6 +6434,80 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     int fogTable = -1;
     const Batch* previous = nullptr;
     bool scissor = false;
+    int vinylSet = -1;
+    int vinylSymSet = -1;
+    int vinylLayerCountSet = -1;
+    int vinylLayerSetBound = -1;
+    unsigned int maskBound = 0;
+    bool vinylAtlasBound = false;
+    auto ensureVinylAtlas = [&]() -> unsigned int {
+        if (!m_vinylAtlasTried)
+        {
+            m_vinylAtlasTried = true;
+            const char* basePath = SDL_GetBasePath();
+            if (basePath)
+            {
+                const std::string path = std::string(basePath) + "assets/vinyls/vinyl-atlas.png";
+                SDL_Surface* loaded = SDL_LoadPNG(path.c_str());
+                if (loaded)
+                {
+                    SDL_Surface* rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
+                    SDL_DestroySurface(loaded);
+                    if (rgba)
+                    {
+                        std::vector<x86::reg8> pixels(std::size_t(rgba->w) * rgba->h * 4);
+                        for (int y = 0; y < rgba->h; ++y)
+                            std::memcpy(pixels.data() + std::size_t(y) * rgba->w * 4,
+                                        static_cast<const x86::reg8*>(rgba->pixels) + std::size_t(y) * rgba->pitch,
+                                        std::size_t(rgba->w) * 4);
+                        glGenTextures(1, &m_vinylAtlas);
+                        glBindTexture(GL_TEXTURE_2D, m_vinylAtlas);
+                        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rgba->w, rgba->h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                                     pixels.data());
+                        glGenerateMipmap(GL_TEXTURE_2D);
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                        glBindTexture(GL_TEXTURE_2D, 0);
+                        SDL_LogInfo(SDL_LOG_CATEGORY_RENDER, "[VINYL] Loaded decal atlas %s (%dx%d)",
+                                    path.c_str(), rgba->w, rgba->h);
+                        SDL_DestroySurface(rgba);
+                    }
+                }
+                else
+                {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "[VINYL] Decal atlas not found at %s: %s",
+                                path.c_str(), SDL_GetError());
+                }
+            }
+        }
+        return m_vinylAtlas;
+    };
+    auto ensureVinylDataTex = [&]() -> unsigned int {
+        if (!m_vinylDataTex)
+        {
+            glGenTextures(1, &m_vinylDataTex);
+            glBindTexture(GL_TEXTURE_2D, m_vinylDataTex);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kVinylDataTexWidth, 5, 0, GL_RGBA, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        return m_vinylDataTex;
+    };
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+    glBindSampler(5, 0);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+    glBindSampler(6, 0);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+    glBindSampler(7, 0);
+    glActiveTexture(GL_TEXTURE0);
     if (m_detailTexture)
     {
         glActiveTexture(GL_TEXTURE1);
@@ -6159,6 +6627,10 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             leafMaskSet = false;
             hazeSet = -1.0f;
             liftSet = 0.0f;
+            vinylAtlasBound = false;
+            vinylLayerCountSet = -1;
+            vinylLayerSetBound = -1;
+            maskBound = 0;
         }
     };
     auto runModelGroups = [&](x86::reg32 atBatch) {
@@ -6172,10 +6644,20 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             leafMaskSet = false;
             hazeSet = -1.0f;
             liftSet = 0.0f;
+            vinylAtlasBound = false;
+            vinylLayerCountSet = -1;
+            vinylLayerSetBound = -1;
+            maskBound = 0;
         }
     };
     runBackdropPasses(0);
     runModelGroups(0);
+    static const bool s_vinylTrace = []() {
+        const char* env = SDL_getenv("NFS_VINYLS_TRACE");
+        return env && *env && SDL_strcmp(env, "0") != 0;
+    }();
+    static int s_vinylFrame = 0;
+    static int s_vinylCarBody = 0, s_vinylCarBase = 0, s_vinylWithMask = 0, s_vinylActive = 0, s_vinylGlTex = 0;
     for (std::size_t bi = 0; bi < draw.batches.size(); ++bi)
     {
         const Batch& batch = draw.batches[bi];
@@ -6267,6 +6749,16 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                     previous = nullptr;   // every state set again below
                     scissor = false;
                     fogTable = -1;
+                    vinylSet = -1;
+                    vinylSymSet = -1;
+                    vinylLayerCountSet = -1;
+                    vinylLayerSetBound = -1;
+                    vinylAtlasBound = false;
+                    maskBound = 0;
+                    glActiveTexture(GL_TEXTURE5);
+                    glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+                    glBindSampler(5, 0);
+                    glActiveTexture(GL_TEXTURE0);
                     glUniform1i(m_locations.leafMaskOn, 0);
                     leafMaskSet = false;
                     // The HUD and the mirror at the frame's own size (NFS_RENDER_SCALE).
@@ -6325,6 +6817,129 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glUniform1i(m_locations.paint, paint);
         if (!previous || batch.carBody != previous->carBody || batch.alphaBlend != previous->alphaBlend)
             glUniform1i(m_locations.paintPass, !batch.carBody ? 0 : batch.alphaBlend ? 1 : 2);
+        const int layerCount = (m_vinylsEnabled && batch.carBody && batch.alphaBlend && batch.hasPaintMask
+                                && batch.vinylLayerSet >= 0 && batch.vinylLayerCount > 0
+                                && std::size_t(batch.vinylLayerSet) < draw.vinylLayerSets.size())
+                                   ? std::min(batch.vinylLayerCount, int(draw.vinylLayerSets[std::size_t(batch.vinylLayerSet)].size()))
+                                   : 0;
+        const int vinyl = (m_vinylsEnabled && batch.carBody && batch.alphaBlend && batch.hasPaintMask
+                           && layerCount == 0 && batch.vinyl > 0) ? batch.vinyl : 0;
+        if (s_vinylTrace)
+        {
+            if (batch.carBody) ++s_vinylCarBody;
+            if (batch.carBody && batch.alphaBlend) ++s_vinylCarBase;
+            if (batch.carBody && batch.hasPaintMask) ++s_vinylWithMask;
+            if (vinyl > 0 || layerCount > 0) ++s_vinylActive;
+            if ((vinyl > 0 || layerCount > 0) && batch.texture < m_glPaintMasks.size() && m_glPaintMasks[batch.texture])
+                ++s_vinylGlTex;
+        }
+        if (!previous || layerCount != vinylLayerCountSet)
+        {
+            glUniform1i(m_locations.vinylLayerCount, layerCount);
+            vinylLayerCountSet = layerCount;
+        }
+        if (layerCount > 0)
+        {
+            if (!vinylAtlasBound)
+            {
+                const unsigned int atlasTex = ensureVinylAtlas();
+                const unsigned int dataTex = ensureVinylDataTex();
+                glActiveTexture(GL_TEXTURE6);
+                glBindTexture(GL_TEXTURE_2D, atlasTex ? atlasTex : m_dummyPaintMask);
+                glBindSampler(6, 0);
+                glActiveTexture(GL_TEXTURE7);
+                glBindTexture(GL_TEXTURE_2D, dataTex);
+                glBindSampler(7, 0);
+                glActiveTexture(GL_TEXTURE0);
+                vinylAtlasBound = true;
+            }
+            if (batch.vinylLayerSet != vinylLayerSetBound)
+            {
+                const auto& layers = draw.vinylLayerSets[std::size_t(batch.vinylLayerSet)];
+                const int uploadCount = std::min(layerCount, kVinylDataTexWidth);
+                std::vector<float> rows(std::size_t(uploadCount) * 4 * 5);
+                float* rowA = rows.data();
+                float* rowB = rowA + std::size_t(uploadCount) * 4;
+                float* rowC = rowB + std::size_t(uploadCount) * 4;
+                float* rowD = rowC + std::size_t(uploadCount) * 4;
+                float* rowE = rowD + std::size_t(uploadCount) * 4;
+                for (int li = 0; li < uploadCount; ++li)
+                {
+                    const auto& l = layers[std::size_t(li)];
+                    rowA[li * 4 + 0] = l.pos[0];
+                    rowA[li * 4 + 1] = l.pos[1];
+                    rowA[li * 4 + 2] = l.pos[2];
+                    rowA[li * 4 + 3] = l.scale;
+                    rowB[li * 4 + 0] = l.normal[0];
+                    rowB[li * 4 + 1] = l.normal[1];
+                    rowB[li * 4 + 2] = l.normal[2];
+                    rowB[li * 4 + 3] = l.angle;
+                    rowC[li * 4 + 0] = l.uvRect[0];
+                    rowC[li * 4 + 1] = l.uvRect[1];
+                    rowC[li * 4 + 2] = l.uvRect[2];
+                    rowC[li * 4 + 3] = l.uvRect[3];
+                    rowD[li * 4 + 0] = l.color[0];
+                    rowD[li * 4 + 1] = l.color[1];
+                    rowD[li * 4 + 2] = l.color[2];
+                    rowD[li * 4 + 3] = l.tintable ? 1.0f : 0.0f;
+                    rowE[li * 4 + 0] = l.aspect;
+                    rowE[li * 4 + 1] = l.strip ? 1.0f : 0.0f;
+                    rowE[li * 4 + 2] = l.symmetry ? 1.0f : 0.0f;
+                    rowE[li * 4 + 3] = float((l.mirrorX ? 1 : 0) | (l.flipY ? 2 : 0));
+                }
+                glActiveTexture(GL_TEXTURE7);
+                glBindTexture(GL_TEXTURE_2D, ensureVinylDataTex());
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, uploadCount, 5, GL_RGBA, GL_FLOAT, rows.data());
+                glActiveTexture(GL_TEXTURE0);
+                vinylLayerSetBound = batch.vinylLayerSet;
+            }
+            const unsigned int wantedMask = (batch.texture < m_glPaintMasks.size() && m_glPaintMasks[batch.texture])
+                                                ? m_glPaintMasks[batch.texture] : m_dummyPaintMask;
+            if (!previous || wantedMask != maskBound || batch.wrapS != previous->wrapS || batch.wrapT != previous->wrapT)
+            {
+                glActiveTexture(GL_TEXTURE5);
+                glBindTexture(GL_TEXTURE_2D, wantedMask);
+                if (wantedMask == m_dummyPaintMask)
+                    glBindSampler(5, 0);
+                else
+                    glBindSampler(5, m_samplers[(batch.wrapS ? 1 : 0) + (batch.wrapT ? 2 : 0)]);
+                glActiveTexture(GL_TEXTURE0);
+                maskBound = wantedMask;
+            }
+        }
+        if (!previous || vinyl != vinylSet)
+        {
+            glUniform1i(m_locations.vinyl, vinyl);
+            vinylSet = vinyl;
+        }
+        if (vinyl > 0)
+        {
+            const int sym = batch.vinylSymmetry ? 1 : 0;
+            if (!previous || sym != vinylSymSet)
+            {
+                glUniform1i(m_locations.vinylSymmetry, sym);
+                vinylSymSet = sym;
+            }
+            if (batch.vinylCustomColor)
+                glUniform3f(m_locations.vinylColor, batch.vinylColor[0], batch.vinylColor[1], batch.vinylColor[2]);
+            else if (batch.bodyLuma > 0.50f)
+                glUniform3f(m_locations.vinylColor, 0.10f, 0.10f, 0.12f);
+            else
+                glUniform3f(m_locations.vinylColor, 0.94f, 0.94f, 0.92f);
+            const unsigned int wantedMask = (batch.texture < m_glPaintMasks.size() && m_glPaintMasks[batch.texture])
+                                                ? m_glPaintMasks[batch.texture] : m_dummyPaintMask;
+            if (!previous || wantedMask != maskBound || batch.wrapS != previous->wrapS || batch.wrapT != previous->wrapT)
+            {
+                glActiveTexture(GL_TEXTURE5);
+                glBindTexture(GL_TEXTURE_2D, wantedMask);
+                if (wantedMask == m_dummyPaintMask)
+                    glBindSampler(5, 0);
+                else
+                    glBindSampler(5, m_samplers[(batch.wrapS ? 1 : 0) + (batch.wrapT ? 2 : 0)]);
+                glActiveTexture(GL_TEXTURE0);
+                maskBound = wantedMask;
+            }
+        }
         if (!previous || batch.sharpen != previous->sharpen)
             glUniform1i(m_locations.sharpen, batch.sharpen && m_sharpen && !without(kPerfSharpen) ? 1 : 0);
         if (batch.fogTable != fogTable)
@@ -6537,6 +7152,10 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindSampler(0, 0);
+    if (s_vinylTrace && ++s_vinylFrame == 120)
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "[VINYL] frame=120 totals carBody=%d carBase=%d withMask=%d active=%d glTex=%d",
+                    s_vinylCarBody, s_vinylCarBase, s_vinylWithMask, s_vinylActive, s_vinylGlTex);
 }
 
 void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
@@ -7087,6 +7706,8 @@ void ThrashRenderer::swap()
                 m_batches.clear();
                 m_modelInstances.clear();
                 m_modelGroups.clear();
+                m_vinylLayerSets.clear();
+                m_vinylLayerSetDirty = true;
                 m_modelGroupStart = 0;
                 m_vertexCount = 0;
                 m_fogTables.front() = m_fogTables[m_fogTableIndex];
@@ -7112,7 +7733,7 @@ void ThrashRenderer::swap()
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
     for (std::size_t k = 0; k < overlays.size(); ++k)
     {
-        if (m_raceView || k == OverlayMenu)
+        if (m_raceView || k == OverlayMenu || k == OverlayVinylMenu)
             overlays[k] = m_overlays[k];
         if (m_overlayOneFrame[k])
             m_overlays[k].reset();
@@ -7158,7 +7779,7 @@ void ThrashRenderer::swap()
             sceneUp(frameW, frameH);
         // Over the HUD, after the reflection was taken of the frame without it.
         gputimer::mark("HUD");
-        if (m_sceneDrawn || overlays[OverlayMenu])
+        if (m_sceneDrawn || overlays[OverlayMenu] || overlays[OverlayVinylMenu])
             drawOverlays(overlays, frameW, frameH);
         gputimer::mark("overlays");
         m_gpuFrameBegun = false;
@@ -7314,6 +7935,60 @@ void ThrashRenderer::setCarPaint(int paint)
     }
 }
 
+void ThrashRenderer::setCarVinyl(int pattern)
+{
+    if (pattern != m_carVinyl)
+    {
+        flush();
+        m_carVinyl = pattern;
+    }
+}
+
+void ThrashRenderer::setVinylStyle(int pattern, float r, float g, float b, bool customColor, bool symmetry)
+{
+    if (!m_vinylsEnabled)
+        return;
+    if (pattern != m_vinylPattern || symmetry != m_vinylSymmetry || customColor != m_vinylCustomColor
+        || m_vinylColor[0] != r || m_vinylColor[1] != g || m_vinylColor[2] != b)
+    {
+        flush();
+        m_vinylPattern = pattern;
+        m_vinylSymmetry = symmetry;
+        m_vinylCustomColor = customColor;
+        m_vinylColor[0] = r;
+        m_vinylColor[1] = g;
+        m_vinylColor[2] = b;
+    }
+}
+
+void ThrashRenderer::setVinylLayers(const ThrashVinylLayer* layers, int count)
+{
+    if (!m_vinylsEnabled)
+        return;
+    const int n = std::clamp(count, 0, kMaxThrashVinylLayers + 1);
+    bool changed = (n != m_vinylLayerCount);
+    if (!changed && n > 0 && std::memcmp(m_vinylLayers.data(), layers, std::size_t(n) * sizeof(ThrashVinylLayer)) != 0)
+        changed = true;
+    if (changed)
+    {
+        flush();
+        m_vinylLayerCount = n;
+        m_vinylLayers.resize(std::size_t(n));
+        if (n > 0)
+            std::memcpy(m_vinylLayers.data(), layers, std::size_t(n) * sizeof(ThrashVinylLayer));
+        m_vinylLayerSetDirty = true;
+    }
+}
+
+void ThrashRenderer::setPendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg)
+{
+    if (!m_vinylsEnabled || size == 0 || rg.size() != std::size_t(size) * size * 2)
+        return;
+    m_pendingMaskAddress = tmuAddress;
+    m_pendingMaskSize = size;
+    m_pendingMaskRG = std::move(rg);
+}
+
 /* Each batch is drawn with one sampler: a change ends the batch. */
 void ThrashRenderer::setTexClampMode(bool wrapS, bool wrapT)
 {
@@ -7465,6 +8140,8 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_textureSign = found->second.sign;
         m_textureGlass = found->second.glass;
         m_textureLeaves = found->second.leaves;
+        m_textureHasPaintMask = found->second.hasPaintMask;
+        m_textureBodyLuma = found->second.bodyLuma;
     }
     m_textureModel = found->second.model;
     found->second.useStamp = m_renderStamp;
@@ -8184,6 +8861,74 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     if (format == TF_ARGB_4444 && size == kWetLightSize
         && texelHash(copied.data(), std::size_t(size) * size * texelBytes) == kWetLightHash)
         texture.wetStreak = true;
+    // Companion RG8 paint mask for car vinyl projection (NFS_VINYLS), captured in sub_49cd00.
+    // Must run BEFORE TF_ARGB_1555 is rotated to RGB5551 below.
+    bool hasPaintMask = false;
+    float bodyLuma = 0.5f;
+    std::vector<x86::reg8> maskRG;
+    if (m_vinylsEnabled && m_pendingMaskSize == size && m_pendingMaskAddress == address
+        && m_pendingMaskRG.size() == std::size_t(size) * size * 2)
+    {
+        if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
+        {
+            static int s_matched = 0;
+            if (s_matched < 8)
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "[VINYL] uploadTexture MATCH #%d addr=0x%x size=%u fmt=%d",
+                            s_matched, address, size, int(format));
+            ++s_matched;
+        }
+        maskRG = std::move(m_pendingMaskRG);
+        m_pendingMaskAddress = 0;
+        m_pendingMaskSize = 0;
+        m_pendingMaskRG.clear();
+        hasPaintMask = true;
+        double sum = 0.0;
+        std::size_t count = 0;
+        const std::size_t n = std::size_t(size) * size;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            if (maskRG[i * 2] < 128)
+                continue;
+            float r = 0.0f, g = 0.0f, b = 0.0f;
+            if (format == TF_ARGB_8888)
+            {
+                const x86::reg8* p = &copied[i * 4];
+                r = p[2] / 255.0f; g = p[1] / 255.0f; b = p[0] / 255.0f;
+            }
+            else if (format == TF_ARGB_1555)
+            {
+                const unsigned v = unsigned(copied[i * 2]) | unsigned(copied[i * 2 + 1]) << 8;
+                r = ((v >> 10) & 31) / 31.0f; g = ((v >> 5) & 31) / 31.0f; b = (v & 31) / 31.0f;
+            }
+            else if (format == TF_ARGB_4444)
+            {
+                const unsigned v = unsigned(copied[i * 2]) | unsigned(copied[i * 2 + 1]) << 8;
+                r = ((v >> 8) & 15) / 15.0f; g = ((v >> 4) & 15) / 15.0f; b = (v & 15) / 15.0f;
+            }
+            else // TF_RGB_565
+            {
+                const unsigned v = unsigned(copied[i * 2]) | unsigned(copied[i * 2 + 1]) << 8;
+                r = ((v >> 11) & 31) / 31.0f; g = ((v >> 5) & 63) / 63.0f; b = (v & 31) / 31.0f;
+            }
+            sum += double(0.299f * r + 0.587f * g + 0.114f * b);
+            ++count;
+        }
+        bodyLuma = count > 0 ? float(sum / double(count)) : 0.5f;
+    }
+    else if (m_vinylsEnabled && m_pendingMaskAddress != 0)
+    {
+        if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
+        {
+            static int s_miss = 0;
+            if (s_miss < 8)
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "[VINYL] uploadTexture MISMATCH #%d addr=0x%x(want 0x%x) size=%u(want %u) rg=%zu fmt=%d",
+                            s_miss, address, m_pendingMaskAddress, size, m_pendingMaskSize, m_pendingMaskRG.size(),
+                            int(format));
+            ++s_miss;
+        }
+    }
     if (texture.index == m_texture)
     {
         m_textureShadow = texture.shadow;
@@ -8207,12 +8952,16 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     texture.glass = glass;
     texture.leaves = leaves;
     texture.model = model;
+    texture.hasPaintMask = hasPaintMask;
+    texture.bodyLuma = bodyLuma;
     if (texture.index == m_texture)
     {
         m_textureSign = texture.sign;
         m_textureGlass = texture.glass;
         m_textureLeaves = texture.leaves;
         m_textureModel = texture.model;
+        m_textureHasPaintMask = texture.hasPaintMask;
+        m_textureBodyLuma = texture.bodyLuma;
     }
     const x86::reg32 index = texture.index;
     if (packed)
@@ -8239,13 +8988,42 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
         });
         return;
     }
-    glthread::post(m_renderer, [this, index, size, levels, format, fresh, copied = std::move(copied)]() mutable {
+    glthread::post(m_renderer, [this, index, size, levels, format, fresh, copied = std::move(copied),
+                                hasPaintMask, maskRG = std::move(maskRG)]() mutable {
         if (fresh && index < m_glTextures.size() && m_glTextures[index])
         {
             glDeleteTextures(1, &m_glTextures[index]);
             m_glTextures[index] = 0;
         }
         upload(index, size, levels, format, copied);
+        if (hasPaintMask)
+        {
+            if (index >= m_glPaintMasks.size())
+                m_glPaintMasks.resize(index + 1, 0);
+            GLuint& mask = m_glPaintMasks[index];
+            if (!mask)
+                glGenTextures(1, &mask);
+            glBindTexture(GL_TEXTURE_2D, mask);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, GLsizei(size), GLsizei(size), 0, GL_RG, GL_UNSIGNED_BYTE,
+                         maskRG.data());
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glGenerateMipmap(GL_TEXTURE_2D);
+            if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
+            {
+                const GLenum err = glGetError();
+                if (err != GL_NO_ERROR)
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                                 "[VINYL] GL error 0x%x uploading paintMask index=%u size=%u",
+                                 unsigned(err), index, size);
+            }
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+        else if (index < m_glPaintMasks.size() && m_glPaintMasks[index])
+        {
+            glDeleteTextures(1, &m_glPaintMasks[index]);
+            m_glPaintMasks[index] = 0;
+        }
     });
 }
 
@@ -8423,11 +9201,18 @@ void ThrashRenderer::resetTextures()
     }
     glthread::post(m_renderer, [this, released]() {
         for (const x86::reg32 index : released)
+        {
             if (index < m_glTextures.size() && m_glTextures[index])
             {
                 glDeleteTextures(1, &m_glTextures[index]);
                 m_glTextures[index] = 0;
             }
+            if (index < m_glPaintMasks.size() && m_glPaintMasks[index])
+            {
+                glDeleteTextures(1, &m_glPaintMasks[index]);
+                m_glPaintMasks[index] = 0;
+            }
+        }
     });
 }
 
@@ -8484,6 +9269,7 @@ void ThrashRenderer::drawCorners(const Corner& a, const Corner& b, const Corner&
         out[i].v = in->tow;
         out[i].oow = in->oow;
         out[i].combine[2] = 0;
+        std::memset(out[i].carPos, 0, sizeof out[i].carPos);
     }
     finishTriangle(out);
 }

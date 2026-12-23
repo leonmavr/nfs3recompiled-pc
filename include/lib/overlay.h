@@ -33,6 +33,7 @@ enum OverlayLayer
     OverlayMenu = 6,          // the car screens' stats (native_car_stats.cpp): drawn over a menu's frame too
     OverlayBackup = 7,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
     OverlayFps = 8,           // NFS_FPS_METER: the frame rate, over all the rest (src/nfs3hp/native_fps_meter.cpp)
+    OverlayVinylMenu = 9,     // NFS_VINYLS: 2-column decal preview grid inside Vinyl Studio
     OverlayLayerCount
 };
 

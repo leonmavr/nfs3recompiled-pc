@@ -1,0 +1,214 @@
+barbed_wire|Barbed Wire|strip|1|1|0.033203|0.010742|0.185547|0.023193|12.2835
+checkered_fade|Checkered Fade|strip|1|1|0.189453|0.009766|0.341797|0.024170|10.5548
+speed_slash_1|Speed Slash 1|strip|1|1|0.345703|0.005371|0.498047|0.028809|6.5229
+twin_dash_strip|Twin Dash Strip|strip|1|1|0.501953|0.005371|0.654297|0.028564|6.5413
+chevron_strip|Chevron Strip|strip|1|1|0.658203|0.003662|0.810547|0.030518|5.6667
+speed_slash_2|Speed Slash 2|strip|1|1|0.814453|0.003662|0.966797|0.030518|5.6825
+stripe_twin|Twin Stripe|strip|1|1|0.033203|0.043945|0.185547|0.058594|10.3836
+stripe_triple|Triple Stripe|strip|1|1|0.189453|0.042969|0.341797|0.059570|9.2439
+stripe_taper|Taper Stripe|strip|1|1|0.345703|0.048340|0.498047|0.054199|26.5965
+usa_flag|USA Flag|color|0|0|0.033691|0.090088|0.091309|0.112793|2.5257
+rising_sun|Rising Sun|color|0|0|0.096191|0.085205|0.153809|0.117676|1.7746
+uk_flag|UK Flag|color|0|0|0.158691|0.083008|0.216309|0.119873|1.5622
+checkered_wave|Checkered Wave|color|0|0|0.221191|0.091553|0.278809|0.111572|2.8762
+shark_mouth|Shark Mouth|color|0|0|0.283691|0.088379|0.341309|0.114746|2.1766
+eight_ball|Flaming 8-Ball|color|0|0|0.346191|0.083252|0.403809|0.119873|1.5779
+winged_pistons|Winged Pistons|color|0|0|0.408691|0.084229|0.466309|0.118652|1.6797
+skull_bomb|Skull Bomb|color|0|0|0.471191|0.075195|0.528809|0.127686|1.1000
+scorpion|Scorpion|color|0|0|0.533691|0.072754|0.591309|0.130371|0.9980
+tribal_wings|Tribal Wings|mono|1|0|0.596191|0.097656|0.653809|0.105225|7.5385
+ace_skull|Ace Skull|color|0|0|0.658691|0.072998|0.716309|0.130127|1.0087
+flame_red|Classic Flame|color|0|0|0.721191|0.082764|0.778809|0.120117|1.5434
+biker_hand|Biker Hand|color|0|0|0.793457|0.072754|0.831299|0.130371|0.6586
+winged_heart|Winged Heart|color|0|0|0.846191|0.083496|0.903809|0.119385|1.6108
+samurai|Samurai Oni|color|0|0|0.910400|0.072754|0.964355|0.130371|0.9345
+sakura|Sakura Branch|color|0|0|0.033691|0.141357|0.091309|0.186523|1.2782
+dragon|Tribal Dragon|mono|1|0|0.096191|0.142090|0.153809|0.185791|1.3160
+tribal_1|Tribal 1|mono|1|0|0.158691|0.157959|0.216309|0.169922|4.8163
+tribal_2|Tribal 2|mono|1|0|0.221191|0.157959|0.278809|0.169922|4.8591
+tribal_3|Tribal 3|mono|1|0|0.283691|0.158691|0.341309|0.169189|5.4462
+tribal_4|Tribal 4|mono|1|0|0.346191|0.157959|0.403809|0.170166|4.7124
+cobra|Cobra|color|0|0|0.411377|0.135254|0.463623|0.192871|0.9085
+panther|Black Panther|color|0|0|0.471191|0.136719|0.528809|0.191406|1.0530
+crossed_flags|Crossed Flags|color|0|0|0.533691|0.142822|0.591309|0.185303|1.3583
+lightning|Lightning Bolt|color|0|0|0.601807|0.135254|0.647949|0.192871|0.7991
+spiderweb|Spiderweb|mono|1|0|0.658936|0.135254|0.716064|0.192871|0.9919
+blue_flame|Blue Flame|color|0|0|0.725586|0.135254|0.774414|0.192871|0.8491
+long_flame|Long Flame|color|0|0|0.783691|0.152832|0.841309|0.175049|2.6063
+black_flame|Black Flame|mono|1|0|0.856201|0.135254|0.893555|0.192871|0.6475
+claw_marks|Claw Marks|mono|1|0|0.912598|0.135254|0.962402|0.192871|0.8639
+2321331323_1|2321331323 1|color|0|0|0.033691|0.197754|0.091309|0.255371|1.0000
+2321331323_2|2321331323 2|color|0|0|0.096680|0.197754|0.153320|0.255371|0.9819
+2321331323_3|2321331323 3|color|0|0|0.158691|0.198730|0.216309|0.254150|1.0390
+2321331323_4|2321331323 4|color|0|0|0.221191|0.197754|0.278809|0.255371|1.0000
+2321331323_5|2321331323 5|color|0|0|0.284668|0.197754|0.340088|0.255371|0.9625
+2321331323_6|2321331323 6|mono|1|0|0.355469|0.197754|0.394531|0.255371|0.6793
+2321331323_7|2321331323 7|color|0|0|0.408691|0.197754|0.466309|0.255371|1.0000
+2321331323_8|2321331323 8|color|0|0|0.471191|0.197754|0.528564|0.255371|0.9955
+2321331323_9|2321331323 9|color|0|0|0.533691|0.197998|0.591309|0.254883|1.0109
+2321331323_10|2321331323 10|color|0|0|0.596191|0.199707|0.653809|0.253418|1.0718
+gemini_generated_image_5a04f7d6fe6093da_2|Gemini Generated Image 5a04f7d6fe6093da 2|mono|1|0|0.658691|0.202393|0.716309|0.250488|1.1985
+gemini_generated_image_5a04f7d6fe6093da_3|Gemini Generated Image 5a04f7d6fe6093da 3|color|0|0|0.721191|0.200439|0.778809|0.252686|1.1040
+gemini_generated_image_5a04f7d6fe6093da_4|Gemini Generated Image 5a04f7d6fe6093da 4|color|0|0|0.783691|0.202393|0.841309|0.250732|1.1949
+gemini_generated_image_5a04f7d6fe6093da_5|Gemini Generated Image 5a04f7d6fe6093da 5|color|0|0|0.846191|0.214355|0.903809|0.238770|2.3686
+gemini_generated_image_5a04f7d6fe6093da_6|Gemini Generated Image 5a04f7d6fe6093da 6|color|0|0|0.924561|0.197754|0.950195|0.255371|0.4435
+gemini_generated_image_5a04f7d6fe6093da_7|Gemini Generated Image 5a04f7d6fe6093da 7|color|0|0|0.033691|0.280762|0.091309|0.297363|3.4948
+gemini_generated_image_5a04f7d6fe6093da_8|Gemini Generated Image 5a04f7d6fe6093da 8|color|0|0|0.096191|0.265381|0.153809|0.312744|1.2193
+gemini_generated_image_5a04f7d6fe6093da_9|Gemini Generated Image 5a04f7d6fe6093da 9|color|0|0|0.158691|0.264893|0.216309|0.312988|1.2005
+gemini_generated_image_5a04f7d6fe6093da_10|Gemini Generated Image 5a04f7d6fe6093da 10|color|0|0|0.221191|0.265381|0.278809|0.312744|1.2193
+gemini_generated_image_5030a1df60ae7606_1|Gemini Generated Image 5030a1df60ae7606 1|color|0|0|0.291504|0.260254|0.333496|0.317871|0.7275
+gemini_generated_image_5030a1df60ae7606_2|Gemini Generated Image 5030a1df60ae7606 2|color|0|0|0.346191|0.260254|0.403809|0.317627|1.0061
+gemini_generated_image_5030a1df60ae7606_3|Gemini Generated Image 5030a1df60ae7606 3|mono|1|0|0.416992|0.260254|0.458008|0.317871|0.7113
+gemini_generated_image_5030a1df60ae7606_4|Gemini Generated Image 5030a1df60ae7606 4|color|0|0|0.479004|0.260254|0.520996|0.317871|0.7275
+gemini_generated_image_5030a1df60ae7606_5|Gemini Generated Image 5030a1df60ae7606 5|color|0|0|0.540527|0.260254|0.584473|0.317871|0.7606
+gemini_generated_image_5030a1df60ae7606_6|Gemini Generated Image 5030a1df60ae7606 6|color|0|0|0.604004|0.260254|0.645996|0.317871|0.7275
+gemini_generated_image_5030a1df60ae7606_7|Gemini Generated Image 5030a1df60ae7606 7|color|0|0|0.658691|0.272217|0.716309|0.305664|1.7227
+gemini_generated_image_5030a1df60ae7606_8|Gemini Generated Image 5030a1df60ae7606 8|mono|1|0|0.726074|0.260254|0.773682|0.317871|0.8264
+gemini_generated_image_5030a1df60ae7606_9|Gemini Generated Image 5030a1df60ae7606 9|color|0|0|0.791504|0.260254|0.833496|0.317871|0.7275
+gemini_generated_image_5030a1df60ae7606_10|Gemini Generated Image 5030a1df60ae7606 10|color|0|0|0.854004|0.260254|0.895996|0.317871|0.7275
+gemini_generated_image_5030a1df60ae7606_11|Gemini Generated Image 5030a1df60ae7606 11|color|0|0|0.908691|0.270020|0.966309|0.307861|1.5248
+gemini_generated_image_5030a1df60ae7606_12|Gemini Generated Image 5030a1df60ae7606 12|mono|1|0|0.036621|0.322754|0.088135|0.380371|0.8947
+gemini_generated_image_5030a1df60ae7606_13|Gemini Generated Image 5030a1df60ae7606 13|color|0|0|0.104004|0.322754|0.145996|0.380371|0.7275
+gemini_generated_image_5030a1df60ae7606_14|Gemini Generated Image 5030a1df60ae7606 14|color|0|0|0.158691|0.329590|0.216309|0.373535|1.3146
+gemini_generated_image_5030a1df60ae7606_15|Gemini Generated Image 5030a1df60ae7606 15|mono|1|0|0.226318|0.322754|0.273438|0.380371|0.8190
+gemini_generated_image_5030a1df60ae7606_16|Gemini Generated Image 5030a1df60ae7606 16|color|0|0|0.283691|0.332275|0.341309|0.370605|1.4987
+gemini_generated_image_5030a1df60ae7606_17|Gemini Generated Image 5030a1df60ae7606 17|color|0|0|0.346191|0.329834|0.403809|0.373047|1.3355
+gemini_generated_image_5030a1df60ae7606_18|Gemini Generated Image 5030a1df60ae7606 18|color|0|0|0.413086|0.322754|0.461670|0.380371|0.8452
+gemini_generated_image_5030a1df60ae7606_19|Gemini Generated Image 5030a1df60ae7606 19|color|0|0|0.471191|0.322998|0.528809|0.380127|1.0078
+gemini_generated_image_5030a1df60ae7606_20|Gemini Generated Image 5030a1df60ae7606 20|color|0|0|0.533691|0.338135|0.591309|0.364746|2.1693
+gemini_generated_image_5030a1df60ae7606_21|Gemini Generated Image 5030a1df60ae7606 21|mono|1|0|0.601074|0.322754|0.648926|0.380371|0.8304
+gemini_generated_image_5030a1df60ae7606_22|Gemini Generated Image 5030a1df60ae7606 22|color|0|0|0.660400|0.322754|0.714355|0.380371|0.9348
+gemini_generated_image_5030a1df60ae7606_23|Gemini Generated Image 5030a1df60ae7606 23|color|0|0|0.739746|0.322754|0.760254|0.380371|0.3562
+gemini_generated_image_5030a1df60ae7606_24|Gemini Generated Image 5030a1df60ae7606 24|color|0|0|0.791992|0.322754|0.833008|0.380371|0.7104
+gemini_generated_image_5030a1df60ae7606_25|Gemini Generated Image 5030a1df60ae7606 25|color|0|0|0.854492|0.322754|0.895264|0.380371|0.7093
+gemini_generated_image_6880ea4287a5f914_1|Gemini Generated Image 6880ea4287a5f914 1|color|0|0|0.915527|0.322754|0.959229|0.380371|0.7574
+gemini_generated_image_6880ea4287a5f914_2|Gemini Generated Image 6880ea4287a5f914 2|color|0|0|0.040283|0.385254|0.084473|0.442871|0.7649
+gemini_generated_image_6880ea4287a5f914_3|Gemini Generated Image 6880ea4287a5f914 3|color|0|0|0.101807|0.385254|0.147949|0.442871|0.7991
+gemini_generated_image_6880ea4287a5f914_4|Gemini Generated Image 6880ea4287a5f914 4|color|0|0|0.166016|0.385254|0.208740|0.442871|0.7422
+gemini_generated_image_6880ea4287a5f914_5|Gemini Generated Image 6880ea4287a5f914 5|color|0|0|0.228027|0.385254|0.271729|0.442871|0.7579
+gemini_generated_image_6880ea4287a5f914_6|Gemini Generated Image 6880ea4287a5f914 6|color|0|0|0.293945|0.385254|0.330811|0.442871|0.6394
+gemini_generated_image_6880ea4287a5f914_7|Gemini Generated Image 6880ea4287a5f914 7|color|0|0|0.355957|0.385254|0.393799|0.442871|0.6583
+gemini_generated_image_6880ea4287a5f914_8|Gemini Generated Image 6880ea4287a5f914 8|color|0|0|0.413086|0.385254|0.461670|0.442871|0.8412
+gemini_generated_image_6880ea4287a5f914_9|Gemini Generated Image 6880ea4287a5f914 9|color|0|0|0.476562|0.385254|0.523193|0.442871|0.8112
+gemini_generated_image_6880ea4287a5f914_10|Gemini Generated Image 6880ea4287a5f914 10|color|0|0|0.540283|0.385254|0.584717|0.442871|0.7704
+gemini_generated_image_130cd7ca909066ee_1_1|Gemini Generated Image 130cd7ca909066ee 1 1|mono|1|0|0.599121|0.385254|0.650635|0.442871|0.8925
+gemini_generated_image_130cd7ca909066ee_1_2|Gemini Generated Image 130cd7ca909066ee 1 2|mono|1|0|0.664795|0.385254|0.710205|0.442871|0.7895
+gemini_generated_image_130cd7ca909066ee_1_3|Gemini Generated Image 130cd7ca909066ee 1 3|mono|1|0|0.732666|0.385254|0.767090|0.442871|0.5990
+gemini_generated_image_130cd7ca909066ee_1_4|Gemini Generated Image 130cd7ca909066ee 1 4|mono|1|0|0.787109|0.385254|0.837646|0.442871|0.8789
+gemini_generated_image_130cd7ca909066ee_1_5|Gemini Generated Image 130cd7ca909066ee 1 5|mono|1|0|0.848389|0.385254|0.901367|0.442871|0.9205
+gemini_generated_image_130cd7ca909066ee_1_6|Gemini Generated Image 130cd7ca909066ee 1 6|mono|1|0|0.911865|0.385254|0.963135|0.442871|0.8895
+gemini_generated_image_130cd7ca909066ee_1_7|Gemini Generated Image 130cd7ca909066ee 1 7|mono|1|0|0.036865|0.447754|0.088135|0.505371|0.8889
+gemini_generated_image_130cd7ca909066ee_1_8|Gemini Generated Image 130cd7ca909066ee 1 8|color|0|0|0.099609|0.447754|0.150146|0.505371|0.8757
+gemini_generated_image_130cd7ca909066ee_1_9|Gemini Generated Image 130cd7ca909066ee 1 9|mono|1|0|0.161377|0.447754|0.213379|0.505371|0.9016
+gemini_generated_image_130cd7ca909066ee_1_10|Gemini Generated Image 130cd7ca909066ee 1 10|mono|1|0|0.225098|0.447754|0.274658|0.505371|0.8602
+gemini_generated_image_130cd7ca909066ee_1_11|Gemini Generated Image 130cd7ca909066ee 1 11|mono|1|0|0.285645|0.447754|0.339355|0.505371|0.9337
+gemini_generated_image_130cd7ca909066ee_1_12|Gemini Generated Image 130cd7ca909066ee 1 12|mono|1|0|0.346191|0.447754|0.403809|0.505127|1.0059
+gemini_generated_image_130cd7ca909066ee_1_13|Gemini Generated Image 130cd7ca909066ee 1 13|color|0|0|0.410400|0.447754|0.464355|0.505371|0.9360
+gemini_generated_image_130cd7ca909066ee_1_14|Gemini Generated Image 130cd7ca909066ee 1 14|mono|1|0|0.471924|0.447754|0.527832|0.505371|0.9701
+gemini_generated_image_130cd7ca909066ee_1_15|Gemini Generated Image 130cd7ca909066ee 1 15|mono|1|0|0.535889|0.447754|0.589111|0.505371|0.9244
+gemini_generated_image_130cd7ca909066ee_1_16|Gemini Generated Image 130cd7ca909066ee 1 16|mono|1|0|0.596191|0.447754|0.653809|0.505127|1.0059
+gemini_generated_image_130cd7ca909066ee_1_17|Gemini Generated Image 130cd7ca909066ee 1 17|mono|1|0|0.662354|0.447754|0.712646|0.505371|0.8710
+gemini_generated_image_130cd7ca909066ee_1_18|Gemini Generated Image 130cd7ca909066ee 1 18|mono|1|0|0.725586|0.447754|0.774170|0.505371|0.8415
+gemini_generated_image_130cd7ca909066ee_1_19|Gemini Generated Image 130cd7ca909066ee 1 19|mono|1|0|0.784668|0.447754|0.840088|0.505371|0.9605
+gemini_generated_image_130cd7ca909066ee_1_20|Gemini Generated Image 130cd7ca909066ee 1 20|mono|1|0|0.848877|0.447754|0.900879|0.505371|0.9034
+gemini_generated_image_130cd7ca909066ee_1_21|Gemini Generated Image 130cd7ca909066ee 1 21|mono|1|0|0.909180|0.447754|0.965576|0.505371|0.9767
+gemini_generated_image_130cd7ca909066ee_1_22|Gemini Generated Image 130cd7ca909066ee 1 22|mono|1|0|0.038330|0.510254|0.086670|0.567871|0.8407
+gemini_generated_image_130cd7ca909066ee_1_23|Gemini Generated Image 130cd7ca909066ee 1 23|mono|1|0|0.096680|0.510254|0.153076|0.567871|0.9773
+gemini_generated_image_130cd7ca909066ee_1_24|Gemini Generated Image 130cd7ca909066ee 1 24|mono|1|0|0.161865|0.510254|0.213135|0.567871|0.8913
+gemini_generated_image_130cd7ca909066ee_1_25|Gemini Generated Image 130cd7ca909066ee 1 25|mono|1|0|0.225342|0.510254|0.274414|0.567871|0.8531
+gemini_generated_image_130cd7ca909066ee_1_26|Gemini Generated Image 130cd7ca909066ee 1 26|mono|1|0|0.284912|0.510254|0.340088|0.567871|0.9556
+gemini_generated_image_130cd7ca909066ee_1_27|Gemini Generated Image 130cd7ca909066ee 1 27|mono|1|0|0.346924|0.510254|0.402832|0.567871|0.9709
+gemini_generated_image_130cd7ca909066ee_1_28|Gemini Generated Image 130cd7ca909066ee 1 28|mono|1|0|0.410889|0.510254|0.463867|0.567871|0.9185
+gemini_generated_image_130cd7ca909066ee_1_29|Gemini Generated Image 130cd7ca909066ee 1 29|color|0|0|0.472168|0.510254|0.527832|0.567871|0.9655
+gemini_generated_image_130cd7ca909066ee_1_30|Gemini Generated Image 130cd7ca909066ee 1 30|mono|1|0|0.538086|0.510254|0.586914|0.567871|0.8486
+gemini_generated_image_130cd7ca909066ee_1_31|Gemini Generated Image 130cd7ca909066ee 1 31|mono|1|0|0.597900|0.510254|0.651855|0.567871|0.9379
+gemini_generated_image_130cd7ca909066ee_1_32|Gemini Generated Image 130cd7ca909066ee 1 32|mono|1|0|0.659668|0.510254|0.715088|0.567871|0.9607
+gemini_generated_image_130cd7ca909066ee_1_33|Gemini Generated Image 130cd7ca909066ee 1 33|mono|1|0|0.722900|0.510254|0.776855|0.567871|0.9375
+gemini_generated_image_130cd7ca909066ee_1_34|Gemini Generated Image 130cd7ca909066ee 1 34|mono|1|0|0.784668|0.510254|0.840088|0.567871|0.9607
+gemini_generated_image_130cd7ca909066ee_1_35|Gemini Generated Image 130cd7ca909066ee 1 35|mono|1|0|0.847168|0.510254|0.902832|0.567871|0.9657
+gemini_generated_image_130cd7ca909066ee_1_36|Gemini Generated Image 130cd7ca909066ee 1 36|mono|1|0|0.913330|0.510254|0.961426|0.567871|0.8333
+gemini_generated_image_130cd7ca909066ee_1_37|Gemini Generated Image 130cd7ca909066ee 1 37|mono|1|0|0.033691|0.573975|0.091309|0.628906|1.0473
+gemini_generated_image_130cd7ca909066ee_1_38|Gemini Generated Image 130cd7ca909066ee 1 38|mono|1|0|0.098633|0.572754|0.151367|0.630371|0.9171
+gemini_generated_image_130cd7ca909066ee_1_39|Gemini Generated Image 130cd7ca909066ee 1 39|mono|1|0|0.159424|0.572754|0.215332|0.630371|0.9718
+gemini_generated_image_130cd7ca909066ee_1_40|Gemini Generated Image 130cd7ca909066ee 1 40|mono|1|0|0.222412|0.572754|0.277344|0.630371|0.9540
+gemini_generated_image_130cd7ca909066ee_1_41|Gemini Generated Image 130cd7ca909066ee 1 41|mono|1|0|0.285645|0.572754|0.339111|0.630371|0.9294
+gemini_generated_image_130cd7ca909066ee_1_42|Gemini Generated Image 130cd7ca909066ee 1 42|mono|1|0|0.350342|0.572754|0.399414|0.630371|0.8508
+gemini_generated_image_130cd7ca909066ee_1_43|Gemini Generated Image 130cd7ca909066ee 1 43|mono|1|0|0.410889|0.572754|0.464111|0.630371|0.9235
+gemini_generated_image_130cd7ca909066ee_1_44|Gemini Generated Image 130cd7ca909066ee 1 44|mono|1|0|0.471680|0.572754|0.528076|0.630371|0.9769
+gemini_generated_image_130cd7ca909066ee_1_45|Gemini Generated Image 130cd7ca909066ee 1 45|mono|1|0|0.533691|0.572754|0.591064|0.630371|0.9940
+gemini_generated_image_130cd7ca909066ee_1_46|Gemini Generated Image 130cd7ca909066ee 1 46|mono|1|0|0.599854|0.572754|0.650146|0.630371|0.8743
+gemini_generated_image_130cd7ca909066ee_1_47|Gemini Generated Image 130cd7ca909066ee 1 47|color|0|0|0.658936|0.572754|0.715820|0.630371|0.9886
+gemini_generated_image_130cd7ca909066ee_1_48|Gemini Generated Image 130cd7ca909066ee 1 48|mono|1|0|0.721191|0.573486|0.778809|0.629395|1.0303
+gemini_generated_image_130cd7ca909066ee_1_49|Gemini Generated Image 130cd7ca909066ee 1 49|mono|1|0|0.783691|0.572754|0.841309|0.630127|1.0058
+gemini_generated_image_130cd7ca909066ee_1_50|Gemini Generated Image 130cd7ca909066ee 1 50|mono|1|0|0.846436|0.572754|0.903320|0.630371|0.9882
+gemini_generated_image_130cd7ca909066ee_1_51|Gemini Generated Image 130cd7ca909066ee 1 51|mono|1|0|0.908691|0.575195|0.966309|0.627930|1.0903
+gemini_generated_image_130cd7ca909066ee_1_52|Gemini Generated Image 130cd7ca909066ee 1 52|mono|1|0|0.041260|0.635254|0.083740|0.692871|0.7382
+gemini_generated_image_130cd7ca909066ee_1_53|Gemini Generated Image 130cd7ca909066ee 1 53|mono|1|0|0.098389|0.635254|0.151611|0.692871|0.9249
+gemini_generated_image_130cd7ca909066ee_1_54|Gemini Generated Image 130cd7ca909066ee 1 54|mono|1|0|0.159668|0.635254|0.215332|0.692871|0.9661
+gemini_generated_image_130cd7ca909066ee_1_55|Gemini Generated Image 130cd7ca909066ee 1 55|mono|1|0|0.221191|0.640869|0.278809|0.687256|1.2449
+gemini_generated_image_130cd7ca909066ee_1_56|Gemini Generated Image 130cd7ca909066ee 1 56|color|0|0|0.283691|0.635254|0.341309|0.692627|1.0059
+gemini_generated_image_130cd7ca909066ee_1_57|Gemini Generated Image 130cd7ca909066ee 1 57|mono|1|0|0.347412|0.635254|0.402344|0.692871|0.9543
+gemini_generated_image_130cd7ca909066ee_1_58|Gemini Generated Image 130cd7ca909066ee 1 58|mono|1|0|0.409180|0.635254|0.465820|0.692871|0.9825
+gemini_generated_image_130cd7ca909066ee_1_59|Gemini Generated Image 130cd7ca909066ee 1 59|mono|1|0|0.474609|0.635254|0.525391|0.692871|0.8827
+gemini_generated_image_130cd7ca909066ee_1_60|Gemini Generated Image 130cd7ca909066ee 1 60|mono|1|0|0.535400|0.635254|0.589355|0.692871|0.9375
+gemini_generated_image_130cd7ca909066ee_1_61|Gemini Generated Image 130cd7ca909066ee 1 61|mono|1|0|0.596191|0.635254|0.653809|0.692871|1.0000
+gemini_generated_image_130cd7ca909066ee_1_62|Gemini Generated Image 130cd7ca909066ee 1 62|color|0|0|0.660645|0.635254|0.714355|0.692871|0.9329
+gemini_generated_image_130cd7ca909066ee_1_63|Gemini Generated Image 130cd7ca909066ee 1 63|mono|1|0|0.721191|0.635986|0.778809|0.691895|1.0309
+gemini_generated_image_130cd7ca909066ee_1_64|Gemini Generated Image 130cd7ca909066ee 1 64|mono|1|0|0.786865|0.635254|0.837891|0.692871|0.8864
+gemini_generated_image_130cd7ca909066ee_1_65|Gemini Generated Image 130cd7ca909066ee 1 65|mono|1|0|0.848145|0.635254|0.901611|0.692871|0.9290
+gemini_generated_image_130cd7ca909066ee_1_66|Gemini Generated Image 130cd7ca909066ee 1 66|mono|1|0|0.908691|0.638916|0.966309|0.689209|1.1474
+gemini_generated_image_130cd7ca909066ee_1_67|Gemini Generated Image 130cd7ca909066ee 1 67|mono|1|0|0.033691|0.697998|0.091309|0.754883|1.0122
+gemini_generated_image_130cd7ca909066ee_1_68|Gemini Generated Image 130cd7ca909066ee 1 68|mono|1|0|0.098877|0.697754|0.151123|0.755371|0.9053
+gemini_generated_image_130cd7ca909066ee_1_69|Gemini Generated Image 130cd7ca909066ee 1 69|mono|1|0|0.158691|0.708740|0.216309|0.744385|1.6129
+gemini_generated_image_130cd7ca909066ee_1_70|Gemini Generated Image 130cd7ca909066ee 1 70|mono|1|0|0.221191|0.697754|0.278564|0.755371|0.9940
+gemini_generated_image_da41508e11ae749f_1|Gemini Generated Image Da41508e11ae749f 1|color|0|0|0.294189|0.697754|0.330566|0.755371|0.6309
+gemini_generated_image_da41508e11ae749f_2|Gemini Generated Image Da41508e11ae749f 2|color|0|0|0.350342|0.697754|0.399414|0.755371|0.8510
+gemini_generated_image_da41508e11ae749f_3|Gemini Generated Image Da41508e11ae749f 3|color|0|0|0.419434|0.697754|0.455322|0.755371|0.6216
+gemini_generated_image_da41508e11ae749f_4|Gemini Generated Image Da41508e11ae749f 4|color|0|0|0.479736|0.697754|0.520264|0.755371|0.7052
+gemini_generated_image_da41508e11ae749f_5|Gemini Generated Image Da41508e11ae749f 5|color|0|0|0.533691|0.699951|0.591309|0.752930|1.0894
+gemini_generated_image_da41508e11ae749f_6|Gemini Generated Image Da41508e11ae749f 6|color|0|0|0.603760|0.697754|0.645996|0.755371|0.7348
+gemini_generated_image_da41508e11ae749f_7|Gemini Generated Image Da41508e11ae749f 7|color|0|0|0.664062|0.697754|0.710938|0.755371|0.8145
+gemini_generated_image_da41508e11ae749f_8|Gemini Generated Image Da41508e11ae749f 8|color|0|0|0.727051|0.697754|0.772949|0.755371|0.7982
+gemini_generated_image_da41508e11ae749f_9|Gemini Generated Image Da41508e11ae749f 9|color|0|0|0.791748|0.697754|0.833252|0.755371|0.7205
+gemini_generated_image_f69cb7013291e578_1|Gemini Generated Image F69cb7013291e578 1|color|0|0|0.859863|0.697754|0.890137|0.755371|0.5251
+gemini_generated_image_f69cb7013291e578_2|Gemini Generated Image F69cb7013291e578 2|color|0|0|0.913574|0.697754|0.961182|0.755371|0.8277
+gemini_generated_image_f69cb7013291e578_3|Gemini Generated Image F69cb7013291e578 3|color|0|0|0.038086|0.760254|0.086914|0.817871|0.8480
+gemini_generated_image_f69cb7013291e578_4|Gemini Generated Image F69cb7013291e578 4|color|0|0|0.114502|0.760254|0.135498|0.817871|0.3625
+gemini_generated_image_f69cb7013291e578_5|Gemini Generated Image F69cb7013291e578 5|color|0|0|0.159912|0.760254|0.215088|0.817871|0.9588
+gemini_generated_image_f69cb7013291e578_6|Gemini Generated Image F69cb7013291e578 6|color|0|0|0.228516|0.760254|0.271484|0.817871|0.7464
+gemini_generated_image_f69cb7013291e578_7|Gemini Generated Image F69cb7013291e578 7|color|0|0|0.283691|0.772949|0.341309|0.805176|1.7857
+gemini_generated_image_71cf07d159b5fced_1|Gemini Generated Image 71cf07d159b5fced 1|color|0|0|0.346191|0.769531|0.403809|0.808350|1.4840
+gemini_generated_image_71cf07d159b5fced_2|Gemini Generated Image 71cf07d159b5fced 2|color|0|0|0.408691|0.762695|0.466309|0.815430|1.0927
+gemini_generated_image_71cf07d159b5fced_3|Gemini Generated Image 71cf07d159b5fced 3|color|0|0|0.471191|0.765381|0.528809|0.812744|1.2187
+gemini_generated_image_71cf07d159b5fced_4|Gemini Generated Image 71cf07d159b5fced 4|color|0|0|0.533691|0.764404|0.591309|0.813721|1.1698
+gemini_generated_image_71cf07d159b5fced_5|Gemini Generated Image 71cf07d159b5fced 5|color|0|0|0.596191|0.768555|0.653809|0.809570|1.4057
+gemini_generated_image_71cf07d159b5fced_6|Gemini Generated Image 71cf07d159b5fced 6|color|0|0|0.658691|0.776123|0.716309|0.801758|2.2582
+gemini_generated_image_71cf07d159b5fced_7|Gemini Generated Image 71cf07d159b5fced 7|color|0|0|0.721191|0.770752|0.778809|0.807129|1.5849
+gemini_generated_image_71cf07d159b5fced_8|Gemini Generated Image 71cf07d159b5fced 8|color|0|0|0.783691|0.767822|0.841309|0.810303|1.3566
+gemini_generated_image_71cf07d159b5fced_9|Gemini Generated Image 71cf07d159b5fced 9|color|0|0|0.846191|0.770996|0.903809|0.807129|1.5906
+gemini_generated_image_71cf07d159b5fced_10|Gemini Generated Image 71cf07d159b5fced 10|color|0|0|0.908691|0.772461|0.966309|0.805420|1.7486
+gemini_generated_image_71cf07d159b5fced_11|Gemini Generated Image 71cf07d159b5fced 11|color|0|0|0.033691|0.835693|0.091309|0.867188|1.8338
+gemini_generated_image_71cf07d159b5fced_12|Gemini Generated Image 71cf07d159b5fced 12|color|0|0|0.096191|0.835205|0.153809|0.867676|1.7704
+gemini_generated_image_71cf07d159b5fced_13|Gemini Generated Image 71cf07d159b5fced 13|color|0|0|0.158691|0.845703|0.216309|0.857422|4.9657
+gemini_generated_image_71cf07d159b5fced_14|Gemini Generated Image 71cf07d159b5fced 14|color|0|0|0.221191|0.845703|0.278809|0.857178|4.9701
+gemini_generated_image_238cba78a74aedf4_1|Gemini Generated Image 238cba78a74aedf4 1|mono|1|0|0.283936|0.822754|0.340820|0.880371|0.9876
+gemini_generated_image_238cba78a74aedf4_2|Gemini Generated Image 238cba78a74aedf4 2|mono|1|0|0.346191|0.822754|0.403564|0.880371|0.9953
+gemini_generated_image_238cba78a74aedf4_3|Gemini Generated Image 238cba78a74aedf4 3|mono|1|0|0.418945|0.822754|0.455811|0.880371|0.6413
+gemini_generated_image_238cba78a74aedf4_4|Gemini Generated Image 238cba78a74aedf4 4|mono|1|0|0.471191|0.822754|0.528809|0.880127|1.0034
+gemini_generated_image_238cba78a74aedf4_5|Gemini Generated Image 238cba78a74aedf4 5|mono|1|0|0.533691|0.822754|0.591309|0.880127|1.0031
+gemini_generated_image_238cba78a74aedf4_6|Gemini Generated Image 238cba78a74aedf4 6|mono|1|0|0.596191|0.822754|0.653809|0.880127|1.0031
+gemini_generated_image_238cba78a74aedf4_7|Gemini Generated Image 238cba78a74aedf4 7|mono|1|0|0.658691|0.822754|0.716309|0.880127|1.0061
+gemini_generated_image_238cba78a74aedf4_8|Gemini Generated Image 238cba78a74aedf4 8|mono|1|0|0.721191|0.825684|0.778809|0.877197|1.1159
+gemini_generated_image_238cba78a74aedf4_9|Gemini Generated Image 238cba78a74aedf4 9|mono|1|0|0.783691|0.825439|0.841309|0.877686|1.1053
+gemini_generated_image_238cba78a74aedf4_10|Gemini Generated Image 238cba78a74aedf4 10|mono|1|0|0.846924|0.822754|0.903076|0.880371|0.9762
+gemini_generated_image_238cba78a74aedf4_11|Gemini Generated Image 238cba78a74aedf4 11|mono|1|0|0.909424|0.822754|0.965332|0.880371|0.9691
+gemini_generated_image_238cba78a74aedf4_12|Gemini Generated Image 238cba78a74aedf4 12|mono|1|0|0.038330|0.885254|0.086426|0.942871|0.8358
+gemini_generated_image_238cba78a74aedf4_13|Gemini Generated Image 238cba78a74aedf4 13|mono|1|0|0.096924|0.885254|0.153076|0.942871|0.9756
+gemini_generated_image_238cba78a74aedf4_14|Gemini Generated Image 238cba78a74aedf4 14|mono|1|0|0.158691|0.887207|0.216309|0.940918|1.0714
+gemini_generated_image_238cba78a74aedf4_15|Gemini Generated Image 238cba78a74aedf4 15|mono|1|0|0.221191|0.886475|0.278809|0.941650|1.0459
+gemini_generated_image_238cba78a74aedf4_16|Gemini Generated Image 238cba78a74aedf4 16|mono|1|0|0.283691|0.885254|0.341309|0.942871|1.0000
+gemini_generated_image_238cba78a74aedf4_17|Gemini Generated Image 238cba78a74aedf4 17|mono|1|0|0.353516|0.885254|0.396240|0.942871|0.7434
+gemini_generated_image_238cba78a74aedf4_18|Gemini Generated Image 238cba78a74aedf4 18|mono|1|0|0.409424|0.885254|0.465576|0.942871|0.9733
+gemini_generated_image_238cba78a74aedf4_19|Gemini Generated Image 238cba78a74aedf4 19|mono|1|0|0.472412|0.885254|0.527344|0.942871|0.9545
+gemini_generated_image_238cba78a74aedf4_20|Gemini Generated Image 238cba78a74aedf4 20|mono|1|0|0.537109|0.885254|0.587891|0.942871|0.8825
+gemini_generated_image_238cba78a74aedf4_21|Gemini Generated Image 238cba78a74aedf4 21|mono|1|0|0.596191|0.899902|0.653809|0.928223|2.0306
