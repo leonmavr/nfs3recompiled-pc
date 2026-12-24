@@ -1184,6 +1184,9 @@ struct ThrashDraw
     bool                                night;       // a night race: the night lift
     float                               nitro;       // the bottle burning, 0 to 1: doubles the blur
     std::shared_ptr<const std::vector<EffectParticle>> particles;  // the port's own (drawParticles)
+    std::shared_ptr<const std::vector<EffectParticle>> mirrorParticles;   // the mirror's, none where it is not drawn
+    float                               mirrorRange[2];    // setDepthRange's for the mirror
+    std::size_t                         mirrorAfter = 0;   // the batch its world ends with
     float                               alphaTestRef;
     x86::reg32                          chromaKeyColor;
     x86::reg32                          width;
@@ -1393,7 +1396,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
+        for (unsigned int texture : { m_mirrorCopy, m_mirrorDepth, m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -2710,6 +2713,38 @@ void ThrashRenderer::flush()
     }
 }
 
+void ThrashRenderer::setMirrorParticles(std::vector<EffectParticle>&& particles)
+{
+    flush();
+    m_mirrorParticles = std::make_shared<const std::vector<EffectParticle>>(std::move(particles));
+    m_mirrorFrom = m_batches.size();
+}
+
+/* Where in the frame the mirror's particles go: after the last draw of its
+ * world, which is what writes depth in the rectangle the mirror is cut to. */
+void ThrashRenderer::placeMirrorParticles(ThrashDraw& draw)
+{
+    if (!m_mirrorParticles)
+        return;
+    const std::vector<Batch>& batches = draw.batches;
+    const Batch* world = nullptr;
+    for (std::size_t k = m_mirrorFrom; k < batches.size(); ++k)
+    {
+        const Batch& b = batches[k];
+        if (b.skipDraw || !b.zBuffer || b.clipMaxX <= b.clipMinX || b.clipMaxY <= b.clipMinY)
+            continue;
+        if (!world)
+            world = &b;
+        if (b.clipMinX == world->clipMinX && b.clipMinY == world->clipMinY && b.clipMaxX == world->clipMaxX
+            && b.clipMaxY == world->clipMaxY)
+            draw.mirrorAfter = k;
+    }
+    if (world && !m_mirrorParticles->empty())
+        draw.mirrorParticles = m_mirrorParticles;
+    std::copy(m_mirrorRange, m_mirrorRange + 2, draw.mirrorRange);
+    m_mirrorParticles.reset();
+}
+
 void ThrashRenderer::renderPending()
 {
     if (!m_vertexCount && m_modelInstances.empty() && m_backdropPasses.empty())
@@ -2750,6 +2785,7 @@ void ThrashRenderer::renderPending()
     draw->night = m_night;
     draw->nitro = m_nitro;
     draw->particles = m_particles;
+    placeMirrorParticles(*draw);
     draw->chromaKeyColor = m_chromaKeyColor;
     draw->width = m_renderer->m_width;
     draw->height = m_renderer->m_height;
@@ -5316,13 +5352,67 @@ static unsigned int makeNoise()
     return texture;
 }
 
-void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height)
+/* The rear-view mirror's particles, over its world and under the rest of the
+ * HUD.  The mirror is drawn after the main view's whole-picture pass, at the
+ * frame's own size, so they read a copy of the picture and of the depth of
+ * their own, taken of its rectangle alone.  Leaves the state for its caller to
+ * set again. */
+void ThrashRenderer::drawMirrorParticles(const ThrashDraw& draw)
+{
+    if (!m_particlesOn || !m_particleProgram || (m_sceneScaled && !m_postDone))
+        return;
+    const int width = int(draw.width), height = int(draw.height);
+    const Batch& world = draw.batches[draw.mirrorAfter];
+    const int x0 = SDL_clamp(int(world.clipMinX), 0, width), x1 = SDL_clamp(int(world.clipMaxX), 0, width);
+    const int y0 = SDL_clamp(int(world.clipMinY), 0, height), y1 = SDL_clamp(int(world.clipMaxY), 0, height);
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    glBindSampler(0, 0);
+    glActiveTexture(GL_TEXTURE0);
+    if (!m_mirrorCopy || m_mirrorW != width || m_mirrorH != height)
+    {
+        for (unsigned int* texture : { &m_mirrorCopy, &m_mirrorDepth })
+        {
+            const bool depth = texture == &m_mirrorDepth;
+            if (*texture)
+                glDeleteTextures(1, texture);
+            glGenTextures(1, texture);
+            glBindTexture(GL_TEXTURE_2D, *texture);
+            glTexStorage2D(GL_TEXTURE_2D, 1, depth ? GL_DEPTH_COMPONENT16 : GL_RGBA8, width, height);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        if (!m_mirrorFramebuffer)
+            glGenFramebuffers(1, &m_mirrorFramebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_mirrorFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_mirrorDepth, 0);
+        m_mirrorW = width;
+        m_mirrorH = height;
+    }
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, m_framebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_mirrorFramebuffer);
+    glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+    glBindTexture(GL_TEXTURE_2D, m_mirrorCopy);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x0, y0, x1 - x0, y1 - y0);
+    drawParticles(draw, { *draw.mirrorParticles, m_mirrorCopy, m_mirrorDepth, draw.mirrorRange, false }, width, height);
+    glDisable(GL_SCISSOR_TEST);
+}
+
+void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& pass, int width, int height)
 {
     struct Corner
     {
         float x, y, u, v, r, g, b, a, fx, fy, depth, seed, type, turn;
     };
-    const std::vector<EffectParticle>& list = *draw.particles;
+    const std::vector<EffectParticle>& list = pass.list;
     /* Four runs, in this order: the soft ones (spray's mist, smoke) blended in
      * the half-size layer; the rest of the blended ones; what the wheels throw
      * off the ground (grains, grass blades, chips of ice), blended too and
@@ -5372,11 +5462,11 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
              * drifting one is taller than it is wide. */
             by = p.size * (p.type == EffectParticle::Smoke ? p.turn : 1.0f);
         }
-        const bool cloud = !additive && m_softHalf
+        const bool cloud = pass.layered && !additive && m_softHalf
                            && (p.type == EffectParticle::Puff || p.type == EffectParticle::Smoke);
         // A leaf a wheel threw up has 2 over its dryness (native_particles.cpp, leavesFromWheels).
         const bool kickedLeaf = p.type == EffectParticle::Leaf && p.ty >= 2.0f;
-        const bool thrown = !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
+        const bool thrown = pass.layered && !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
                                           || p.type == EffectParticle::Frost || kickedLeaf);
         std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
@@ -5413,7 +5503,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_depth"), 2);
     // Their places are in the frame's pixels; `width` and `height` are the world's target's (NFS_RENDER_SCALE).
     glUniform2f(glGetUniformLocation(m_particleProgram, "u_size"), float(draw.width), float(draw.height));
-    glUniform2f(glGetUniformLocation(m_particleProgram, "u_depthRange"), draw.depthRange[0], draw.depthRange[1]);
+    glUniform2f(glGetUniformLocation(m_particleProgram, "u_depthRange"), pass.range[0], pass.range[1]);
     glUniform1i(glGetUniformLocation(m_particleProgram, "u_open"), 7);
     if (!m_particleNoise)
         m_particleNoise = makeNoise();
@@ -5432,13 +5522,13 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, int width, int height
     else
     {
         // No sky looked for (its shader failed): the weather as it is, all of it.
-        glBindTexture(GL_TEXTURE_2D, m_postCopy);
+        glBindTexture(GL_TEXTURE_2D, pass.source);
         glUniform2f(glGetUniformLocation(m_particleProgram, "u_openFade"), -2.0f, -1.0f);
     }
     glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, m_postDepth);
+    glBindTexture(GL_TEXTURE_2D, pass.depth);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_postCopy);
+    glBindTexture(GL_TEXTURE_2D, pass.source);
     glEnable(GL_BLEND);
     /* The soft ones at half the size -- a quarter of the pixels, and the
      * rain's spray piles big ones up near the lens -- into a layer cleared to
@@ -5947,7 +6037,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         meterSkyOpen(draw.wetness > 0.0f);
         if (timed)
             s_gpu.post += gpuLap();
-        drawParticles(draw, width, height);
+        drawParticles(draw, { *draw.particles, m_postCopy, m_postDepth, draw.depthRange, true }, width, height);
         if (timed)
             s_gpu.particles += gpuLap();
         glActiveTexture(GL_TEXTURE0);
@@ -6762,6 +6852,32 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             fogTable = -1;
         }
     };
+    /* The mirror's particles, once its world is drawn; every state is set again
+     * for what follows, as after the whole-picture pass. */
+    bool mirrorToCome = draw.mirrorParticles != nullptr;
+    auto runMirrorParticles = [&]() {
+        mirrorToCome = false;
+        drawMirrorParticles(draw);
+        glUseProgram(m_program);
+        glBindVertexArray(m_vertexArray);
+        glBindBuffer(GL_ARRAY_BUFFER, m_vertexBuffer);
+        glEnable(GL_BLEND);
+        bindTarget();
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, m_reflection);
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, m_dummyPaintMask);
+        glActiveTexture(GL_TEXTURE0);
+        previous = nullptr;
+        scissor = false;
+        fogTable = -1;
+        vinylSet = -1;
+        vinylSymSet = -1;
+        vinylLayerCountSet = -1;
+        vinylLayerSetBound = -1;
+        vinylAtlasBound = false;
+        maskBound = 0;
+    };
     runBackdropPasses(0);
     runModelGroups(0);
     runInFrameOverlays(0);
@@ -7261,6 +7377,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         runBackdropPasses(x86::reg32(bi + 1));
         runModelGroups(x86::reg32(bi + 1));
         runInFrameOverlays(x86::reg32(bi + 1));
+        if (mirrorToCome && bi >= draw.mirrorAfter)
+            runMirrorParticles();
     }
     runInFrameOverlays(x86::reg32(draw.batches.size()));
     glActiveTexture(GL_TEXTURE4);

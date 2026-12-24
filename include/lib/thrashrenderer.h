@@ -246,13 +246,23 @@ public:
         m_nitro = nitro;
     }
     /* The main view's Glide depth mapping (far = (offset+scale)*glide/65536,
-     * span = scale*glide/65536), for reconstructing true z from m_postDepth. */
-    void setDepthRange(float far, float span) { m_depthRange[0] = far; m_depthRange[1] = span; }
+     * span = scale*glide/65536), for reconstructing true z from m_postDepth;
+     * and the mirror's, from m_mirrorDepth. */
+    void setDepthRange(float far, float span, bool mirror)
+    {
+        float (&range)[2] = mirror ? m_mirrorRange : m_depthRange;
+        range[0] = far;
+        range[1] = span;
+    }
     /* The port's own particles for this frame (glide2x::effectParticles). */
     void setParticles(std::vector<EffectParticle>&& particles)
     {
         m_particles = std::make_shared<const std::vector<EffectParticle>>(std::move(particles));
     }
+    /* The rear-view mirror's (glide2x::mirrorParticles), as its view begins: the
+     * main view's pass is over by the time the mirror's world is drawn, so they
+     * have one of their own (drawMirrorParticles). */
+    void setMirrorParticles(std::vector<EffectParticle>&& particles);
     // Whether the whole-picture pass is on to draw them (initPost).
     bool particlesDrawn() const { return m_particlesOn; }
     /* The port's overlay (glide2x::overlay): what the race's frames show from
@@ -609,7 +619,20 @@ private:
     void allocateLightLayer(int width, int height);
     void initSmaa();
     void runSmaa(int width, int height);
-    void drawParticles(const ThrashDraw& draw, int width, int height);
+    /* What a pass of particles is drawn from: the particles, the picture under
+     * them and its depth; `layered` for the main view's, whose soft ones go
+     * through a half-size layer and whose thrown ones mark the picture for the
+     * motion blur. */
+    struct ParticlePass
+    {
+        const std::vector<EffectParticle>& list;
+        unsigned int source, depth;
+        const float (&range)[2];      // the depth's (setDepthRange)
+        bool layered;
+    };
+    void drawParticles(const ThrashDraw& draw, const ParticlePass& pass, int width, int height);
+    void placeMirrorParticles(ThrashDraw& draw);
+    void drawMirrorParticles(const ThrashDraw& draw);
     void drawOverlays(const std::array<std::shared_ptr<const Overlay>, OverlayLayerCount>& overlays, int width,
                       int height);
     void postProcess(const ThrashDraw& draw);
@@ -745,6 +768,11 @@ private:
     unsigned int            m_lightLayer = 0, m_lightFramebuffer = 0, m_lightDepth = 0;
     // The port's particles: the game thread's for the next frame, and how they are drawn.
     std::shared_ptr<const std::vector<EffectParticle>> m_particles;
+    std::shared_ptr<const std::vector<EffectParticle>> m_mirrorParticles;
+    float                   m_mirrorRange[2] = { 0.2f, 0.2f };   // the game thread's (setDepthRange)
+    std::size_t             m_mirrorFrom = 0;       // the batches drawn before the mirror's view
+    unsigned int            m_mirrorCopy = 0, m_mirrorDepth = 0, m_mirrorFramebuffer = 0;   // GL thread: its picture and depth
+    int                     m_mirrorW = 0, m_mirrorH = 0;
     bool                    m_particlesOn = true;
     unsigned int            m_particleProgram = 0, m_particleArray = 0, m_particleBuffer = 0;
     unsigned int            m_particleNoise = 0;    // the particles' noise (makeNoise)

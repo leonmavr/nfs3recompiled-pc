@@ -60,6 +60,9 @@ void motion(float speed, bool night = false, float nitro = 0.0f);
  * game's own are kept then). */
 bool effectParticles(std::vector<EffectParticle>&& particles);
 bool effectParticlesDrawn();
+/* The same particles as the rear-view mirror has them, handed over as its view
+ * begins: drawn over the mirror's own world, once that is drawn. */
+bool mirrorParticles(std::vector<EffectParticle>&& particles);
 /* The port's overlay over the race's finished frames (lib/overlay.h): from
  * the next frame on what to draw, null for nothing. */
 void overlay(std::shared_ptr<const Overlay> overlay);
@@ -121,9 +124,9 @@ typedef bool (*ModelCameraSource)(float matrix[9], float move[3], float projecti
 void modelCameraSource(ModelCameraSource source);
 /* A view's drawing begins: its camera is read again at its first tree card. */
 void modelViewBegun();
-/* The main view's normalized Glide depth mapping (far, span) so particles
+/* A view's normalized Glide depth mapping (far, span), the main one's or the mirror's, so particles
  * reconstruct true view-space z from the depth buffer. */
-void depthRange(float far, float span);
+void depthRange(float far, float span, bool mirror = false);
 
 /* The world's own animated objects (assets/objects/objects.txt; native_world_objects.cpp
  * places them): each frame, the ones to draw -- their model's name, where they stand in

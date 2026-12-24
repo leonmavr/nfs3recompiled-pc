@@ -5951,11 +5951,13 @@ void begin(win32::WinApplication* app, x86::reg32 view)
     const float dScale = float(m.load(kDepthScale));
     const float dOffset = float(m.load(kDepthOffset));
     const float glide = float(m.load(kGlideDepth));
-    if (dScale > 0.0f && glide > 0.0f && (dOffset + dScale) > 0.5f)
+    if (dScale > 0.0f && glide > 0.0f)
     {
+        // The mirror has the nearest fifth of the depth to itself, the main view the rest.
+        const bool isMain = (dOffset + dScale) > 0.5f;
         const float depthFar = SDL_min((dOffset + dScale) * glide, 65535.5f) / 65536.0f;
         const float depthSpan = (dScale * glide) / 65536.0f;
-        win32::glide2x::depthRange(depthFar, depthSpan);
+        win32::glide2x::depthRange(depthFar, depthSpan, !isMain);
     }
     static const bool registered = (win32::glide2x::modelCameraSource(read), true);
     (void)registered;
@@ -16308,8 +16310,12 @@ static bool noteSun(win32::WinApplication* app, x86::reg32 view, bool skyDrawn =
 
 bool sky(win32::WinApplication* app, x86::CPU& cpu)
 {
-    if (!noteSun(app, cpu.eax) && cpu.eax != s_mainView)
-        particlesMirrorFrame(app, cpu.eax);   // the mirror: the same particles, in its view
+    /* The mirror: the same particles, in its view.  Both views are drawn from the
+     * one record, filled again for each, so its kind (its first word) tells them
+     * apart and not its address. */
+    constexpr x86::reg32 kMirrorKind = 1;
+    if (!noteSun(app, cpu.eax) && app->getMemory<x86::reg32>(cpu.eax) == kMirrorKind)
+        particlesMirrorFrame(app, cpu.eax);
     if (nativeOriginalRunning() || !nativesEnabled() || !renderNativeOn(0x47a190))
         return false;
     if (nativeChecking())

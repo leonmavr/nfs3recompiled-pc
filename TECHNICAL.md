@@ -805,8 +805,25 @@ view again (`particlesMirrorFrame`): the mirror's own record carries its camera
 and matrix, and the projection the game set for its pass puts the result inside
 the mirror's rectangle, so a flame or a puff of smoke behind the car is behind it
 in the mirror at the right place and size, the blended ones first and the added
-ones after them, both views' in one buffer. Smoke in the mirror fades against
-the mirror's own pixels, as it does against the main view's.
+ones after them.
+
+Three things kept them out of the mirror until 2026-12-23:
+
+- Both views fill the **same record** (`0x7a3d14`), so the mirror's is told by
+  its first word (0 the main view, 1 the mirror), not by its address.
+- The mirror's world is drawn after the whole-picture pass, over whatever that
+  pass put there. So the mirror's particles are a list of their own
+  (`glide2x::mirrorParticles`), drawn right after the last batch of the mirror's
+  world (`placeMirrorParticles`, `drawMirrorParticles`) and under the HUD,
+  against a copy of the picture and the depth inside its rectangle only.
+- The mirror has its own slice of the **depth**: scale 0.2 from 0, where the main
+  view has 0.8 from 0.2. `begin` hands over each view's own (`depthRange`); with
+  the main view's, a drop was taken to be behind every wall and showed only
+  against the sky.
+
+The weather falls ahead of the car, where the main view looks, so some more is
+made behind it for the mirror (`kMirrorShare` of the rate, `kMirrorBack` metres
+behind its eye), only while the mirror is shown, and the main view skips it.
 
 ### The weather's flakes and drops, the port's own
 
@@ -839,10 +856,10 @@ A streak runs from where the view last drew the drop to where it draws it now,
 so the view's own motion is part of it: the drops slant and lengthen the faster
 the car goes, and at a stop a drop is no longer than its own fall in a frame.
 Two things it must not carry. The rear-view mirror projects the same particles
-again in its own view, and keeps no streak of its own -- a drop's place in the
-mirror is nowhere near its place in the main picture, and a streak between the
-two spanned the whole of it (2026-11-21) -- so the cache of where each was last
-drawn is the main view's alone (`projectParticles`' `cache`). And a cut is not
+again in its own view -- a drop's place in the mirror is nowhere near its place
+in the main picture, and a streak between the two spanned the whole of it
+(2026-11-21) -- so each view keeps its own cache of where it last drew each one
+(`projectParticles`). And a cut is not
 the drops' motion -- the look-back key turning the camera round the car, a
 replay's cut, another car's camera -- so the frame after one streaks a drop by
 its own motion alone (`s_cut`), which is why pressing it no longer draws the

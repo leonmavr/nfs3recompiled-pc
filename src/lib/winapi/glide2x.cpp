@@ -201,10 +201,10 @@ void modelViewBegun()
         s_directRenderer->modelViewBegun();
 }
 
-void depthRange(float far, float span)
+void depthRange(float far, float span, bool mirror)
 {
     if (s_directRenderer)
-        s_directRenderer->setDepthRange(far, span);
+        s_directRenderer->setDepthRange(far, span, mirror);
 }
 
 void worldObjects(const WorldObject* objects, int count, double seconds)
@@ -287,6 +287,14 @@ bool effectParticles(std::vector<EffectParticle>&& particles)
     if (!s_directRenderer)
         return false;
     s_directRenderer->setParticles(std::move(particles));
+    return true;
+}
+
+bool mirrorParticles(std::vector<EffectParticle>&& particles)
+{
+    if (!s_directRenderer)
+        return false;
+    s_directRenderer->setMirrorParticles(std::move(particles));
     return true;
 }
 

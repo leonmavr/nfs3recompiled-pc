@@ -113,6 +113,9 @@ struct Particle
     // far it has tumbled about its length and how fast, and how dry it is.
     float turn, spin, tumble, tumbleRate, dry;
     bool blown;            // dust on the wind (windDust): moved by its gust (moveDust)
+    float lastMirror[2];   // where the mirror drew it a frame ago (projectParticles)
+    bool hasLastMirror;
+    bool behind;           // weather made for the mirror alone (fallWeather): the main view leaves it out
     bool kicked;           // a leaf thrown up off the road by a wheel (leavesFromWheels), not the wind's
 };
 
@@ -800,6 +803,12 @@ constexpr float kLeastDensity = 0.2f;        // of the mean, in the noise's lowe
  * lived about half a second, as these take to reach the ground; its flakes
  * under two seconds, where these drift down for six. */
 constexpr float kRainMatch = 1.0f, kSnowMatch = 0.3f;
+/* The mirror looks back at where the car has been, and rain made ahead of it
+ * has reached the ground by then: while a mirror is drawn this share as much
+ * again falls behind the car, seen in it alone. */
+constexpr float kMirrorShare = 0.6f;
+constexpr float kMirrorAhead = 0.3f;         // s along the car's way: how far it goes while a drop falls
+constexpr float kMirrorBack = 11.0f;         // m behind the mirror's eye
 constexpr float kRadius = 14.0f;             // m round the camera they start in
 constexpr float kAhead = 0.5f;               // s along the camera's way the cylinder is centred
 constexpr float kLowest = -1.0f, kHighest = 7.0f;   // m: where they start, against the camera's height
@@ -813,6 +822,7 @@ float s_gameWeatherRate = 0.0f;   // and a second, averaged
 bool s_gameWeatherSeen = false;   // this race the game has thrown them at a rate (kFewest or more)
 bool s_skyless = false;           // this frame drew no sky: under a roof (particlesSkyless)
 float s_weatherOwed = 0.0f;       // this frame's share of one not yet made
+float s_mirrorOwed = 0.0f;        // and of the mirror's own
 float s_camera[3] = {};           // where the main view's camera is (particlesFrame)
 bool s_cameraKnown = false;
 float s_cameraWas[3] = {};        // where it was a frame before
@@ -822,6 +832,14 @@ bool s_viewWas = false;
  * car, a replay's cut, another car's camera.  Nothing is streaked across a cut
  * -- a drop would run from one side of the picture to the other as a line. */
 bool s_cut = false;
+/* The mirror's view, as last drawn: its eye, the way it looks, and in which
+ * frame (s_frame) -- what it drew before that is no streak's start. */
+float s_mirrorEye[3] = {}, s_mirrorForward[3] = {};
+std::uint32_t s_frame = 0, s_mirrorFrame = 0;
+bool mirrorShown()
+{
+    return s_mirrorFrame != 0 && s_frame - s_mirrorFrame <= 1;
+}
 
 /* NFS_WEATHER_MAX: the heaviest the weather comes, against the mean (2.5); 1
  * keeps it as the game had it, steady. */
@@ -897,6 +915,7 @@ void fallWeather(win32::WinApplication* app, float dt)
     const bool covered = s_skyless;
     if (covered)
         s_weatherOwed = 0.0f;
+    s_mirrorOwed = covered || !mirrorShown() ? 0.0f : s_mirrorOwed + SDL_max(mean, fewest) * density * dt * weather::kMirrorShare;
     // The ground: the lowest of the player's wheels; and where the camera is going.
     const x86::reg32 car = playerCar(app);
     float ground = s_camera[1] - 3.0f, ahead[3] = { 0.0f, 0.0f, 0.0f };
@@ -915,21 +934,29 @@ void fallWeather(win32::WinApplication* app, float dt)
             ahead[i] = app->getMemory<float>(car + 0xa4 + 4 * x86::reg32(i)) * weather::kAhead;
     }
     int made = 0;
-    for (; s_weatherOwed >= 1.0f && s_weatherCount < kMostWeather; s_weatherOwed -= 1.0f, ++made)
-    {
+    auto makeOne = [&](float middleX, float middleZ) -> Particle& {
         const float angle = randomRange(0.0f, 6.2832f);
         const float r = weather::kRadius * std::sqrt(random01());   // even over the disc
-        const float at[3] = { s_camera[0] + ahead[0] + r * std::cos(angle),
+        const float at[3] = { middleX + r * std::cos(angle),
                               s_camera[1] + randomRange(weather::kLowest, weather::kHighest),
-                              s_camera[2] + ahead[2] + r * std::sin(angle) };
+                              middleZ + r * std::sin(angle) };
         const float fall = rains ? weather::kRainFall : weather::kSnowFall;
         const float velocity[3] = { randomRange(-0.3f, 0.3f), -fall * randomRange(0.85f, 1.15f), randomRange(-0.3f, 0.3f) };
         throwWeather(app, at, velocity, rains ? weather::kRainSize : weather::kSnowSize);
         Particle& w = s_particles.back();
         w.floor = ground;
         w.life = rains ? randomRange(0.6f, 1.0f) * weather::kRainLife : randomRange(0.6f, 1.0f) * weather::kSnowLife;
-    }
+        ++made;
+        return w;
+    };
+    for (; s_weatherOwed >= 1.0f && s_weatherCount < kMostWeather; s_weatherOwed -= 1.0f)
+        makeOne(s_camera[0] + ahead[0], s_camera[2] + ahead[2]);
+    constexpr float kAlong = weather::kMirrorAhead / weather::kAhead;
+    for (; s_mirrorOwed >= 1.0f && s_weatherCount < kMostWeather; s_mirrorOwed -= 1.0f)
+        makeOne(s_mirrorEye[0] + ahead[0] * kAlong + s_mirrorForward[0] * weather::kMirrorBack,
+                s_mirrorEye[2] + ahead[2] * kAlong + s_mirrorForward[2] * weather::kMirrorBack).behind = true;
     s_weatherOwed = SDL_min(s_weatherOwed, 1.0f);   // what the pool had no room for is not owed
+    s_mirrorOwed = SDL_min(s_mirrorOwed, 1.0f);
     if (weatherTracing())
     {
         static float said = 0.0f;
@@ -2520,8 +2547,8 @@ void noteTrail(win32::WinApplication* app, x86::sreg32 clock)
     }
 }
 
-/* The frame's particles, for every view of it -- the main one and, behind the
- * car, the rear-view mirror's: the alpha-blended ones (grains, puffs, smoke, a
+/* The particles of the view being made -- the main one, then, behind the car,
+ * the rear-view mirror's: the alpha-blended ones (grains, puffs, smoke, a
  * strip's spikes) into the first, in the order drawParticles draws them, and
  * the added ones (sparks, streaks, flames and the light they throw) into the
  * second. */
@@ -2614,12 +2641,13 @@ void frameParticles(win32::WinApplication* app)
  * view's record) and its matrix (+0x44) turn where each one is into that view's
  * space, and the projection ([0x56009c..a8], set for the pass) into the
  * picture.  The alpha-blended ones go to s_out, the added ones to s_sparks.
- * `cache` is the main view's: a spark, a drop and a flake keep where it drew
- * them a frame ago, for a streak that carries the view's own motion; another
- * view's pass neither reads nor writes that (the mirror's, behind the car,
- * would put the streak a picture's width apart). */
-void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
+ * A spark, a drop and a flake keep where the view drew them a frame ago, for a
+ * streak that carries the view's own motion: the main view (`isMain`) and the
+ * mirror each its own, since a drop's place in the one is a picture's width
+ * from its place in the other. */
+void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
 {
+    const bool streaks = !s_cut && (isMain || mirrorShown());
     auto f = [app](x86::reg32 address) { return app->getMemory<float>(address); };
     const bool trails = s_showTrails;
     const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(0x7d3684));
@@ -2642,8 +2670,21 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
     float eye[3];
     for (int i = 0; i < 3; ++i)
         eye[i] = -(t[0] * m[i * 3] + t[1] * m[i * 3 + 1] + t[2] * m[i * 3 + 2]);
+    if (!isMain)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            s_mirrorEye[i] = eye[i];
+            s_mirrorForward[i] = m[i * 3 + 2];
+        }
+        s_mirrorFrame = s_frame;
+    }
     for (Particle& q : s_particles)
     {
+        if (q.behind && isMain)
+            continue;
+        float (&last)[2] = isMain ? q.last : q.lastMirror;
+        bool& hasLast = isMain ? q.hasLast : q.hasLastMirror;
         EffectParticle e{};
         float z = 0.0f;
         /* Not on the lens: one within 1.5 m of the camera is left out, and
@@ -2654,8 +2695,7 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
         {
             /* Behind the camera or on the lens: nothing to run a streak from
              * when it comes back. */
-            if (cache)
-                q.hasLast = false;
+            hasLast = false;
             continue;
         }
         const float near = smoothStep(1.5f, 3.5f, z);
@@ -2676,10 +2716,10 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                       ? q.alpha * near
                       : q.alpha * SDL_min(1.0f, q.age / 0.08f) * SDL_min(1.0f, left * 3.0f) * near;
             e.size = SDL_max(0.8f, SDL_min(scale * q.size / z, 300.0f));
-            if (cache && q.hasLast && !s_cut)
+            if (streaks && hasLast)
             {
-                e.tx = q.last[0];
-                e.ty = q.last[1];
+                e.tx = last[0];
+                e.ty = last[1];
             }
             else
             {
@@ -2693,12 +2733,9 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                     e.ty = e.y;
                 }
             }
-            if (cache)
-            {
-                q.last[0] = e.x;
-                q.last[1] = e.y;
-                q.hasLast = true;
-            }
+            last[0] = e.x;
+            last[1] = e.y;
+            hasLast = true;
             if (q.type == EffectParticle::Droplet)
                 s_sparks.push_back(e);   // added to the picture, like a spark
             else
@@ -2714,10 +2751,10 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
             e.b = SDL_max(0.0f, heat * heat * 0.8f - 0.1f);
             e.a = SDL_min(1.0f, left * 1.6f) * near;
             e.size = SDL_max(0.8f, scale * q.size / z);
-            if (cache && q.hasLast && !s_cut)
+            if (streaks && hasLast)
             {
-                e.tx = q.last[0];
-                e.ty = q.last[1];
+                e.tx = last[0];
+                e.ty = last[1];
             }
             else
             {
@@ -2729,12 +2766,9 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
                     e.ty = e.y;
                 }
             }
-            if (cache)
-            {
-                q.last[0] = e.x;
-                q.last[1] = e.y;
-                q.hasLast = true;
-            }
+            last[0] = e.x;
+            last[1] = e.y;
+            hasLast = true;
             s_sparks.push_back(e);
             continue;
         }
@@ -3013,15 +3047,18 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool cache)
     }
 }
 
-/* Both views' particles to the renderer: the blended ones first, back to front
- * in each view, then the added ones. */
-void handOver()
+/* The view's particles as the renderer takes them: the blended ones first, back
+ * to front, then the added ones. */
+std::vector<EffectParticle> takeOut()
 {
+    std::sort(s_out.begin(), s_out.end(), deeper);
     std::vector<EffectParticle> all;
     all.reserve(s_out.size() + s_sparks.size());
     all.insert(all.end(), s_out.begin(), s_out.end());
     all.insert(all.end(), s_sparks.begin(), s_sparks.end());
-    win32::glide2x::effectParticles(std::move(all));
+    s_out.clear();
+    s_sparks.clear();
+    return all;
 }
 
 }  // namespace
@@ -3246,13 +3283,13 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
         SDL_memcpy(s_cameraWas, s_camera, sizeof s_cameraWas);
         s_viewWas = true;
     }
+    ++s_frame;
     // The clock's state and what the cars and the engines make, once a frame.
     const Uint64 began = perfTracing() ? SDL_GetTicksNS() : 0;
     frameParticles(app);
     s_frameOn = true;
     projectParticles(app, view, true);
-    std::sort(s_out.begin(), s_out.end(), deeper);
-    handOver();
+    win32::glide2x::effectParticles(takeOut());
     if (perfTracing())
     {
         s_cost.frameMs += double(SDL_GetTicksNS() - began) * 1e-6;
@@ -3274,16 +3311,16 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
 /* The rear-view mirror: the same particles, in the mirror's own view, so that
  * what burns or smokes behind the car is behind it in the mirror too.  Called
  * for a frame's views after the first (the mirror's record is the main one's
- * +0x54), once the main view has made them. */
+ * +0x54), once the main view has made them.  The mirror's world is drawn after
+ * the main view's whole-picture pass, over whatever that put there, so its
+ * particles are handed over apart (glide2x::mirrorParticles). */
 void particlesMirrorFrame(win32::WinApplication* app, x86::reg32 view)
 {
     if (!s_frameOn || !view)
         return;
     const Uint64 began = perfTracing() ? SDL_GetTicksNS() : 0;
-    const std::size_t from = s_out.size();
-    projectParticles(app, view, false);   // the mirror: no cache of its own
-    std::sort(s_out.begin() + std::ptrdiff_t(from), s_out.end(), deeper);
-    handOver();
+    projectParticles(app, view, false);
+    win32::glide2x::mirrorParticles(takeOut());
     if (perfTracing())
         s_cost.mirrorMs += double(SDL_GetTicksNS() - began) * 1e-6;
 }
