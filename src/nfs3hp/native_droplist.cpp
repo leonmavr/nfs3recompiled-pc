@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cctype>
 
-/* Port: two conveniences of the droplists (widget 0x1d: the car screens' car
+/* Port: conveniences of the droplists (widget 0x1d: the car screens' car
  * list, the opponents' and the rest), hooked into the game's own code by
  * tools/apply_droplist.py.
  *
@@ -27,7 +27,12 @@
  * row chosen now and round past the end: L on the car list goes to the first
  * car starting with L, pressed again to the next.  Open, the row is highlighted
  * and scrolled into sight and the pointer put on it, as the arrows do; shut,
- * it is chosen, as left and right choose. */
+ * it is chosen, as left and right choose.
+ *
+ * A row picked (dropListChosen, dropListTakeChosen): a click or Enter on a row
+ * of an open list is kept for the screen to ask after, which cannot tell it
+ * from the setting alone when the row is the one it had -- the car screens rev
+ * the car picked (native_car_rev.h). */
 namespace nfs3hp
 {
 
@@ -67,6 +72,9 @@ constexpr Uint64 kWheelStale = 250;           // ms: notches older than this are
 // The wheel's turn not yet scrolled, up positive, and when it was last turned.
 std::atomic<int> s_wheel{ 0 };
 std::atomic<Uint64> s_wheelAt{ 0 };
+
+// The setting the last row was picked for, 0 once asked after.
+x86::reg32 s_chosen = 0;
 
 /* Whole notches of the wheel turned since last asked, the part of one kept. */
 std::int32_t wheelNotches()
@@ -117,6 +125,21 @@ void dropListWheel(float notches)
 {
     s_wheel.fetch_add(int(notches * float(droplist::kWheelUnit)));
     s_wheelAt.store(SDL_GetTicks());
+}
+
+/* In the key handler, a row picked and its number just put in the setting at
+ * `choice`. */
+void dropListChosen(x86::reg32 choice)
+{
+    s_chosen = choice;
+}
+
+/* That setting's address, once; 0 for none since last asked. */
+x86::reg32 dropListTakeChosen()
+{
+    const x86::reg32 chosen = s_chosen;
+    s_chosen = 0;
+    return chosen;
 }
 
 /* In an open droplist's frame (esi), the pointer's row just found (eax): the

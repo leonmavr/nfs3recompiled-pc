@@ -372,8 +372,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   sun and reduce glare when in front of it.
 
 ## Cars: models and customization
-- [ ] Less blocky car models: the Corvette and the Countach are done (`tools/detail_corv.py`,
-  `tools/detail_cout.py`; TECHNICAL.md, "The Corvette in detail", "The Countach in detail");
+- [ ] Less blocky car models: the Corvette, the Countach, the Diablo SV, the Charger Daytona
+  and the Viper GTS-R Concept are done
+  (`tools/detail_corv.py`, `tools/detail_cout.py`, `tools/detail_diab.py`, `tools/detail_dcdy.py`,
+  `tools/detail_dvgr.py`;
+  TECHNICAL.md, "The Corvette in detail" and the four after it);
   the Corvette is the reference for the rest: smoothing and wheels carry
   over, lamps, slots and letters are measured per car.
 - [ ] Vinyls on a car with an HD texture: their mask and panel shading are still 256.

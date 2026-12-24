@@ -123,7 +123,7 @@ def refine(L,k,near):
 
 def ell(cx,cy,rx,ry,n=18): return [(cx+rx*math.cos(2*math.pi*i/n),cy+ry*math.sin(2*math.pi*i/n)) for i in range(n)]
 class Inset:
-    def __init__(s,name,poly,depth,rings=(),where=None,uv=None,wall=None,seam=None,axis=0): s.uv=uv; s.wall=wall; s.seam=seam; s.axis=axis; s.name=name;s.R=poly if hasattr(poly,'geom_type') else Polygon(poly);s.d=depth;s.rings=[Polygon(r) for r in rings];s.where=where
+    def __init__(s,name,poly,depth,rings=(),where=None,uv=None,wall=None,seam=None,axis=0): s.uv=uv; s.wall=wall; s.seam=seam; s.axis=axis; s.name=name;s.R=poly if hasattr(poly,'geom_type') else Polygon(poly);s.d=depth;s.rings=[Polygon(r) for r in rings];s.where=where; s.proj=s.push=s.pick=None     # or: the plane it is drawn on (a point to 2-D, in mm), the way in, which triangles
 def lamp(name,cx,cy,rx,ry,wall,crown):
     def d(p): r=math.hypot((p[0]-cx)/rx,(p[1]-cy)/ry); return wall+(crown-wall)*(1-min(1,r)**2)
     return Inset(name,ell(cx,cy,rx,ry),d,[ell(cx,cy,rx*.55,ry*.55,10)],lambda P:P[2]<-1.9)
@@ -162,8 +162,8 @@ def badge(outline,size):
 def inset(L,I,only=False):
     out=[];walls=[];floor=[];bd=I.R.boundary; flat=I.d is None
     for t in L:
-        q=np.array([uvpx(u) for u in t.U]); tri=Polygon(q)
-        if t.f!=0 or tri.area<1e-6 or (I.where and not all(I.where(p) for p in t.P)) or not tri.intersects(I.R) or tri.intersection(I.R).area<1e-3: out.append(t); continue
+        q=np.array([I.proj(p) for p in t.P] if I.proj else [uvpx(u) for u in t.U]); tri=Polygon(q)
+        if t.f!=0 or tri.area<1e-6 or (I.pick and not I.pick(t)) or (I.where and not all(I.where(p) for p in t.P)) or not tri.intersects(I.R) or tri.intersection(I.R).area<1e-3: out.append(t); continue
         A=np.array([q[1]-q[0],q[2]-q[0]]).T; Ai=np.linalg.inv(A)
         def vert(p):
             s,r=Ai@(np.array(p)-q[0]); w=(1-s-r,s,r)
@@ -184,12 +184,12 @@ def inset(L,I,only=False):
             for p in tris(h):
                 v=[vert(x) for x in p]
                 if flat: floor.append(T([x[0] for x in v],[x[1] for x in v],[I.uv(np.array(x)) for x in p],t.f)); continue
-                f=[(a-n*I.d(x),n,I.uv(np.array(x)) if I.uv else u) for (a,n,u),x in zip(v,p)]
+                f=[(a-n*I.d(x) if I.push is None else a+I.push*I.d(x),n,I.uv(np.array(x)) if I.uv else u) for (a,n,u),x in zip(v,p)]
                 floor.append(T(*zip(*f),t.f))
                 for i in range(3):
                     a,b=i,(i+1)%3
                     if all(bd.distance(Point(z))<1e-3 for z in(p[a],p[b],((p[a][0]+p[b][0])/2,(p[a][1]+p[b][1])/2))) and max(abs(I.d(p[a])),abs(I.d(p[b])))>5e-4 and not (I.seam and max(abs(p[a][I.axis]-I.seam),abs(p[b][I.axis]-I.seam))<.02):
-                        e=v[b][0]-v[a][0]; nn=unit(np.cross(v[a][1],e))   # into the recess
+                        e=v[b][0]-v[a][0]; nn=unit(np.cross(v[a][1] if I.push is None else I.push,e))   # into the recess
                         if nn@(sum(x[0] for x in v)/3-v[a][0])<0: nn=-nn
                         if I.d(p[a])<0: nn=-nn              # raised: its sides look out
                         ua,ub=(v[a][2],v[b][2]) if I.wall is None else (I.wall,I.wall); A0,B0,A1,B1=(v[a][0],nn,ua),(v[b][0],nn,ub),(f[a][0],nn,ua),(f[b][0],nn,ub)
@@ -208,7 +208,7 @@ def inset(L,I,only=False):
     orient(walls,-1); return out+floor+walls
 
 # ---- the pop-up lamps: the cover itself, raised about its rear edge, over a face with the lamps
-LID_RISE=.125; LID_CLEAR=.006                    # metres: its front edge up, and all of it off the skin
+LID_RISE=.125; LID_CLEAR=.006; LID_FROM=.3; LID_TILT=0.        # metres: its front edge up, all of it off the skin, how far from the car's middle its skin starts; the front's droop towards the outside, metres a metre
 LID_HINGE=((252,609),(162,621)); LID_FACE=((151,664),(256,648))   # px of the hood's chart: the hinge's ends; the face's, inner and outer
 def curve(p,n=4):
     """points along a closed outline of the texture's (skin.spline's curve)"""
@@ -221,7 +221,7 @@ def popups(L):
     """(the two lamps' triangles, each lamp's middle), from the smooth body: their covers are cut out of its skin"""
     ring=Polygon(curve(skin.LID,3)); out=[]; mids=[]; x0,y0,x1,y1=skin.LAMP_FACE; side=px(*skin.SWATCH['pod'])
     for sg in(-1,1):
-        near=[t for t in L if t.f==0 and all(p[2]>1.5 and p[0]*sg>.3 for p in t.P)]; put={}
+        near=[t for t in L if t.f==0 and all(p[2]>1.5 and p[0]*sg>LID_FROM for p in t.P)]; put={}
         def at(q):                               # the skin's point and normal at a px of the chart
             for t in near:
                 Q=np.array([uvpx(u) for u in t.U]); A=np.array([Q[1]-Q[0],Q[2]-Q[0]]).T
@@ -232,7 +232,7 @@ def popups(L):
         a,b=at(LID_HINGE[0]),at(LID_HINGE[1]); ax=unit(b-a); reach=max(np.linalg.norm(np.cross(at(q)-a,ax)) for q in LID_FACE)
         th=math.asin(LID_RISE/reach)
         if np.cross(ax,np.array([0,0,1.]))[1]<0: th=-th
-        rot=lambda v:v*math.cos(th)+np.cross(ax,v)*math.sin(th)+ax*(ax@v)*(1-math.cos(th)); lift=lambda p:a+rot(p-a)+np.array([0,LID_CLEAR,0])
+        rot=lambda v:v*math.cos(th)+np.cross(ax,v)*math.sin(th)+ax*(ax@v)*(1-math.cos(th)); lift=lambda p:a+rot(p-a)+np.array([0,LID_CLEAR-LID_TILT*max(0,abs(p[0])-abs(b[0]))*min(1,np.linalg.norm(np.cross(p-a,ax))/reach),0])
         lid=inset(near,Inset('lamp cover',ring,lambda p:0.,where=lambda P:True),only=True); edge=collections.Counter()
         for t in lid:
             for i in range(3): edge[frozenset((k3(t.P[i]),k3(t.P[(i+1)%3])))]+=1; put[k3(t.P[i])]=t.P[i],uvpx(t.U[i])

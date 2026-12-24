@@ -123,6 +123,10 @@ static const char g_fragmentShader[] =
 "uniform float u_headlight;"
 "uniform float u_retro;"      /* a road sign (recogniseSign): how much it shines back under the headlights, 0 none */
 "uniform float u_glass;"      /* a window's glass (the texture pack's glass.txt): how much it shines, 0 none */
+"uniform float u_water;"      /* open water (water.txt and kWaterPictures): how much of it is the port's, 0 the game's picture */
+"uniform float u_waterTime;"
+"uniform vec4 u_waterSun;"    /* the way to the sun in the view, and its glint's strength */
+"uniform bool u_mirrored;"    /* u_reflection holds the last frame */
 "uniform vec3 u_headOrigin;"
 "uniform vec3 u_headDir;"
 "uniform vec3 u_headUp;"
@@ -477,6 +481,78 @@ static const char g_fragmentShader[] =
 "            color.rgb = mix(color.rgb, sky, clamp(u_glass * pane * (0.12 + 0.88 * fresnel), 0.0, 0.85));"
 "        }"
 "    }"
+/* Open water (NFS_WATER; TECHNICAL.md, "Water").  The game's is a picture of
+ * waves, four of them flipped through.  This is the same quad with three things
+ * a real surface has, none of them needing another pass:
+ *
+ * - waves: a height made of sines, each a whole number of times across the
+ *   picture so that one quad's water goes on into the next one's, moving at its
+ *   own pace, bent by the grain's noise.  Only its slope is used.  A wave
+ *   smaller than a pixel is let go, or the far shore would sparkle.
+ * - what it reflects: the last frame (u_reflection), read where the ray
+ *   reflected off the wave meets three distances -- near bank, far bank, the
+ *   hills -- and averaged, which draws the tall smear that ripples make of a
+ *   shore; the haze's colour where that is outside the picture.
+ * - Fresnel: at a grazing angle nearly all reflection, looking down into it
+ *   its own dark colour (the picture's average).
+ *
+ * And the sun's glitter on the waves that face it.  Only what lies level is
+ * water of this kind: a waterfall's picture is left alone. */
+"    if (u_water > 0.0 && v_combine.q > 0.5) {"
+"        const float TAU = 6.2831853;"
+"        const vec4 kWave0 = vec4(3.0, 1.0, 0.055, 0.9), kWave1 = vec4(-2.0, 3.0, 0.050, 1.1);"   /* across, along the picture; height, m; pace */
+"        const vec4 kWave2 = vec4(5.0, -4.0, 0.026, 1.6), kWave3 = vec4(7.0, 6.0, 0.017, 2.1);"
+"        const vec4 kWave4 = vec4(-11.0, 8.0, 0.0095, 2.9), kWave5 = vec4(15.0, -13.0, 0.0055, 3.7);"
+"        const float kSteep = 0.55, kDeepest = 0.96, kBank = 14.0, kFarBank = 55.0, kHills = 260.0;"
+"        float z = 1.0 / max(v_texCoord.p, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        vec3 px = dFdx(P), py = dFdy(P);"
+"        vec3 n = cross(px, py);"
+"        float det = gx.x * gy.y - gx.y * gy.x;"
+"        vec3 up = u_level;"
+"        if (dot(n, n) > 0.0 && abs(det) > 1e-14 && abs(dot(normalize(n), up)) > 0.93) {"
+"            vec3 along = (px * gy.y - py * gx.y) / det, across = (py * gx.x - px * gy.x) / det;"   /* metres a picture */
+"            vec2 bend = texture(u_detailTexture, uv * 1.0 + u_waterTime * vec2(0.011, 0.007)).rr - 0.5;"
+"            float fine = length(max(abs(gx), abs(gy)));"
+"            vec2 slope = vec2(0.0);"
+"            vec4 waves[6] = vec4[6](kWave0, kWave1, kWave2, kWave3, kWave4, kWave5);"
+"            for (int i = 0; i < 6; ++i) {"
+"                vec4 w = waves[i];"
+"                float seen = 1.0 - smoothstep(0.12, 0.45, fine * length(w.xy));"
+"                slope += w.xy * TAU * w.z * seen * cos(TAU * (dot(w.xy, uv) + bend.x * 0.35) + u_waterTime * w.w);"
+"            }"
+"            vec3 lean = along * (slope.x / dot(along, along)) + across * (slope.y / dot(across, across));"
+"            vec3 wave = normalize(up - lean * kSteep);"
+"            vec3 look = normalize(P);"
+"            float facing = clamp(-dot(look, wave), 0.0, 1.0);"
+"            float edge = 1.0 - facing;"
+"            float fresnel = min(0.03 + 0.97 * edge * edge * edge * edge * edge, kDeepest);"
+"            vec3 ray = reflect(look, wave);"
+"            ray = normalize(ray + up * max(0.02 - dot(ray, up), 0.0));"
+"            vec3 haze = min(u_fogColor * 1.08, vec3(1.0));"
+"            vec3 mirror = vec3(0.0);"
+"            vec3 reach = vec3(kBank, kFarBank, kHills);"
+"            for (int i = 0; i < 3; ++i) {"
+"                vec3 Q = P + ray * reach[i];"
+"                vec3 seen = haze;"
+"                if (u_mirrored && Q.z > 0.5) {"
+"                    vec2 at = (Q.xy / Q.z * u_projScale + u_projCentre) / u_screen;"
+"                    vec2 in2 = smoothstep(vec2(0.0), vec2(0.06), at) * smoothstep(vec2(0.0), vec2(0.06), 1.0 - at);"
+"                    vec3 last = textureLod(u_reflection, clamp(at, 0.0, 1.0), 0.0).rgb;"
+"                    if (u_gamma != 1.0) last = pow(max(last, vec3(0.0)), vec3(max(u_gamma, 0.001)));"
+"                    seen = mix(haze, last, in2.x * in2.y);"
+"                }"
+"                mirror += seen;"
+"            }"
+"            mirror /= 3.0;"
+"            vec3 deep = textureLod(u_texture, uv, 12.0).rgb;"
+"            deep *= mix(1.0, 0.45, smoothstep(0.30, 0.65, dot(deep, vec3(0.299, 0.587, 0.114)))) * v_color.rgb;"   /* a picture pale with foam */
+"            vec3 water = mix(deep * (0.80 + 0.5 * bend.y), mirror * vec3(0.90, 0.95, 0.98), fresnel);"
+"            float glint = pow(max(dot(ray, u_waterSun.xyz), 0.0), 220.0) * u_waterSun.w;"
+"            water += vec3(1.0, 0.95, 0.85) * glint;"
+"            color.rgb = mix(color.rgb, water, min(u_water, 1.0));"
+"        }"
+"    }"
 /* The rest of the world's grain (initGl, NFS_OBJECT_DETAIL): the same noise,
  * fainter and twice to a texture, on the walls, the buildings, the grass and
  * the rocks -- the opaque texels only, so smoke and glass stay as they are. */
@@ -803,6 +879,7 @@ static const char g_modelVertexShader[] =
 "out vec2 v_uv;"
 "out vec4 v_color;"
 "out float v_fog;"
+"out float v_lamp;"           /* a shade over 1.5 is no shade: the corner is a light, a house's lit window (tools/make_snow_lodges.py) */
 "uniform vec2 u_frameSize;"
 "uniform vec4 u_viewProj;"
 "uniform int u_fogged;"
@@ -833,7 +910,8 @@ static const char g_modelVertexShader[] =
 "    float clipZ = ((2.0 / 65536.0) * dSum - 1.0) * z - (2.0 / 65536.0) * d1;"
 "    gl_Position = vec4(clipX, clipY, clipZ, z);"
 "    v_uv = a_uv;"
-"    v_color = vec4(min(a_instColor.rgb * a_shade, vec3(1.0)), 1.0);"
+"    v_lamp = step(1.5, a_shade);"
+"    v_color = vec4(min(a_instColor.rgb * mix(a_shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
 "    v_fog = u_fogged != 0 ? fogFactor(1.0 / max(z, 1.0)) : 0.0;"
 "}";
 
@@ -841,6 +919,7 @@ static const char g_modelFragmentShader[] =
 "in vec2 v_uv;"
 "in vec4 v_color;"
 "in float v_fog;"
+"in float v_lamp;"
 "layout (location=0) out vec4 o_color;"
 "uniform sampler2D u_texture;"
 "uniform sampler2D u_detailTexture;"
@@ -865,7 +944,7 @@ static const char g_modelFragmentShader[] =
 "{"
 "    vec2 gx = dFdx(v_uv), gy = dFdy(v_uv);"
 "    vec4 textureColor = texture(u_texture, v_uv);"
-"    vec4 color = vec4(v_color.rgb * textureColor.rgb, textureColor.a);"
+"    vec4 color = vec4(mix(v_color.rgb, vec3(1.0), v_lamp) * textureColor.rgb, textureColor.a);"
 "    if (color.a <= u_alphaRef) discard;"
 "    float oow = gl_FragCoord.w;"
 "    if (u_headlight > 0.0 && u_fogged != 0) {"
@@ -1155,6 +1234,14 @@ static const char g_backdropFragmentShader[] =
 "    o_color = outColor;"
 "}";
 
+/* Open water (g_fragmentShader's u_water). */
+namespace water
+{
+constexpr int kKeepFrames = 30;             // the last frame is kept this long after water was last drawn
+constexpr Uint64 kClockWrap = 600;          // seconds
+constexpr float kGlint = 0.9f;              // the sun's glitter, by day with a clear sky
+}
+
 struct ThrashDraw
 {
     ThrashVertex*                       vertices;
@@ -1168,6 +1255,7 @@ struct ThrashDraw
     std::vector<std::array<float, 64>>  fogTables;
     float                               fogColor[3];
     float                               wetness;
+    bool                                water;       // open water drawn lately: the last frame is kept for it
     float                               grade[5];
     float                               head[14];
     float                               sun[12];
@@ -1659,6 +1747,7 @@ void ThrashRenderer::initGl()
     glUniform1f(m_locations.headlight, 0.0f);
     glUniform1f(m_locations.retro, 0.0f);
     glUniform1f(m_locations.glass, 0.0f);
+    glUniform1f(m_locations.water, 0.0f);
     glUniform1f(m_locations.detailScale, 8.0f);
     glUniform1f(m_locations.detail, 0.0f);
     glUniform1i(m_locations.reflection, 2);
@@ -1814,6 +1903,10 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.headUp = glGetUniformLocation(m_program, "u_headUp");
     m_locations.retro = glGetUniformLocation(m_program, "u_retro");
     m_locations.glass = glGetUniformLocation(m_program, "u_glass");
+    m_locations.water = glGetUniformLocation(m_program, "u_water");
+    m_locations.waterTime = glGetUniformLocation(m_program, "u_waterTime");
+    m_locations.waterSun = glGetUniformLocation(m_program, "u_waterSun");
+    m_locations.mirrored = glGetUniformLocation(m_program, "u_mirrored");
     m_locations.projection = glGetUniformLocation(m_program, "u_projScale");
     m_locations.projCentre = glGetUniformLocation(m_program, "u_projCentre");
     m_locations.level = glGetUniformLocation(m_program, "u_level");
@@ -2508,6 +2601,9 @@ void ThrashRenderer::flush()
     batch.sign = m_textureSign && !m_carSurface && m_zTest && m_retroStrength > 0.0f;
     // A window's glass shines by the angle it is seen at (u_glass).
     batch.glass = m_textureGlass && !m_carSurface && m_zTest && m_glassStrength > 0.0f;
+    batch.water = m_textureWater && !m_carSurface && m_zTest && m_alphaBlend && m_waterStrength > 0.0f;
+    if (batch.water)
+        m_waterDrawn = water::kKeepFrames;
     // A road picture with leaves: its leaves' depth over the lines drawn after it.
     batch.leaves = m_textureLeaves && !m_carSurface && m_zTest && m_zBuffer && m_leafLift > 0.0f;
     /* The cars, and what the race adds over the world from gamedata/render --
@@ -2558,7 +2654,7 @@ void ThrashRenderer::flush()
         batch.vinylLayerCount = 0;
         batch.hasPaintMask = false;
         batch.decal = batch.light = batch.wetLight = batch.pool = batch.skid = batch.sign = batch.glass
-            = batch.skipDraw = false;
+            = batch.water = batch.skipDraw = false;
         batch.leaves = false;
         batch.detail = false;
         batch.sharpen = false;
@@ -2768,6 +2864,7 @@ void ThrashRenderer::renderPending()
     std::copy(m_fogColor, m_fogColor + 3, draw->fogColor);
     draw->alphaTestRef = m_alphaTestRef;
     draw->wetness = m_detailTexture ? m_wetness : 0.0f;
+    draw->water = m_waterDrawn > 0;
     std::copy(m_grade, m_grade + 5, draw->grade);
     std::copy(m_head, m_head + 14, draw->head);
     std::copy(m_sun, m_sun + 12, draw->sun);
@@ -3429,7 +3526,7 @@ static const char g_compositeShader[] =
 "uniform int u_blurPass;"        // 1: this draw is the blur's own, at half size (blurHalf), into u_blurred
 "uniform float u_blurHalf;"      // 1: the blur is read from u_blurred, not worked out here
 "uniform sampler2D u_blurred;"   // the half-size blur: rgb times how much, a how much
-"float g_blurTook = 0.0;"        // motionBlur's: 1 where it smeared the pixel
+"float g_blurTook = 0.0;"        // motionBlur's: how much it smeared the pixel, 0 to 1
 "uniform vec3 u_camR0;"   // R's rows: a point in this view was at p.x R0 + p.y R1 + p.z R2 + u_camT a tick ago
 "uniform vec3 u_camR1;"
 "uniform vec3 u_camR2;"
@@ -3617,6 +3714,10 @@ NFS_SUN_SHADOW_GLSL
  * after, stay sharp. */
 "const float BLUR_SHARP = 0.9;"   /* the picture's alpha under this: a car (0) or a thrown particle (0.6), never smeared */
 "const float LAMP_LIT = 0.04;"   /* the light layer's brightest channel over this: a lamp's pixel */
+/* The blur by depth has no edge anywhere: everything that ends it fades. */
+"const float BLUR_CALM = 0.6;"            /* how far from the middle (1: the picture's edge) the streaks have grown to their whole length */
+"const vec2 BLUR_FAR = vec2(120.0, 400.0);"   /* metres: the streaks shorten from the first to nothing at the second */
+"const vec2 BLUR_FADE_PX = vec2(1.0, 3.0);"   /* pixels of streak: sharp at the first and under, all blur from the second */
 "bool lampAt(vec2 uv)"
 "{"
 "    vec3 l = textureLod(u_light, uv, 0.0).rgb;"
@@ -3628,15 +3729,17 @@ NFS_SUN_SHADOW_GLSL
 "    if (debug && u_blur <= 0.0) return mix(c, vec3(1.0, 0.0, 1.0), 0.35);"   /* magenta: no blur sent */
 "    vec2 fromMiddle = (uv - 0.5) * 2.0;"
 "    float over = abs(fromMiddle.x) - abs(fromMiddle.y) - u_blurRadius;"
-"    float rim = 0.0;"
+"    float calm = 1.0;"
 "    if (u_blurDepth > 0.5) {"
 /* By depth (NFS_BLUR_MODE=depth, the default): no triangles; how far a pixel
  * is from the middle decides how long its streak is, and how near it is
- * (below) how much more. A round clear patch in the middle that shrinks with
- * the speed (0.6 of the view's half-height at 80 km/h, none at 250). */
-"        float dead = 0.6 * u_blurRadius;"
-"        rim = clamp((length(fromMiddle) - dead) / max(1.2 - dead, 0.05), 0.0, 1.0);"
-"        over = rim * (1.0 - u_blurRadius);"
+ * (below) how much more. No clear patch in the middle: the streaks grow
+ * smoothly from nothing there (calm), so no edge between sharp and blurred
+ * shows. (A clear patch, shrinking with the speed, showed as an ellipse: the
+ * streaks began at its edge at more than half their length.) */
+"        float out01 = length(fromMiddle);"
+"        calm = smoothstep(0.0, BLUR_CALM, out01);"
+"        over = min(out01 / 1.2, 1.0) * (1.0 - u_blurRadius);"
 "        if (u_blurRadius > 0.999) over = 0.0;"
 "    }"
 "    if (over <= 0.0) return debug ? c * 0.5 : c;"                            /* dark: left sharp */
@@ -3647,13 +3750,16 @@ NFS_SUN_SHADOW_GLSL
 "    if (lamps && lampAt(uv)) return debug ? vec3(1.0, 1.0, 0.0) : c;"   /* yellow: a lamp */
 "    float z = 1.0 / max(1.0 - d, 1e-5);"
 "    float near = clamp(20.0 / max(z, 1.0), 0.3, 1.6);"
-"    if (u_blurDepth > 0.5) near = clamp(24.0 / max(z, 1.0), 0.1, 2.0) * (1.0 - smoothstep(120.0, 400.0, z));"   /* the near more, the far none */
+"    if (u_blurDepth > 0.5) {"   /* the near more, the far none */
+"        calm *= 1.0 - smoothstep(BLUR_FAR.x, BLUR_FAR.y, z);"
+"        if (calm <= 0.0) return debug ? c * 0.5 : c;"
+"        near = clamp(24.0 / max(z, 1.0), 0.1, 2.0) * calm;"
+"    }"
 "    float side = clamp(over / max(1.0 - u_blurRadius, 0.05), 0.0, 1.0);"
 "    float aggr = side * side;"
 "    float most = (0.04 + 0.08 * aggr) * u_size.y;"
 "    float len = min(over * u_blur * near * 0.18 * (0.6 + 1.4 * aggr) * u_size.y, most);"
-"    if (debug) return mix(c, vec3(0.0, 1.0, 0.0), 0.25 + 0.75 * len / (0.12 * u_size.y));"   /* green: blurred, by how long */
-"    if (len < 1.0) return c;"
+"    if (u_blurDepth < 0.5 && len < 1.0) return debug ? c * 0.5 : c;"
 "    vec2 dir = normalize(fromMiddle * u_size);"
 "    vec2 warp = dir * (aggr * min(u_blur, 4.0) * 0.25 * 0.035 * u_size.y);"
 "    vec2 trail = dir * len;"
@@ -3669,12 +3775,19 @@ NFS_SUN_SHADOW_GLSL
 "        if (q.z > 0.5) {"
 "            vec2 was = q.xy * u_scale / q.z + u_centre;"
 "            vec2 moved = uv * u_size - was;"
-"            vec2 streak = moved * (0.35 * u_blur) * (0.6 + 1.4 * aggr);"
+"            vec2 streak = moved * (0.35 * u_blur * calm) * (0.6 + 1.4 * aggr);"
 "            float l = length(streak);"
 "            trail = l > most ? streak * (most / l) : streak;"
-"            if (length(trail) < 1.0) return c;"
 "        }"
 "    }"
+/* A streak of a pixel or so is as good as sharp: left out, its samples saved.
+ * Past that the blur comes in over the next pixels of length, and the warp
+ * with it, so where it starts does not show. */
+"    float longPx = length(trail);"
+"    float took = smoothstep(BLUR_FADE_PX.x, BLUR_FADE_PX.y, longPx);"
+"    if (took <= 0.0) return debug ? c * 0.5 : c;"
+"    if (debug) return mix(c, vec3(0.0, 1.0, 0.0), took * (0.25 + 0.75 * longPx / (0.12 * u_size.y)));"   /* green: blurred, by how long */
+"    warp *= took;"
 "    float jitter = fract(sin(dot(uv * u_size, vec2(12.9898, 78.233))) * 43758.5453);"
 /* A faint lens fringe (NFS_BLUR_FRINGE): the same samples weighed apart by
  * colour along the streak -- red more at its head, blue more at its tail -- so
@@ -3695,8 +3808,10 @@ NFS_SUN_SHADOW_GLSL
 "        sum += s.rgb * wc;"
 "        n += wc;"
 "    }"
-"    g_blurTook = n.g > 0.0 ? 1.0 : 0.0;"
-"    return n.g > 0.0 ? sum / max(n, vec3(1e-4)) : c;"
+"    if (n.g <= 0.0) return c;"
+"    g_blurTook = took;"
+"    vec3 smeared = sum / max(n, vec3(1e-4));"
+"    return u_blurPass == 1 ? smeared : mix(c, smeared, took);"   /* at half size the composite does the mixing */
 "}"
 "vec3 fxaa(vec2 uv)"
 "{"
@@ -4121,6 +4236,19 @@ static std::string particleTypeNames()
     return names;
 }
 
+/* The nitro's jet in the shader below. */
+namespace jet
+{
+constexpr float kShare = 0.2f;     // of its light each of the flames piled up in it gives
+constexpr float kAspect = 3.46f;   // its length over its flames' radius: 2 kNitroLength / kNitroRadius (native_particles.cpp)
+}  // namespace jet
+
+static std::string jetConstants()
+{
+    return "const float JET_SHARE = " + std::to_string(jet::kShare) + ";\n"
+           + "const float JET_ASPECT = " + std::to_string(jet::kAspect) + ";\n";
+}
+
 /* A grain: a clump with a ragged edge -- its outline a few waves round it,
  * turned by its seed -- lit a little from above.  A puff: a cloud of fine
  * dust, soft and uneven, faded where it meets what is behind it so it never
@@ -4210,6 +4338,38 @@ static const char g_particleShader[] =
  * seed, the car's flame colour at its edge and much lighter -- near white -- in
  * its core (v_color.rgb is the car's colour, v_params.y its own flicker).  It is
  * added to what is behind it, so the core reads as light rather than paint. */
+"    if (type == kFlame && v_params.w > 0.5) {"
+/* The nitro's jet (native_particles.cpp, throwJet).  Its flames pile up some
+ * eight deep, so each gives a small share (JET_SHARE) of a wide range of heat
+ * and the pile runs through all of it: the car's colour deepened at the rim,
+ * the colour itself, a lighter one, near white only at the pipe's heart.  They
+ * all read the one noise, scrolled back along the jet, so its licks add up
+ * instead of averaging out.  v_from is the way back along the jet on the
+ * picture, as long as the jet lies across the view (0: seen end on);
+ * v_params.w is 1 plus how far down the jet this flame is, 0 to 1; seed is how
+ * far the noise has run.  Two reads of the noise, where a plain flame's is
+ * three. */
+"        float lie = length(v_from);"
+"        vec2 back = lie > 1e-3 ? v_from / lie : vec2(0.0, 1.0);"
+"        float along = dot(v_uv, back), across = dot(v_uv, vec2(-back.y, back.x));"
+"        float down = v_params.w - 1.0;"
+"        vec2 q = vec2(across * 2.6 + 9.0, (along + down * JET_ASPECT * lie) * 1.1 - seed);"
+"        float n = noise(q) * 0.62 + noise(q * vec2(2.3, 2.0) + 31.0) * 0.38;"
+/* Drawn out on the side its neighbour is on, so the row of them is one jet
+ * and not a string of beads. */
+"        float drawn = along * (0.5 - down) > 0.0 ? 1.0 - 0.6 * lie : 1.0;"
+"        float rr = length(vec2(across, along * drawn)) * (0.60 + 0.66 * n);"
+"        float body = max(1.0 - rr * rr, 0.0) * inside(v_uv);"
+"        if (body <= 0.004) discard;"
+"        float place = clamp(down + along * lie / JET_ASPECT, 0.0, 1.0);"
+"        float heat = body * (1.25 - 0.6 * place) * (1.3 - 0.6 * n);"
+"        vec3 c = v_color.rgb;"
+"        vec3 light = mix(sqrt(c), vec3(1.0), 0.12);"
+"        float h2 = heat * heat;"
+"        vec3 glow = c * c * heat * 1.1 + c * h2 * 0.9 + light * h2 * heat * 0.55 + vec3(1.0, 0.97, 0.92) * h2 * h2 * h2 * 0.35;"
+"        o_color = vec4(glow, JET_SHARE * v_color.a);"
+"        return;"
+"    }"
 "    if (type == kFlame) {"
 "        vec2 q = v_uv * 1.8 + vec2(seed * 13.7, seed * 27.1);"
 "        float n = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 4.7) * 0.15;"
@@ -4844,11 +5004,13 @@ void ThrashRenderer::initPost()
     m_headStrength = onOff("NFS_HEADLIGHT_OBJECTS", 1.6f);
     m_retroStrength = SDL_min(onOff("NFS_SIGN_REFLECT", signs::kReflect), signs::kReflectMost);
     m_glassStrength = SDL_min(onOff("NFS_GLASS", 1.0f), 2.0f);
+    m_waterStrength = SDL_min(onOff("NFS_WATER", 1.0f), 1.0f);
     m_leafLift = onOff("NFS_LANES_UNDER_LEAVES", 0.05f);
     m_motionBlur = onOff("NFS_MOTION_BLUR", 2.0f);
     m_blurTrace = SDL_getenv("NFS_BLUR_TRACE") != nullptr;
     m_blurHalfOn = onOff("NFS_BLUR_HALF", 0.0f) > 0.0f;   // off again by default (2026-12-12): the whole size looks better
     m_postSmallOn = onOff("NFS_POST_SMALL", 1.0f) > 0.0f;
+    m_postDirect = onOff("NFS_POST_DIRECT", 1.0f) > 0.0f;
     // NFS_SSAO (0.6; up to 1.5, 0 or off for none): the ambient occlusion's strength (g_shadowMaskShader).
     m_ao = SDL_min(onOff("NFS_SSAO", 0.6f), 1.5f);
     /* NFS_FSR (on; 0 or off for the bilinear blit): the scaled world's picture
@@ -4920,7 +5082,7 @@ void ThrashRenderer::initPost()
             const char* particles = SDL_getenv("NFS_PARTICLES");
             m_particlesOn = !(particles && (SDL_strcmp(particles, "0") == 0 || SDL_strcasecmp(particles, "off") == 0));
             const GLuint vertex = compileShader(GL_VERTEX_SHADER, "", g_particleVertexShader);
-            const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, particleTypeNames() + leafConstants(), g_particleShader);
+            const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, particleTypeNames() + jetConstants() + leafConstants(), g_particleShader);
             m_particleProgram = glCreateProgram();
             glAttachShader(m_particleProgram, vertex);
             glAttachShader(m_particleProgram, fragment);
@@ -5182,7 +5344,7 @@ void ThrashRenderer::initSmaa()
 
 /* The three passes, the picture on unit 0 (postProcess), the result left on
  * smaa::kResultUnit for the composite and unit 0 as it was. */
-void ThrashRenderer::runSmaa(int width, int height)
+void ThrashRenderer::runSmaa(unsigned int picture, int width, int height)
 {
     if (m_smaaW != width || m_smaaH != height)
     {
@@ -5207,7 +5369,7 @@ void ThrashRenderer::runSmaa(int width, int height)
     glBindFramebuffer(GL_FRAMEBUFFER, m_postFramebuffer);
     glViewport(0, 0, width, height);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_postCopy);
+    glBindTexture(GL_TEXTURE_2D, picture);
     // The edges.
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_smaaEdges, 0);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -6036,7 +6198,18 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     glBindSampler(1, 0);
     glActiveTexture(GL_TEXTURE0);
     const bool particles = m_particlesOn && draw.particles && !draw.particles->empty();
-    if (!particles)
+    /* On a wet road with the world scaled, the picture is read from the
+     * world's own target and not copied: nothing below draws into that target
+     * once the particles are in it.  The particles cannot read what they are
+     * drawn into; they read the reflection, this frame's world copied a moment
+     * ago (takeReflection).  On a dry road there is none, and they need the
+     * copy (NFS_POST_DIRECT). */
+    const bool direct = m_postDirect && m_sceneScaled && m_reflectionTaken && m_reflectionW == width
+                        && m_reflectionH == height;
+    const unsigned int picture = direct ? m_sceneColor : m_postCopy;
+    if (direct)
+        glBindTexture(GL_TEXTURE_2D, picture);
+    else if (!particles)
     {
         glBindTexture(GL_TEXTURE_2D, m_postCopy);
         glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
@@ -6045,7 +6218,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     /* The motion blur (motionBlur): the speed's share from 80 km/h to 250,
      * smoothstepped and held from there -- how much (twice NFS_MOTION_BLUR at
      * the whole: four times what it first was, 2026-11-19) and how far the
-     * sharp middle band has narrowed.  At night too. */
+     * blurred triangles have grown (NFS_BLUR_MODE=triangles).  At night too. */
     const float ramp = SDL_max(0.0f, SDL_min(1.0f, (draw.speed - 80.0f / 3.6f) / (170.0f / 3.6f)));
     /* NFS_BLUR_BENCH: the blur whole whatever the speed, its streaks straight
      * out from the middle (the camera's motion left out) -- for
@@ -6110,13 +6283,14 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         meterSkyOpen(draw.wetness > 0.0f);
         if (timed)
             s_gpu.post += gpuLap();
-        drawParticles(draw, { *draw.particles, m_postCopy, m_postDepth, draw.depthRange, worldFramebuffer(), m_soft,
-                              nullptr, true }, width, height);
+        drawParticles(draw, { *draw.particles, direct ? m_reflection : m_postCopy, m_postDepth, draw.depthRange,
+                              worldFramebuffer(), m_soft, nullptr, true }, width, height);
         if (timed)
             s_gpu.particles += gpuLap();
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, m_postCopy);
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        glBindTexture(GL_TEXTURE_2D, picture);
+        if (!direct)
+            glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
     }
     gputimer::mark("particles");
     glBindVertexArray(m_postArray);
@@ -6196,7 +6370,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
     gputimer::mark("shadow rays");
     const bool smaaOn = m_smaa && !without(kPerfAa);
     if (smaaOn)
-        runSmaa(width, height);
+        runSmaa(picture, width, height);
     gputimer::mark("SMAA");
     /* The composite: at the frame's size, the world (scaled or not) drawn over
      * the whole of it -- or, with the world scaled (NFS_RENDER_SCALE) and
@@ -6224,7 +6398,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         m_postSmallW = width;
         m_postSmallH = height;
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, m_postCopy);
+        glBindTexture(GL_TEXTURE_2D, picture);
     }
     auto compositeTarget = [&]() {
         if (postSmall)
@@ -6591,6 +6765,12 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
             s_gpu.said = said;
         }
     }
+    if (direct)
+    {
+        // Not left bound: the next frame's world is drawn into it.
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     // Back to the world's state; the batch loop sets the rest as it goes.
     glUseProgram(m_program);
     glBindVertexArray(m_vertexArray);
@@ -6813,11 +6993,30 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform2f(m_locations.heightFog, 0.0f, 1.0f);
     /* The windows' glass (u_glass) needs the projection too: the main view's
      * world only, as the height fog's (set above when that is on). */
-    m_glassProjected = !m_hudBegun && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f && m_glassStrength > 0.0f;
+    m_glassProjected = !m_hudBegun && draw.sun[4] != 0.0f && draw.sun[5] != 0.0f
+                       && (m_glassStrength > 0.0f || m_waterStrength > 0.0f);
     if (m_glassProjected && !(draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && !without(kPerfHaze)))
     {
         glUniform2f(m_locations.projection, draw.sun[4] * sx, draw.sun[5] * sy);
         glUniform2f(m_locations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
+    }
+    /* Open water (u_water) needs the way up as well, the time, the sun and the last frame. */
+    m_waterProjected = m_glassProjected && draw.race && draw.level[3] > 0.5f && m_waterStrength > 0.0f && m_detailTexture;
+    if (m_waterProjected)
+    {
+        glUniform3f(m_locations.level, draw.level[0], draw.level[1], draw.level[2]);
+        glUniform1f(m_locations.waterTime,
+                    float(double(SDL_GetTicksNS() % (water::kClockWrap * SDL_NS_PER_SECOND)) * 1e-9));
+        glUniform4f(m_locations.waterSun, draw.sun[1], draw.sun[2], draw.sun[3], draw.sun[11] > 0.0f ? water::kGlint : 0.0f);
+        const bool mirrored = m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH;
+        glUniform1i(m_locations.mirrored, mirrored);
+        glUniform2f(m_locations.screen, float(targetW), float(targetH));
+        if (mirrored)
+        {
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, m_reflection);
+            glActiveTexture(GL_TEXTURE0);
+        }
     }
     /* The leaves' mask (batch.leaves): the main view's world only, its up and
      * its projection known. */
@@ -7044,7 +7243,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                     headlight = 0.0f;
                     glUniform1f(m_locations.headlight, 0.0f);
                 }
-                if (!m_reflectionTaken && (wet || draw.wetness > 0.0f))
+                if (!m_reflectionTaken && (wet || draw.wetness > 0.0f || draw.water))
                     takeReflection(targetW, targetH);
                 if (post && !m_postDone)
                 {
@@ -7110,6 +7309,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             glUniform1f(m_locations.retro, batch.sign && !without(kPerfHeadlights) ? m_retroStrength : 0.0f);
         if (!previous || batch.glass != previous->glass)
             glUniform1f(m_locations.glass, batch.glass && m_glassProjected ? m_glassStrength : 0.0f);
+        if (!previous || batch.water != previous->water)
+            glUniform1f(m_locations.water, batch.water && m_waterProjected ? m_waterStrength : 0.0f);
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
         /* The paint of this batch's car (setCarPaint): its own in a race, an
@@ -8035,7 +8236,10 @@ void ThrashRenderer::swap()
     ++counters.frames;
     counters.depth16Frames += m_depth16;
     m_renderer->paceFrame();
-    const bool keepFrame = m_wetness > 0.0f && m_detailTexture;
+    // Kept for the wet road's reflection, and for a while after open water was last drawn.
+    const bool keepFrame = (m_wetness > 0.0f || m_waterDrawn > 0) && m_detailTexture;
+    if (m_waterDrawn > 0)
+        --m_waterDrawn;
     const int frameW = int(m_renderer->m_width), frameH = int(m_renderer->m_height);
     // The port's overlay, over a race's frame alone (setOverlay) but for the menu layer; a one-frame layer is spent.
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
@@ -8456,6 +8660,7 @@ void ThrashRenderer::setTexture(x86::reg32, x86::reg32 address)
         m_texturePool = found->second.pool;
         m_textureSign = found->second.sign;
         m_textureGlass = found->second.glass;
+        m_textureWater = found->second.water;
         m_textureLeaves = found->second.leaves;
         m_textureHasPaintMask = found->second.hasPaintMask;
         m_textureBodyLuma = found->second.bodyLuma;
@@ -8815,6 +9020,17 @@ namespace texturepack
 {
 constexpr int kMostSide = 4096;
 
+/* The game's own open water (NFS_WATER), four pictures of it a track: Hometown's
+ * creek, Redrock Ridge's and Lost Canyons' river, Rocky Pass's, Country Woods'.
+ * The waterfalls of Atlantica and Aquatica hang, and stay as they are. */
+constexpr const char* kWaterPictures[] = {
+    "64_46b7b2e2.png", "64_d05f617c.png", "64_65813ef5.png", "64_0683c6d7.png",
+    "32_f22462e9.png", "32_29a34699.png", "32_63bf2555.png", "32_3e2b8c9d.png",
+    "32_c723559f.png", "32_938cc7b4.png", "32_be019e51.png", "32_cf234eac.png",
+    "32_f623cb0a.png", "32_5dda32ad.png", "32_121edd81.png", "32_519297b7.png",
+    "64_dead20a9.png", "64_2a8b4ccd.png", "64_ce75e4bd.png", "64_f5e1298e.png",
+};
+
 struct Picture
 {
     int side = 0;
@@ -8830,6 +9046,7 @@ struct Pack
     std::unordered_set<std::string> dumped;
     std::unordered_set<std::string> glass;                       // glass.txt: the pictures whose panes shine (u_glass)
     std::unordered_set<std::string> leaves;                      // leaves.txt: the road's pictures with fallen leaves
+    std::unordered_set<std::string> water;                       // water.txt: open water (u_water), and the game's own (kWaterPictures)
 };
 
 /* A list of the pack's (glass.txt, leaves.txt): one picture's name a line. */
@@ -8912,7 +9129,11 @@ Pack& pack()
         readNames(p.folder + "leaves.txt", p.leaves);
         if (!p.leaves.empty())
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %zu of them with leaves", p.leaves.size());
+        // water.txt: open water (tools/build_canyon_track.py writes its own there).
+        readNames(p.folder + "water.txt", p.water);
     }
+    for (const char* name : kWaterPictures)
+        p.water.insert(name);
     return p;
 }
 
@@ -9105,6 +9326,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     std::shared_ptr<texturepack::Picture> packed;
     bool glass = false;
     bool leaves = false;
+    bool water = false;
     int model = -1;
     {
         const std::string name = texturepack::nameOf(
@@ -9117,6 +9339,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
             glass = packed && pack.glass.count(name) > 0;
             leaves = pack.leaves.count(name) > 0;
         }
+        water = pack.water.count(name) > 0;
         // A tree drawn as a 3D model instead (thrashmodels.cpp): its picture is never seen.
         model = modelFor(name);
     }
@@ -9126,7 +9349,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
         packed = std::make_shared<texturepack::Picture>();
         packed->side = int(m_pendingSkinSide);
         packed->rgba = std::move(m_pendingSkinRGBA);
-        glass = leaves = false;
+        glass = leaves = water = false;
         model = -1;
         m_pendingSkinSide = 0;
         m_pendingSkinRGBA.clear();
@@ -9311,6 +9534,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     // A road sign (recogniseSign): the texels as upload() keeps them, 1555 turned round.
     texture.sign = recogniseSign(copied, size, format);
     texture.glass = glass;
+    texture.water = water;
     texture.leaves = leaves;
     texture.model = model;
     texture.hasPaintMask = hasPaintMask;
@@ -9319,6 +9543,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     {
         m_textureSign = texture.sign;
         m_textureGlass = texture.glass;
+        m_textureWater = texture.water;
         m_textureLeaves = texture.leaves;
         m_textureModel = texture.model;
         m_textureHasPaintMask = texture.hasPaintMask;

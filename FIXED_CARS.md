@@ -17,9 +17,10 @@
 | `ftes` | 1992–1994 Ferrari 512 TR | BB | 1,600 kg | 315 kW (428 PS) | 491 Nm | 4.81 s / ~4.92 s | 12.66 s | 314 km/h | `46% / 77% / 57%` |
 | `coug` | 1969 Mercury Cougar Eliminator 428 CJ | B | 1,700 kg | 297 kW (399 hp) | 597 Nm | 5.70 s / ~5.57 s | 13.91 s | 215 km/h | `31% / 53% / 21%` |
 | `95gs` | 1995 Mitsubishi Eclipse GSX (4G63T AWD) | C | 1,450 kg | 157 kW (211 hp) | 290 Nm | 6.53 s / ~6.59 s | 14.87 s | 225 km/h | `26% / 55% / 42%` |
-| `p959` | 1988 Porsche 959 S (Sport) | AA | 1,350 kg | 376 kW (512 PS) | 561 Nm | 3.60 s / ~3.25 s | 10.92 s | 339 km/h | `72% / 83% / 70%` |
+| `p959` | 1988 Porsche 959 S (Sport) | AA | 1,350 kg | 376 kW (512 PS) | 561 Nm | 3.61 s / ~3.25 s | 11.04 s | 339 km/h | `70% / 83% / 70%` |
 | `911t` | 1995–1998 Porsche 911 Turbo 3.6 (993) | BB | 1,500 kg | 300 kW (408 PS) | 540 Nm | 4.31 s / ~4.54 s | 12.19 s | 290 km/h | `48% / 71% / 61%` |
 | `p911` | 2009 Porsche 911 Carrera S Cabriolet (997.2) | BB | 1,585 kg | 282 kW (384 PS) | 420 Nm | 4.51 s / ~4.74 s | 12.57 s | 300 km/h | `45% / 74% / 64%` |
 | `mer2` | 1950 Mercury Custom Lead Sled Restomod | B | 1,650 kg | 287 kW (385 hp) | 550 Nm | 5.61 s / ~5.63 s | 13.82 s | 220 km/h | `31% / 54% / 17%` |
 | `czr1` | 1993–1995 Corvette ZR-1 (C4, 405 hp LT5) | BB | 1,588 kg | 302 kW (405 hp) | 522 Nm | 4.50 s / ~4.58 s | 12.47 s | 290 km/h | `45% / 71% / 56%` |
 | `35z1` | 2007–2008 Nissan 350Z (VQ35HR) | B | 1,520 kg | 229 kW (306 hp) | 358 Nm | 5.56 s / ~5.46 s | 13.74 s | 265 km/h | `34% / 65% / 48%` |
+| `pcgt` | Porsche Carrera GT (tuned, added car) | AA | 1,380 kg | 493 kW (670 PS) | 630 Nm | 3.60 s / not measured | 11.04 s | 335 km/h | `67% / 82% / 74%` |

@@ -6,7 +6,9 @@ src/nfs3hp/native_droplist.cpp has the why:
   bottom few pixels of the rows counts as above or below them, so the list
   scrolls as it does with the pointer past its edge;
 - dropListKey, at the top of a droplist's key handler (sub_463ff0): a letter
-  or a digit goes to the next row whose text starts with it.
+  or a digit goes to the next row whose text starts with it;
+- dropListChosen, there where a row of an open list is picked (0x4642b2): the
+  setting it was picked for is kept, for the car screens to rev the car.
 """
 from pathlib import Path
 
@@ -14,10 +16,12 @@ HEADER = "// Port (tools/apply_droplist.py): defined in native_droplist.cpp.\n"
 
 DECLARATIONS = {
     "nfs3hp.16.cpp": "x86::reg32 dropListRow(win32::WinApplication* app, x86::CPU& cpu);\n"
-                     "bool dropListKey(win32::WinApplication* app, x86::CPU& cpu);\n",
+                     "bool dropListKey(win32::WinApplication* app, x86::CPU& cpu);\n"
+                     "void dropListChosen(x86::reg32 choice);\n",
 }
 
 MOV_EDX_EAX = "    cpu.edx = cpu.eax;"
+STORE_CHOICE = "    app->getMemory<x86::reg32>(cpu.edx) = cpu.eax;"
 PUSH_ECX = "    app->getMemory<x86::reg32>(cpu.esp-4) = cpu.ecx;"
 
 # (generated file, address and bytes of the instruction, original code, patched code)
@@ -31,6 +35,8 @@ SITES = [
      "        cpu.reload();\n"
      "        return;\n"
      "    }\n" + PUSH_ECX),
+    ("nfs3hp.16.cpp", "004642b2  8902", STORE_CHOICE,
+     STORE_CHOICE + "\n    dropListChosen(cpu.edx); /* port: a row picked (tools/apply_droplist.py) */"),
 ]
 
 NAMESPACE = "namespace nfs3hp\n{\n"

@@ -2,6 +2,7 @@
 #include "native_nitro.h"
 #include "native_settings.h"
 #include "native_car_classes.h"
+#include "native_car_rev.h"
 #include "native_car_stats.h"
 #include "native_vinyl_menu.h"
 #include "native_vinyls.h"
@@ -38,6 +39,8 @@ void textEntry(bool taking);
 // Port: a full grid's traffic, and Hot Pursuit's grid chosen (native_ai.cpp).
 bool gridTrafficOn();
 bool pursuitGridOn();
+// Port: the setting a droplist's row was last picked for, once (native_droplist.cpp).
+x86::reg32 dropListTakeChosen();
 
 namespace
 {
@@ -418,9 +421,16 @@ void placeColourOnItsRow(Guest& guest, x86::reg32 menu, const CarScreen& screen)
     guest.setWord(colours.address() + kBoxY, y);
 }
 
+/* Port: the car on the screen as of its last pass, for revChosenCar. */
+constexpr x86::reg32 kNoCar = ~x86::reg32(0);
+x86::reg32 s_carShown = kNoCar;
+bool s_revDue = false;
+
 /* sub_426d60, car1 as it opens. */
 x86::reg32 onCar1Enter(Guest& guest, x86::reg32 menu)
 {
+    s_carShown = kNoCar;
+    s_revDue = false;
     guest.call(0x4104b0);
     fitEditButton(guest, menu, kCar1);
     if (Item title = fe::findItem(guest, menu, kPlayerCarTitle))
@@ -441,6 +451,8 @@ x86::reg32 onCar1Enter(Guest& guest, x86::reg32 menu)
 /* sub_426ef0, car2 as it opens. */
 x86::reg32 onCar2Enter(Guest& guest, x86::reg32 menu)
 {
+    s_carShown = kNoCar;
+    s_revDue = false;
     guest.call(0x4104b0);
     fitEditButton(guest, menu, kCar2);
     placeColourOnItsRow(guest, menu, kCar2);
@@ -479,6 +491,23 @@ Item findMenuCodelink(Guest& guest, x86::reg32 menu, const char* codelink)
     return Item(guest, 0);
 }
 
+/* Port: the car revved as it is chosen (native_car_rev.h) -- a row of the car
+ * list picked, the car it already was included, or another car come to with
+ * the arrows or a letter.  Not the car the screen opens with. */
+constexpr x86::reg32 kEngineVolume = 0x6fbbf8;     // 0 to 127, the Audio screen's
+
+void revChosenCar(Guest& guest, const CarScreen& screen, x86::reg32 place, const std::string& folder)
+{
+    const bool picked = dropListTakeChosen() == screen.car;
+    const bool another = s_carShown != kNoCar && s_carShown != place;
+    s_carShown = place;
+    s_revDue = s_revDue || picked || another;
+    if (!s_revDue || folder.empty())
+        return;   // none due, or the car's folder not known until its record is loaded
+    s_revDue = false;
+    revCar(folder, int(guest.dword(kEngineVolume)));
+}
+
 /* sub_426e20, sub_426f80: car1's and car2's every pass. */
 x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
 {
@@ -486,6 +515,7 @@ x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
     const x86::reg32 carPlace = guest.dword(screen.car);
     const bool isCop = guest.call(kCarOneColour, fe::args({ carPlace })) != 0;
     const std::string folder = carFolderOfPlace(guest.app(), int(carPlace));
+    revChosenCar(guest, screen, carPlace, folder);
     fe::vinylMenuCarFrame(guest, menu, folder, isCop);
     if (!fe::vinylMenuIsOpen())
         carStatsShown(guest.app(), carPlace);   // port: its stats under the turning car

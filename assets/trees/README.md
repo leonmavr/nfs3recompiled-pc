@@ -28,3 +28,5 @@ game's flat billboards (`src/lib/thrashmodels.cpp`, TECHNICAL.md "3D trees"), ma
   stripes, orange/white pennants, and alpha-cutout diamond chain-link) covering all nine stock
   tracks (`fence` in `models.txt`); catalog in `tools/fences3d.py`, built by `tools/make_fence3d.py`
   and `tools/make_fence_pictures.py`.
+- `lodge_*.mesh`, `lodge_*.png`: Glacier Village's houses (Raceway #2), OpenGameArt's CC0 medieval houses 75519, 75861,
+  75862 and 75864 under snow, by `tools/make_snow_lodges.py` (`row ... set` in `models.txt`: never turned).

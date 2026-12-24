@@ -1,4 +1,5 @@
 #include <nfs3hp.h>
+#include "native_car_rev.h"
 #include "native_radio.h"
 #include "native_thrash.h"
 #include <SDL3/SDL.h>
@@ -2038,6 +2039,21 @@ struct Mixer
             w32(kReverbIdle, 0);
     }
 
+    /* The rev of a car just chosen on a car screen's list (native_car_rev.h)
+     * into the block, dry. */
+    void addCarRev(u32 frames, u32 accumulator)
+    {
+        float rev[2 * 0x100];
+        if (frames > 0x100 || !carRevMix(rev, int(frames)))
+            return;
+        for (u32 k = 0; k < frames; ++k)
+        {
+            const u32 at = accumulator + ((k << (r8(kShift) & 31)) << 2);
+            w16(at, u16(saturate(i32(s16(at)) + i32(rev[2 * k]))));
+            w16(at + 2, u16(saturate(i32(s16(at + 2)) + i32(rev[2 * k + 1]))));
+        }
+    }
+
     /* sub_5006f8: one block of at most 256 frames. */
     void block(u32 target, u32 frames)
     {
@@ -2068,6 +2084,7 @@ struct Mixer
             addWind(frames, accumulator);
             addNitro(frames, accumulator);
             addThunder(frames, accumulator);
+            addCarRev(frames, accumulator);
         }
         beforeOutput(frames, accumulator);
         if (r32(kOutput) == 0x520920)

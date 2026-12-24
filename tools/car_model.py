@@ -631,12 +631,23 @@ def fce_from_obj(positions, uvs, normals, groups, header, up="y", scale=1.0, lod
     return _pack_fce(header, model_vertices, model_normals, model_triangles, parts)
 
 
+LAMP_COUNT, LAMP_POINTS, LAMP_NAMES, LAMP_NAME_SIZE, MAX_LAMPS = 0x34, 0x38, 0xA04, 64, 16
+
+
 def blank_header(dummies=(), colours=(), secondary=()):
-    """A header with nothing in it, for a car that has no model of its own."""
+    """A header with nothing in it, for a car that has no model of its own.
+
+    `dummies` are its lamps, (name, (x, y, z)) each: "HFLO" and "HFRE" the left
+    and right head lamp, "TRLN" and "TRRN" the tail lamps.  The count is of
+    points, and a lamp without its name is never drawn (sub_4b8740)."""
     header = bytearray(HEADER_SIZE)
-    for index, pair in enumerate(dummies[:8]):
-        struct.pack_into("<6f", header, 0x38 + index * 24, *pair)
-    struct.pack_into("<I", header, 0x34, len(dummies[:8]))
+    lamps = list(dummies)[:MAX_LAMPS]
+    for index, (name, point) in enumerate(lamps):
+        struct.pack_into("<3f", header, LAMP_POINTS + index * 12, *point)
+        raw = name.encode("latin-1")[:LAMP_NAME_SIZE - 1]
+        at = LAMP_NAMES + index * LAMP_NAME_SIZE
+        header[at:at + len(raw)] = raw
+    struct.pack_into("<I", header, LAMP_COUNT, len(lamps))
     struct.pack_into("<I", header, 0x0F8, 0)
     for count_at, at, entries in ((0x7FC, 0x800, colours), (0x900, 0x904, secondary)):
         struct.pack_into("<I", header, count_at, min(len(entries), 16))

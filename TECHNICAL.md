@@ -1329,6 +1329,16 @@ its revs are the game's own working out of the speed it is driven to
 (`sub_4061b0`), nothing while it waits -- so the flames at the line are the
 player's.
 
+The nitro's jet is the same particle with a branch of its own in the shader
+(`v_params.w` over 0.5). Some eight of its flames lie on top of each other, so
+each gives a small share of its light (`jet::kShare`) and the pile runs from the
+car's colour deepened at the rim, through the colour and a lighter one, to near
+white at the pipe's heart, rather than clipping to white everywhere but the rim.
+They share one noise, scrolled back along the jet (`kJetFlow`,
+`native_particles.cpp`), so its licks show. Sizes and numbers of flames are as
+they were, and it reads the noise twice a pixel where a plain flame reads it
+three times.
+
 They are the port's particles, `EffectParticle::Flame`, drawn in the additive
 pass of `drawParticles` and shaped in the shader: a ball of noise, ragged at its
 edge, hotter towards its heart, white there -- the file's colour (or `#f2380a`
@@ -1800,14 +1810,20 @@ the sky; yellow: a lamp; a magenta tint: no blur sent).
 
 **Motion blur by depth** (`NFS_BLUR_MODE`, `depth` by default; `triangles` is
 the blur below, as it was). No triangles: every pixel that is not sky, a car or
-a lamp is streaked, by how far it is from the middle of the view (a round clear
-patch of 0.6 of the half-height at 80 km/h, shrinking to nothing at 250, then
-a streak that grows with the square of how far out the pixel is, so the edges
+a lamp is streaked, by how far it is from the middle of the view (nothing at the
+middle itself, growing smoothly to the whole at `BLUR_CALM`, 0.6 of the way out,
+and then with the square of how far out the pixel is, so the edges
 streak longest) and by how near it is (`24 / z`, 0.1 to 2, and none from 120 m
 to nothing at 400 m: the near blurs most, the far not at all, the road under the
 car and the verges as well as what is to the sides). The direction is the
 camera-motion reprojection below, which was already how the streaks ran, so the
 streak follows how each pixel really moved (2026-11-28, `u_blurDepth`).
+Until 2026-12-24 a round clear patch in the middle was left sharp, shrinking
+with the speed; the streaks along the camera's motion began at its edge at more
+than half their length, which showed as an ellipse. Now nothing switches: the
+streaks lengthen from the middle out, shorten from 120 m to 400 m, and the blur
+fades in as a streak goes from 1 pixel to 3 (`BLUR_FADE_PX`; under 1 the eight
+samples are saved).
 
 **Motion blur at half size** (`NFS_BLUR_HALF`, on; `0` for the whole size).
 The blur is worked out in a draw of its own before the composite, into a
@@ -1815,7 +1831,7 @@ target half the world's width and height (`m_blurHalf`): the composite's own
 program with `u_blurPass` 1, each pixel at the corner of four of the world's,
 so its one read of the picture is their average. It writes what the blur made
 of the pixel times how much it smeared it, and how much (`g_blurTook`: 1 where
-the eight samples were taken, 0 where it was left sharp). The composite reads
+the streak is 3 pixels or longer, less for a shorter one, 0 where it was left sharp). The composite reads
 it back scaled up (`u_blurred`, unit 9) and adds it over the picture by that
 share -- but on a car's own pixels (0 in the picture's alpha), which stay
 sharp at full size. Done in the composite, the blur's eight samples a pixel
@@ -1949,8 +1965,8 @@ the fenders and the deck rather than a wash over the whole car. The facing is
 interpolated across each triangle, so the shine follows the body's curves and
 not its facets. `NFS_CAR_SHINE` scales it, 1 by default; 0 is the game's own
 reflection. The models themselves are the game's: their polygon counts are
-what they are, but for the Corvette's and the Countach's (The Corvette in detail,
-The Countach in detail).
+what they are, but for those of the cars done in detail (The Corvette in detail and
+the ones after it).
 
 **Paint types** (`NFS_PAINT`: `gloss`, the above and the default, `chrome`,
 `matte`, `iridescent`, `candy`, `pearl`; for every car, the showroom's included, for now). The
@@ -2019,6 +2035,14 @@ the menus each set), so a car drawn unlit -- the car selection's, it may be --
 would have been no car's, and left unpainted; by its reflection it is one.
 A car whose reflection the game leaves out (its detail options) gets the
 body's half only.
+
+A car's triangle that crosses the screen's edge or the near plane is drawn from
+the clipper's fan (`0x7cdbb0`), in none of those ranges. The clipper says so
+while it is drawn (`onClippedCar`) and works out its facing with its colours.
+Until 2026-12-24 only a car with decals on it was known there, by their
+coordinates: with the camera pushed up to a car by a wall or a tree, the whole
+triangles nearest it were taken for the world's and drawn with the road's grain
+over the paint, and wet in the rain.
 
 **Choosing it in the menus.** The car screens (`car1`, `car2`) have a row for
 it, Effect, under Color: a button that steps through the effects with its
@@ -4692,6 +4716,11 @@ default (`1`; 0.7 for a day, 2026-12-11, see the switch's table); `0.5` to
   spread the same values over more pixels -- and it was the frame's dearest
   part on an Intel UHD, 40 to 50 ms at 1080p (2026-12-11, `NFS_PERF_TRACE=2`).
   The sharpening at the present (`NFS_SHARPEN`) is still at the frame's size.
+- **One copy less on a wet road** (`NFS_POST_DIRECT`, on; 2026-12-24): the pass
+  reads the world's target itself instead of a copy of it -- nothing draws into
+  it after the particles -- and the particles, which cannot read what they are
+  drawn into, read the copy just taken for the road's reflection. On a dry road
+  there is no such copy, so it is made as before; at the whole size too.
 - **Up by FSR** (`NFS_FSR`, on; `0`/`off` for the bilinear blit): the
   picture is taken up to the frame by AMD FidelityFX Super Resolution 1's
   upscaling (EASU, MIT licence; `g_easuShader`), one pass from `m_postSmall`
@@ -5250,6 +5279,24 @@ blank text; it takes the record's name where a car is loaded there
 id byte at `+0x31c` — instead of by place, so a place and an id stop meaning
 the same number, and that is the next piece of work here.
 
+### The Carrera GT (`pcgt`)
+
+An added car, its body converted from a mesh Leo supplied (`Porsche Carrera GT (980).zip`, 48 OBJ parts;
+no licence file in the zip, so neither it nor what is made of it goes into git before that is settled).
+The folder is a clone of `911t` with its own ID (108), text, `carp.txt` and sound preset. The near model has
+6998 triangles; the medium, small and tiny ones are made from the same mesh and share its 2048 sheet. The
+car's right half is reduced and mirrored; the badge is a separate plate. The model name on the tail is left out.
+Dark floors lie behind the deck grilles and the rear vent, a band behind each wheel arch and a disc on each
+wheel's inner side, and all but the lamps are drawn on both sides (flag 4): with back faces culled the road showed
+through. `scripts/holes.py` finds such holes. The converter and the files installed are in
+`build/car-backups/pcgt-hd-v2`; `pcgt-hd` has the first version and `add_pcgt.py`.
+
+**A car's lamps** are named points in the header of its `car.fce`, and `sub_4b8740` draws their glow and the head
+lamps' light on the road: how many points (not pairs) at `0x34`, the points at `0x38`, 12 bytes each, and a name
+each at `0xa04`, 64 bytes. `HFLO` and `HFRE` are the head lamps, `TRLN` and `TRRN` the tail lamps; a fifth letter
+`N` leaves out the light on the road. A lamp without a name is never drawn: the `pcgt`'s first header had none, and
+counted pairs. `blank_header` (`tools/car_model.py`) now takes a name and a point for each lamp.
+
 ### Engine sounds
 
 `tools/engine_sound.py` makes a car's engine sound from sliders and puts it in
@@ -5294,6 +5341,15 @@ with its revs in `states.json`.
 in the other views for the player's own car, at the volume steps and the fade
 by distance that `sub_417390` gives the engine. Not in split screen.
 `NFS_SHIFT_SOUND` (1; `0`/`off` for the cockpit only).
+
+**The rev on the car list.** A car picked on a car screen's list (a click or
+Enter on its row, the car it already was included; the arrows and a letter too)
+revs once (`src/nfs3hp/native_car_rev.cpp`): one blip of the throttle through
+patches 0 and 1 of its own `car.bnk`, bent and crossfaded as above, from idle
+to near the redline and back in 2.3 s. It is made as the car is picked and
+added by `native_mixer.cpp`; each car's is brought to the same peak, under the
+Audio screen's Engine volume. `dropListChosen` (`tools/apply_droplist.py`)
+tells of the row picked. `NFS_CAR_REV` (1, up to 2; `0`/`off` for none).
 
 An opponent's bend is 10 lower, and it has one loop (`ocar.bnk`, or
 `ocard.bnk` for 3D sound); `scar.bnk` is the split-screen bank. All four are
@@ -5523,6 +5579,138 @@ whatever the list holds when it is loaded.
 `NFS_AUTORACE_TRACK` takes an imported track's name or folder (`"Mystic
 Peaks"`, `trk011`, `11`). `port_track.py --reset` leaves folders with a
 `track.ini` alone and `port_track.py` will not write into one.
+
+### Raceway #2: a canyon that hides its own distance
+
+`tools/build_canyon_track.py` builds `trk013` from `tools/tracks/raceway_2.json`, a
+route drawn as points (a doodle's pixels, some with a height) and stretches (`cliff`,
+`grey`, `slope`, `bank`, `ledge`, `meadow`, `lake`, `village`, `verge` a side, a later stretch over an
+earlier one; `cover` a `tunnel` or a `gallery`), `lakes` and a `village`:
+
+    python3 tools/build_canyon_track.py tools/tracks/raceway_2.json --slot trk013 --preview /tmp/map.png
+
+9.9 km (Rocky Pass is 8.9), 206 blocks, 10 to 280 m high (the first peak, after the hairpins,
+is 261), 8 hairpins. Its numbers are in
+the tool's `Tuning`. The base is The Summit (7), whose pictures are Rocky Pass's under
+snow: its `tr070.qfs` is copied texel for texel, so the texture pack, the 3D trees and
+rails and the horizon know them by their hash. The rock, the ice, snow's edges and the
+road under snow are the port's own (below).
+
+**Why Raceway #1 pops, and the game's tracks do not.** `sub_41cdc0` drops a block whole
+once its *centre* is past the view's far distance (500 m at Full). `build_track.py` lists
+every block within 560 m, a median of 45, the furthest about 1000 m off, over land that
+ends 56 m from the road: whatever stands at 500 m does so in plain view. The game's nine
+list a median of 13 to 21 blocks, 330 to 420 m of them, and the land hides the rest. So
+here:
+
+- Each side of each slice runs out to a ridge. Where two legs of the road lie near each
+  other both sides climb to one ridge half way between, 8.5 m over the higher road.
+- What a block sees is looked at, not guessed: the land is drawn (a small depth buffer in
+  C, compiled as the tool runs: it needs `cc`) from two eyes every other slice, all round,
+  with every block in it; a block's list is what showed within `sight` (462 m). Land 462
+  to 552 m off that still shows has the ridges before it raised, and it is looked at again.
+- The strip's quads have one face, so a ridge's back is not drawn: it hides what is past
+  it in the looking, and a block that shows more back than face is not listed (its trees
+  would hang in the sky).
+- The result: 15.3 blocks a list, 24 at most; from one block's list to the next's, land that
+  comes or goes is 0.17% of the view all round at worst (across a lake; 0.1% or less but in
+  three places).
+
+**A polygon's flags are its thirteenth byte** (`+0xc`; 0x10 both faces: `sub_41ae90`,
+`sub_41b640`). `build_track.py` packs `<4HHBBH`, which puts 0x10 at `+0xb`, where nothing
+reads it: Raceway #1's cards, houses and fences are drawn from one side only and come and
+go as they are passed. `polygon()` here packs `<4HHHBB`.
+
+**Its own pictures** (`tools/make_canyon_textures.py`, 30 of them, 512 to 2048 in the
+pack; `python3 tools/make_canyon_textures.py DIR` writes them out to look at). From Poly
+Haven's CC0 `marble_cliff_*` photographs: two rocks (snow on what their height maps say
+faces up) and the ice (hanging columns over veins, bent by broad noise). A rock or ice
+picture is 12 m each way and runs on unbroken along a cliff (two slices) and up it (each
+corner's v is how far up the face it is, in eighths: finer runs past the 2047 texture
+blocks an 11-bit number can name).
+
+- **Borders** are cut-out quads a hand's breadth off the land (`dress`, drawn with the
+  rails, level 5): ice over rock with ragged ends, one rock over the other, drifts at a
+  cliff's foot, snow over its top and its ends. Falls stand 0.3 to 0.9 m out of the rock and
+  sink into it at their ends. A start has its own picture: the end's turned round showed
+  as a mirror.
+- **Snow on the road** is 0 to 5 deep on each half (`Tuning.snow_from` by height, noise,
+  `snowed_in` in the JSON; 4 all but the wheels' ruts, 5 all of it), a step at a time every
+  two slices, a picture for each depth and each step (`road_ab`). From 4 on the ground is
+  snow (surface 15: its grip, spray and frost), and lines under snow are left out.
+- **Jumps** (`jumps`): a ramp 54 m long to a lip, the landing sloping away under it.
+  `simhts.dat`'s ceiling is 65 in the open (10 holds a car down). At 165 km/h one is
+  0.9 s of air. What a car sees from the air is looked at too.
+
+A tunnel starts and ends at a block's edge (each block has its own copy of the row it
+shares), its section The Summit's; the rock face over its mouth and the snow shed are
+objects. Lane lines are The Summit's own texture blocks (level 6). `.col`, speeds and
+`.hrz` are `build_track.py`'s writers.
+
+**The track's memory is 98% full at most** (`arena_share`). `port_track.arena` leaves out
+the polygons' ground (8 bytes each) and the texture blocks (47): 10% here. A road of 100.4%
+stopped the game as it loaded (`NFS_FRD_TRACE=1`: "the arena is full").
+
+**Open snow is driven on** (`Land.open_ground`). The `.col`'s walls stood at the shoulder.
+Now each side's is as far out as the land leans less than 0.44, up to 30 m, short of water,
+houses and drops, and it moves by 1.7 m a slice at most. The opponents keep to the paved
+width (`.col` `+0x17`, `+0x1b`), so theirs is the same road as before. `verge` is a level
+apron of 26 m outside a bend, made for this. What stands in reach is solid: a tree has the
+eight corners the port knows a tree by and a REFXOBJ record of kind 1 (knocked down at
+speed), a chevron or a sign kind 2. The game keeps 512 of them; there are 92.
+
+**The lakes** (`Lake`). A basin is pressed into the land by a place's distance to the shore
+alone, so the land of two legs of the road agrees there. The water is quads on one 16 m grid
+at one height that go on under the shore: the land cuts the shoreline. Shore ice is a ring of
+cut-out quads from under the snow out to a broken edge, 0.12 m over the water, and floes off
+it. The renderer does the rest ("Water", below).
+
+**Glacier Village** (`village`, `tools/make_snow_lodges.py`). Its houses are OpenGameArt's CC0
+medieval houses 75519, 75861, 75862 and 75864, the ones `import_german_houses.py` uses, put
+under snow in Blender (`pip install bpy` will do). A blanket of snow is laid on whatever a
+sheet of rays from above hits, rounded at its edges and slid off in places, with icicles where
+an edge hangs free. Faces nobody outside can see are left out. All is baked into one 2048
+picture with an overcast sky's light. The track holds a card of each house, and `models.txt`
+puts the model there (`row ... set`: `set` is a thing with a front, never turned end for end
+as a field's patches are). A lit pane's corners have a shade of 2: over 1.5 it is not a shade
+but a light (`v_lamp`), the picture's own colour whatever the hour. The houses stand on the
+lowest ground under them. The name boards' and the gantry's letters are Germania One (OFL,
+`assets/fonts/`).
+
+### Water
+
+The game's open water is a picture of waves, four of them flipped through. `NFS_WATER` (on;
+0 or off for the game's) draws the same quads with what makes water look like water, in the
+world's own shader (`u_water`, `g_fragmentShader`), with no pass of its own:
+
+- six sines make a height, of which only the slope is used. Each goes a whole number of times
+  across the picture, so one quad's water runs on into the next's. A wave smaller than a pixel
+  is let go, or the far shore would sparkle;
+- the reflection is the last frame (`m_reflection`, the wet road's), read where the ray off
+  the wave is 14, 55 and 260 m on, and averaged: the tall smear ripples make of a shore. The
+  haze's colour stands in for what is outside the picture;
+- Fresnel's curve weighs it against the water's own colour, the picture's average: a mirror
+  far off, dark and clear below;
+- the sun's glitter, by day with a clear sky.
+
+It costs the shader those pixels, and one copy of the frame while water is in view (and for 30
+frames after). Which pictures are water: `kWaterPictures` (Hometown's, Redrock Ridge's, Rocky
+Pass's, Country Woods' and Lost Canyons', four each) and the texture pack's `water.txt`, where
+`build_canyon_track.py` writes its own. Only what lies level is water: the waterfalls of
+Atlantica and Aquatica are left alone. The rear-view mirror keeps the picture.
+
+### The height map
+
+`src/nfs3hp/native_height_map.cpp` draws a track from above as a sculpted greyscale relief
+with iso-height lines: triangles and the road in, a picture out, with no call into the game or
+SDL. **A draft: nothing in the game calls it yet.** `tools/height_map.cpp` makes one of any
+track's files (its head has the two commands), and lists where a race keeps the same data in
+memory. The steps: the ground seen from straight above into a grid of heights; gaps closed and
+the edge carried on, so that smoothing draws no false lines there; a low light from the upper
+left and two weaker ones over a tint by height; a line wherever a cell's height is within a
+line's width of a multiple of 10 m, measured in pixels by the slope; the road by its distance.
+0.2 s at 1024 wide. `toPicture` puts a place of the world on it, for a car's dot, and `labels`
+gives the thick lines' heights for the game's own font.
 
 ### The opponents' speed tables
 
@@ -6159,6 +6347,120 @@ coordinates there are of the 512 picture times three.
 and, for all but the first,
 `car00-hd.png`; for the game's own, take `car00-hd.png` away.
 
+### The Diablo in detail
+
+`diab` (2026-12-24): 688 triangles in its near model, now 6997, and a 2048 texture.
+`tools/detail_diab.py`, `tools/detail_diab_skin.py` (px of the 256 picture times six) and
+`tools/detail_diab_script.py` (the outlines of the sides' SV), on the Corvette's tools.
+
+    python3 tools/detail_diab.py build/car-backups/diab-orig-model OUT \
+        --badge build/car-backups/diab-hd/emblem.png \
+        --script build/car-backups/diab-hd/script.png [--install]
+
+- *Cuts are measured in metres*, on a plane (`TAIL`, `SIDE`, `ABOVE`...), not on the texture:
+  `Inset.proj`, `.push` (one way in for all of it) and `.pick` (which triangles), new in
+  `detail_corv.py`. One outline does both sides, though each side has a chart of its own here,
+  and a picture put in a cut is not mirrored. The Corvette and the Countach do not use them:
+  their `car.fce` still comes out byte for byte the same.
+- *Flat faces that are openings* (`pocket`): the door and window intakes and the roof scoops'
+  mouths are quads in the game's mesh; each becomes a rim, walls and a floor.
+- *The tail grille* is a net of true hexagons (`NET`), drawn in metres because a px of that chart
+  is twice as high as it is wide. A cut inside another cut inherits its picture: give it its own `uv`.
+  Its black panel runs under the lamps' housings (`PANEL`), so the tail is one band from lamp to lamp.
+- *Panel gaps*: the doors', the hood's and round the pop-up lamps' covers, thin and soft. The
+  cover's inner edge is the hood's line; its drawn line and the raised cover are one curve (`LID`).
+- *The deck's vents* (`VENTS`), four a side: a shell is outlined round each, the opening cut in it
+  over a net that leans back, then the front edge raised 13 mm (`deck_shells`).
+- *The raised headlamps*: one block of pressed glass each, let into a face in the paint
+  (`headlamps`). Their covers droop towards the outside (`LID_TILT`, 0 on the other cars).
+- *Thinning* (`thin`, last): vertices that the cuts left on a straight edge or in a flat are taken
+  away, if place, picture and shading stay as they were (`THIN`). About 800 triangles of skin fewer.
+- *The door scoop* keeps its own normals (`COVE`): merged with the skin's, it disappeared.
+- *The chrome script* is a plate of its own outline, 10 mm off the grille's floor (`script`).
+- *Pictures*: the near model's lamps, badge and script have places no other model looks at.
+  The wheel's picture is bigger, so the far models' wheels look at a small one (`far_wheels`).
+- *The underside's flat picture* stuck out through the wheels, sills and nose: narrowed (`CARD`).
+- *Flags*: the tail had 0x80, which `sub_49cfa0` does not read (it takes 1, 2, 4 and 8): dropped.
+- *Alpha*: the game's SV has alpha 200, in the secondary colour's range; this car's model lists
+  no secondary colours. Here it is 255, black on every paint.
+- Not as in the game, after photographs: no white plate at the back, no plate's outline in front,
+  no round fuel cap; clear inner lamps in the rear bumper; side markers; louvres in the deck.
+
+**Going back.** In `build/car-backups`: `diab-orig-model` is the game's, whole; `diab-hd` the one
+in use, `diab-hd-first`, `-second`
+and `-third` the ones before it. Copy `car.viv`, `car.fce`, `car00.tga` and `exhausts.json` over
+`gamedata/carmodel/diab/` and take `car00-hd.png` away.
+
+### The Daytona in detail
+
+`dcdy` (2026-12-24), an added car: 708 triangles in its near model, now 6220, and a 2048 texture.
+`tools/detail_dcdy.py` and `tools/detail_dcdy_skin.py` (px of the 256 picture times six), on the
+Corvette's tools and the Diablo's metre ones; `tools/detail_diab*.py` have to be there.
+
+    python3 tools/detail_dcdy.py build/car-backups/dcdy-orig-model OUT [--band white|red|black|paint] [--install]
+
+- *Parts* (`levels`): the added car had 6, the near ones and a tiny body. Raised lamps are part 12, and a
+  car with fewer than 12 parts goes another way (`sub_4bb4c0`) that never draws them. It has 13 now: the
+  game's near model is the medium one and, in one piece, the small one.
+- *Half a car* is built, the right, and mirrored; x is from the car's middle, 18 mm off the model's zero.
+  The two sides were 1 to 2 cm apart in places. One-sided things (filler cap, wipers, plate) come after.
+- *The texture is drawn from metres* (`places`): the car's point under each texel, so a gap or the band goes
+  on from one chart to the next. The paint is one flat shade: nothing of the old picture's lines is left.
+- *The tail* (`PANEL`, `LAMP`): a black hollow 24 mm deep, each lamp 30 mm deeper in it.
+- *The bumper* (`bumper`) is a section swept along the tail's own outline, higher in the middle; its bright
+  metal is a ramp of sky, horizon and ground (`SHINE`).
+- *The nose's grille* has its floor on one plane, whatever the skin does there; the net's hexagons are drawn
+  along that slope.
+- *Hood hollows and door scallops* run out to nothing at the rear, where they take the skin's own normals,
+  or a crease shows.
+- *Pop-up lamps* (`popup`): the skin inside `LID` turned up about its rear edge and evened out, two round
+  lamps set back under it. `LID` is also the line on the body.
+- *The band and the wing* are white, as the added car's grey-white was; `--band` for others. The band is a cut
+  of its own, so its edge is clean; the lettering has a picture of its own, turned round for the left side.
+- *Rebuilt, not smoothed*: wing, chin blade, mirrors, wheels. The pit under each wing foot is closed.
+- *File size*: triangles times 0x84 did not fit (`modelWalkable`), so the file ends in zeros.
+- Not as the added car had it: no white letters on the tyres, a plain plate, round mirrors.
+
+**Going back.** In `build/car-backups`: `dcdy-orig-model` is the car as it was, whole; `dcdy-hd` the one in
+use, `dcdy-hd-red` the same with a red band and wing. Copy `dcdy-orig-model`'s files over
+`gamedata/carmodel/dcdy/` and take `car00-hd.png` and `exhausts.json` away.
+
+### The Viper GTS-R in detail
+
+`dvgr` (2026-12-24), an added car, the 2000 GTS-R Concept: 3108 triangles in its near model, now 7006, and a 2048
+texture. `tools/detail_dvgr.py` and `tools/detail_dvgr_skin.py` (px of the 256 picture times six), on the Corvette's,
+the Diablo's and the Daytona's tools. Also needs scipy and bpy (the cabin).
+
+    python3 tools/detail_dvgr.py build/car-backups/dvgr-orig-model OUT \
+        --parts FOLDER --badge build/car-backups/dvgr-hd/emblem.png [--install]
+
+FOLDER is the unpacked `1996 Dodge Viper GTS (SR2).zip` Leo supplied: only its lens and plate pictures are used, none of
+its mesh. It has no licence file, so neither it nor what is made of it goes into git before that is settled.
+
+- *The body stays the Concept's*; the 1996 GTS only says what lamps, outlets and glass look like.
+- *Half a car* is built and mirrored, but smoothed with both halves there (`build`): by itself, the middle counts as
+  an open edge and gets a ridge 25 mm high.
+- *Tighter smoothing by the glass* (`NEAR_GLASS`): its frames are 2 cm wide and folded over, with paint on the glass.
+- *Parts* (`levels`): it had 5, the near ones only. Now 13, as the Daytona's: its old near model is the medium one and,
+  in one piece without the cabin, the small and tiny ones.
+- *Hood*: 11 louvres a side (`OUTER`, `INNER`), 22 mm deep under the front edge and out to nothing at the rear; the
+  duct (`NACA`) the same way round. Their floors have flag 1 and their dark is drawn in the skin, so far models show them.
+- *Lamps*: `lamp3d` is a can, a bright ring and a domed glass; `BEAMS` places three in each housing.
+- *The badge* (`emblem`) is one flat piece, not a cut: a black shield, its silver traced from the picture and raised 3.2 mm.
+- *Stripes* (`striped`): where two charts share texels, or a ledge has none to spare, the picture cannot hold a clean
+  edge. Those triangles are cut at the stripe in plain colours, or look at a second picture of the nose from above (`NOSE`).
+- *The rear glass*: a round tongue of roof hung into it, on the old model too. `close_glass` ends the roof in one line
+  and fills the rest with glass; the far models' tongue is made glass in `levels`.
+- *Glass is see-through*, so the road showed in an arc between its edge and the cabin: `lining` is a dark band in from
+  each pane's edge. A render with opaque glass does not show this.
+- *The wheel wells* are rebuilt from the skin's own edge (`arches`), and the cabin is thinned and made 3% smaller, or it
+  came through the skin by the filler caps.
+- *Side exhausts* are where the car's flames already were; `exhausts.json` has moved to the pipes' ends.
+- Not as the added car had it: three bumper outlets, two mesh intakes by the windshield, a plate, side markers.
+
+**Going back.** In `build/car-backups`: `dvgr-orig-model` is the car as it was, whole; `dvgr-hd` the one in use,
+`dvgr-hd-first` the one before the rear glass was closed. Copy `dvgr-orig-model`'s files over `gamedata/carmodel/dvgr/` and take `car00-hd.png` away.
+
 ### Desktop (Windows)
 
 Uses the prebuilt SDL3 in `sdl3/`. CMake ≥ 3.15 and a C++17 compiler:
@@ -6243,6 +6545,7 @@ the next time the game starts.
 | `NFS_PACE_EVEN` | on | Frames spaced at the machine's own sustained rate (the mean of their time less the wait for the clock), never faster than `NFS_FPS_CAP`: each frame carries about two of the race's ticks instead of runs of one and then seven or eight. `0`: held to the cap only, unpaced while slower than it -- more frames a second, in bursts. |
 | `NFS_HIGH_DPI` | on | The window's buffer in the screen's own pixels under a scaled desktop (`SDL_WINDOW_HIGH_PIXEL_DENSITY`). `0`: in the desktop's scaled units. |
 | `NFS_FSR` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE` under 1), its picture blitted up bilinear, as before; on, taken up by FSR 1's upscaling (EASU), the whole-picture pass at the world's size for it. Nothing at the whole size (Drawing the world smaller). |
+| `NFS_POST_DIRECT` | on | `0`/`off`: on a wet road with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass reads a copy of the world's picture, as before, not the picture itself (Drawing the world smaller). |
 | `NFS_POST_SMALL` | on | `0`/`off`: with the world scaled (`NFS_RENDER_SCALE`), the whole-picture pass drawn at the frame's size, as before; on, at the world's size and blitted up (Drawing the world smaller). |
 | `NFS_TREES_3D` | on | `0`/`off`: the game's flat trees, cards, where a 3D model stands in for them (3D trees: Hometown's autumn tree). |
 | `NFS_MODEL_TRACE` | unset | `1`: once a second, the 3D trees and their triangles drawn a frame, and which depth they take. |
@@ -6327,7 +6630,7 @@ the next time the game starts.
 | `NFS_BLUR_MODE` | `depth` | `triangles`: the motion blur on the left and right triangles of the picture, as before; `depth`: by how near a pixel is and how far from the middle (Motion blur by depth). |
 | `NFS_BLUR_HALF` | off | On: the motion blur worked out at half the world's size and read back (Motion blur at half size), cheaper and softer; off (the default again since 2026-12-12), in the composite at the frame's size. |
 | `NFS_BLUR_BENCH` | unset | `1`: the motion blur whole whatever the speed, its streaks straight out from the middle -- for `tools/bench_fps.sh`, whose car stands still (Motion blur at half size). |
-| `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks outside the sharp ellipse are (Speed you can feel). |
+| `NFS_MOTION_BLUR` | on (`2`) | `0`/`off`: no motion blur. A number up to 2: how strong the streaks are (Speed you can feel). |
 | `NFS_LIGHT_GLOW` | on (`1`) | `0`/`off`: the lamps' glow as the game has it, a star of spikes. A number up to 3: how strong the halo round the soft glow (The lamps' glow, and their trails). |
 | `NFS_LIGHT_FLARE` | on (`1`) | `0`/`off`: no sideways lens streak on the lamps. A number up to 3: how strong. |
 | `NFS_LIGHT_TRAILS` | on (`1`) | `0`/`off`: no streak. A number up to 3: how long the short streak under each lamp at speed, on the screen. |
@@ -6392,6 +6695,7 @@ the next time the game starts.
 | `NFS_NITRO_AI_FILL` | `30` | Seconds for a full bottle of an opponent's, from 2 to 300 (Nitro). |
 | `NFS_OPPONENT_LIST` | on | `0`/`off`: the game's own standings table instead of the port's list. |
 | `NFS_OPPONENT_LIST_SIZE` | `1` | The nearest opponent's line and the markers' size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
+| `NFS_WATER` | on (`1`) | `0`/`off`: the game's own pictures of water; up to 1, how much of the port's (Water). |
 | `NFS_KNOCK_TREES` | on (`1`) | `0`/`off`: trees and lamp posts stand as the game has them, solid (Trees and lamp posts knocked down). |
 | `NFS_TREE_MASS` | `1` | Times 150 kg: how much a tree slows the car that knocks it down; `0` for none. |
 | `NFS_LAMP_MASS` | `1` | Times 70 kg: the same for a lamp post. |
@@ -6404,6 +6708,7 @@ the next time the game starts.
 | `NFS_AIR_PITCH` | `0.2` | How much the pedals tip the player's car in the air: the brake the nose up, the throttle down; up to `3`, `0`/`off` none (Steering in the air). |
 | `NFS_SOUND_TRACE` | off | `1`: every sound the game starts (`sub_4182b0`) as a `[SOUND]` line -- the race clock, the bank's handle, the patch, the note and volume, and whether the weather is rain or snow -- to compare a dry lap with a rainy one when a sound is missing (the brake/handbrake squeal in rain, 2026-11-28). |
 | `NFS_CRASH_SOUND` | on | `0`/`off`: the game's crash and scrape sounds as they were, none of the port's crash, no pitch by the hit. |
+| `NFS_CAR_REV` | `1` | A car picked on a car screen's list revs its engine once, with the sound it races with (Engine sounds). Up to `2`: louder. `0`/`off`: none. |
 | `NFS_SHIFT_SOUND` | `1` | The gear change heard in every view, as loud against the engine as in the cockpit (Engine sounds). Up to `2`: louder outside the cockpit. `0`/`off`: the cockpit view only, as the game had it. |
 | `NFS_SELF_RIGHT` | on (`1`) | `0`/`off`: no soft gyroscope; a car toppled on its side may stay there. A number up to 3: how strongly cars are turned back upright (Cars right themselves). |
 | `NFS_AIR_ROLL_CTRL` | `0.35` | How much the brake with a turn key rolls the player's car in the air (right rolls it right); it depends on the car's mass; up to `3`, `0`/`off` none (Steering in the air). |

@@ -128,7 +128,6 @@ bool carLocalPos(x86::reg32 vertex, std::int16_t out[4]);
  * THRASH_drawtrifan call (0x7cdbb0). */
 void setClippedCarVinyl(const std::int16_t (*coords)[4], std::size_t count);
 void clearClippedCarVinyl();
-bool hasClippedCarVinyl(x86::reg32 vertex);
 
 /* Called once per frame in carVerticesDone(). */
 void carVinylsDone();

@@ -393,6 +393,7 @@ private:
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture): never masked by leaves
         bool sign = false;      // a road sign's (recogniseSign): u_retro
         bool glass = false;     // a window's glass (the texture pack's glass.txt): u_glass
+        bool water = false;     // open water (water.txt): u_water
         bool leaves = false;    // a road picture with fallen leaves (the pack's leaves.txt): its leaves over the lines
         /* A quad or two that covers a quarter of the view and more: a sprite
          * drawn over the view, never a piece of the track.  NFS_SPRITE_TRACE
@@ -422,6 +423,7 @@ private:
         bool pool = false;      // glw2, the projected headlights' pool on the road
         bool sign = false;      // a road sign: it shines back under the headlights (recogniseSign)
         bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
+        bool water = false;     // open water (water.txt)
         bool leaves = false;    // a road picture with fallen leaves (leaves.txt): its leaves over the lines
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
@@ -569,7 +571,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
             carPos, vinyl, vinylSymmetry, vinylColor, paintMask,
             vinylAtlas, vinylLayerCount, vinylData;
     } m_locations;
@@ -605,6 +607,7 @@ private:
     bool                    m_textureLight = false;
     bool                    m_textureSign = false;
     bool                    m_textureGlass = false;
+    bool                    m_textureWater = false;
     bool                    m_textureLeaves = false;
     float                   m_wetness = 0.0f;
     bool                    m_wetLightsLit = true;
@@ -625,7 +628,7 @@ private:
     void takeSky(int width, int height);
     void allocateLightLayer(int width, int height);
     void initSmaa();
-    void runSmaa(int width, int height);
+    void runSmaa(unsigned int picture, int width, int height);
     /* What a pass of particles is drawn from: the particles, the picture under
      * them and its depth, and where they are drawn; `marked` for the main
      * view's, whose thrown ones mark the picture for the motion blur.  The soft
@@ -668,6 +671,9 @@ private:
     float                   m_retroStrength = 0.0f; // NFS_SIGN_REFLECT: the road signs' shine back
     float                   m_glassStrength = 0.0f; // NFS_GLASS: the windows' shine by the angle they are seen at
     bool                    m_glassProjected = false;   // the GL thread's: this draw's projection set (u_projScale)
+    float                   m_waterStrength = 0.0f; // NFS_WATER: the port's open water over the game's picture of it
+    bool                    m_waterProjected = false;   // the GL thread's: this draw's water has all it needs
+    int                     m_waterDrawn = 0;       // the game thread's: frames for which the last one is still kept
     /* The leaves over the road's lines (NFS_LANES_UNDER_LEAVES): their lifted
      * 16-bit depth written into an offscreen GL_RG8 mask (m_leafMask,
      * g_leafFragmentShader) instead of the shared depth buffer, so headlights,
@@ -810,6 +816,7 @@ private:
     unsigned int            m_softLayerProgram = 0;
     SoftLayer               m_soft, m_mirrorSoft;
     bool                    m_softHalf = true;
+    bool                    m_postDirect = true;    // NFS_POST_DIRECT (postProcess)
     int                     m_brightSource = -1, m_compositeSource = -1, m_compositeBright = -1,
                             m_compositePixel = -1, m_compositeBloom = -1, m_compositeGrade = -1,
                             m_compositeTint = -1, m_compositeAa = -1, m_compositeDepth = -1, m_compositeShadow = -1,

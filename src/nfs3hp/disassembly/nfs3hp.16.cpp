@@ -8,6 +8,7 @@ namespace nfs3hp
 // Port (tools/apply_droplist.py): defined in native_droplist.cpp.
 x86::reg32 dropListRow(win32::WinApplication* app, x86::CPU& cpu);
 bool dropListKey(win32::WinApplication* app, x86::CPU& cpu);
+void dropListChosen(x86::reg32 choice);
 // Port (tools/apply_hud_editor.py): defined in nfs3hp_main.cpp.
 x86::reg32 hudEditorShown(x86::reg32 shown, x86::reg32 element);
 bool hudEditorDraws(win32::WinApplication* app, x86::reg32 object);
@@ -49324,6 +49325,7 @@ L_0x00464294:
     cpu.eax = x86::reg32(x86::sreg32(cpu.eax) >> (16 /*0x10*/ % 32));
     // 004642b2  8902                   -mov dword ptr [edx], eax
     app->getMemory<x86::reg32>(cpu.edx) = cpu.eax;
+    dropListChosen(cpu.edx); /* port: a row picked (tools/apply_droplist.py) */
     // 004642b4  89c8                   -mov eax, ecx
     cpu.eax = cpu.ecx;
     // 004642b6  bf02000000             -mov edi, 2

@@ -27,6 +27,7 @@
 #include <string>
 #include "native_car_handling.h"
 #include "native_car_classes.h"
+#include "native_car_rev.h"
 #include "native_car_stats.h"
 #include "native_vinyl_menu.h"
 #include <unordered_map>
@@ -3174,6 +3175,7 @@ static void checkGameData(const char* root)
         nfs3hp::setHandlingFolder(folder);
         nfs3hp::setSubclassFolder(folder);
         nfs3hp::setCarStatsFolder(folder);
+        nfs3hp::setCarRevFolder(folder);
         checkCarArchives(folder);
         return;
     }

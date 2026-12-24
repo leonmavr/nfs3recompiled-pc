@@ -837,8 +837,24 @@ static void noteCarFacing(win32::WinApplication* app, x86::reg32 vertices, x86::
     s_carFacing.push_back(std::move(range));
 }
 
+/* Port: the fan clipPolygonNative makes of a car's triangle that crosses the
+ * view's edges or the near plane, while THRASH draws it: its vertices are at
+ * kClippedFan, in none of the car's ranges, so they are known by this -- how
+ * many there are, 0 for a triangle of anything else, and each one's facing. */
+constexpr x86::reg32 kClippedFan = 0x7cdbb0;
+constexpr x86::reg32 kMostClippedFan = 16;
+static x86::reg32 s_clippedCarCount = 0;
+static x86::reg8 s_clippedCarFacing[kMostClippedFan] = {};
+
+static inline bool onClippedCar(x86::reg32 vertex)
+{
+    return vertex - kClippedFan < s_clippedCarCount * 0x20;
+}
+
 x86::reg8 carFacing(x86::reg32 vertex)
 {
+    if (onClippedCar(vertex))
+        return s_clippedCarFacing[(vertex - kClippedFan) / 0x20];
     if (!onCarPage(vertex))
         return 0;
     for (auto it = s_carFacing.rbegin(); it != s_carFacing.rend(); ++it)
@@ -852,10 +868,11 @@ x86::reg8 carFacing(x86::reg32 vertex)
  * sub_49de20 lights a car only while [0x55e69c] is 1 (sub_49d750), which the
  * menus set as they please; the reflection's ranges keep a car drawn unlit --
  * the car selection's -- a car's all the same, so it is painted (NFS_PAINT)
- * and kept out of the world's grain as in a race. */
+ * and kept out of the world's grain as in a race.  Or one of the fan a car's
+ * triangle was clipped to (onClippedCar). */
 bool isCarVertex(x86::reg32 vertex)
 {
-    if (hasClippedCarVinyl(vertex))
+    if (onClippedCar(vertex))
         return true;
     if (!onCarPage(vertex))
         return false;
@@ -1628,6 +1645,10 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
         cpu.esp = esp + 4;
     };
 
+    // Port: a car's triangle stays a car's as it is clipped, its facing with it.
+    bool clipIsCar = true;
+    bool clipHasFacing = true;
+    float clipFacing[19] = {};
     bool clipHasVinyl = false;
     float clipCarPos[19][3] = {};
     auto clipPosIndex = [](x86::reg32 addr) -> int {
@@ -1655,6 +1676,9 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
             fields[i][6] = float(colour >> 16 & 0xff);
             fields[i][7] = float(colour >> 8 & 0xff);
             fields[i][8] = float(colour & 0xff);
+            clipIsCar = clipIsCar && isCarVertex(from);
+            clipFacing[i] = clipIsCar ? float(carFacing(from)) : 0.0f;
+            clipHasFacing = clipHasFacing && clipFacing[i] > 0.0f;
             if (allVinyl)
             {
                 std::int16_t cp[4];
@@ -1669,7 +1693,7 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
                     allVinyl = false;
             }
         }
-        clipHasVinyl = allVinyl;
+        clipHasVinyl = allVinyl && clipIsCar;
         std::memcpy(&app->getMemory<x86::reg8>(0x7d3570), fields, sizeof fields);
     }
 
@@ -1701,13 +1725,16 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
         const double from = load(a + field);
         store(made + field, M::sub(from, M::mul(M::sub(from, load(b + field)), t)));
     };
-    auto betweenCarPos = [&](x86::reg32 a, x86::reg32 b, x86::reg32 madeVert, double t) {
-        if (!clipHasVinyl)
+    auto betweenCar = [&](x86::reg32 a, x86::reg32 b, x86::reg32 madeVert, double t) {
+        if (!clipIsCar)
             return;
         const int ia = clipPosIndex(a), ib = clipPosIndex(b), im = clipPosIndex(madeVert);
         if (ia >= 0 && ib >= 0 && im >= 0)
         {
             const float tf = float(t);
+            clipFacing[im] = clipFacing[ia] - (clipFacing[ia] - clipFacing[ib]) * tf;   // as the colours
+            if (!clipHasVinyl)
+                return;
             for (int c = 0; c < 3; ++c)
                 clipCarPos[im][c] = clipCarPos[ia][c] - (clipCarPos[ia][c] - clipCarPos[ib][c]) * tf;
         }
@@ -1776,7 +1803,7 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
             }
             for (x86::reg32 field : { 0x14u, 0x18u, 0x1cu, 0x20u })
                 between(a, b, vertex, field, t);
-            betweenCarPos(a, b, vertex, t);
+            betweenCar(a, b, vertex, t);
             word(vertex + 8) = word(0x7d34f0);
             byte(code) = 0x10;
             const double y = load(vertex + 4);
@@ -1810,7 +1837,7 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
                 const double t = M::div(M::sub(aY, edge), M::sub(aY, load(b + 4)));
                 for (x86::reg32 field : { 0u, 8u, 0xcu, 0x10u, 0x14u, 0x18u, 0x1cu, 0x20u })
                     between(a, b, vertex, field, t);
-                betweenCarPos(a, b, vertex, t);
+                betweenCar(a, b, vertex, t);
                 word(vertex + 4) = edgeBits;
                 byte(code) = x86::reg8((previousCode & 0xf0) | bit);
                 codeX(vertex, code);
@@ -1835,7 +1862,7 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
                 const double t = M::div(M::sub(aX, edge), M::sub(aX, load(b)));
                 for (x86::reg32 field : { 4u, 8u, 0xcu, 0x10u, 0x14u, 0x18u, 0x1cu, 0x20u })
                     between(a, b, vertex, field, t);
-                betweenCarPos(a, b, vertex, t);
+                betweenCar(a, b, vertex, t);
                 word(vertex) = edgeBits;
                 byte(code) = x86::reg8((previousCode & 0xfc) | bit);
             });
@@ -1863,10 +1890,11 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
 
     const double scale = load(0x560094);
     const double offset = load(0x560098);
-    x86::reg32 fan = 0x7cdbb0;
+    x86::reg32 fan = kClippedFan;
     x86::reg32 drawn = 0;
     x86::reg32 vertex = 0;
-    std::int16_t fanCarPos[16][4] = {};
+    std::int16_t fanCarPos[kMostClippedFan][4] = {};
+    x86::reg8 fanFacing[kMostClippedFan] = {};
     for (x86::reg32 i = 0; i < count; ++i)
     {
         vertex = word(list + 4 * i);
@@ -1891,7 +1919,13 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
         if (!indefinite(word(fan)) && !indefinite(word(fan + 4)) && !indefinite(word(fan + 8))
             && !indefinite(word(fan + 0xc)))
         {
-            if (clipHasVinyl && drawn < 16)
+            if (clipIsCar && clipHasFacing && drawn < kMostClippedFan)
+            {
+                const int iv = clipPosIndex(vertex);
+                if (iv >= 0)
+                    fanFacing[drawn] = x86::reg8(std::lround(std::clamp(clipFacing[iv], 1.0f, 255.0f)));
+            }
+            if (clipHasVinyl && drawn < kMostClippedFan)
             {
                 const int iv = clipPosIndex(vertex);
                 if (iv >= 0)
@@ -1919,7 +1953,7 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
     cpu.flags.zf = true;
     cpu.flags.sf = false;
     const x86::reg32 frame = esp - 16 - 0xc8;
-    word(frame - 4) = 0x7cdbb0;
+    word(frame - 4) = kClippedFan;
     word(frame - 8) = drawn - 2;
     cpu.eax = drawn - 2;
     cpu.ebx = list + 4 * count;
@@ -1931,7 +1965,13 @@ void clipPolygonNative(win32::WinApplication* app, x86::CPU& cpu)
     cpu.esp = frame - 8;
     if (clipHasVinyl)
         setClippedCarVinyl(fanCarPos, drawn);
+    if (clipIsCar)
+    {
+        std::copy(std::begin(fanFacing), std::end(fanFacing), s_clippedCarFacing);
+        s_clippedCarCount = std::min(drawn, kMostClippedFan);
+    }
     const bool ok = call(app, cpu, word(0x9ef960));
+    s_clippedCarCount = 0;
     if (clipHasVinyl)
         clearClippedCarVinyl();
     if (!ok)

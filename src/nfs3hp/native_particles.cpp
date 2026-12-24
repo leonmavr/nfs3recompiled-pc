@@ -147,6 +147,7 @@ struct Flame
     float size;        // the radius it grows to, metres
     float light;       // how much light it throws on the road, 0 to 1
     bool jet;          // one of the nitro's, not a shift's or an overrun's
+    float down;        // a jet's: how far down it this one is, 0 at the pipe to 1 at the tail
     float seed;
     float colour[3];
 };
@@ -169,6 +170,12 @@ constexpr int kNitroBeads = 2;          // flames strung out along the one jet
 constexpr float kJetLeast = 0.2f;
 constexpr float kNitroPool = 0.5f;      // the light the jet throws, times an ordinary flame's
 constexpr float kNitroDim = 0.7f;       // a bead's colour, times the car's flame
+/* The licks of a jet: one noise for all of its flames, run back along it.  The
+ * clock wraps where the noise does (256 by 256), so nothing jumps. */
+constexpr float kJetFlow = 7.0f;        // of the noise's cells a second
+constexpr float kJetWrap = 256.0f;
+constexpr float kJetTremble = 0.04f;    // of its radius: the whole jet's, not each flame's own
+float s_jetFlow = 0.0f;                 // how far it has run
 std::vector<Flame> s_flames;
 x86::reg32 s_gear[16];   // each car's gear, as last seen: a shift up is a flame
 float s_pop[16];         // seconds until a car revving at rest pops its next flame
@@ -1537,10 +1544,11 @@ void throwJet(const CarExhausts& exhausts, x86::reg32 car, std::size_t tip, floa
         flame.life = 1.0f;
         flame.size = radius;
         flame.jet = true;
+        flame.down = (radius + step * float(bead)) / length;
         /* Only the bead at the pipe's mouth lights the road: a whole jet of them
          * laid over the tarmac is a sun, not a glow. */
         flame.light = bead == 0 ? kNitroRadius * strength * kNitroPool : 0.0f;
-        flame.seed = random01();
+        flame.seed = float(tip) * 37.0f;   // its pipe's own stretch of the noise: all its flames share it
         /* Dimmed, the beads of a jet add up to about one flame's brightness --
          * laid over each other they would burn white through the middle. */
         for (int i = 0; i < 3; ++i)
@@ -1882,6 +1890,7 @@ void move(float dt)
     }
     for (Flame& flame : s_flames)
         flame.age += dt;
+    s_jetFlow = std::fmod(s_jetFlow + dt * kJetFlow, kJetWrap);
     /* NFS_FLAME_TRACE: once a second, how many flames are in the air and how
      * many of them are the nitro's -- what a jet left behind would show up in. */
     if (SDL_getenv("NFS_FLAME_TRACE"))
@@ -2877,9 +2886,14 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
                                 * f(flame.car + 0xc0 + 0xc * x86::reg32(i) + 4 * x86::reg32(j));
             through = exhaustBodyLetsThrough(*flame.exhausts, local, flame.at, size);
         }
-        const float shake = scale * size * 0.12f / z;
-        e.x += std::sin(flame.age * 47.0f + flame.seed * 39.0f) * shake;
-        e.y += std::cos(flame.age * 59.0f + flame.seed * 23.0f) * shake;
+        /* A jet's flames tremble together, on the jet's clock: each on its own,
+         * they would smear the licks they share. */
+        const float shake = scale * size * (flame.jet ? kJetTremble : 0.12f) / z;
+        const float beat = flame.jet ? s_jetFlow * 6.0f : flame.age * 47.0f;
+        const float beatY = flame.jet ? s_jetFlow * 8.0f : flame.age * 59.0f;
+        const float middleX = e.x, middleY = e.y;
+        e.x += std::sin(beat + flame.seed * 39.0f) * shake;
+        e.y += std::cos(beatY + flame.seed * 23.0f) * shake;
         e.size = SDL_min(SDL_max(1.0f, scale * size / z), 400.0f);
         e.depth = z;
         e.r = flame.colour[0];
@@ -2889,6 +2903,23 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
         e.seed = flame.seed;
         e.type = float(EffectParticle::Flame);
         e.tx = e.ty = -1.0f;
+        if (flame.jet)
+        {
+            /* Which way the jet runs on the picture, and how much of it lies
+             * across the view: its radius back along the car, over the same
+             * radius on the picture (g_particleShader's jet). */
+            float tail[3], tailX = 0.0f, tailY = 0.0f, tailZ = 0.0f;
+            for (int i = 0; i < 3; ++i)
+                tail[i] = at[i] - f(flame.car + 0xd8 + 4 * x86::reg32(i)) * flame.size;
+            const bool seen = project(tail, tailX, tailY, tailZ);
+            const float whole = SDL_max(1e-3f, scale * flame.size / z);
+            float dx = seen ? (tailX - middleX) / whole : 0.0f, dy = seen ? (tailY - middleY) / whole : 0.0f;
+            const float over = SDL_max(1.0f, std::sqrt(dx * dx + dy * dy));
+            e.tx = dx / over;
+            e.ty = dy / over;
+            e.seed = flame.seed + s_jetFlow;   // the noise runs from the pipe to the tail
+            e.turn = 1.0f + flame.down;
+        }
         if (through > 0.0f)
             s_sparks.push_back(e);
         /* Its light goes with it: where the body hides the flame, the pool it

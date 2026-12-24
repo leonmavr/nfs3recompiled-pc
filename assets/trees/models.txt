@@ -124,3 +124,7 @@
 16_d99c1949.png fence_metal_2rail.mesh fence_t7_bridge_rail.png fence t1 3.0   # The Summit grey 2-rail bridge fence (trk007 #58)
 32_d585f7dc.png fence_wood_stockade.mesh fence_t7_stockade.png fence t1 3.0   # The Summit tall wooden stockade fence (trk007 #61)
 64_31d9546f.png fence_wood_stockade.mesh fence_t8_stockade.png fence t1 3.0   # Empire City tall wooden construction fence (trk008 #157)
+64_59c5a567.png lodge_long.mesh lodge_long.png row t1 1.0 14.65 9.60 13.44 set   # Raceway #2's lodge_long (make_snow_lodges.py)
+64_eb8be264.png lodge_hall.mesh lodge_hall.png row t1 1.0 17.26 11.20 15.68 set   # Raceway #2's lodge_hall (make_snow_lodges.py)
+64_7f794791.png lodge_inn.mesh lodge_inn.png row t1 1.0 18.14 13.40 18.76 set   # Raceway #2's lodge_inn (make_snow_lodges.py)
+64_724663eb.png lodge_tower.mesh lodge_tower.png row t1 1.0 11.87 13.34 18.68 set   # Raceway #2's lodge_tower (make_snow_lodges.py)

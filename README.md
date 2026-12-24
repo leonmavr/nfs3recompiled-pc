@@ -111,6 +111,9 @@ it; TECHNICAL.md has the details.
 | `car_model.py`, `car_exhausts.py` | Look at or swap a car's model; mark its exhausts for the flames |
 | `detail_corv.py` | Make the Corvette's detailed model and its 2048 texture from the game's own |
 | `detail_cout.py` | The same for the Countach |
+| `detail_diab.py` | The same for the Diablo SV |
+| `detail_dcdy.py` | The same for the Charger Daytona |
+| `detail_dvgr.py` | The same for the Viper GTS-R Concept |
 | `car_report.py` | Report sheets (PNG + CSV) comparing every car |
 
 **Tracks**
@@ -118,6 +121,10 @@ it; TECHNICAL.md has the details.
 | Tool | What for |
 |---|---|
 | `build_track.py` | Build a custom track from a JSON spec (`tools/tracks/alpine_circuit.json`) into a track slot |
+| `build_canyon_track.py` | Build a snowy canyon track (Raceway #2, `tools/tracks/raceway_2.json`) from a drawn route, its visible blocks worked out from what the road really sees |
+| `make_canyon_textures.py` | Raceway #2's rock, ice, snow borders, snowy road, lakes and boards, from CC0 photographs (run by `build_canyon_track.py`) |
+| `make_snow_lodges.py` | Glacier Village's houses: CC0 timber-frame houses put under snow with their windows lit (Blender) |
+| `height_map.cpp` | A track's sculpted height map with iso-height lines, from its files (`src/nfs3hp/native_height_map.cpp`, a draft) |
 | `edit_track.py` | A live 3D track editor in the browser for those specs |
 | `port_track.py` | Port a Need for Speed: High Stakes track (`--list`, `--reset` to undo) |
 | `import_track.py` | Add an NFS3 add-on track as a track of its own |

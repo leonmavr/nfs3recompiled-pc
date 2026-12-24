@@ -104,6 +104,7 @@ struct ModelMesh
      * with its plants every way (rowLength too), so they keep their shape. */
     double rowDesign = 0.0, rowMost = 0.0;
     bool rowKeep = false;  // "keep": the card drawn too, behind its rows (the field's depth)
+    bool rowSet = false;   // "set": a thing with a front (a house), never turned end for end
     bool hidden = false;   // "-  -  hide": the game's picture drawn as nothing (its field's other cards stand for it)
     bool centred = false;  // "centre": a whole-card or crossed-card tree whose trunk is at s=128
     bool fence = false;    // "fence <s|t><0|1> <panelLen_m>": UV-locked slope-following fence bays
@@ -435,6 +436,7 @@ int ThrashRenderer::modelFor(const std::string& picture)
                     model.rowDesign = w.size() >= 9 && w[7][0] != '#' ? SDL_atof(w[7].c_str()) : 0.0;
                     model.rowMost = w.size() >= 9 && w[8][0] != '#' ? SDL_atof(w[8].c_str()) : 0.0;
                     model.rowKeep = w.size() >= 10 && w[9] == "keep";
+                    model.rowSet = w.size() >= 10 && w[9] == "set";
                     if (!(model.rowHeight > 0.0 && model.rowLength > 0.1))
                         model.row = false;
                 }
@@ -876,7 +878,7 @@ bool ThrashRenderer::drawModelRow(int model, const void* cornersIn, x86::reg32 r
         const long long key = (gx & 0x1fffff) | (gy & 0x1fffff) << 21 | (gz & 0x1fffff) << 42;
         if (!set.rowsDrawn.insert(key).second)
             continue;
-        const bool turned = ((gx * 73856093LL) ^ (gz * 19349663LL)) & 1;
+        const bool turned = !m.rowSet && (((gx * 73856093LL) ^ (gz * 19349663LL)) & 1);
         double way[3];
         for (int c = 0; c < 3; ++c)
             way[c] = turned ? -right[c] : right[c];

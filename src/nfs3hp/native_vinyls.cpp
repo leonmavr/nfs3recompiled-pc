@@ -1391,12 +1391,6 @@ void clearClippedCarVinyl()
     s_clippedCount = 0;
 }
 
-bool hasClippedCarVinyl(x86::reg32 vertex)
-{
-    return s_clippedCount > 0 && vertex >= kClippedFanBase
-           && vertex < kClippedFanBase + x86::reg32(s_clippedCount) * kVertexStride;
-}
-
 void carVinylsDone()
 {
     for (const VinylVertexRange& range : s_vinylRanges)

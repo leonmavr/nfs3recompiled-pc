@@ -98,6 +98,7 @@
     "p911": {"engine": "Porsche 997 3.8 flat-6", "family": "f6", "set": {"valves": 0.18, "hiss": 0.24, "intake": 0.55}},
     "p959": {"engine": "Porsche 959 2.8 sequential twin-turbo flat-6", "family": "f6_turbo", "set": {"turbo": 0.5, "turbohz": 4700, "muffler": 2500, "dump": 0.5, "pops": 0.3}},
     "paga": {"engine": "Mercedes-AMG M120 7.3 V12 (Zonda F)", "family": "v12", "set": {"muffler": 4200, "rasp": 0.6, "body": 145, "boom": 0.38, "pops": 0.4, "crack": 0.25}},
+    "pcgt": {"engine": "Porsche 5.7 V10 (Carrera GT)", "family": "v10", "set": {"pulse": 43, "muffler": 5400, "rasp": 0.64, "body": 150, "intake": 0.62, "intakehz": 640, "valves": 0.22, "pops": 0.36, "crack": 0.24}},
     "peln": {"engine": "El Nino, pursuit: taken as a V12", "family": "v12_race", "set": {"turbo": 0.15, "muffler": 5200}},
     "peug": {"engine": "Peugeot XU9 J4 2.0 turbo inline 4 (206 WRC)", "family": "i4_rally"},
     "plem": {"engine": "Pontiac 400 V8", "family": "v8_muscle", "set": {"muffler": 1500, "rasp": 0.3, "lope": 0.2, "pops": 0.05, "intake": 0.35}},
