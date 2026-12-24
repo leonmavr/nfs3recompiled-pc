@@ -61,6 +61,15 @@ build-bench/
 # the game data by tools/game_assets.sh instead.
 /assets/backdrops/
 /assets/backdrops_ai_raw/
+/assets/backdrops_procedural_backup/
 
 # Game-data archives made by tools/game_assets.sh pack: private, never committed.
 /nfs3-assets-*
+
+# Other people's cars, houses and pictures as downloaded (their licences vary, or
+# are not known), and a test race's result: local only.
+/*.zip
+/import/
+/tmp_cars/
+/tmp_vinyls/
+/autorace.result.json

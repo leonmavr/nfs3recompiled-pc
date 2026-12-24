@@ -2,8 +2,9 @@
 # Packs, installs and checks the game data that the port needs but git does not
 # keep (see .gitignore): gamedata/ and fedata/ -- the disc's data with the cars,
 # tracks, texture pack, car stats and art added here --, the generated horizon
-# backdrops (assets/backdrops, and the paintings they are made from) and, if
-# asked, USER/ (your music) and your settings and saves.
+# backdrops (assets/backdrops, and the paintings they are made from), the cars
+# tools/detail_*.py start from and make (build/car-backups/) and, if asked,
+# USER/ (your music) and your settings and saves.
 #
 #   tools/game_assets.sh pack [--with-music] [--with-settings] [ARCHIVE]
 #       In the repo you play from: writes one archive, by default
@@ -35,6 +36,8 @@ EXECUTABLES_DIR=nfs3hp                       # nfs3.exe and its three DLLs
 INSTALL_WIN=android/app/src/main/assets/gamefiles/install.win
 DATA_DIRS=(gamedata fedata)                  # always packed
 GENERATED_DIRS=(assets/backdrops assets/backdrops_ai_raw)  # packed when present
+CAR_SOURCES=(build/car-backups/*-orig-model build/car-backups/*-hd  # packed when present
+             build/car-backups/*-hd-v[0-9])  # the detailed cars: as they came, and in use
 MUSIC_DIR=USER                               # --with-music
 GAME_LINKS=(fedata gamedata USER)            # linked into GAME_DIR when present
 SETTINGS_PATHS=(fedata/config fedata/save "$GAME_DIR/nfs3hp.ini")  # --with-settings
@@ -141,6 +144,7 @@ cmd_pack() {
     for d in "${GENERATED_DIRS[@]}"; do
         if [ -d "$d" ]; then paths+=("$d"); else echo "note: no $d/, not packed"; fi
     done
+    for d in "${CAR_SOURCES[@]}"; do [ -d "$d" ] && paths+=("$d"); done
     if [ $with_music = 1 ]; then
         [ -d "$MUSIC_DIR" ] && paths+=("$MUSIC_DIR") || echo "note: no $MUSIC_DIR/, no music packed"
     fi
@@ -245,9 +249,13 @@ cmd_check() {
         done
         echo "$unpacked of $cars cars unpacked"
     fi
+    local stock_slots=()
     for ((i = 0; i < STOCK_TRACK_SLOTS; i++)); do
-        t=$(printf 'gamedata/tracks/trk%03d' "$i")
+        t=$(printf 'gamedata/tracks/trk%03d' "$i"); stock_slots+=("$(basename "$t")")
         compgen -G "$t/*.frd" >/dev/null || err "$t (no .frd)"
+    done
+    for t in gamedata/tracks/trk*/; do        # the added ones too
+        compgen -G "$t*.frd" >/dev/null || [[ " ${stock_slots[*]} " == *" $(basename "$t") "* ]] || err "${t%/} (no .frd)"
     done
     echo "$(ls -d gamedata/tracks/trk* 2>/dev/null | wc -l) track folders"
 
