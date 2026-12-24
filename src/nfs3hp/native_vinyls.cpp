@@ -1,4 +1,5 @@
 #include "native_vinyls.h"
+#include "native_car_skins.h"
 #include "native_vinyl_menu.h"
 #include "native_settings.h"
 #include <lib/winapp.h>
@@ -1098,6 +1099,7 @@ void commitVinyl(const VinylStyle& style)
 
 void noteCarPaintMask(win32::WinApplication* app, x86::CPU& cpu)
 {
+    noteCarSkin(app, cpu);   // the car's HD texture, asked at the same place (native_car_skins.cpp)
     if (!vinylsEnabled())
         return;
     const x86::reg32 dst = cpu.eax;

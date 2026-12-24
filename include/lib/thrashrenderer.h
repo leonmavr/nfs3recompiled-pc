@@ -99,6 +99,8 @@ public:
     void setVinylStyle(int pattern, float r, float g, float b, bool customColor, bool symmetry);
     void setVinylLayers(const ThrashVinylLayer* layers, int count);
     void setPendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg);
+    /* A car's HD texture for the next upload to `tmuAddress`, in place of the game's. */
+    void setPendingSkin(x86::reg32 tmuAddress, x86::reg32 side, std::vector<x86::reg8>&& rgba);
     bool vinylsEnabled() const { return m_vinylsEnabled; }
     /* Port: whether the texture selected is a car's shadow, which
      * native_thrash.cpp stretches away from the sun. */
@@ -319,6 +321,8 @@ public:
     void setTextureData(x86::reg32 tmu, x86::reg32 address, const void* data,
                         x86::reg32 largeMipmap, x86::reg32 smallMimmap, TextureFormat format) override;
     // setTextureData's work (NFS_PERF_TRACE times it).
+    /* GL thread: a texture's companion paint mask (RG8), or none of it any more. */
+    void uploadPaintMask(x86::reg32 index, x86::reg32 size, bool has, const std::vector<x86::reg8>& maskRG);
     void uploadTexture(x86::reg32 tmu, x86::reg32 address, const void* data, x86::reg32 largeMipmap,
                        x86::reg32 smallMipmap, TextureFormat format);
     void drawTriangle(const GrVertex* a, const GrVertex* b, const GrVertex* c) override;
@@ -592,6 +596,9 @@ private:
     x86::reg32              m_pendingMaskAddress = 0;
     x86::reg32              m_pendingMaskSize = 0;
     std::vector<x86::reg8>  m_pendingMaskRG;
+    x86::reg32              m_pendingSkinAddress = 0;
+    x86::reg32              m_pendingSkinSide = 0;  // 0 for none pending
+    std::vector<x86::reg8>  m_pendingSkinRGBA;
     bool                    m_textureShadow = false;
     bool                    m_textureWetStreak = false;
     bool                    m_texturePool = false;

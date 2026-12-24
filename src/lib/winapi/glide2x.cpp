@@ -258,6 +258,12 @@ void pendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::r
         s_directRenderer->setPendingPaintMask(tmuAddress, size, std::move(rg));
 }
 
+void pendingCarSkin(x86::reg32 tmuAddress, x86::reg32 side, std::vector<x86::reg8>&& rgba)
+{
+    if (s_directRenderer)
+        s_directRenderer->setPendingSkin(tmuAddress, side, std::move(rgba));
+}
+
 void level(bool known, const float up[3])
 {
     if (s_directRenderer)

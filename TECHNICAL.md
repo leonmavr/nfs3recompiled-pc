@@ -1949,7 +1949,8 @@ the fenders and the deck rather than a wash over the whole car. The facing is
 interpolated across each triangle, so the shine follows the body's curves and
 not its facets. `NFS_CAR_SHINE` scales it, 1 by default; 0 is the game's own
 reflection. The models themselves are the game's: their polygon counts are
-what they are.
+what they are, but for the Corvette's and the Countach's (The Corvette in detail,
+The Countach in detail).
 
 **Paint types** (`NFS_PAINT`: `gloss`, the above and the default, `chrome`,
 `matte`, `iridescent`, `candy`, `pearl`; for every car, the showroom's included, for now). The
@@ -6002,6 +6003,160 @@ gives back 821 vertices, 1104 triangles and the same world geometry, triangle
 for triangle, and the game renders it identically; a hand-written box body with
 four box wheels imports, shows in the Player Car screen and races.
 
+### A car's texture in HD
+
+A car has one texture, `car00.tga` in its `car.viv`, 256 x 256 (a few added cars
+bring 512 x 512), and the game makes 256 x 256 texels of 16 bits of it whatever
+its size: `sub_49cd00` takes the nearest texel, no more. On the Corvette one
+texel is 1 to 2 cm of car: lamps, rims and letters are blocks.
+
+`NFS_CAR_SKINS` (on; `src/nfs3hp/native_car_skins.cpp`, 2026-12-24) draws a bigger
+picture in its place: `gamedata/carmodel/<car>/car00-hd.png`, a square PNG, a
+power of two up to 4096, laid out as `car00.tga` is (as an image viewer shows
+both). Any car takes one; nothing else has to be set.
+
+- **Which car.** `sub_49cd00` has the archive's picture and not the car's name,
+  so a skin is known by a hash of the texels of the `car00.tga` *beside* it, read
+  once at the first car. That loose file must be the archive's own: change one and
+  the other goes with it, or the log has no `[SKIN]` line for it and the car is
+  the game's again. `[SKIN] n HD car textures` says how many were found.
+- **Its colour.** The game paints the texels whose alpha is under 0x80:
+  brightness = the colour's times the texel's blue over (0xff less the colour's
+  fourth number), at most 255, and `sub_49ca50` makes RGB of it with the colour's
+  hue and saturation. RGB is linear in brightness, so the port works out the
+  colour once and multiplies: 25 ms at 2048, as a car loads. Checked against the
+  generated `sub_49cd00` on nine colours with the same picture: at most 9 of 255
+  apart, which is the game's five bits.
+- **Alpha** in the PNG: 117 paint, 255 the picture's own colour, *between* the two
+  a mix (so an edge between a lamp and the paint is smooth, which 1 bit cannot
+  be), 0 the key round a cut-out. The secondary colour, which the game puts on
+  alpha 0x80 to 0xfe, is not done: the game's cars have none in use.
+- **Upload.** The painted picture waits under the address of the texels the game
+  made (`noteCarSkin`, called where the vinyls' mask is noted) till
+  `THRASH_tupdate` uploads them, and goes up in their place as a texture pack's
+  picture does, RGBA with the GPU's levels (`setPendingSkin`). The vinyls' mask
+  goes with it, still 256. 2048 takes 21 MB of the GPU's memory a painted car
+  and 16 MB of ours for the picture (the last three are kept).
+- **Not in the archive**: a bigger `car00.tga` in the `car.viv` would be read into
+  the game's own heap, 16 MB a car at 2048, to be cut down to 256 again.
+
+### The Corvette in detail
+
+`corv` is the trial of making a car of the game's less blocky without making
+another car of it (2026-12-24): 667 triangles in its near model, now some 6900, and a
+2048 texture. `tools/detail_corv.py` makes both from the game's own `car.viv`,
+`tools/detail_corv_skin.py` its texture; the tunables are at the top of each.
+
+    python3 tools/detail_corv.py build/car-backups/corv-orig-model OUT [--install]
+
+**The rule: the game's surface stays.** Everything is added to the mesh, nothing
+modelled afresh, so it cannot turn into another car. In order:
+
+1. *Normals.* Where two texture charts meet, the game has two normals at a point;
+   under 65 degrees apart they become one, so a rounded corner shades as one.
+2. *Smoothing* (`refine`), three passes. An edge's middle goes to the curve the
+   normals at its ends ask for (a PN triangle's edge); only edges that move over
+   4.5 mm, or turn over 30 degrees, are split, so flat panels stay as they are.
+   An edge's two sides share the mean, so nothing opens. Outlines -- the wheel
+   arches, the glass, open edges -- take a curve through their neighbours instead
+   of the normals, with corners over 55 degrees kept.
+3. *Limits*, which the first try needed: with none, the side glass swelled 10 cm,
+   its normals leaning out at the edges. An edge moves 12 mm at most (22 an
+   outline), a third of that each pass on, and no point may be over 16 mm from
+   the original's surface. Measured: 4 mm on average, 17 at most; the outlines
+   from the side, front and top overlap 99.0 to 99.4%.
+4. *Recesses* (`Inset`): the tail lamps, front slots and ducts, the cove behind
+   the front wheel, the door handles. An outline measured on the *texture* cuts
+   the triangles in (u, v), the inside is pushed in along the normals and a wall
+   put round it: what was painted gets its depth exactly where it was painted,
+   and on both sides at once, the two sharing their picture.
+5. *Letters and badge*: the same cut with no depth, given a picture of their own
+   in an unused part of the sheet -- the body's two halves mirror one picture, so
+   nothing that reads one way can be in it. Flat in the skin, not laid over it:
+   16-bit depth would have them flicker.
+6. *Wheels and exhausts* are new (`wheel`, `exhausts`): a turned tyre, a face cut
+   to the five openings of the wheel's picture, a hub well, a brake disc behind.
+   Same centres and names, since the game turns and steers those parts. The tyre's
+   radius is that of the circle as big as the old ten-sided wheel, 3% under its
+   corners. `exhausts.json` moved to the pipes' ends, 4.5 cm back.
+7. *Pop-up lamps* (`popups`), the model's part "high headlights", which the game
+   draws with the lights on. The game's is a flat-fronted box, 29 cm wide, that
+   the blurred lines of the covers hid and the sharp ones show up. Now it is the
+   cover itself: the body's skin inside the drawn line, turned about its rear edge
+   till the front is 12.5 cm up, 6 mm clear of the skin (the depth has 16 bits),
+   with walls down the same line -- so it cannot disagree with it -- and across
+   the front a face with the lamps, a picture of its own. The header's headlight
+   positions (`+0x38`), where the glow is, moved to the faces' middles.
+
+Traps, for the next car:
+
+- The game's space is **left-handed** (x right, y up, z ahead). A render that
+  takes it for right-handed looks right until there are letters on the car.
+- The flat card under the car (4 triangles, page 0, `|x|` about 1.05) is its
+  shadow: leave it out of the smoothing.
+- A panel gap that runs from one chart into another has to end, in each, at the same
+  point of the mesh: find the shared edge and carry the point over by it. The game's
+  own miss by 2 to 5 cm, unseen while they were blurred.
+- The medium, small and tiny models use the same texture: keep their parts of it.
+  The rear's, front's and side's charts lie upside down, the hood's does not.
+- `car_model.py`'s `_pack_fce` writes 0 for every triangle's flags; the script
+  puts them back (1 matte: wheels and arches, 2 the glass, 130 the mirrors).
+- Triangles times 0x84 has to fit in the file after its header (`modelWalkable`):
+  a model that shares nearly all its vertices can miss it by little.
+- The outlines (lamps, slots, the wheel's openings) are measured by hand on each
+  car's texture. Steps 1 to 3 need nothing of the car, and wheels little.
+
+**The texture.** The drawn details are taken off the 256 picture and their place
+filled from round them (OpenCV's inpainting), what is left -- the shading -- is
+made 8 times bigger and blurred, and the details are drawn again on it with cairo:
+panel gaps, lamps with their flutes and prisms, slots, handles, the plate's
+recess, wheel, brake disc, tread. Where things go is the game's; what they look
+like, photographs of the car. The letters' colour is the paint, darker, as they
+are pressed into the real bumper. The game's badge is some 10 x 2 texels:
+it is kept as it is, its edges made smooth and no more; `--badge emblem.png` puts
+a picture there instead, see-through round it or on white: its outline is found
+(`emblem_of`), cut into the nose so it follows it, and raised 3 mm with chrome
+sides (`badge`; 18 cm wide, `EMBLEM_WIDTH`). The installed car has one, kept as
+`build/car-backups/corv-hd/emblem.png`: a run without `--badge` loses it. The new `car00.tga` is the 2048 one made small.
+
+**No panel gaps.** They are left out since 2026-12-24, as on the Countach: sharp, they
+read as lines drawn on the car. `--lines` draws them. `heal` (in `detail_corv_skin.py`,
+both cars use it) blends the paint on each side of an old line right across it, one
+chart at a time; arches and glass lend it nothing, or their black shows as smudges.
+`corv-hd-lines`, in the backups, is the car with them.
+
+**Going back.** In `build/car-backups`: `corv-orig-model` is the game's,
+`corv-detailed-model` the detailed body with the game's texture, `corv-hd` this
+one. Copy one's files over `gamedata/carmodel/corv/`, and for the first two take
+`car00-hd.png` away and put `car00.tga` back (out of that `car.viv`).
+
+### The Countach in detail
+
+`cout` (2026-12-24): 1687 triangles in its near model, now 4745, and a 2048 texture.
+`tools/detail_cout.py` and `tools/detail_cout_skin.py`, on the Corvette's tools; pixel
+coordinates there are of the 512 picture times three.
+
+    python3 tools/detail_cout.py build/car-backups/cout-orig-model OUT \
+        --badge build/car-backups/cout-hd/emblem.png [--lines] [--install]
+
+- *Smoothing* is two passes and gentle: the car is angular, so normals merge under 28
+  degrees only. Decals (the script, Bertone) are lifted back over the smoothed skin
+  (`lift`); the script had gone under it.
+- *Vents* (`VENTS`, `slats`): the engine covers, the intakes behind the windows and the
+  centre deck are cut 25 to 35 mm deep, with a leaf of 6 triangles for each slat. An
+  outline has to stay inside its face: the side intake's has cut corners. Floors have
+  flag 1, so nothing shines at the bottom.
+- *Tail lamps* (`TAILS`): each its own pocket, 10 to 20 mm deep, walls in the paint and
+  no frame; the lens is a grid of prisms each with its own light (`glass`).
+- *Wheels* have their picture drawn bigger in the sheet (`WHEEL`), so the wheels of the
+  medium model have their coordinates moved to match (`pack`).
+- *Panel gaps* are left out, as on the Corvette (`heal`); `--lines` draws them.
+
+**Going back.** In `build/car-backups`: `cout-orig-model` is the game's, whole;
+`cout-hd-lines` the detailed car with the panel gaps, `cout-hd` the one in use. Copy
+`car.viv`, `car.fce`, `car00.tga`, `exhausts.json` and, for the last two,
+`car00-hd.png`; for the game's own, take `car00-hd.png` away.
+
 ### Desktop (Windows)
 
 Uses the prebuilt SDL3 in `sdl3/`. CMake ≥ 3.15 and a C++17 compiler:
@@ -6105,6 +6260,7 @@ the next time the game starts.
 | `NFS_WET_ROADS` | `1` | How wet the road is in the rain -- darker, puddled, reflecting (0 to 2; `0` never). |
 | `NFS_ORIENTATION` | unset | `auto` allows both landscape directions; anything else pins one. Must be set before `SDL_Init`. |
 | `NFS_CAR_DETAIL_FULL` | on | With Car Detail at High, every car keeps its detailed model and the player's texture size out to the draw distance, in every view, and the limit on how many are drawn at once is lifted. `0` restores the original. |
+| `NFS_CAR_SKINS` | on | A car's `car00-hd.png` in place of the 256 x 256 the game makes of its `car00.tga` (A car's texture in HD). `0` for the game's. |
 | `NFS_MIRROR_FULL` | on | The rear-view mirror is drawn as the main view is: its distances, the track's detailed models, cars at full detail, the sky with clouds and lightning, car lights and the headlights' light. `0` restores the original short, coarse mirror. |
 | `NFS_WIDESCREEN` | on | `0` takes the 1280x720, 1600x900 and 1920x1080 modes back out of the Screen Size list. |
 | `NFS_TEXTURES32` | on | `0` has the Voodoo2 driver refuse 32-bit textures again, so the game shrinks them to 16 bits as it used to. |

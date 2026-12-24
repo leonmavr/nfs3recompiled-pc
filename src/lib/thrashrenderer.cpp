@@ -8297,6 +8297,15 @@ void ThrashRenderer::setPendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size,
     m_pendingMaskRG = std::move(rg);
 }
 
+void ThrashRenderer::setPendingSkin(x86::reg32 tmuAddress, x86::reg32 side, std::vector<x86::reg8>&& rgba)
+{
+    if (side == 0 || rgba.size() != std::size_t(side) * side * 4)
+        return;
+    m_pendingSkinAddress = tmuAddress;
+    m_pendingSkinSide = side;
+    m_pendingSkinRGBA = std::move(rgba);
+}
+
 /* Each batch is drawn with one sampler: a change ends the batch. */
 void ThrashRenderer::setTexClampMode(bool wrapS, bool wrapT)
 {
@@ -9053,6 +9062,39 @@ void ThrashRenderer::setTextureData(x86::reg32 tmu, x86::reg32 address, const vo
     s_uploadMs += double(SDL_GetTicksNS() - began) * 1e-6;
 }
 
+void ThrashRenderer::uploadPaintMask(x86::reg32 index, x86::reg32 size, bool hasPaintMask,
+                                     const std::vector<x86::reg8>& maskRG)
+{
+    if (hasPaintMask)
+    {
+        if (index >= m_glPaintMasks.size())
+            m_glPaintMasks.resize(index + 1, 0);
+        GLuint& mask = m_glPaintMasks[index];
+        if (!mask)
+            glGenTextures(1, &mask);
+        glBindTexture(GL_TEXTURE_2D, mask);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, GLsizei(size), GLsizei(size), 0, GL_RG, GL_UNSIGNED_BYTE,
+                     maskRG.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
+        {
+            const GLenum err = glGetError();
+            if (err != GL_NO_ERROR)
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             "[VINYL] GL error 0x%x uploading paintMask index=%u size=%u",
+                             unsigned(err), index, size);
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    else if (index < m_glPaintMasks.size() && m_glPaintMasks[index])
+    {
+        glDeleteTextures(1, &m_glPaintMasks[index]);
+        m_glPaintMasks[index] = 0;
+    }
+}
+
 void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* data, x86::reg32 largeMipmap,
                                    x86::reg32 smallMipmap, TextureFormat format)
 {
@@ -9077,6 +9119,17 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
         }
         // A tree drawn as a 3D model instead (thrashmodels.cpp): its picture is never seen.
         model = modelFor(name);
+    }
+    // A car's texture in HD (native_car_skins.cpp), painted already: over any pack's.
+    if (m_pendingSkinSide != 0 && m_pendingSkinAddress == address)
+    {
+        packed = std::make_shared<texturepack::Picture>();
+        packed->side = int(m_pendingSkinSide);
+        packed->rgba = std::move(m_pendingSkinRGBA);
+        glass = leaves = false;
+        model = -1;
+        m_pendingSkinSide = 0;
+        m_pendingSkinRGBA.clear();
     }
     /* The lamps' glow comes in 16 bits too (4444, the race's own copy of
      * gamedata/render/pc's pictures): widened to 32 here, so that its softened
@@ -9276,7 +9329,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     {
         // The pack's picture: RGBA at its own size, every level the GPU's; always a new GL texture.
         texture.size = 0;   // so the game's own, uploaded again later, makes a new one too
-        glthread::post(m_renderer, [this, index, packed]() {
+        glthread::post(m_renderer, [this, index, packed, size, hasPaintMask, maskRG = std::move(maskRG)]() {
             if (index >= m_glTextures.size())
                 m_glTextures.resize(index + 1, 0);
             GLuint& name = m_glTextures[index];
@@ -9293,6 +9346,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
                             packed->rgba.data());
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glGenerateMipmap(GL_TEXTURE_2D);
+            uploadPaintMask(index, size, hasPaintMask, maskRG);   // a car's vinyls
         });
         return;
     }
@@ -9304,34 +9358,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
             m_glTextures[index] = 0;
         }
         upload(index, size, levels, format, copied);
-        if (hasPaintMask)
-        {
-            if (index >= m_glPaintMasks.size())
-                m_glPaintMasks.resize(index + 1, 0);
-            GLuint& mask = m_glPaintMasks[index];
-            if (!mask)
-                glGenTextures(1, &mask);
-            glBindTexture(GL_TEXTURE_2D, mask);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, GLsizei(size), GLsizei(size), 0, GL_RG, GL_UNSIGNED_BYTE,
-                         maskRG.data());
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            glGenerateMipmap(GL_TEXTURE_2D);
-            if (const char* vt = SDL_getenv("NFS_VINYLS_TRACE"); vt && *vt && SDL_strcmp(vt, "0") != 0)
-            {
-                const GLenum err = glGetError();
-                if (err != GL_NO_ERROR)
-                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                                 "[VINYL] GL error 0x%x uploading paintMask index=%u size=%u",
-                                 unsigned(err), index, size);
-            }
-            glBindTexture(GL_TEXTURE_2D, 0);
-        }
-        else if (index < m_glPaintMasks.size() && m_glPaintMasks[index])
-        {
-            glDeleteTextures(1, &m_glPaintMasks[index]);
-            m_glPaintMasks[index] = 0;
-        }
+        uploadPaintMask(index, size, hasPaintMask, maskRG);
     });
 }
 

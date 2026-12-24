@@ -78,6 +78,7 @@ each one does.
 # NFS_CONTRAST = 1.0
 # NFS_DEPTH16 = auto
 # NFS_CAR_DETAIL_FULL = on
+# NFS_CAR_SKINS = on
 # NFS_MIRROR_FULL = on
 # NFS_MOTION_BLUR = 2
 # NFS_BLUR_FRINGE = 0.6

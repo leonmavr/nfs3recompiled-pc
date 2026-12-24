@@ -109,6 +109,8 @@ it; TECHNICAL.md has the details.
 | `car_classes.py --write` | Sort the cars into sub-classes AAA…C (`gamedata/subclasses.txt`) |
 | `engine_sound.py` | Engine sound editor, in the browser: sliders and a preset for every car, played as the game plays them; `install CAR` puts a sound in the game, `restore CAR` takes it out, `render CAR` writes WAVs of every state and speed |
 | `car_model.py`, `car_exhausts.py` | Look at or swap a car's model; mark its exhausts for the flames |
+| `detail_corv.py` | Make the Corvette's detailed model and its 2048 texture from the game's own |
+| `detail_cout.py` | The same for the Countach |
 | `car_report.py` | Report sheets (PNG + CSV) comparing every car |
 
 **Tracks**

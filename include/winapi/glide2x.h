@@ -178,6 +178,9 @@ void vinylLayers(const VinylLayer* layers, int count);
 /* Stages a companion RG8 primary-paint mask for the next texture upload to
  * `tmuAddress`, regardless of screen-fit mode (loading screens fit to 4:3). */
 void pendingPaintMask(x86::reg32 tmuAddress, x86::reg32 size, std::vector<x86::reg8>&& rg);
+/* Stages a car's HD texture (RGBA, side x side) to go up in place of the next
+ * one uploaded to `tmuAddress` (native_car_skins.cpp). */
+void pendingCarSkin(x86::reg32 tmuAddress, x86::reg32 side, std::vector<x86::reg8>&& rgba);
 /* The world's up in the main view, for the height fog; on false, none known. */
 void level(bool known, const float up[3]);
 /* The lightning in night rain (native_lightning.cpp): the whole picture's flash,

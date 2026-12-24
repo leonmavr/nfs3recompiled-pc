@@ -372,8 +372,11 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   sun and reduce glare when in front of it.
 
 ## Cars: models and customization
-- [ ] Less blocky car models: the meshes are the game's own; less blocky needs new
-  or subdivided models (smooth-normal subdivision of car.fce at load).
+- [ ] Less blocky car models: the Corvette and the Countach are done (`tools/detail_corv.py`,
+  `tools/detail_cout.py`; TECHNICAL.md, "The Corvette in detail", "The Countach in detail");
+  the Corvette is the reference for the rest: smoothing and wheels carry
+  over, lamps, slots and letters are measured per car.
+- [ ] Vinyls on a car with an HD texture: their mask and panel shading are still 256.
 - [ ] Car visual customization; vinyls (at least some simple ones, like stripes,
   stars, checkflag flags, tribals)
 - [ ] Car visual customization; bodykits and spoiler and side vents, rims etc - these

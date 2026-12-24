@@ -1,5 +1,6 @@
 #include <lib/winapp.h>
 #include "native_thrash.h"
+#include "native_car_skins.h"
 #include "native_time_of_day.h"
 #include "native_vinyls.h"
 #include "thrash.h"
@@ -842,6 +843,10 @@ void textureUpdateNative(win32::WinApplication* app, x86::CPU& cpu)
             if (takePendingCarPaintMask(texels, side, rg))
                 win32::glide2x::pendingPaintMask(at(app, record + 0x14), side, std::move(rg));
         }
+        x86::reg32 skinSide = 0;
+        std::vector<x86::reg8> skin;
+        if (takeCarSkin(texels, skinSide, skin))
+            win32::glide2x::pendingCarSkin(at(app, record + 0x14), skinSide, std::move(skin));
         gl::texDownloadMipMap(app, cpu, 0, at(app, record + 0x14), at(app, record + 0x18), record);
     }
     if (palette != 0)
