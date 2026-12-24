@@ -921,7 +921,21 @@ across, which an integrated GPU at 1080p paid 5 to 18 ms a frame for
 glows -- stay full size, after the layer. Their noise is a 256 by 256 table
 read once rather than worked out with `sin()` at four corners, and the corners
 of every round one are thrown away before anything is read.
-`NFS_PARTICLES_HALF=0` draws them all full size, as before, to compare.
+`NFS_PARTICLES_HALF=0` draws them all full size, as before, to compare. The
+rear-view mirror's too (2026-12-24): it looks straight into the player's own
+spray, and drew every puff full size. It has a layer of its own (`m_mirrorSoft`),
+half the frame's size and used only round the mirror's rectangle; one shared
+with the main view, whose size is the world's (`NFS_RENDER_SCALE`), would be
+made again twice a frame.
+
+**Puffs only as far as they show.** A puff grows as it fades, so the biggest
+are the faintest. Each one's quad is cut to the radius where the most it can
+cover falls under half a step of the picture's 8 bits, and one that is under it
+everywhere is left out (`particles::puffReach`, `thrashrenderer.cpp`), in the
+main view and the mirror. On a software renderer, spray made up as
+`throwSpray` makes it with four cars ahead lost 29 to 48% of its area, and the
+picture changed by one step of 255 in 0.004% of its pixels at most
+(2026-12-24). `NFS_PUFF_TRIM=0` draws the whole quads, to compare.
 
 **None under a roof.** In a tunnel, or under a bridge, no rain or snow is seen
 (`meterSkyOpen`, `thrashrenderer.cpp`): in the whole-picture pass, before the
@@ -6169,6 +6183,7 @@ the next time the game starts.
 | `NFS_LENS_RAIN_TURN` | `1` | How far the turns push the raindrops on the view across it (turning right they go left), more the faster; up to `2`, `0`/`off` none (Rain on the lens). |
 | `NFS_LENS_RAIN_SLIDE` | `1` | How fast the raindrops on the view run down it; up to `2`, `0`/`off` they stay where they land (Rain on the lens). |
 | `NFS_LENS_RAIN` | `1` | How many raindrops on the view in the rain, magnifying what is behind them, streaking off at speed, none under a roof; up to `2`, `0`/`off` none (The weather's flakes and drops, the port's own). |
+| `NFS_PUFF_TRIM` | on | `0`/`off`: every puff of spray and dust drawn as its whole quad, not only as far as it shows (Puffs only as far as they show). |
 | `NFS_PARTICLES_HALF` | on | `0`/`off`: the spray's mist and the smoke drawn full size rather than in a half-size layer (The weather's flakes and drops, the port's own). |
 | `NFS_PERF_TRACE` | unset | `1`: once a second, what the port's particles cost the game thread (and the mirror's), how many there are and how many are added a frame, and where the GL thread's time goes in a race frame -- the world, the particles, the rest of the whole-picture pass -- each ended by a `glFinish`, so slower while it is on (`[PERF]`); and at once, any frame over 35 ms on the game thread, with the textures the game uploaded in it, their size and the time they took (`[PERF] slow frame`). `2`: each costly effect left out in turn, two seconds each -- haze, bicubic textures, grain, the wet road, headlights on objects, object shadows, motion blur, FXAA, glow, the lamps' halo, light trails, lens rain, auto-exposure -- and a line for each of the times without it, to find what each costs on this GPU; the picture changes as it goes. |
 | `NFS_FPS_METER` | unset | `1`/`on`: a frame rate meter in the picture's top right corner over a race, over the rest of the overlay -- the frames a second of the last half second (red under 20), and a line of the last 30 s from 0 to 30 (more held at the top), in bins of a quarter second; the game thread's rate, a frame each swap (`native_fps_meter.cpp`). |

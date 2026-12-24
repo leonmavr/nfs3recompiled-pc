@@ -1396,7 +1396,7 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteTextures(1, &m_reflection);
         if (m_detailTexture)
             glDeleteTextures(1, &m_detailTexture);
-        for (unsigned int texture : { m_mirrorCopy, m_mirrorDepth, m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
+        for (unsigned int texture : { m_mirrorCopy, m_mirrorDepth, m_soft.texture, m_mirrorSoft.texture, m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
             if (texture)
                 glDeleteTextures(1, &texture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
@@ -4381,7 +4381,8 @@ static const char g_particleShader[] =
 "    vec2 q = v_uv * 1.6 + vec2(seed * 17.0, seed * 31.0);"
 "    float n = noise(q) * 0.55 + noise(q * 2.1) * 0.3 + noise(q * 4.3) * 0.15;"
 /* Ragged by its noise inside the circle, nothing at its edge: the noise alone
- * left some of the quad's edge showing, a square round a near puff. */
+ * left some of the quad's edge showing, a square round a near puff.
+ * particles::puffReach trims the quad by this formula: change both. */
 "    float a = (1.0 - smoothstep(0.15, 1.0, r + (n - 0.5) * 0.7)) * (0.55 + 0.45 * n) * (1.0 - smoothstep(0.6, 1.0, r));"
 "    if (a <= 0.0) discard;"
 "    vec3 g = ground(v_color.rgb);"
@@ -5324,6 +5325,55 @@ namespace particles
 // composite's BLUR_SHARP (0.9), so it is never smeared, and over 0.5, so the
 // passes that look for a car (the shadows, the sun on the paint) do not take it for one.
 constexpr float kSharpAlpha = 0.6f;
+
+/* Round the mirror's rectangle its half-size layer is drawn this many of its
+ * own pixels further, for the filter to read at the edges, and the depth is
+ * copied far enough out to draw them against. */
+constexpr int kSoftBorder = 1;
+constexpr int kDepthBorder = 2 * kSoftBorder + 2;
+
+/* A puff (the rain's spray, dust) is drawn only as far out as it shows
+ * (puffReach): beyond that it covers under half a step of the picture's 8
+ * bits, which the blend rounds to no change at all.  The oldest puffs, all but
+ * faded, are the biggest, and were most of the spray's pixels for nothing. */
+constexpr float kLeastShown = 0.45f / 255.0f;
+constexpr int kReachSteps = 256;    // radii worked out, from the middle to the rim
+constexpr int kNoiseSteps = 64;     // the noise's values tried at each, 0 to 1
+
+/* NFS_PUFF_TRIM: 0 or off draws every puff's whole quad, to compare. */
+static bool puffTrimSetting()
+{
+    static const bool on = [] {
+        const char* value = SDL_getenv("NFS_PUFF_TRIM");
+        return !(value && (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0));
+    }();
+    return on;
+}
+
+/* How far out a puff of this alpha shows, as a share of its size; 0 for not at
+ * all.  The most g_particleShader's puff can cover at each radius, whatever its
+ * noise there, is the formula at the end of its main(): keep the two the same. */
+static float puffReach(float alpha)
+{
+    static const std::vector<float> most = [] {
+        std::vector<float> cover(kReachSteps + 1);
+        for (int i = 0; i <= kReachSteps; ++i)
+        {
+            const float r = float(i) / float(kReachSteps);
+            for (int k = 0; k <= kNoiseSteps; ++k)
+            {
+                const float n = float(k) / float(kNoiseSteps);
+                cover[std::size_t(i)] = SDL_max(cover[std::size_t(i)],
+                                                (1.0f - smoothStep(0.15f, 1.0f, r + (n - 0.5f) * 0.7f))
+                                                    * (0.55f + 0.45f * n) * (1.0f - smoothStep(0.6f, 1.0f, r)));
+            }
+        }
+        return cover;   // never rising outwards
+    }();
+    const auto end = std::partition_point(most.begin(), most.end(),
+                                          [alpha](float cover) { return cover * alpha > kLeastShown; });
+    return SDL_min(float(end - most.begin()) / float(kReachSteps), 1.0f);
+}
 }  // namespace particles
 /* The particles' noise (g_particleShader's u_noise): 256 by 256 values, the
  * same each run, wrapping, filtered. */
@@ -5396,13 +5446,17 @@ void ThrashRenderer::drawMirrorParticles(const ThrashDraw& draw)
     glDisable(GL_CULL_FACE);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, m_framebuffer);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_mirrorFramebuffer);
-    glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    const int dx0 = SDL_max(x0 - particles::kDepthBorder, 0), dx1 = SDL_min(x1 + particles::kDepthBorder, width);
+    const int dy0 = SDL_max(y0 - particles::kDepthBorder, 0), dy1 = SDL_min(y1 + particles::kDepthBorder, height);
+    glBlitFramebuffer(dx0, dy0, dx1, dy1, dx0, dy0, dx1, dy1, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
     glBindTexture(GL_TEXTURE_2D, m_mirrorCopy);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, x0, y0, x1 - x0, y1 - y0);
     glEnable(GL_SCISSOR_TEST);
     glScissor(x0, y0, x1 - x0, y1 - y0);
-    drawParticles(draw, { *draw.mirrorParticles, m_mirrorCopy, m_mirrorDepth, draw.mirrorRange, false }, width, height);
+    const int area[4] = { x0, y0, x1, y1 };
+    drawParticles(draw, { *draw.mirrorParticles, m_mirrorCopy, m_mirrorDepth, draw.mirrorRange, m_framebuffer,
+                          m_mirrorSoft, area, false }, width, height);
     glDisable(GL_SCISSOR_TEST);
 }
 
@@ -5424,6 +5478,7 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& p
     corners.reserve(list.size() * 6);
     sharp.reserve(list.size() * 6);
     added.reserve(list.size() * 6);
+    const bool trim = particles::puffTrimSetting();
     for (const EffectParticle& p : list)
     {
         if (p.type == EffectParticle::Leaf && !m_leafAtlas)
@@ -5462,11 +5517,18 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& p
              * drifting one is taller than it is wide. */
             by = p.size * (p.type == EffectParticle::Smoke ? p.turn : 1.0f);
         }
-        const bool cloud = pass.layered && !additive && m_softHalf
+        float reach = 1.0f;   // the share of the quad drawn, its middle
+        if (p.type == EffectParticle::Puff && trim)
+        {
+            reach = particles::puffReach(p.a);
+            if (reach <= 0.0f)
+                continue;
+        }
+        const bool cloud = !additive && m_softHalf
                            && (p.type == EffectParticle::Puff || p.type == EffectParticle::Smoke);
         // A leaf a wheel threw up has 2 over its dryness (native_particles.cpp, leavesFromWheels).
         const bool kickedLeaf = p.type == EffectParticle::Leaf && p.ty >= 2.0f;
-        const bool thrown = pass.layered && !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
+        const bool thrown = pass.marked && !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
                                           || p.type == EffectParticle::Frost || kickedLeaf);
         std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
@@ -5478,8 +5540,8 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& p
                              fromY,
                                 p.depth, p.seed, p.type, p.turn });
         };
-        corner(-1, -1); corner(1, -1); corner(1, 1);
-        corner(-1, -1); corner(1, 1); corner(-1, 1);
+        corner(-reach, -reach); corner(reach, -reach); corner(reach, reach);
+        corner(-reach, -reach); corner(reach, reach); corner(-reach, reach);
     }
     const std::size_t softCount = soft.size(), blendedCount = corners.size(), sharpCount = sharp.size();
     const std::size_t addedCount = added.size();
@@ -5537,40 +5599,51 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& p
     if (softCount && m_softLayerProgram)
     {
         const int halfW = SDL_max(width / 2, 1), halfH = SDL_max(height / 2, 1);
-        if (!m_softLayer || m_softW != halfW || m_softH != halfH)
+        SoftLayer& layer = pass.soft;
+        if (!layer.texture || layer.width != halfW || layer.height != halfH)
         {
-            if (m_softLayer)
-                glDeleteTextures(1, &m_softLayer);
-            glGenTextures(1, &m_softLayer);
-            glBindTexture(GL_TEXTURE_2D, m_softLayer);
+            if (layer.texture)
+                glDeleteTextures(1, &layer.texture);
+            glGenTextures(1, &layer.texture);
+            glBindTexture(GL_TEXTURE_2D, layer.texture);
             glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, halfW, halfH);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glBindTexture(GL_TEXTURE_2D, m_postCopy);
-            if (!m_softFramebuffer)
-                glGenFramebuffers(1, &m_softFramebuffer);
-            m_softW = halfW;
-            m_softH = halfH;
+            glBindTexture(GL_TEXTURE_2D, pass.source);
+            if (!layer.framebuffer)
+                glGenFramebuffers(1, &layer.framebuffer);
+            layer.width = halfW;
+            layer.height = halfH;
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, m_softFramebuffer);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_softLayer, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, layer.framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, layer.texture, 0);
         glViewport(0, 0, halfW, halfH);
+        if (pass.area)
+        {
+            // The scissor is on (drawMirrorParticles): the same rectangle here, outward.
+            const int left = SDL_max(pass.area[0] / 2 - particles::kSoftBorder, 0);
+            const int top = SDL_max(pass.area[1] / 2 - particles::kSoftBorder, 0);
+            glScissor(left, top, SDL_min((pass.area[2] + 1) / 2 + particles::kSoftBorder, halfW) - left,
+                      SDL_min((pass.area[3] + 1) / 2 + particles::kSoftBorder, halfH) - top);
+        }
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUniform2f(glGetUniformLocation(m_particleProgram, "u_invTarget"), 1.0f / float(halfW), 1.0f / float(halfH));
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(softCount));
-        glBindFramebuffer(GL_FRAMEBUFFER, worldFramebuffer());
+        glBindFramebuffer(GL_FRAMEBUFFER, pass.target);
+        if (pass.area)
+            glScissor(pass.area[0], pass.area[1], pass.area[2] - pass.area[0], pass.area[3] - pass.area[1]);
         glViewport(0, 0, width, height);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(m_softLayerProgram);
         glUniform1i(glGetUniformLocation(m_softLayerProgram, "u_layer"), 9);
         glActiveTexture(GL_TEXTURE9);
-        glBindTexture(GL_TEXTURE_2D, m_softLayer);
+        glBindTexture(GL_TEXTURE_2D, layer.texture);
         glActiveTexture(GL_TEXTURE0);
         glBindVertexArray(m_postArray);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -6037,7 +6110,8 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         meterSkyOpen(draw.wetness > 0.0f);
         if (timed)
             s_gpu.post += gpuLap();
-        drawParticles(draw, { *draw.particles, m_postCopy, m_postDepth, draw.depthRange, true }, width, height);
+        drawParticles(draw, { *draw.particles, m_postCopy, m_postDepth, draw.depthRange, worldFramebuffer(), m_soft,
+                              nullptr, true }, width, height);
         if (timed)
             s_gpu.particles += gpuLap();
         glActiveTexture(GL_TEXTURE0);

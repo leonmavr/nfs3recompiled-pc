@@ -620,15 +620,25 @@ private:
     void initSmaa();
     void runSmaa(int width, int height);
     /* What a pass of particles is drawn from: the particles, the picture under
-     * them and its depth; `layered` for the main view's, whose soft ones go
-     * through a half-size layer and whose thrown ones mark the picture for the
-     * motion blur. */
+     * them and its depth, and where they are drawn; `marked` for the main
+     * view's, whose thrown ones mark the picture for the motion blur.  The soft
+     * ones go through a half-size layer, each view its own: the mirror is drawn
+     * at the frame's size and the main view at the world's (NFS_RENDER_SCALE),
+     * and one between them would be made again twice a frame. */
+    struct SoftLayer
+    {
+        unsigned int texture = 0, framebuffer = 0;
+        int width = 0, height = 0;
+    };
     struct ParticlePass
     {
         const std::vector<EffectParticle>& list;
         unsigned int source, depth;
         const float (&range)[2];      // the depth's (setDepthRange)
-        bool layered;
+        unsigned int target;          // the framebuffer
+        SoftLayer& soft;
+        const int* area;              // left, top, right, bottom of what is drawn; null for all of it
+        bool marked;
     };
     void drawParticles(const ThrashDraw& draw, const ParticlePass& pass, int width, int height);
     void placeMirrorParticles(ThrashDraw& draw);
@@ -790,8 +800,8 @@ private:
     std::vector<float>      m_overlayCorners;   // a layer's corners, its storage kept from frame to frame
     bool                    m_overlayFailed = false;
     // The soft particles' half-size layer (drawParticles; NFS_PARTICLES_HALF).
-    unsigned int            m_softLayer = 0, m_softFramebuffer = 0, m_softLayerProgram = 0;
-    int                     m_softW = 0, m_softH = 0;
+    unsigned int            m_softLayerProgram = 0;
+    SoftLayer               m_soft, m_mirrorSoft;
     bool                    m_softHalf = true;
     int                     m_brightSource = -1, m_compositeSource = -1, m_compositeBright = -1,
                             m_compositePixel = -1, m_compositeBloom = -1, m_compositeGrade = -1,
