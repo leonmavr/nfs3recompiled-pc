@@ -389,7 +389,7 @@ def pack(M,B,W,source,lamps):
 def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('source'); ap.add_argument('out'); ap.add_argument('--badge',help='a picture for the nose: see-through round it, or on white')
-    ap.add_argument('--lines',action='store_true',help='draw the panel gaps'); ap.add_argument('--install',action='store_true'); a=ap.parse_args()
+    ap.add_argument('--lines',choices=('doors-hood','all','none'),default='doors-hood',help="which panel gaps to draw: the doors' and the hood's, thin and soft (as it is); every one, sharp; none"); ap.add_argument('--install',action='store_true'); a=ap.parse_args()
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True); tga=entries(a.source)['car00.tga']
     emblem=skin.emblem_of(a.badge) if a.badge else None; M,B,W,H=build(a.source,emblem and emblem[1:]); fce=pack(M,B,W,a.source,H); (out/'car.fce').write_bytes(fce)
     hd=skin.make(tga,emblem,a.lines); hd.save(out/'car00-hd.png'); small=skin.tga_of(skin.small_of(hd),tga); (out/'car00.tga').write_bytes(small)

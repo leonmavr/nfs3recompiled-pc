@@ -4,7 +4,7 @@
     python3 tools/detail_cout.py FROM OUT [--badge emblem.png] [--install]
 
 FROM is a folder with the car's own car.viv; OUT gets car.fce, car00.tga (512) and
-car00-hd.png (2048, what NFS_CAR_SKINS draws).  --lines draws the panel gaps, which are left out.  tools/detail_corv.py has the tools
+car00-hd.png (2048, what NFS_CAR_SKINS draws).  Of the panel gaps only the doors' and the hood's are drawn (--lines).  tools/detail_corv.py has the tools
 (smoothing, cutting) and what they need; tools/detail_cout_skin.py draws the texture.
 TECHNICAL.md, "The Countach in detail".
 """
@@ -202,7 +202,7 @@ def pack(M,B,W,source):
     b[0x28:0x34]=e[0x28:0x34]; return bytes(b)
 def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source'); ap.add_argument('out'); ap.add_argument('--badge',help="a picture for the nose: see-through round it, or on white"); ap.add_argument('--lines',action='store_true',help='draw the panel gaps'); ap.add_argument('--install',action='store_true'); a=ap.parse_args()
+    ap.add_argument('source'); ap.add_argument('out'); ap.add_argument('--badge',help="a picture for the nose: see-through round it, or on white"); ap.add_argument('--lines',choices=('doors-hood','all','none'),default='doors-hood',help="which panel gaps to draw: the doors' and the hood's, thin and soft (as it is); every one, sharp; none"); ap.add_argument('--install',action='store_true'); a=ap.parse_args()
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True); tga=D.entries(a.source)['car00.tga']; em=CS.emblem_of(a.badge) if a.badge else None
     M,B,W,_=build(a.source,em and em[1:]); fce=pack(M,B,W,a.source); (out/'car.fce').write_bytes(fce)
     hd=skin.make(tga,em,a.lines); hd.save(out/'car00-hd.png'); small=skin.tga_of(hd,tga); (out/'car00.tga').write_bytes(small)

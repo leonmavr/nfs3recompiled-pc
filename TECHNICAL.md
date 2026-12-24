@@ -6119,11 +6119,12 @@ a picture there instead, see-through round it or on white: its outline is found
 sides (`badge`; 18 cm wide, `EMBLEM_WIDTH`). The installed car has one, kept as
 `build/car-backups/corv-hd/emblem.png`: a run without `--badge` loses it. The new `car00.tga` is the 2048 one made small.
 
-**No panel gaps.** They are left out since 2026-12-24, as on the Countach: sharp, they
-read as lines drawn on the car. `--lines` draws them. `heal` (in `detail_corv_skin.py`,
-both cars use it) blends the paint on each side of an old line right across it, one
-chart at a time; arches and glass lend it nothing, or their black shows as smudges.
-`corv-hd-lines`, in the backups, is the car with them.
+**Panel gaps: the doors' and the hood's only** (`HOOD`, `DOORS`), thin and half
+transparent (`SUBTLE`), on both cars. All of them, sharp, read as lines drawn on the
+car. `--lines all` draws those, `--lines none` leaves every one out. `heal` (in
+`detail_corv_skin.py`) first blends the paint on each side of an old line right across
+it, one chart at a time; arches and glass lend it nothing, or their black shows as
+smudges. In the backups, `corv-hd-lines` has them all and `corv-hd-nolines` none.
 
 **Going back.** In `build/car-backups`: `corv-orig-model` is the game's,
 `corv-detailed-model` the detailed body with the game's texture, `corv-hd` this
@@ -6137,7 +6138,7 @@ one. Copy one's files over `gamedata/carmodel/corv/`, and for the first two take
 coordinates there are of the 512 picture times three.
 
     python3 tools/detail_cout.py build/car-backups/cout-orig-model OUT \
-        --badge build/car-backups/cout-hd/emblem.png [--lines] [--install]
+        --badge build/car-backups/cout-hd/emblem.png [--lines all|none] [--install]
 
 - *Smoothing* is two passes and gentle: the car is angular, so normals merge under 28
   degrees only. Decals (the script, Bertone) are lifted back over the smoothed skin
@@ -6150,11 +6151,12 @@ coordinates there are of the 512 picture times three.
   no frame; the lens is a grid of prisms each with its own light (`glass`).
 - *Wheels* have their picture drawn bigger in the sheet (`WHEEL`), so the wheels of the
   medium model have their coordinates moved to match (`pack`).
-- *Panel gaps* are left out, as on the Corvette (`heal`); `--lines` draws them.
+- *Panel gaps*: the doors' and the hood's only, as on the Corvette.
 
 **Going back.** In `build/car-backups`: `cout-orig-model` is the game's, whole;
-`cout-hd-lines` the detailed car with the panel gaps, `cout-hd` the one in use. Copy
-`car.viv`, `car.fce`, `car00.tga`, `exhausts.json` and, for the last two,
+`cout-hd` the one in use, `cout-hd-lines` the same with every panel gap,
+`cout-hd-nolines` with none. Copy `car.viv`, `car.fce`, `car00.tga`, `exhausts.json`
+and, for all but the first,
 `car00-hd.png`; for the game's own, take `car00-hd.png` away.
 
 ### Desktop (Windows)

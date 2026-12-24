@@ -25,6 +25,9 @@ LINES=[  # panel gaps: points, width
  [(0,671),(40,669),(90,665),(145,660)],
  # where two charts meet, a line goes on in the other: found on the mesh, the end of one being the start of the next
  [(270.5,425.5),(262,418)]]
+HOOD=[LINES[7]+[(252,609)],[(252,609),(200,610),(185,614),(162,621),(151,630),(146,645),(145,660)],LINES[11]]     # round the lamps' covers by their inner edge
+DOORS=[LINES[0],LINES[1],LINES[12]]
+SUBTLE=((4.6,40,.07),(1.5,42,.50))        # the doors' and the hood's gaps: width in px, grey, how strong; soft edge, then core
 MOVED=[[(962,810),(968,840),(975,862),(984,892),(993,930),(998,955)]]   # where the game has one that did not meet its next: cleaned off too
 GHOSTS=[[(230,190),(247,207)]]            # a dark corner of the rear glass's, left on the paint
 GAP_WIDE=20                               # px: how much of the paint round an old line is replaced
@@ -52,7 +55,7 @@ def heal(f,g,ok,allow,sizes,feather=1.2):
     num=den=0; ok=ok.astype('f4')
     for sg,k in zip(sizes,(1,1e-2,1e-4)): num=num+k*cv2.GaussianBlur(f*ok[...,None],(0,0),sg); den=den+k*cv2.GaussianBlur(ok,(0,0),sg)
     w=(np.clip(cv2.GaussianBlur(g.astype('f4'),(0,0),feather)*1.6,0,1)*allow)[...,None]; return f*(1-w)+num/np.maximum(den,1e-9)[...,None]*w
-def make(src,badge=None,lines=False):
+def make(src,badge=None,lines='doors-hood'):
     o=np.array(Image.open(io.BytesIO(src)).convert('RGBA')); small=o[...,:3].copy(); sa=o[...,3]
     # 1. the drawn details off the small picture, their place filled from round them
     M=np.zeros((1024,1024),'u1'); P=lambda p:np.round(np.array(p)).astype(np.int32)
@@ -66,7 +69,7 @@ def make(src,badge=None,lines=False):
     fill=small.copy(); 
     for x0,y0,x1,y1 in((0,0,77,173),(77,58,191,103),(77,103,191,173),(0,173,256,256)):
         s=small[y0:y1,x0:x1].copy(); fill[y0:y1,x0:x1]=cv2.inpaint(s,m4[y0:y1,x0:x1],3,cv2.INPAINT_TELEA)
-    if not lines:                                  # no gaps
+    if lines!='all':                                  # no gaps
         G=np.zeros((1024,1024),'u1')
         for l in [*LINES,*MOVED,*GHOSTS]: cv2.polylines(G,[P(l)],False,255,GAP_WIDE)
         cv2.ellipse(G,P(FUEL[:2]).tolist(),(27,23),0,0,360,255,GAP_WIDE)
@@ -100,7 +103,11 @@ def make(src,badge=None,lines=False):
             for l in LINES: spline(c,[(x+off*.5,y+off) for x,y in l]); c.stroke()
             oval(c,FUEL[0]+off*.5,FUEL[1]+off,FUEL[2]-1,FUEL[3]-1); c.stroke()
             c.save(); rounded(c,684+off*.5,268+off,850,355+off,17); c.stroke(); c.restore()
-    if lines: sheet(None,gaps)
+    def subtle(c):
+        c.set_line_cap(cairo.LINE_CAP_BUTT); c.set_line_join(cairo.LINE_JOIN_ROUND); c.rectangle(0,0,767,692); c.rectangle(0,692,1024,332); c.clip()
+        for w,v,a in SUBTLE: grey(c,v,a); c.set_line_width(w); [(spline(c,l),c.stroke()) for l in [*HOOD,*DOORS]]
+    if lines=='all': sheet(None,gaps)
+    elif lines=='doors-hood': sheet(None,subtle)
     # 3. the side's rub strip and the bumper's crease
     def strip(c):
         p=[(294,794),(420,799),(560,808),(676,819)]; q=[(676,826),(560,816),(420,807),(294,802)]

@@ -25,21 +25,24 @@ LINES=[
  [(30,1361),(145,1353),(178,1334),(190,1334)],[(1484,1250),(1498,1278),(1510,1303),(1519,1309)],[(1124,794),(1132,835),(1137,856)],
  [(154,763.5),(955,765)],[(175,682),(263,682)],[(461,682),(660,682),(687,663),(955,662)],[(706,717.5),(955,718)],[(473,766),(478,786)],
  [(955,427),(487,427),(424,397.5),(50,440),(41,452),(41,512),(52,519),(408,556)],[(410,567),(411,549),(447,527),(955,527)],[(659,441),(659,515)]]
+HOOD=[([(1519.5,1176),(1519,983.5),(1420,1000),(1330,1016),(1248,1030),(1248,1176)],False)]            # points, whether a curve
+DOORS=[(LINES[15],True),(LINES[16],True),([(753,1290),(805,1286),(993,1285)],True)]; DOOR_TOPS=[(LINES[14],True),(LINES[25],True)]
+SUBTLE=((6.4,40,.07),(2.1,42,.50))        # these gaps' width in px, grey, how strong: soft edge, then core
 FRAME={i for i,l in enumerate(LINES) if l[0] in((955,427),(410,567))}     # the tail panel's edge, wide in the game's picture
 SPLINES=set(range(15,17))|{7,14,17,25}
 def zone(c,n):                                    # nothing of one chart runs on into the next
     for z in {'hood':((0,786,1536,390),),'side':((0,1176,1536,360),),'rear':((0,215,955,361),),'front':((0,576,955,210),)}[n]: c.rectangle(*z)
     c.clip()
-def make(src,badge=None,lines=False):
+def make(src,badge=None,lines='doors-hood'):
     o=np.array(Image.open(io.BytesIO(src)).convert('RGBA')); small=o[...,:3].copy(); sa=o[...,3]; n=len(o); q=S//n
     P=lambda p:np.round(np.array(p,float)).astype(np.int32); M=np.zeros((S,S),'u1')
-    if lines: [cv2.polylines(M,[P(l)],False,255,11) for l in LINES]
+    if lines=='all': [cv2.polylines(M,[P(l)],False,255,11) for l in LINES]
     for x0,y0,x1,y1 in((62,445,476,506),(232,417,336,446),(496,606,630,664),(1366,1344,1390,1368),(228,1096,366,1172)): cv2.rectangle(M,(x0,y0),(x1,y1),255,-1)
     for p in([(276,340),(286,290),(452,290),(458,340)],[(258,684),(286,628),(432,628),(466,684)],[(162,832),(362,826),(362,930),(162,932)],[(484,816),(558,822),(558,950),(484,948)]): cv2.fillPoly(M,[P(p)],255)
     m4=M.reshape(n,q,n,q).max((1,3)); fill=small.copy()
     for x0,y0,x1,y1 in((0,215,956,576),(0,576,956,786),(0,786,1536,1176),(0,1176,1536,1536)):
         b=(slice(y0//q,y1//q),slice(x0//q,x1//q)); fill[b]=cv2.inpaint(small[b].copy(),m4[b],3,cv2.INPAINT_TELEA)
-    if not lines:                                  # no gaps: the paint beside each old line, blended right across it
+    if lines!='all':                                  # no gaps: the paint beside each old line, blended right across it
         G_=np.zeros((S,S),'u1')
         for i,l in enumerate(LINES): cv2.polylines(G_,[P(l)],False,255,42 if i in FRAME else 27)
         cv2.rectangle(G_,(48,430),(492,522),255,-1)      # and what stood round the tail lamps
@@ -72,7 +75,11 @@ def make(src,badge=None,lines=False):
                 else: c.move_to(*l[0]); [c.line_to(*p) for p in l[1:]]
                 c.stroke()
     of=lambda y0,y1,x1=1536:[i for i,l in enumerate(LINES) if y0<=np.mean([p[1] for p in l])<y1 and max(p[0] for p in l)<=x1]
-    if lines: sheet(None,lambda c:gaps(c,of(786,1176),1.5),'hood'); sheet(None,lambda c:gaps(c,of(1176,1536),-1.5),'side'); sheet(None,lambda c:gaps(c,of(215,576),-1.5),'rear'); sheet(None,lambda c:gaps(c,of(576,786),-1.5),'front')
+    if lines=='all': sheet(None,lambda c:gaps(c,of(786,1176),1.5),'hood'); sheet(None,lambda c:gaps(c,of(1176,1536),-1.5),'side'); sheet(None,lambda c:gaps(c,of(215,576),-1.5),'rear'); sheet(None,lambda c:gaps(c,of(576,786),-1.5),'front')
+    def subtle(c,which):
+        c.set_line_cap(cairo.LINE_CAP_BUTT); c.set_line_join(cairo.LINE_JOIN_ROUND)
+        for w,v,a in SUBTLE: grey(c,v,a); c.set_line_width(w); [(spline(c,l) if len(l)>2 and curved else [c.line_to(*q) for q in l],c.stroke()) for l,curved in which]
+    if lines=='doors-hood': sheet(None,lambda c:subtle(c,HOOD+DOOR_TOPS),'hood'); sheet(None,lambda c:subtle(c,DOORS),'side')
     path=lambda c,p:(c.new_path(),[c.line_to(*v) for v in p],c.close_path())
     # the vents as pictures, for the car's far models; the near one has them cut
     import detail_cout as G
