@@ -893,11 +893,14 @@ x86::reg32 drawItems(Guest& guest, x86::reg32 menu)
                 continue;
             if (fe::vinylMenuHidesItem(guest, item))   // Port: the vinyl editor has the screen
                 continue;
-            const x86::reg32 isSelected = index == firstItem(guest, menu) + selected(guest, menu)
-                                                  || fe::vinylMenuTurnsCar(guest, item) ? 1 : 0;
+            // Port: with the vinyl editor open the screen's selection stays as it was when it opened.  That
+            // is the car when the row's text was clicked over the car's box, and a selected car takes every
+            // press as a drag of it, the panel's too: only Ctrl selects it then.
+            const bool isSelected = fe::vinylMenuIsOpen() ? fe::vinylMenuTurnsCar(guest, item)
+                                                          : index == firstItem(guest, menu) + selected(guest, menu);
             if (guest.dword(item + kOnDraw) != 0 && (guest.byte(item + fe::item::kFlags) & fe::item::kHidden) == 0)
             {
-                const x86::reg32 drawn = guest.call(guest.dword(item + kOnDraw), fe::args({ item, isSelected }));
+                const x86::reg32 drawn = guest.call(guest.dword(item + kOnDraw), fe::args({ item, isSelected ? 1u : 0u }));
                 if (drawn != 0)
                     result = drawn;
             }

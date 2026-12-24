@@ -114,6 +114,8 @@ it; TECHNICAL.md has the details.
 | `detail_diab.py` | The same for the Diablo SV |
 | `detail_dcdy.py` | The same for the Charger Daytona |
 | `detail_dvgr.py` | The same for the Viper GTS-R Concept |
+| `detail_lrgt.py` | The Murcielago R-GT: new paint and wheels, its own body |
+| `make_mac2.py` | Makes the Mustang Mach-2, an added car of our own, from code |
 | `car_report.py` | Report sheets (PNG + CSV) comparing every car |
 
 **Tracks**

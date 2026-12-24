@@ -114,6 +114,22 @@ struct BackdropPass
     int emissiveLayerMask;
 };
 void drawBackdrop(const BackdropPass& pass);
+/* Port: a view's sea (thrashwater.cpp), over its sky. */
+struct SeaPass
+{
+    static constexpr int kFeet = 8;
+    x86::reg32 afterBatch = 0;
+    x86::reg32 clipMinX, clipMinY, clipMaxX, clipMaxY;
+    float matrix[9], eye[3], proj[4];
+    float height;                        // the waterline's
+    float lightDir[3], sunColor[3], deep[3], shallow[3], foam[3];
+    float zenith[3], horizonSun[3], horizonSide[3], horizonOpp[3];
+    float feet[kFeet][4];                // waterfalls' feet: x, z of a stretch's two ends
+    int footCount;
+};
+void drawSea(const SeaPass& pass);
+/* Port: how high the view's eye is in the world, for the waterfalls' feet. */
+void waterEye(float height);
 
 /* The 3D trees' camera (ThrashRenderer::setModelCameraSource): a function the
  * renderer calls at the first tree card of each view, which reads that view's

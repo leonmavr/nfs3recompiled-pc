@@ -802,6 +802,15 @@ if __name__ == '__main__':
     from tools.apply_car_detail import apply as apply_car_detail
     apply_car_detail(Path(__file__).resolve().parent)
 
+    # Wheel spin: the wheels turned as fast as they roll, at any speed.
+    from tools.apply_wheel_spin import apply as apply_wheel_spin
+    apply_wheel_spin(Path(__file__).resolve().parent)
+
+    # Suspension: the cars drawn on the road, not over it, with a dark patch
+    # under each tyre.
+    from tools.apply_suspension import apply as apply_suspension
+    apply_suspension(Path(__file__).resolve().parent)
+
     # View Distance: Full by default and 500 in every view, split screen and
     # night included; the other settings stay the game's own.
     from tools.apply_track_detail import apply as apply_track_detail

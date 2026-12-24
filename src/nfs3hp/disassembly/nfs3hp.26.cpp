@@ -3,6 +3,12 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_suspension.py): defined in native_suspension.cpp.
+float carRide(win32::WinApplication* app, x86::reg32 car, float lift);
+float carShadowRaise(win32::WinApplication* app, x86::reg32 car, x86::reg32 view);
+void noteCarShadow(win32::WinApplication* app, x86::reg32 vertices, x86::reg32 car, x86::reg32 view);
+// Port (tools/apply_wheel_spin.py): defined in native_wheels.cpp.
+bool carWheelTurn(win32::WinApplication* app, x86::reg32 car, x86::reg32 axle, x86::reg32 ticks);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
 bool nightColour(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
@@ -2436,7 +2442,7 @@ void Application::sub_4b9140(WinApplication* __restrict app, x86::CPU& cpu_)
     // 004b9170  dec1                   +faddp st(1)
     x86::Float fpu5 = cpu.fpu.add(fpu2, fpu4);
     // 004b9172  89c6                   -mov esi, eax
-    cpu.esi = cpu.eax;
+    cpu.esi = carWheelTurn(app, cpu.ecx, 0u, cpu.eax) ? 0u : cpu.eax; /* port: as fast as they roll */
     // 004b9174  d955f4                 +fst dword ptr [ebp - 0xc]
     app->getMemory<float>(cpu.ebp + x86::reg32(-12) /* -0xc */) = float(fpu5);
     // 004b9177  dc1d58005400           +fcomp qword ptr [0x540058]
@@ -2762,7 +2768,7 @@ void Application::sub_4b9280(WinApplication* __restrict app, x86::CPU& cpu_)
     // 004b92af  dec1                   +faddp st(1)
     x86::Float fpu5 = cpu.fpu.add(fpu2, fpu4);
     // 004b92b1  89c3                   -mov ebx, eax
-    cpu.ebx = cpu.eax;
+    cpu.ebx = carWheelTurn(app, cpu.ecx, 1u, cpu.eax) ? 0u : cpu.eax; /* port: as fast as they roll */
     // 004b92b3  d955f0                 +fst dword ptr [ebp - 0x10]
     app->getMemory<float>(cpu.ebp + x86::reg32(-16) /* -0x10 */) = float(fpu5);
     // 004b92b6  dc1d90005400           +fcomp qword ptr [0x540090]
@@ -9776,7 +9782,7 @@ L_0x004bae6e:
     // 004baec7  8b80a0000000           -mov eax, dword ptr [eax + 0xa0]
     cpu.eax = app->getMemory<x86::reg32>(cpu.eax + x86::reg32(160) /* 0xa0 */);
     // 004baecd  d80524015400           -fadd dword ptr [0x540124]
-    x86::Float fpu2 = cpu.fpu.add(fpu1, x86::Float(app->getMemory<float>(x86::reg32(5505316) /* 0x540124 */)));
+    x86::Float fpu2 = cpu.fpu.add(fpu1, x86::Float(carRide(app, app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(126)), app->getMemory<float>(x86::reg32(5505316) /* 0x540124 */))));
     // 004baed3  894566                 -mov dword ptr [ebp + 0x66], eax
     app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(102) /* 0x66 */) = cpu.eax;
     // 004baed6  8b457e                 -mov eax, dword ptr [ebp + 0x7e]
@@ -10855,7 +10861,7 @@ L_0x004bb26c:
     // 004bb2bf  8b80a0000000           -mov eax, dword ptr [eax + 0xa0]
     cpu.eax = app->getMemory<x86::reg32>(cpu.eax + x86::reg32(160) /* 0xa0 */);
     // 004bb2c5  d8052c015400           -fadd dword ptr [0x54012c]
-    x86::Float fpu2 = cpu.fpu.add(fpu1, x86::Float(app->getMemory<float>(x86::reg32(5505324) /* 0x54012c */)));
+    x86::Float fpu2 = cpu.fpu.add(fpu1, x86::Float(carRide(app, app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(126)), app->getMemory<float>(x86::reg32(5505324) /* 0x54012c */))));
     // 004bb2cb  89455e                 -mov dword ptr [ebp + 0x5e], eax
     app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(94) /* 0x5e */) = cpu.eax;
     // 004bb2ce  8b457e                 -mov eax, dword ptr [ebp + 0x7e]

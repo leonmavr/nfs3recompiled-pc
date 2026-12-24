@@ -1,5 +1,6 @@
 #include <nfs3hp.h>
 #include "native_guest.h"
+#include "native_suspension.h"
 #include "native_vinyls.h"
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
@@ -35,11 +36,16 @@
  *     forward axis against level), the body back going up and forward going
  *     down -- not the throttle or the brakes;
  *   - sink, down its up axis: on landing ([car+0x164] going to 0) kLandPerSpeed
- *     metres for each m/s it came down at, and back on the spring.
+ *     metres for each m/s it came down at, and back on the spring; on the road,
+ *     kSinkPerG for each g it is pushed up at, so it squats into a dip and
+ *     rises over a crest.
  * Each held to its most (kMostRoll, kMostPitch, kMostSink), all of it times
  * NFS_BODY_MOTION (1; up to 3; 0 or off for none); in the air the lean
  * settles.  The body turns about the ground under its centre (the lowest of
- * its wheels' contacts), so it leans over its wheels. */
+ * its wheels' contacts), so it leans over its wheels.  The wheels themselves
+ * (parts 1 to 4) are left out of it, on the road with a spring of their own
+ * (wheelTravel, native_suspension.cpp): leaned with the body they left the
+ * road on one side and went into it on the other. */
 namespace nfs3hp
 {
 
@@ -57,6 +63,7 @@ constexpr x86::reg32 kPosition = 0x98, kVelocity = 0xa4, kAxes = 0xc0, kAir = 0x
 constexpr x86::reg32 kClock = 0x7d3684;   // 64 a second
 constexpr x86::reg32 kDrawPart = 0x49de20;  // sub_49de20, ret 0x14
 constexpr x86::reg32 kDrawPartArguments = 0x14;
+constexpr x86::reg32 kFirstWheel = 1, kLastWheel = 4;   // a car's model's parts: 0 its body, then its wheels
 constexpr float kG = 9.81f;
 
 // The port's: discreet.
@@ -70,6 +77,9 @@ constexpr float kAngleHz = 1.4f, kAngleDamping = 0.7f;   // the body on its spri
 constexpr float kSinkHz = 2.4f, kSinkDamping = 0.5f;     // and going up and down
 constexpr float kLandPerSpeed = 0.006f;   // m sunk for each m/s of the fall, on landing
 constexpr float kMostSink = 0.04f;        // m
+constexpr float kSinkPerG = 0.012f;       // m down a g upwards, over the road's dips and crests
+constexpr float kMostSinkRoad = 0.015f;   // m of that at most
+constexpr float kHeaveSeconds = 0.12f;    // the upward acceleration eased over
 constexpr float kStep = 1.0f / 120.0f;    // s: the springs worked out in steps no longer
 constexpr float kLongestFrame = 0.1f;     // s: a longer gap is a pause, not motion
 }  // namespace body
@@ -93,6 +103,7 @@ struct Body
     float velocity[3] = {};
     float fall = 0.0f;           // m/s down, the last frame in the air
     float sideways = 0.0f;       // its sideways acceleration, eased: m/s^2
+    float upwards = 0.0f;        // and its upward one
     Spring roll, pitch, sink;
     float height = 0.0f;         // its centre over the ground under it, this frame
 };
@@ -127,6 +138,7 @@ float dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1]
 /* As a frame's drawing begins: each race car's lean brought on by its springs. */
 void bodyMotionFrame(win32::WinApplication* app)
 {
+    suspensionFrame(app);
     const float amount = setting();
     if (amount <= 0.0f)
         return;
@@ -172,9 +184,15 @@ void bodyMotionFrame(win32::WinApplication* app)
                 a[i] = (v[i] - b.velocity[i]) / dt;
             const float sideways = SDL_clamp(dot(a, axes), -body::kMostAccel, body::kMostAccel);
             b.sideways += (sideways - b.sideways) * (1.0f - std::exp(-dt / body::kAccelSeconds));
+            // Not across a landing, which has its own.
+            const float upwards = b.air ? 0.0f : SDL_clamp(a[1], -body::kMostAccel, body::kMostAccel);
+            b.upwards += (upwards - b.upwards) * (1.0f - std::exp(-dt / body::kHeaveSeconds));
         }
         else if (air)
+        {
             b.sideways *= std::exp(-dt / body::kAccelSeconds);
+            b.upwards *= std::exp(-dt / body::kHeaveSeconds);
+        }
         if (b.known && b.air && !air)   // landing: onto its springs by how fast it came down
             b.sink.rate -= b.fall * body::kLandPerSpeed * 6.2832f * body::kSinkHz;
         if (air)
@@ -190,12 +208,14 @@ void bodyMotionFrame(win32::WinApplication* app)
                                        * amount;
         const float pitchTo = air ? 0.0f
                                   : SDL_clamp(slope * body::kPitchPerSlope, -body::kMostPitch, body::kMostPitch) * amount;
+        const float sinkTo = SDL_clamp(-b.upwards / body::kG * body::kSinkPerG, -body::kMostSinkRoad, body::kMostSinkRoad)
+                             * amount;
         for (float left = dt; left > 0.0f; left -= body::kStep)
         {
             const float step = SDL_min(left, body::kStep);
             b.roll.toward(rollTo, body::kAngleHz, body::kAngleDamping, step);
             b.pitch.toward(pitchTo, body::kAngleHz, body::kAngleDamping, step);
-            b.sink.toward(0.0f, body::kSinkHz, body::kSinkDamping, step);
+            b.sink.toward(sinkTo, body::kSinkHz, body::kSinkDamping, step);
         }
         b.sink.at = SDL_clamp(b.sink.at, -body::kMostSink * amount, body::kMostSink * amount);
     }
@@ -270,7 +290,8 @@ bool bodyMotionPart(win32::WinApplication* app, x86::CPU& cpu)
     bool isCop = false;
     win32::glide2x::carPaint(paint::forPart(app, app->getMemory<x86::reg32>(cpu.esp + 4), &carSlot, &isCop));
     noteCarPartVinyl(app, cpu.eax, cpu.edx, carSlot, isCop);
-    if (setting() <= 0.0f)
+    const bool wheel = cpu.edx >= body::kFirstWheel && cpu.edx <= body::kLastWheel;
+    if (!wheel && setting() <= 0.0f)
         return false;
     const x86::reg32 entry = cpu.esp;
     const x86::reg32 matrix = app->getMemory<x86::reg32>(entry + 4);
@@ -278,46 +299,60 @@ bool bodyMotionPart(win32::WinApplication* app, x86::CPU& cpu)
     if (!matrix || !position)
         return false;
     const float* given = &app->getMemory<float>(matrix);
-    // Whose axes these are: a race car's, as they are now.
-    int which = -1;
-    for (x86::reg32 k = 0; k < body::kSlots && which < 0; ++k)
-    {
-        const x86::reg32 car = body::kCars + k * body::kCarSize;
-        if (!s_bodies[k].known)
-            continue;
-        const float* axes = &app->getMemory<float>(car + body::kAxes);
-        bool same = true;
-        for (int i = 0; i < 9 && same; ++i)
-            same = given[i] == axes[i];
-        if (same)
-            which = int(k);
-    }
-    if (which < 0)
-        return false;
-    const Body& b = s_bodies[which];
-    if (b.roll.at == 0.0f && b.pitch.at == 0.0f && b.sink.at == 0.0f)
-        return false;
     const float* right = given;
     const float* up = given + 3;
     const float* forward = given + 6;
-    /* Roll about its length: up over to the outside of the corner (a positive
-     * sideways acceleration is to its right, the body to its left); then pitch
-     * about its width: the nose up as the road climbs. */
-    const float cr = std::cos(b.roll.at), sr = std::sin(b.roll.at);
-    const float cp = std::cos(b.pitch.at), sp = std::sin(b.pitch.at);
     float leaned[9], moved[3];
-    for (int i = 0; i < 3; ++i)
+    if (wheel)
     {
-        const float r1 = right[i] * cr + up[i] * sr;
-        const float u1 = up[i] * cr - right[i] * sr;
-        const float f2 = forward[i] * cp + u1 * sp;
-        const float u2 = u1 * cp - forward[i] * sp;
-        leaned[i] = r1;
-        leaned[3 + i] = u2;
-        leaned[6 + i] = f2;
-        // About the ground under its centre, then down by its sink: the centre
-        // moves by (h + sink) u' - h u.
-        moved[i] = (b.height + b.sink.at) * u2 - b.height * up[i];
+        // A wheel stays on the road: not leaned, only up or down on its spring.
+        const float travel = wheelTravel(app, given, int(cpu.edx - body::kFirstWheel));
+        if (travel == 0.0f)
+            return false;
+        for (int i = 0; i < 9; ++i)
+            leaned[i] = given[i];
+        for (int i = 0; i < 3; ++i)
+            moved[i] = up[i] * travel;
+    }
+    else
+    {
+        // Whose axes these are: a race car's, as they are now.
+        int which = -1;
+        for (x86::reg32 k = 0; k < body::kSlots && which < 0; ++k)
+        {
+            const x86::reg32 car = body::kCars + k * body::kCarSize;
+            if (!s_bodies[k].known)
+                continue;
+            const float* axes = &app->getMemory<float>(car + body::kAxes);
+            bool same = true;
+            for (int i = 0; i < 9 && same; ++i)
+                same = given[i] == axes[i];
+            if (same)
+                which = int(k);
+        }
+        if (which < 0)
+            return false;
+        const Body& b = s_bodies[which];
+        if (b.roll.at == 0.0f && b.pitch.at == 0.0f && b.sink.at == 0.0f)
+            return false;
+        /* Roll about its length: up over to the outside of the corner (a positive
+         * sideways acceleration is to its right, the body to its left); then pitch
+         * about its width: the nose up as the road climbs. */
+        const float cr = std::cos(b.roll.at), sr = std::sin(b.roll.at);
+        const float cp = std::cos(b.pitch.at), sp = std::sin(b.pitch.at);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float r1 = right[i] * cr + up[i] * sr;
+            const float u1 = up[i] * cr - right[i] * sr;
+            const float f2 = forward[i] * cp + u1 * sp;
+            const float u2 = u1 * cp - forward[i] * sp;
+            leaned[i] = r1;
+            leaned[3 + i] = u2;
+            leaned[6 + i] = f2;
+            // About the ground under its centre, then down by its sink: the centre
+            // moves by (h + sink) u' - h u.
+            moved[i] = (b.height + b.sink.at) * u2 - b.height * up[i];
+        }
     }
     // For this call alone: the leaned matrix and the moved position in place.
     float savedMatrix[9], savedPosition[3];

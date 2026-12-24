@@ -91,6 +91,7 @@
     "lgt1": {"engine": "Lotus 3.5 twin-turbo V8 (Elise GT1)", "family": "v8_flat_turbo", "set": {"muffler": 4500, "gears": 0.3, "rasp": 0.65}},
     "lrgt": {"engine": "Lamborghini 6.0 race V12 (R-GT)", "family": "v12_race"},
     "lst2": {"engine": "Jaguar-based 7.0 V12 (Lister Storm)", "family": "v12_gt", "set": {"muffler": 3300, "rasp": 0.52, "body": 110, "boom": 0.45}},
+    "mac2": {"engine": "Supercharged big-block V8, blower through the hood (Mustang Mach-2)", "family": "v8_blown", "set": {"blower": 0.85, "order": 13, "lope": 0.5, "rough": 0.3, "rasp": 0.6, "body": 84, "boom": 0.65, "pops": 0.5, "crack": 0.35, "bass": 2.5}},
     "mcob": {"engine": "Ford 4.6 DOHC V8 (Cobra)", "family": "v8_modern", "set": {"lope": 0.3, "body": 100, "banks": 0.68}},
     "mer2": {"engine": "Ford-Mercury Y-block V8, restomod", "family": "v8_muscle", "set": {"muffler": 1700, "body": 82, "lope": 0.6, "rasp": 0.4}},
     "nazc": {"engine": "BMW M70 V12 (Nazca C2)", "family": "v12_gt", "set": {"muffler": 2800, "rasp": 0.42}},

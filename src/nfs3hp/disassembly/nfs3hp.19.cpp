@@ -9,6 +9,8 @@ bool timeOfDayEnsureSunLoaded(win32::WinApplication* app);
 x86::reg32 timeOfDaySunQuadColor(win32::WinApplication* app);
 bool queueTimeOfDayBackdrop(win32::WinApplication* app, x86::reg32 view);
 void flushTimeOfDayBackdrop();
+// Port (native_water.cpp): the view's sea.
+void drawWaterOfView(win32::WinApplication* app, x86::reg32 view);
 x86::reg32 timeOfDayHorizonVertexColor(win32::WinApplication* app);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
 bool horizonStrip(win32::WinApplication* app, x86::CPU& cpu);
@@ -20659,6 +20661,7 @@ L_0x0047a942:
     cpu.reload();
     if (cpu.terminate) return;
     nfs3hp::flushTimeOfDayBackdrop();
+    nfs3hp::drawWaterOfView(app, cpu.esi);
     // 0047a949  8b45fc                 -mov eax, dword ptr [ebp - 4]
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-4) /* -0x4 */);
     // 0047a94c  8d75f0                 -lea esi, [ebp - 0x10]

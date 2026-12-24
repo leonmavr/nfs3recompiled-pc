@@ -183,6 +183,21 @@ public:
         int emissiveLayerMask;
     };
     void drawBackdrop(const BackdropPass& pass);
+    /* Port: a view's sea (thrashwater.cpp), over its sky. */
+    struct SeaPass
+    {
+        static constexpr int kFeet = 8;
+        x86::reg32 afterBatch = 0;
+        x86::reg32 clipMinX, clipMinY, clipMaxX, clipMaxY;
+        float matrix[9], eye[3], proj[4];
+        float height;                        // the waterline's
+        float lightDir[3], sunColor[3], deep[3], shallow[3], foam[3];
+        float zenith[3], horizonSun[3], horizonSide[3], horizonOpp[3];
+        float feet[kFeet][4];                // waterfalls' feet: x, z of a stretch's two ends
+        int footCount;
+    };
+    void drawSea(const SeaPass& pass);
+    void setWaterEye(float height) { m_waterEye = height; }
     /* Port: an overlay drawn at this point of the frame (glide2x::overlayInFrame),
      * with the textures of its layer. */
     struct InFrameOverlay
@@ -393,7 +408,7 @@ private:
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture): never masked by leaves
         bool sign = false;      // a road sign's (recogniseSign): u_retro
         bool glass = false;     // a window's glass (the texture pack's glass.txt): u_glass
-        bool water = false;     // open water (water.txt): u_water
+        int water = 0;          // water (thrashrenderer.cpp's water::Kind): u_waterKind
         bool leaves = false;    // a road picture with fallen leaves (the pack's leaves.txt): its leaves over the lines
         /* A quad or two that covers a quarter of the view and more: a sprite
          * drawn over the view, never a piece of the track.  NFS_SPRITE_TRACE
@@ -423,7 +438,7 @@ private:
         bool pool = false;      // glw2, the projected headlights' pool on the road
         bool sign = false;      // a road sign: it shines back under the headlights (recogniseSign)
         bool glass = false;     // a window's glass: it shines by the angle it is seen at (glass.txt)
-        bool water = false;     // open water (water.txt)
+        int water = 0;          // water (water::Kind)
         bool leaves = false;    // a road picture with fallen leaves (leaves.txt): its leaves over the lines
         float meanLuma = 0.0f;  // how bright its picture is, for NFS_SPRITE_TRACE
         bool skid = false;      // one of the four tyre-mark shapes (skidPicture)
@@ -504,6 +519,25 @@ private:
     void drawBackdropPass(const ThrashDraw& draw, const BackdropPass& pass, int targetW, int targetH,
                           float sx, float sy);
     std::vector<BackdropPass> m_backdropPasses;
+    // Water (thrashwater.cpp).
+    enum SeaUniform
+    {
+        SeaFrameSize, SeaViewProj, SeaCamRow0, SeaCamRow1, SeaCamRow2, SeaEye, SeaHeight, SeaTime, SeaStrength,
+        SeaLightDir, SeaSunColor, SeaDeep, SeaShallow, SeaFoam, SeaZenith, SeaHorizonSun, SeaHorizonSide,
+        SeaHorizonOpp, SeaMirrored, SeaFeet, SeaFootCount, SeaUniforms
+    };
+    void ensureWaterTextures();
+    void releaseWaterResources();
+    void linkSeaProgram(unsigned int vertex, unsigned int fragment);
+    static const char* seaVertexShader();
+    static const char* seaFragmentShader();
+    void noteWaterDrawn();
+    void drawSeaPass(const SeaPass& pass, float frameW, float frameH, int targetW, int targetH, float sx, float sy, float time);
+    std::vector<SeaPass>    m_seaPasses;
+    float                   m_waterEye = 0.0f;      // the game thread's: how high the main view's eye is
+    unsigned int            m_seaProgram = 0, m_seaArray = 0;
+    int                     m_seaAt[SeaUniforms] = {};
+    unsigned int            m_waterBed = 0, m_waterFlow = 0;    // a stream's bed; falling and foaming water
     std::vector<InFrameOverlay> m_inFrameOverlays;
     unsigned int            m_backdropProgram = 0;
     unsigned int            m_backdropArray = 0;
@@ -571,7 +605,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterKind, waterEye, waterBed, waterFlow, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
             carPos, vinyl, vinylSymmetry, vinylColor, paintMask,
             vinylAtlas, vinylLayerCount, vinylData;
     } m_locations;
@@ -607,7 +641,7 @@ private:
     bool                    m_textureLight = false;
     bool                    m_textureSign = false;
     bool                    m_textureGlass = false;
-    bool                    m_textureWater = false;
+    int                     m_textureWater = 0;
     bool                    m_textureLeaves = false;
     float                   m_wetness = 0.0f;
     bool                    m_wetLightsLit = true;

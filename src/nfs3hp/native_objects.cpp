@@ -78,6 +78,9 @@ namespace nfs3hp
 {
 
 void wallForget();   // native_effects.cpp: a hit not the walls'
+void groundBoxes(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& walls);   // native_ground.cpp
+int groundSmash(win32::WinApplication* app, x86::reg32 global);
+void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board);   // native_particles.cpp
 
 namespace
 {
@@ -758,6 +761,20 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
             }
         }
     }
+    // What the track's ground.txt says stops a car as a box (native_ground.cpp): houses.
+    std::vector<std::array<std::array<float, 3>, 4>> boxes;
+    groundBoxes(app, number * 8, number * 8 + 7, boxes);
+    for (const auto& wall : boxes)
+    {
+        ScenePiece piece;
+        piece.corners.assign(wall.begin(), wall.end());
+        piece.low = wall[0][1];
+        piece.high = wall[2][1];
+        piece.x = (wall[0][0] + wall[1][0]) * 0.5f;
+        piece.z = (wall[0][2] + wall[1][2]) * 0.5f;
+        piece.radius = std::hypot(wall[0][0] - piece.x, wall[0][2] - piece.z);
+        scene.pieces.push_back(piece);
+    }
     if (shapesTraced())
         SDL_Log("[OBJECT] block %u: %zu scenery walls in the road, %zu things to steer round", unsigned(number),
                 scene.pieces.size(), scene.things.size());
@@ -1074,6 +1091,67 @@ void objectNeighbours(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
 }
 
 /* At 0x430f02, before sub_41d350(car eax, index edx). */
+/* Signs that break (ground.txt's, native_ground.cpp): hit at kSmashSpeed or
+ * more, a sign flies to flat pieces of itself (throwShards) and is gone --
+ * its model's polygons none, its state lying, so nothing is bounced off --
+ * till it stands again, as a tree does. */
+struct Smashed
+{
+    x86::reg32 object, vertices, polygons, global;
+    x86::sreg32 since;
+    float at[3];
+};
+std::vector<Smashed> s_smashed;
+constexpr float kSmashSpeed = 4.0f;   // m/s
+constexpr float kSmashKeep = 0.94f;   // of the car's speed
+
+bool smashSign(win32::WinApplication* app, x86::reg32 car, x86::reg32 block, x86::reg32 index, x86::reg32 ref)
+{
+    const x86::reg32 global = app->getMemory<uint16_t>(ref + kRefGlobal);
+    if (global >= kObjectStateCount || app->getMemory<x86::reg8>(kObjectStates + global * 3) != kStanding)
+        return false;
+    const int what = groundSmash(app, global);
+    if (!what)
+        return false;
+    float v[3];
+    for (x86::reg32 k = 0; k < 3; ++k)
+        v[k] = app->getMemory<float>(car + kCarVelocity + 4 * k);
+    if (std::hypot(v[0], v[2]) < kSmashSpeed)
+        return false;
+    auto word = [app](x86::reg32 a) { return app->getMemory<x86::reg32>(a); };
+    for (x86::reg32 list = 0; list < 4; ++list)
+    {
+        const x86::reg32 count = word(block + kBlockObjectLists + 8 * list), objects = word(block + kBlockObjectLists + 8 * list + 4);
+        for (x86::reg32 i = 0; objects && i < count && i < 4096; ++i)
+        {
+            const x86::reg32 object = objects + i * kXobjSize;
+            if (word(object + kXobjType) != kXobjStatic || word(object + kXobjCross) != index)
+                continue;
+            const x86::reg32 verts = word(object + kXobjVerts), list_ = word(object + kXobjVertList);
+            float low = 1e9f, high = -1e9f, wide = 0.0f;
+            for (x86::reg32 n = 0; list_ && n < verts; ++n)
+            {
+                low = SDL_min(low, float(app->getMemory<float>(list_ + n * 12 + 4)));
+                high = SDL_max(high, float(app->getMemory<float>(list_ + n * 12 + 4)));
+                wide = SDL_max(wide, std::hypot(float(app->getMemory<float>(list_ + n * 12)), float(app->getMemory<float>(list_ + n * 12 + 8))));
+            }
+            Smashed s{ object, list_, word(object + kXobjPolygons), global, x86::sreg32(word(kRaceClock)), {} };
+            for (x86::reg32 k = 0; k < 3; ++k)
+                s.at[k] = app->getMemory<float>(object + kXobjPoint + 4 * k);
+            app->getMemory<x86::reg32>(object + kXobjPolygons) = 0;
+            app->getMemory<x86::reg8>(kObjectStates + global * 3) = kLying;
+            throwShards(s.at, v, wide, high, what == 2);
+            for (x86::reg32 k = 0; k < 3; k += 2)
+                app->getMemory<float>(car + kCarVelocity + 4 * k) = v[k] * kSmashKeep;
+            s_smashed.push_back(s);
+            if (tracing())
+                SDL_Log("[KNOCK] t %d sign %u smashed at %.1f m/s", int(s.since), unsigned(global), double(std::hypot(v[0], v[2])));
+            return true;
+        }
+    }
+    return false;
+}
+
 void objectHitBefore(win32::WinApplication* app, x86::reg32 car, x86::reg32 index)
 {
     wallForget();   // an object's hit, not a wall's (native_effects.cpp)
@@ -1089,6 +1167,8 @@ void objectHitBefore(win32::WinApplication* app, x86::reg32 car, x86::reg32 inde
     const x86::reg8 kind = app->getMemory<x86::reg8>(ref + kRefKind);
     if (tracing())
         SDL_Log("[KNOCK] car %x touches ref %x (index %u) kind %u", unsigned(car), unsigned(ref), unsigned(index), unsigned(kind));
+    if ((kind & 0xf) == kKindSign && smashSign(app, car, block, index, ref))
+        return;
     if (kind != kKindSolid)
         return;
     const Kind what = kindOf(app, block, index, ref);
@@ -1213,6 +1293,34 @@ void objectsFrame(win32::WinApplication* app)
             app->getMemory<float>(car + kCarVelocity + 8) = d[2] * 30.0f;
             SDL_Log("[KNOCK] test: car put before ref %u at %.1f %.1f %.1f", unsigned(n), m.at[0], m.at[1], m.at[2]);
         }
+    }
+    for (std::size_t i = 0; i < s_smashed.size();)
+    {
+        const Smashed& f = s_smashed[i];
+        auto word = [app](x86::reg32 a) { return app->getMemory<x86::reg32>(a); };
+        const bool same = word(f.object + kXobjType) == kXobjStatic && word(f.object + kXobjVertList) == f.vertices && word(f.object + kXobjPolygons) == 0;
+        bool back = !same || clock < f.since;   // the track let go, or a new race
+        if (!back && clock - f.since >= x86::sreg32(settingOf("NFS_KNOCK_RESPAWN", kRespawnSeconds) * 64.0f))
+        {
+            back = true;
+            const x86::reg32 cars = app->getMemory<x86::reg32>(kCarCount);
+            for (x86::reg32 c = 0; c < cars && c < kMaxCars && back; ++c)
+                if (const x86::reg32 car = app->getMemory<x86::reg32>(kCarList + 4 * c))
+                    back = std::hypot(float(app->getMemory<float>(car + kCarPosition)) - f.at[0], float(app->getMemory<float>(car + kCarPosition + 8)) - f.at[2]) > kClearance;
+        }
+        if (!back)
+        {
+            ++i;
+            continue;
+        }
+        if (same)
+        {
+            app->getMemory<x86::reg32>(f.object + kXobjPolygons) = f.polygons;
+            app->getMemory<x86::reg8>(kObjectStates + f.global * 3) = kStanding;
+        }
+        if (tracing())
+            SDL_Log("[KNOCK] t %d sign %u stands again", int(clock), unsigned(f.global));
+        s_smashed.erase(s_smashed.begin() + std::ptrdiff_t(i));
     }
     for (std::size_t i = 0; i < s_fallen.size();)
     {

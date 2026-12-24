@@ -190,6 +190,19 @@ void drawBackdrop(const BackdropPass& pass)
         s_directRenderer->drawBackdrop(*reinterpret_cast<const ThrashRenderer::BackdropPass*>(&pass));
 }
 
+void drawSea(const SeaPass& pass)
+{
+    static_assert(sizeof(SeaPass) == sizeof(ThrashRenderer::SeaPass), "SeaPass layout mismatch");
+    if (s_directRenderer)
+        s_directRenderer->drawSea(*reinterpret_cast<const ThrashRenderer::SeaPass*>(&pass));
+}
+
+void waterEye(float height)
+{
+    if (s_directRenderer)
+        s_directRenderer->setWaterEye(height);
+}
+
 void modelCameraSource(ModelCameraSource source)
 {
     ThrashRenderer::setModelCameraSource(source);

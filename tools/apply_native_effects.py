@@ -27,6 +27,9 @@ SITES = [
     # The wall a corner is pushed out of: a slice's step met from the side made
     # the road's side wall, not one across it.
     ("nfs3hp", "sub_42ee10", "wallContact"),
+    # Whether the ground under a corner is a wall: by its surface alone on a track that
+    # says so (native_ground.cpp).
+    ("nfs3hp", "sub_430350", "groundWall"),
 ]
 
 

@@ -124,6 +124,10 @@ static const char g_fragmentShader[] =
 "uniform float u_retro;"      /* a road sign (recogniseSign): how much it shines back under the headlights, 0 none */
 "uniform float u_glass;"      /* a window's glass (the texture pack's glass.txt): how much it shines, 0 none */
 "uniform float u_water;"      /* open water (water.txt and kWaterPictures): how much of it is the port's, 0 the game's picture */
+"uniform int u_waterKind;"    /* water::Kind */
+"uniform float u_waterEye;"   /* how high the eye is in the world, for a tall waterfall's foot */
+"uniform sampler2D u_waterBed;"    /* a stream's stones, and the light on them in its alpha (thrashwater.cpp) */
+"uniform sampler2D u_waterFlow;"   /* threads, foam, a slow mottle */
 "uniform float u_waterTime;"
 "uniform vec4 u_waterSun;"    /* the way to the sun in the view, and its glint's strength */
 "uniform bool u_mirrored;"    /* u_reflection holds the last frame */
@@ -367,6 +371,28 @@ static const char g_fragmentShader[] =
 "    float a = tex.a * face * endFade * edgeMask;"
 "    return vec4(rgb, a);"
 "}"
+/* Falling water: a waterfall's quad, and the steep places of a stream.  Threads
+ * run down it at their own paces over a sheet dark at its lip and whiter the
+ * further it has fallen; `foot`, how far it still has to fall in metres, turns the last of
+ * it to foam that heaves.  Its light is the quad's own (v_color). */
+"vec3 fallingWater(float across, float down, float metres, float foot, vec3 light)"
+"{"
+"    const float kPace = 5.5, kThread = 14.0;"     /* metres a second; metres of fall a picture of threads covers */
+"    float fallen = down * metres;"
+"    float t = u_waterTime * kPace;"
+"    float coarse = texture(u_waterFlow, vec2(across, (fallen - t) / kThread)).r;"
+"    float fine = texture(u_waterFlow, vec2(across * 2.0 + 0.37, (fallen - t * 1.45) / (kThread * 1.3) + 0.2)).r;"
+"    float threads = coarse * 0.55 + fine * 0.45;"
+"    float white = smoothstep(0.22, 0.75, threads) * mix(0.40, 0.88, smoothstep(0.0, 4.0, fallen));"
+"    vec3 sheet = mix(vec3(0.20, 0.38, 0.46), vec3(0.55, 0.73, 0.79), threads);"
+"    sheet = mix(sheet, u_fogColor, 0.12 * (1.0 - smoothstep(0.0, 0.8, fallen)));"
+"    vec3 water = mix(sheet, vec3(0.88, 0.95, 0.98), white);"
+"    float churn = 0.5 * texture(u_waterFlow, vec2(across * 2.0, foot * 0.22 - u_waterTime * 0.55)).g"
+"                + 0.5 * texture(u_waterFlow, vec2(across * 3.0 + 0.41, foot * 0.31 + u_waterTime * 0.38)).g;"
+"    float foam = smoothstep(0.0, 0.8, churn * 5.0 - 0.4 - foot);"
+"    water = mix(water, vec3(0.86, 0.92, 0.94) * (0.72 + 0.45 * churn), foam);"
+"    return water * mix(vec3(dot(light, vec3(0.299, 0.587, 0.114)) * 1.12), light, 0.35);"
+"}"
 "void main()"
 "{"
 "    vec2 uv = (v_texCoord.st / v_texCoord.p) / 256.0;"
@@ -496,8 +522,17 @@ static const char g_fragmentShader[] =
  * - Fresnel: at a grazing angle nearly all reflection, looking down into it
  *   its own dark colour (the picture's average).
  *
- * And the sun's glitter on the waves that face it.  Only what lies level is
- * water of this kind: a waterfall's picture is left alone. */
+ * And the sun's glitter on the waves that face it.
+ *
+ * What is under the surface goes by the kind of water (u_waterKind,
+ * water::Kind).  A lake (1) is as above.  A stream (2) is clear and shallow:
+ * the look goes on under the surface, bent, down to a bed of stones the quad
+ * does not have -- found in the picture's own coordinates, so the quads' beds
+ * join -- lit through the ripples, the water taking the red first and the
+ * more the deeper; where it is steep it falls (fallingWater).  A waterfall (3,
+ * and 4 a tall one of several quads, whose foot is at a known height) falls.
+ * A wall going down into the sea (5) is seen through it: tinted, gone where
+ * the surface mirrors, a line of foam where it goes in. */
 "    if (u_water > 0.0 && v_combine.q > 0.5) {"
 "        const float TAU = 6.2831853;"
 "        const vec4 kWave0 = vec4(3.0, 1.0, 0.055, 0.9), kWave1 = vec4(-2.0, 3.0, 0.050, 1.1);"   /* across, along the picture; height, m; pace */
@@ -510,7 +545,44 @@ static const char g_fragmentShader[] =
 "        vec3 n = cross(px, py);"
 "        float det = gx.x * gy.y - gx.y * gy.x;"
 "        vec3 up = u_level;"
-"        if (dot(n, n) > 0.0 && abs(det) > 1e-14 && abs(dot(normalize(n), up)) > 0.93) {"
+"        float upright = dot(n, n) > 0.0 && abs(det) > 1e-14 ? abs(dot(normalize(n), up)) : -1.0;"
+"        vec3 falling = vec3(0.0);"
+"        float falls = 0.0;"
+"        if (u_waterKind >= 2 && upright >= 0.0 && (u_waterKind != 2 || upright < 0.985)) {"
+"            vec3 du = (px * gy.y - py * gx.y) / det, dv = (py * gx.x - px * gy.x) / det;"   /* metres a picture */
+"            float drop = abs(dot(normalize(du), up)) > abs(dot(normalize(dv), up)) ? 1.0 : 0.0;"
+"            vec3 fall = mix(dv, du, drop);"
+"            float down = mix(uv.y, uv.x, drop), across = mix(uv.x, uv.y, drop);"
+"            if (dot(fall, up) > 0.0) { down = 1.0 - down; fall = -fall; }"
+"            if (dot(cross(fall, mix(du, dv, drop)), P) < 0.0) across = 1.0 - across;"   /* a quad laid the other way round: its threads go on into the next's */
+"            float metres = length(fall);"
+"            if (u_waterKind == 5) {"
+"                float depth = clamp(down, 0.0, 1.0) * metres;"
+"                float lap = texture(u_waterFlow, vec2(across + u_waterTime * 0.02, u_waterTime * 0.05)).g;"
+"                float seenThrough = 1.0 - clamp(-dot(normalize(P), up), 0.0, 1.0);"
+"                seenThrough = 1.0 - (0.03 + 0.80 * pow(seenThrough, 5.0));"
+"                vec3 wall = vec3(0.55, 0.80, 0.82) * (0.86 + 0.28 * lap);"
+"                float left = max(textureColor.r, textureColor.b);"      /* the picture is how much of it is still seen */
+"                color.rgb = mix(vec3(0.05, 0.30, 0.38), wall, left) * v_color.rgb;"
+"                color.a = min(left * 1.6, 1.0) * 0.62 * seenThrough;"
+"                float line = 1.0 - smoothstep(0.02, 0.10 + 0.32 * lap, depth);"
+"                color = mix(color, vec4(vec3(0.80, 0.88, 0.90) * v_color.rgb, 0.85), line * 0.75);"
+"            } else {"
+/* A tall fall's feet, in the world's heights: Redrock Ridge's two (32_5ed4e215 and its fellows). */
+"                const float kUpperFoot = 20.0, kLowerFoot = 6.5, kLip = 78.0;"
+"                float foot = max(1.0 - down, 0.0) * metres;"
+"                if (u_waterKind == 4) {"
+"                    float high = u_waterEye + dot(P, up);"
+"                    foot = high - (high > kUpperFoot ? kUpperFoot : kLowerFoot);"
+"                    metres = kLip - kUpperFoot;"                       /* one sheet over all its quads */
+"                    down = (kLip - high) / metres;"
+"                } else if (u_waterKind == 2)"
+"                    foot = 1.6 + 1.2 * texture(u_waterFlow, uv * vec2(1.0, 2.0)).b;"   /* rapids foam all the way */
+"                falling = fallingWater(across, down, metres, foot, v_color.rgb);"
+"                falls = u_waterKind == 2 ? 1.0 - smoothstep(0.90, 0.985, upright) : 1.0;"
+"            }"
+"        }"
+"        if (u_waterKind <= 2 && upright > (u_waterKind == 2 ? 0.80 : 0.93)) {"
 "            vec3 along = (px * gy.y - py * gx.y) / det, across = (py * gx.x - px * gy.x) / det;"   /* metres a picture */
 "            vec2 bend = texture(u_detailTexture, uv * 1.0 + u_waterTime * vec2(0.011, 0.007)).rr - 0.5;"
 "            float fine = length(max(abs(gx), abs(gy)));"
@@ -522,7 +594,7 @@ static const char g_fragmentShader[] =
 "                slope += w.xy * TAU * w.z * seen * cos(TAU * (dot(w.xy, uv) + bend.x * 0.35) + u_waterTime * w.w);"
 "            }"
 "            vec3 lean = along * (slope.x / dot(along, along)) + across * (slope.y / dot(across, across));"
-"            vec3 wave = normalize(up - lean * kSteep);"
+"            vec3 wave = normalize(up - lean * (u_waterKind == 2 ? kSteep * 0.5 : kSteep));"   /* a stream's quads are smaller: its waves would be steeper */
 "            vec3 look = normalize(P);"
 "            float facing = clamp(-dot(look, wave), 0.0, 1.0);"
 "            float edge = 1.0 - facing;"
@@ -547,11 +619,32 @@ static const char g_fragmentShader[] =
 "            mirror /= 3.0;"
 "            vec3 deep = textureLod(u_texture, uv, 12.0).rgb;"
 "            deep *= mix(1.0, 0.45, smoothstep(0.30, 0.65, dot(deep, vec3(0.299, 0.587, 0.114)))) * v_color.rgb;"   /* a picture pale with foam */
-"            vec3 water = mix(deep * (0.80 + 0.5 * bend.y), mirror * vec3(0.90, 0.95, 0.98), fresnel);"
+"            vec3 body = deep * (0.80 + 0.5 * bend.y);"
+"            if (u_waterKind == 2) {"
+"                const float kShallows = 0.35, kPools = 1.25;"                 /* metres deep */
+"                const vec3 kTaken = vec3(0.34, 0.13, 0.12);"                 /* by a metre of water: red goes first */
+"                const vec3 kOwn = vec3(0.13, 0.22, 0.20);"
+"                float deepness = mix(kShallows, kPools, smoothstep(0.25, 0.75, texture(u_waterFlow, uv * 0.5).b));"
+"                vec3 bent = refract(look, wave, 0.75);"
+"                float steepness = max(-dot(bent, up), 0.3);"
+"                vec3 to = bent * (deepness / steepness);"
+"                vec2 onBed = uv + vec2(dot(to, along) / dot(along, along), dot(to, across) / dot(across, across));"
+"                vec2 tiles = vec2(dot(along, along) > 81.0 ? 2.0 : 1.0, dot(across, across) > 81.0 ? 2.0 : 1.0);"
+"                vec3 stones = textureGrad(u_waterBed, onBed * tiles, gx * tiles, gy * tiles).rgb;"
+"                float net = min(textureGrad(u_waterBed, onBed * tiles + u_waterTime * vec2(0.031, 0.022), gx * tiles, gy * tiles).a,"
+"                                textureGrad(u_waterBed, onBed * tiles * vec2(1.0, -1.0) + u_waterTime * vec2(-0.027, 0.035) + 0.31, gx * tiles, gy * tiles).a);"
+"                stones *= 1.15 + net * (u_waterSun.w > 0.0 ? 1.2 : 0.3) * (1.0 - 0.4 * deepness);"
+"                vec3 left = exp(-kTaken * deepness * (1.0 + 1.0 / steepness));"
+"                body = (stones * left + kOwn * (1.0 - left)) * v_color.rgb;"
+"                fresnel *= 0.85;"
+"            }"
+"            vec3 water = mix(body, mirror * vec3(0.90, 0.95, 0.98), fresnel);"
 "            float glint = pow(max(dot(ray, u_waterSun.xyz), 0.0), 220.0) * u_waterSun.w;"
 "            water += vec3(1.0, 0.95, 0.85) * glint;"
 "            color.rgb = mix(color.rgb, water, min(u_water, 1.0));"
 "        }"
+"        if (falls > 0.0)"
+"            color.rgb = mix(color.rgb, falling, falls * min(u_water, 1.0));"
 "    }"
 /* The rest of the world's grain (initGl, NFS_OBJECT_DETAIL): the same noise,
  * fainter and twice to a texture, on the walls, the buildings, the grass and
@@ -1237,6 +1330,8 @@ static const char g_backdropFragmentShader[] =
 /* Open water (g_fragmentShader's u_water). */
 namespace water
 {
+enum Kind : int { None = 0, Lake = 1, Stream = 2, Fall = 3, TallFall = 4, Submerged = 5 };
+constexpr int kBedUnit = 11, kFlowUnit = 12;    // texture units
 constexpr int kKeepFrames = 30;             // the last frame is kept this long after water was last drawn
 constexpr Uint64 kClockWrap = 600;          // seconds
 constexpr float kGlint = 0.9f;              // the sun's glitter, by day with a clear sky
@@ -1248,6 +1343,8 @@ struct ThrashDraw
     x86::reg32                          vertexCount;
     std::vector<ThrashRenderer::Batch>  batches;
     std::vector<ThrashRenderer::BackdropPass> backdropPasses;
+    std::vector<ThrashRenderer::SeaPass> seaPasses;
+    float                               waterEye;    // how high the main view's eye is in the world
     std::vector<ThrashRenderer::InFrameOverlay> inFrameOverlays;
     std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
     std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
@@ -1534,6 +1631,7 @@ ThrashRenderer::~ThrashRenderer()
         if (m_modelProgram)
             glDeleteProgram(m_modelProgram);
         releaseBackdropResources();
+        releaseWaterResources();
         glDeleteFramebuffers(1, &framebuffer);
         glDeleteRenderbuffers(1, &depthBuffer);
         glDeleteProgram(program);
@@ -1748,6 +1846,9 @@ void ThrashRenderer::initGl()
     glUniform1f(m_locations.retro, 0.0f);
     glUniform1f(m_locations.glass, 0.0f);
     glUniform1f(m_locations.water, 0.0f);
+    glUniform1i(m_locations.waterKind, water::None);
+    glUniform1i(m_locations.waterBed, water::kBedUnit);
+    glUniform1i(m_locations.waterFlow, water::kFlowUnit);
     glUniform1f(m_locations.detailScale, 8.0f);
     glUniform1f(m_locations.detail, 0.0f);
     glUniform1i(m_locations.reflection, 2);
@@ -1904,6 +2005,10 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.retro = glGetUniformLocation(m_program, "u_retro");
     m_locations.glass = glGetUniformLocation(m_program, "u_glass");
     m_locations.water = glGetUniformLocation(m_program, "u_water");
+    m_locations.waterKind = glGetUniformLocation(m_program, "u_waterKind");
+    m_locations.waterEye = glGetUniformLocation(m_program, "u_waterEye");
+    m_locations.waterBed = glGetUniformLocation(m_program, "u_waterBed");
+    m_locations.waterFlow = glGetUniformLocation(m_program, "u_waterFlow");
     m_locations.waterTime = glGetUniformLocation(m_program, "u_waterTime");
     m_locations.waterSun = glGetUniformLocation(m_program, "u_waterSun");
     m_locations.mirrored = glGetUniformLocation(m_program, "u_mirrored");
@@ -1924,6 +2029,13 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     glUseProgram(0);
     compileModelShaders();
     initBackdropProgram();
+    linkSeaProgram(compileShader(GL_VERTEX_SHADER, "", seaVertexShader()), compileShader(GL_FRAGMENT_SHADER, "", seaFragmentShader()));
+}
+
+// A frame with water: the last one is kept for it a while.
+void ThrashRenderer::noteWaterDrawn()
+{
+    m_waterDrawn = water::kKeepFrames;
 }
 
 void ThrashRenderer::initBackdropProgram()
@@ -2601,8 +2713,10 @@ void ThrashRenderer::flush()
     batch.sign = m_textureSign && !m_carSurface && m_zTest && m_retroStrength > 0.0f;
     // A window's glass shines by the angle it is seen at (u_glass).
     batch.glass = m_textureGlass && !m_carSurface && m_zTest && m_glassStrength > 0.0f;
-    batch.water = m_textureWater && !m_carSurface && m_zTest && m_alphaBlend && m_waterStrength > 0.0f;
-    if (batch.water)
+    // (The walls under the sea are cards added to it, black where they end: drawPending lays them over it instead.)
+    batch.water = !m_carSurface && m_zTest && (m_alphaBlend || m_textureWater == water::Submerged) && m_waterStrength > 0.0f
+                      ? m_textureWater : water::None;
+    if (batch.water == water::Lake || batch.water == water::Stream)
         m_waterDrawn = water::kKeepFrames;
     // A road picture with leaves: its leaves' depth over the lines drawn after it.
     batch.leaves = m_textureLeaves && !m_carSurface && m_zTest && m_zBuffer && m_leafLift > 0.0f;
@@ -2654,7 +2768,8 @@ void ThrashRenderer::flush()
         batch.vinylLayerCount = 0;
         batch.hasPaintMask = false;
         batch.decal = batch.light = batch.wetLight = batch.pool = batch.skid = batch.sign = batch.glass
-            = batch.water = batch.skipDraw = false;
+            = batch.skipDraw = false;
+        batch.water = water::None;
         batch.leaves = false;
         batch.detail = false;
         batch.sharpen = false;
@@ -2843,7 +2958,7 @@ void ThrashRenderer::placeMirrorParticles(ThrashDraw& draw)
 
 void ThrashRenderer::renderPending()
 {
-    if (!m_vertexCount && m_modelInstances.empty() && m_backdropPasses.empty())
+    if (!m_vertexCount && m_modelInstances.empty() && m_backdropPasses.empty() && m_seaPasses.empty())
         return;
     flush();
     flushModels();
@@ -2852,6 +2967,8 @@ void ThrashRenderer::renderPending()
     draw->vertexCount = m_vertexCount;
     draw->batches.swap(m_batches);
     draw->backdropPasses.swap(m_backdropPasses);
+    draw->seaPasses.swap(m_seaPasses);
+    draw->waterEye = m_waterEye;
     draw->inFrameOverlays.swap(m_inFrameOverlays);
     m_inFrameOverlays.clear();
     draw->modelInstances.swap(m_modelInstances);
@@ -4229,6 +4346,7 @@ static std::string particleTypeNames()
         { "kSmoke", EffectParticle::Smoke },     { "kDroplet", EffectParticle::Droplet },
         { "kFlake", EffectParticle::Flake },
         { "kFrost", EffectParticle::Frost },     { "kLeaf", EffectParticle::Leaf },
+        { "kShard", EffectParticle::Shard },
     };
     std::string names;
     for (const auto& type : types)
@@ -4463,6 +4581,22 @@ static const char g_particleShader[] =
 "        float up = clamp(v_uv.y * 0.6 + 0.5, 0.0, 1.0);"
 "        vec3 c = v_color.rgb * (0.7 + 0.7 * up) + vec3(0.045) * up;"
 "        o_color = vec4(c, a * clamp(room / 0.3 + 0.25, 0.0, 1.0));"
+"        return;"
+"    }"
+/* A piece of a smashed sign: a flat plank or splinter, broken across its ends,
+ * the grain along it, turning over as it flies (v_params.w its turn). */
+"    if (type == kShard) {"
+"        vec2 d = vec2(cos(v_params.w), sin(v_params.w));"
+"        vec2 q = vec2(dot(v_uv, d), dot(v_uv, vec2(-d.y, d.x)));"
+"        float over = cos(v_params.w * 1.3 + seed * 19.0);"
+"        float w = mix(0.10, 0.42, fract(seed * 7.31)) * (0.22 + 0.78 * abs(over));"
+"        float end = 0.70 + 0.24 * noise(vec2(q.y / w * 2.6 + seed * 31.0, sign(q.x) * 5.0 + seed * 17.0));"
+"        float a = (1.0 - smoothstep(end - 0.05, end, abs(q.x))) * (1.0 - smoothstep(w - 0.05, w, abs(q.y)));"
+"        if (a <= 0.0) discard;"
+"        float grain = noise(vec2(q.x * 2.0 + seed * 11.0, q.y / w * 5.0 + seed * 23.0));"
+"        vec3 c = v_color.rgb * (0.72 + 0.5 * grain) * (over < 0.0 ? 0.72 : 1.08);"
+"        c *= 1.0 - 0.35 * smoothstep(w * 0.7, w, abs(q.y));"
+"        o_color = vec4(c, a * v_color.a * clamp(room / 0.1 + 0.5, 0.0, 1.0));"
 "        return;"
 "    }"
 /* A chip of ice off a tyre on snow: a little faceted solid, three to six flat
@@ -5691,7 +5825,8 @@ void ThrashRenderer::drawParticles(const ThrashDraw& draw, const ParticlePass& p
         // A leaf a wheel threw up has 2 over its dryness (native_particles.cpp, leavesFromWheels).
         const bool kickedLeaf = p.type == EffectParticle::Leaf && p.ty >= 2.0f;
         const bool thrown = pass.marked && !additive && (p.type == EffectParticle::Grain || p.type == EffectParticle::Blade
-                                          || p.type == EffectParticle::Frost || kickedLeaf);
+                                          || p.type == EffectParticle::Frost || p.type == EffectParticle::Shard
+                                          || kickedLeaf);
         std::vector<Corner>& into = additive ? added : cloud ? soft : thrown ? sharp : corners;
         const float cx = stretch ? 0.5f * (p.x + p.tx) : p.x;
         const float cy = stretch ? 0.5f * (p.y + p.ty) : p.y;
@@ -7007,6 +7142,14 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform3f(m_locations.level, draw.level[0], draw.level[1], draw.level[2]);
         glUniform1f(m_locations.waterTime,
                     float(double(SDL_GetTicksNS() % (water::kClockWrap * SDL_NS_PER_SECOND)) * 1e-9));
+        glUniform1f(m_locations.waterEye, draw.waterEye);
+        ensureWaterTextures();
+        for (const auto& [unit, texture] : { std::pair(water::kBedUnit, m_waterBed), std::pair(water::kFlowUnit, m_waterFlow) })
+        {
+            glActiveTexture(GLenum(GL_TEXTURE0 + unit));
+            glBindTexture(GL_TEXTURE_2D, texture);
+        }
+        glActiveTexture(GL_TEXTURE0);
         glUniform4f(m_locations.waterSun, draw.sun[1], draw.sun[2], draw.sun[3], draw.sun[11] > 0.0f ? water::kGlint : 0.0f);
         const bool mirrored = m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH;
         glUniform1i(m_locations.mirrored, mirrored);
@@ -7092,6 +7235,16 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             maskBound = 0;
         }
     };
+    std::size_t nextSeaPass = 0;
+    const float waterTime = float(double(SDL_GetTicksNS() % (water::kClockWrap * SDL_NS_PER_SECOND)) * 1e-9);
+    auto runSeaPasses = [&](x86::reg32 atBatch) {
+        while (nextSeaPass < draw.seaPasses.size() && draw.seaPasses[nextSeaPass].afterBatch == atBatch)
+        {
+            drawSeaPass(draw.seaPasses[nextSeaPass++], float(draw.width), float(draw.height), targetW, targetH, sx, sy, waterTime);
+            previous = nullptr;   // every state set again
+            scissor = false;
+        }
+    };
     auto runModelGroups = [&](x86::reg32 atBatch) {
         while (nextModelGroup < draw.modelGroups.size() && draw.modelGroups[nextModelGroup].afterBatch == atBatch)
         {
@@ -7152,6 +7305,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         maskBound = 0;
     };
     runBackdropPasses(0);
+    runSeaPasses(0);
     runModelGroups(0);
     runInFrameOverlays(0);
     static const bool s_vinylTrace = []() {
@@ -7310,7 +7464,12 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         if (!previous || batch.glass != previous->glass)
             glUniform1f(m_locations.glass, batch.glass && m_glassProjected ? m_glassStrength : 0.0f);
         if (!previous || batch.water != previous->water)
-            glUniform1f(m_locations.water, batch.water && m_waterProjected ? m_waterStrength : 0.0f);
+        {
+            // The mirror's view is another one: it keeps the pictures.
+            const bool shown = batch.water && m_waterProjected && (batch.water == water::Lake || !m_hudBegun);
+            glUniform1f(m_locations.water, shown ? m_waterStrength : 0.0f);
+            glUniform1i(m_locations.waterKind, batch.water);
+        }
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
         /* The paint of this batch's car (setCarPaint): its own in a race, an
@@ -7506,7 +7665,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
          * car, blurred nothing.  The smoke, dust and sparks the game draws in
          * them add their alpha as the world does. */
         if (!previous || batch.alphaBlend != previous->alphaBlend || batch.carBody != previous->carBody
-            || batch.decal != previous->decal || lit != litBefore || paint != paintBefore)
+            || batch.decal != previous->decal || lit != litBefore || paint != paintBefore || batch.water != previous->water)
         {
             const GLenum alphaSource = batch.carBody || batch.decal || lit ? GL_ZERO : GL_ONE;
             const GLenum alphaKept = batch.carBody && !lit ? GL_ZERO : GL_ONE;
@@ -7514,7 +7673,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
              * shader's factor, rgb + 1 - a, rather than light added. */
             if ((paint == 1 || paint == 4 || paint == 5) && batch.carBody && !batch.alphaBlend && !lit)
                 glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
-            else if (batch.alphaBlend)
+            else if (batch.alphaBlend || (batch.water == water::Submerged && m_waterProjected && !m_hudBegun))
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, alphaSource, alphaKept);
             else
                 glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, alphaSource, alphaKept);
@@ -7650,6 +7809,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         }
         first = batch.end;
         runBackdropPasses(x86::reg32(bi + 1));
+        runSeaPasses(x86::reg32(bi + 1));
         runModelGroups(x86::reg32(bi + 1));
         runInFrameOverlays(x86::reg32(bi + 1));
         if (mirrorToCome && bi >= draw.mirrorAfter)
@@ -9020,15 +9180,32 @@ namespace texturepack
 {
 constexpr int kMostSide = 4096;
 
-/* The game's own open water (NFS_WATER), four pictures of it a track: Hometown's
- * creek, Redrock Ridge's and Lost Canyons' river, Rocky Pass's, Country Woods'.
- * The waterfalls of Atlantica and Aquatica hang, and stay as they are. */
-constexpr const char* kWaterPictures[] = {
-    "64_46b7b2e2.png", "64_d05f617c.png", "64_65813ef5.png", "64_0683c6d7.png",
-    "32_f22462e9.png", "32_29a34699.png", "32_63bf2555.png", "32_3e2b8c9d.png",
-    "32_c723559f.png", "32_938cc7b4.png", "32_be019e51.png", "32_cf234eac.png",
-    "32_f623cb0a.png", "32_5dda32ad.png", "32_121edd81.png", "32_519297b7.png",
-    "64_dead20a9.png", "64_2a8b4ccd.png", "64_ce75e4bd.png", "64_f5e1298e.png",
+/* The game's own water (NFS_WATER), and which kind of it each picture is. */
+struct WaterPicture
+{
+    const char* name;
+    int kind;
+};
+constexpr WaterPicture kWaterPictures[] = {
+    // Hometown's and Country Woods' creek, Redrock Ridge's and Lost Canyons' river, Rocky Pass's: four pictures each
+    { "64_46b7b2e2.png", water::Stream }, { "64_d05f617c.png", water::Stream }, { "64_65813ef5.png", water::Stream },
+    { "64_0683c6d7.png", water::Stream }, { "32_f22462e9.png", water::Stream }, { "32_29a34699.png", water::Stream },
+    { "32_63bf2555.png", water::Stream }, { "32_3e2b8c9d.png", water::Stream }, { "32_c723559f.png", water::Stream },
+    { "32_938cc7b4.png", water::Stream }, { "32_be019e51.png", water::Stream }, { "32_cf234eac.png", water::Stream },
+    { "32_f623cb0a.png", water::Stream }, { "32_5dda32ad.png", water::Stream }, { "32_121edd81.png", water::Stream },
+    { "32_519297b7.png", water::Stream }, { "64_dead20a9.png", water::Stream }, { "64_2a8b4ccd.png", water::Stream },
+    { "64_ce75e4bd.png", water::Stream }, { "64_f5e1298e.png", water::Stream },
+    // Atlantica's and Aquatica's waterfalls, six pictures each
+    { "64_444a903b.png", water::Fall }, { "64_28b35e57.png", water::Fall }, { "64_c76b3b08.png", water::Fall },
+    { "64_d89ae75d.png", water::Fall }, { "64_847e9c06.png", water::Fall }, { "64_9c3992b7.png", water::Fall },
+    { "64_fd943ad9.png", water::Fall }, { "64_7c80a4d6.png", water::Fall }, { "64_4c7b389d.png", water::Fall },
+    { "64_83299c23.png", water::Fall }, { "64_c0f296da.png", water::Fall }, { "64_94ae4e59.png", water::Fall },
+    // Redrock Ridge's, down the canyon's wall: the sheet and the spray over it
+    { "32_5ed4e215.png", water::TallFall }, { "32_33881e94.png", water::TallFall }, { "32_0e9ffb29.png", water::TallFall },
+    { "32_9df58535.png", water::TallFall }, { "32_b689ed12.png", water::TallFall }, { "32_a75c22d8.png", water::TallFall },
+    { "32_afe08a46.png", water::TallFall }, { "32_29912695.png", water::TallFall },
+    // Atlantica's and Aquatica's walls going down into the sea
+    { "32_9bee5905.png", water::Submerged }, { "64_f6016145.png", water::Submerged },
 };
 
 struct Picture
@@ -9046,7 +9223,7 @@ struct Pack
     std::unordered_set<std::string> dumped;
     std::unordered_set<std::string> glass;                       // glass.txt: the pictures whose panes shine (u_glass)
     std::unordered_set<std::string> leaves;                      // leaves.txt: the road's pictures with fallen leaves
-    std::unordered_set<std::string> water;                       // water.txt: open water (u_water), and the game's own (kWaterPictures)
+    std::unordered_map<std::string, int> water;                  // water.txt: lakes, and the game's own (kWaterPictures): their water::Kind
 };
 
 /* A list of the pack's (glass.txt, leaves.txt): one picture's name a line. */
@@ -9130,10 +9307,13 @@ Pack& pack()
         if (!p.leaves.empty())
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[TEXPACK] %zu of them with leaves", p.leaves.size());
         // water.txt: open water (tools/build_canyon_track.py writes its own there).
-        readNames(p.folder + "water.txt", p.water);
+        std::unordered_set<std::string> lakes;
+        readNames(p.folder + "water.txt", lakes);
+        for (const std::string& name : lakes)
+            p.water[name] = water::Lake;
     }
-    for (const char* name : kWaterPictures)
-        p.water.insert(name);
+    for (const WaterPicture& picture : kWaterPictures)
+        p.water[picture.name] = picture.kind;
     return p;
 }
 
@@ -9326,7 +9506,7 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
     std::shared_ptr<texturepack::Picture> packed;
     bool glass = false;
     bool leaves = false;
-    bool water = false;
+    int water = water::None;
     int model = -1;
     {
         const std::string name = texturepack::nameOf(
@@ -9339,7 +9519,8 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
             glass = packed && pack.glass.count(name) > 0;
             leaves = pack.leaves.count(name) > 0;
         }
-        water = pack.water.count(name) > 0;
+        if (const auto found = pack.water.find(name); found != pack.water.end())
+            water = found->second;
         // A tree drawn as a 3D model instead (thrashmodels.cpp): its picture is never seen.
         model = modelFor(name);
     }
@@ -9349,7 +9530,8 @@ void ThrashRenderer::uploadTexture(x86::reg32, x86::reg32 address, const void* d
         packed = std::make_shared<texturepack::Picture>();
         packed->side = int(m_pendingSkinSide);
         packed->rgba = std::move(m_pendingSkinRGBA);
-        glass = leaves = water = false;
+        glass = leaves = false;
+        water = water::None;
         model = -1;
         m_pendingSkinSide = 0;
         m_pendingSkinRGBA.clear();

@@ -24,3 +24,4 @@
 | `czr1` | 1993–1995 Corvette ZR-1 (C4, 405 hp LT5) | BB | 1,588 kg | 302 kW (405 hp) | 522 Nm | 4.50 s / ~4.58 s | 12.47 s | 290 km/h | `45% / 71% / 56%` |
 | `35z1` | 2007–2008 Nissan 350Z (VQ35HR) | B | 1,520 kg | 229 kW (306 hp) | 358 Nm | 5.56 s / ~5.46 s | 13.74 s | 265 km/h | `34% / 65% / 48%` |
 | `pcgt` | Porsche Carrera GT (tuned, added car) | AA | 1,380 kg | 493 kW (670 PS) | 630 Nm | 3.60 s / not measured | 11.04 s | 335 km/h | `67% / 82% / 74%` |
+| `mac2` | Mustang Mach-2 (imaginary, added car) | AAA | 1,600 kg | 746 kW (1,000 hp) | 1,200 Nm | 3.20 s / not measured | 9.83 s | 380 km/h | `100% / 93% / 51%` |

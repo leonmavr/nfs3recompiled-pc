@@ -338,10 +338,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [ ] After extracting assets, make 3d models such as cops animating (e.g when
   fined/arrested) or be able to add custom model in whatever format the game
   uses (e.g. girls/crowd before race begins)
-- [ ] Water that moves: Atlantica's and Aquatica's water (and any other
-  track's) is a flat texture. Animated normals scrolling two ways, the sky
-  reflected more at grazing angles (Fresnel), and sun glints by day / the lamps'
-  streaks at night. Find the water's polygons by texture per track.
+- [ ] Water that moves, on every track that has it (TECHNICAL.md, "Water").
+  - Done (2026-12-24), to be tested: clear streams with a bed on Hometown, Redrock
+    Ridge, Rocky Pass, Country Woods and Lost Canyons; a deep sea on Atlantica and
+    Aquatica; the waterfalls of Atlantica, Aquatica and Redrock Ridge, with foam.
+    Not measured yet on a real GPU: Atlantica with `NFS_WATER=1` against `0`.
+  - Left: the lamps' streaks on it at night.
 - [ ] Trees and flags in the wind: billboard trees, palms, bushes, banners and
   flags sway with the track's wind (Hometown's, Rocky Pass's; TECHNICAL.md,
   "Leaves on the wind"): a vertex offset in the world's shader growing towards
@@ -373,10 +375,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 
 ## Cars: models and customization
 - [ ] Less blocky car models: the Corvette, the Countach, the Diablo SV, the Charger Daytona
-  and the Viper GTS-R Concept are done
+  and the Viper GTS-R Concept are done; the Murcielago R-GT has new paint and wheels, its body left as it was
   (`tools/detail_corv.py`, `tools/detail_cout.py`, `tools/detail_diab.py`, `tools/detail_dcdy.py`,
-  `tools/detail_dvgr.py`;
-  TECHNICAL.md, "The Corvette in detail" and the four after it);
+  `tools/detail_dvgr.py`, `tools/detail_lrgt.py`;
+  TECHNICAL.md, "The Corvette in detail" and the five after it);
   the Corvette is the reference for the rest: smoothing and wheels carry
   over, lamps, slots and letters are measured per car.
 - [ ] Vinyls on a car with an HD texture: their mask and panel shading are still 256.

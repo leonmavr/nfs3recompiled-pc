@@ -104,13 +104,16 @@ class Tuning:
     lake_cell = 16.0         # a quad of water, and its picture
     ice_segment = 11.0       # a piece of the ice round a lake, along the shore
     ice_reach = (9.0, 17.0)  # how far out it reaches
-    ice_lift = 0.12          # it lies this much over the water
-    terrace = 32.0           # level ground each side of the village's road
-    verge = 26.0             # open snow outside a bend, to run out on
-    drive_slope = .44        # land leaning more than this is not driven on
-    drive_most = 30.0        # nobody drives further out than this
-    drive_turn = 1.7         # the drivable edge moves out or in by this from slice to slice at most
-    drive_least = 1.2        # less than this of it is none
+    ice_lift = 0.15          # it lies this much over the water
+    lake_shelf = 0.04        # the ground under the ice a car drives on, over the water
+    lake_brink = 0.8         # it ends this far inside the ice's edge: the brink gives way
+    lake_drop = (3.2, 1.9)   # the bed goes down in so many metres, by so many: a car's roof under, the camera's eye not
+    lake_drive = 12.0        # past the brink, how far a car can go
+    lake_most = 48.0         # open water further from the wall line than this is out of reach
+    strip = (0.9, 0.9, 1.1, 0.9, 0.3, 12.0, 3.0, 32.0, 26.0)   # by KINDS: level ground from the wall line to where it rises, all of it driven on
+    strip_covered = 0.25     # ... in a tunnel or a gallery
+    drive_turn = 1.5         # its edge moves out or in by this from slice to slice at most: a wall to slide along, not a step
+    lake_turn = 2.8          # ... beside a lake
     trunk = 0.9              # a tree's trunk to a car, metres round
     solid_most = 500         # things that can be hit, the game's table holds 512
 
@@ -133,8 +136,8 @@ SURFACE = {ROAD_L: 1, ROAD_R: 1, START_ROAD: 1, SHOULDER: 138, SHOULDER_BARE: 13
 SNOW_GROUND, SCENERY, SHOULDER_GROUND = 15, 14, 138
 INSET = 3 / 128
 # A thing to hit, as The Summit has its own: how far round (1/256 m, halved by the game for a tree), and what it is.
-SOLID_ROUND = {1: round(Tuning.trunk * 2 * 256), 2: 0x3D}
-SOLID_KIND = {1: (0x26, 0, 0, 1), 2: (0x09, 0, 0, 2)}
+SOLID_ROUND = {1: round(Tuning.trunk * 2 * 256), 2: 0x3D, 3: round(1.9 * 256)}
+SOLID_KIND = {1: (0x26, 0, 0, 1), 2: (0x09, 0, 0, 2), 3: (0x09, 0, 0, 2)}
 NOT_LIT = 0x00
 LANE_EDGE = bytes.fromhex("10001000f81dde010000003d0000003d0000783f0000003d0000783f0000783f0000003d0000783f04ff0000010500")
 LANE_MIDDLE = bytes.fromhex("10001000581dde010000003d0000003d0000783f0000003d0000783f0000783f0000003d0000783f04ff0000010100")
@@ -353,6 +356,17 @@ class Lake:
         dx, dz = x - self.at[0], z - self.at[1]
         return np.hypot(dx, dz) - self.radius(np.arctan2(dz, dx))
 
+    def ice(self, angle):
+        """How far out from the shore the ice reaches that way."""
+        lo, hi = Tuning.ice_reach
+        deep = (lo + hi) / 2 + (hi - lo) * .5 * noise(np.stack([np.cos(angle), np.sin(angle), np.zeros_like(angle)], -1), .35, self.seed + 7)
+        return np.minimum(deep, self.radius(angle) * .55)
+
+    def brink(self, x, z):
+        """How far a place is past the ice's edge, less what gives way: over 0 is open water."""
+        dx, dz = x - self.at[0], z - self.at[1]
+        return -self.outside(x, z) - self.ice(np.arctan2(dz, dx)) + Tuning.lake_brink
+
     def bed(self, x, y, z):
         """The land's height made a basin round the water, the same whichever leg's land it is."""
         a, b = Tuning.shore_rise
@@ -444,41 +458,51 @@ class Land:
             H = np.minimum(H, R - 0.8)
             zero = np.zeros(n)
             e = np.maximum(E - 6, 1)
-            cliff_d = np.stack([zero, zero + .9, 1.7 + zero, 2.6 + .5 * big, 4.6 + zero, 6 + .22 * e, 6 + .58 * e, 6 + e], 1)
-            cliff_h = np.stack([zero, zero + .5, .36 * H, .74 * H, H, H + .28 * (R - H) + .4, H + .72 * (R - H), R], 1)
-            slope_d = np.stack([zero, 1.6 + zero, 4.6 + zero, 9 + zero, 14 + zero, 14 + .3 * (e - 8), 14 + .62 * (e - 8), 6 + e], 1)
-            slope_h = np.stack([zero, zero + .5, .16 * R + .4, .36 * R + .4, .54 * R, .72 * R, .9 * R, R], 1)
-            bank_d = np.stack([zero, .8 + zero, 2.2 + zero, 4.4 + zero, 9 + zero, 9 + .33 * (e - 3), 9 + .66 * (e - 3), 6 + e], 1)
-            bank_h = np.stack([zero, zero + 1.0, 2.7 + .5 * small, 3.6 + .7 * small, 3.9 + .05 * R, .5 * R, .82 * R, R], 1)
             deep = T.drop_deep[0] + T.drop_deep[1] * big
-            ledge_d = np.stack([zero, .8 + zero, 2.6 + zero, 5.2 + zero, 11 + zero, .32 * E, .66 * E, 6 + e], 1)
-            ledge_h = np.stack([zero, zero + .25, zero - .5, -.42 * deep, -.86 * deep, -deep, -.30 * deep, R + 3], 1)
-            meadow_d = np.stack([zero, 2 + zero, 7 + zero, 14 + zero, 23 + zero, 23 + .3 * (e - 17), 23 + .62 * (e - 17), 6 + e], 1)
-            meadow_h = np.stack([zero, zero + .25, .5 + zero, .9 + .4 * small, 1.6 + .5 * small, .42 * R, .78 * R, R], 1)
-            lake_d = np.stack([zero, 1.4 + zero, 5 + zero, 12 + zero, .20 * E, .40 * E, .66 * E, 6 + e], 1)
-            lake_h = np.stack([zero, zero - .1, -1.1 + zero, -2.2 + .2 * small, -2.0 + .5 * small, .15 * R, .55 * R, R], 1)
-            tw = T.terrace
-            town_d = np.stack([zero, 1.8 + zero, 7 + zero, .5 * tw + zero, tw + zero, tw + .28 * (e - tw), tw + .62 * (e - tw), 6 + e], 1)
-            town_h = np.stack([zero, zero + .3, .45 + zero, .6 + zero, .9 + zero, .42 * R, .78 * R, R], 1)
-            vw = T.verge
-            open_d = np.stack([zero, 2 + zero, 8 + zero, .66 * vw + zero, vw + zero, vw + .22 * (e - vw), vw + .58 * (e - vw), 6 + e], 1)
-            open_h = np.stack([zero, zero + .15, .45 + zero, 1.1 + .4 * small, 2.4 + .7 * small, .36 * R + 1, .80 * R, R], 1)
-            D = np.stack([cliff_d, cliff_d, slope_d, bank_d, ledge_d, meadow_d, lake_d, town_d, open_d])
-            HH = np.stack([cliff_h, cliff_h, slope_h, bank_h, ledge_h, meadow_h, lake_h, town_h, open_h])
+            # Each kind: its nodes 2 to 4 past the strip's edge, 5 to 7 as shares of the way from there to the ridge, and the heights of 1 to 7.
+            # What a car drives on is level and ends at something seen to stand up: a slow rise there would be a ramp (native_ground.cpp).
+            one = lambda *x: np.stack([np.broadcast_to(k, n) for k in x], 1).astype(float)
+            rock = one(.05, .36 * H, .74 * H, H, H + .28 * (R - H) + .4, H + .72 * (R - H), R)
+            table = [
+                (one(.7, 1.7 + .5 * big, 3.7), (.22, .58, 1), rock),
+                (one(.7, 1.7 + .5 * big, 3.7), (.22, .58, 1), rock),
+                (one(.9, 4.5, 10), (.30, .62, 1), one(.05, 1.5, .24 * R + 1.2, .50 * R + .4, .72 * R, .90 * R, R)),
+                (one(1.0, 3.4, 8), (.33, .66, 1), one(.05, 1.6, 3.5 + .7 * small, 3.9 + .05 * R, .5 * R, .82 * R, R)),
+                (one(.9, 4.6, 10.5), (.30, .64, 1), one(.10, .45, -.42 * deep, -.86 * deep, -deep, -.30 * deep, R + 3)),
+                (one(1.0, 7, 14), (.30, .62, 1), one(.15, 1.5, 2.0 + .3 * small, 2.8 + .5 * small, .42 * R, .78 * R, R)),
+                (one(.9, 8, np.maximum(.2 * E - 3, 12)), (.25, .57, 1), one(-.05, .5, -1.8, -2.2 + .2 * small, .15 * R - 1, .55 * R, R)),
+                (one(1.0, 6, 12), (.28, .62, 1), one(.15, 1.6, 2.2, 3.0, .42 * R, .78 * R, R)),
+                (one(1.0, 7, 13), (.22, .58, 1), one(.20, 1.6, 2.3, 2.9 + .4 * small, .36 * R + 1, .80 * R, R)),
+            ]
             kind = self.kind[side].copy()
             kind = np.where((kind == 4) & (E < 78), 0, kind)       # no room for a drop
-            kind = np.where((kind == 5) & (E < 45), 3, kind)
+            kind = np.where((kind == 5) & (E < 52), 3, kind)
             kind = np.where((kind == VILLAGE) & (E < 52), 5, kind)
-            kind = np.where((kind == VERGE) & (E < T.verge + 12), 2, kind)
+            kind = np.where((kind == VERGE) & (E < T.strip[VERGE] + 14), 2, kind)
             kind = np.where((kind == LAKE) & (E < 40), 3, kind)
             kind = np.where((kind == 2) & (E < 30), 3, kind)
             self.kind[side] = kind
             weight = np.stack([blur((kind == k).astype(float), 2.6) for k in range(len(KINDS))])
             weight /= weight.sum(0)
-            d, h = (weight[..., None] * D).sum(0), (weight[..., None] * HH).sum(0)
+            # How wide the level strip is, its edge a line a car can slide along.
+            covered = np.repeat(rd.cover > 0, PER_BLOCK)
+            W = np.maximum(np.minimum(np.array(T.strip)[kind], .45 * E - 1), .3)
+            town = np.maximum.reduce([np.roll(kind == VILLAGE, k) for k in range(-16, 17)])      # as wide at its last houses
+            W = np.where(town, np.clip(.45 * E - 1, W, T.strip[VILLAGE]), W)
+            W = np.where(covered | np.roll(covered, 1) | np.roll(covered, -1), T.strip_covered, W)
+            hem = lambda w: np.minimum.reduce([np.roll(w, k) + T.drive_turn * abs(k) for k in range(-24, 25)])
+            W = np.minimum(blur(hem(W), 1.5), hem(W) + .2)
+            self.__dict__.setdefault("strip", [None, None])[side] = W
+            d, h = np.zeros((n, NODES)), np.zeros((n, NODES))
+            d[:, 1] = W
+            for w, (near, far, high) in zip(weight, table):
+                h += w[:, None] * np.concatenate([zero[:, None], high], 1)
+                d[:, 2:5] += w[:, None] * (W[:, None] + near)
+                rest = np.maximum(E - W - near[:, 2], 3)
+                d[:, 5:] += w[:, None] * ((W + near[:, 2])[:, None] + rest[:, None] * np.array(far))
             h = h + (self.rise[side] * np.clip(free * 1.5, 0, 1))[:, None] * np.array([0, 0, 0, 0, .04, .22, .62, 1])[None]
-            squeeze = np.minimum(1, E / d[:, -1])[:, None]          # a narrow side keeps its order
-            d = d * squeeze
+            squeeze = np.minimum(1, (E - W) / (d[:, -1] - W))[:, None]          # a narrow side keeps its order
+            d[:, 2:] = W[:, None] + (d[:, 2:] - W[:, None]) * squeeze
             d = np.maximum.accumulate(d, axis=1)
             lat = rd.wall[:, None] + d
             edge = rd.pos + sign * rd.right * rd.wall[:, None]
@@ -486,56 +510,88 @@ class Land:
             p[..., 1] = edge[:, None, 1] + h
             # The rock's own shape, from the world, so it is never a straight wall.
             steep = np.clip(weight[0] + weight[1] + weight[4], 0, 1)[:, None]
-            depth = np.array([0, .15, .8, 1.25, 1.1, 1.6, 1.6, 0])[None] * (0.35 + 0.65 * steep)
+            depth = np.array([0, 0, .5, 1.25, 1.1, 1.6, 1.6, 0])[None] * (0.35 + 0.65 * steep)
             depth = depth * np.clip(E / 22, .3, 1)[:, None]
             out = noise(p, 9.0, self.seed + 40) * .75 + noise(p, 21.0, self.seed + 41) * .9
             p += sign * rd.flat[:, None] * (np.maximum(out, -1.0) * depth)[..., None]
-            rough = np.array([0, .1, .5, .9, .9, 1.6, 2.0, 1.2])[None]
+            rough = np.array([0, .04, .25, .9, .9, 1.6, 2.0, 1.2])[None]
             rough = rough * (1 - .75 * weight[VERGE][:, None] * np.array([1, 1, 1, 1, .8, 0, 0, 0])[None])
             rough = rough * (1 - .92 * weight[VILLAGE][:, None] * np.array([1, 1, 1, 1, 1, .3, 0, 0])[None])
             p[..., 1] += noise(p, 17.0, self.seed + 42) * rough * np.clip(E / 22, .3, 1)[:, None]
             for lake in self.lakes:                 # not the road's own edge
                 p[:, 1:, 1] = lake.bed(p[:, 1:, 0], p[:, 1:, 1], p[:, 1:, 2])
+            self.into_lakes(side, sign, edge, p, W)
             # Nothing hangs into the road's space.
             now = sign * ((p - edge[:, None]) * rd.flat[:, None]).sum(-1)
-            p += sign * rd.flat[:, None] * np.maximum(0, np.array([0, .3, .5, .5, .6, 2, 2, 2])[None] - now)[..., None]
+            least = np.where(self.driven[side][:, None] > 1, 0, W[:, None]) + np.array([-99, -99, .45, .7, 1, 2, 2, 2])[None]
+            p += sign * rd.flat[:, None] * np.maximum(0, least - now)[..., None]
             self.nodes[side] = p
             self.profile[side] = np.stack([sign * ((p - rd.pos[:, None]) * rd.flat[:, None]).sum(-1), p[..., 1] - y[:, None]], -1)
             self.__dict__.setdefault("weight", [None, None])[side] = weight
+            edge_at = np.take_along_axis(self.profile[side][..., 0], self.driven[side][:, None], 1)[:, 0] - rd.wall
+            self.__dict__.setdefault("edge", [None, None])[side] = np.where(np.repeat(rd.cover == 1, PER_BLOCK), 0, edge_at)
+            self.limit[side] = np.minimum.reduce([np.roll(edge_at, k) for k in (-1, 0, 1)])
 
-    def open_ground(self, taken, cover):
-        """How far past the wall line each side is open enough to drive on: up to where the land leans, water, or what stands there.
-        taken: places (x, z) and how far round them nothing may drive."""
+    def into_lakes(self, side, sign, edge, p, W):
+        """Where a side looks onto open water, its nodes are laid for a car: the shore, the ice's brink, and the bed below it;
+        beside that the ground's edge comes back to the strip's.  self.driven: the node each slice's driven ground ends at."""
         T, rd = Tuning, self.road
         n = rd.n
-        out = []
-        for side, sign in ((0, -1), (1, 1)):
-            wide = np.zeros(n)
-            for s in range(n):
-                if cover[s // PER_BLOCK]:
+        if side == 0:
+            self.driven = np.ones((2, n), int)
+            self.limit = np.zeros((2, n))
+
+        def put(s, node, at, high):
+            p[s, node] = (edge[s] + sign * rd.flat[s] * at) * [1, 0, 1] + UP * high
+
+        for lake in self.lakes:
+            d = np.arange(0, T.lake_most, .25)
+            outs = np.full(n, np.nan)
+            near = [s for s in range(n) if np.hypot(*(rd.pos[s][[0, 2]] - lake.at)) < max(lake.size) * 1.3 + T.lake_most + 60]
+            ray = lambda s: [edge[s][a] + sign * rd.flat[s][a] * d for a in (0, 2)]
+            for s in near:
+                x, z = ray(s)
+                off, open_ = lake.outside(x, z), lake.brink(x, z)
+                wet = open_ > 0
+                if not wet.any() or off[0] < 2:
                     continue
-                most = min(T.drive_most, self.reach[side][s] - 5)
-                if most < 2:
+                k = int(wet.argmax())
+                if d[k] + T.lake_drop[0] + 5 > d[-1] or open_[k:k + int((T.lake_drop[0] + 5) * 4)].min() <= 0:      # only just touched
                     continue
-                d = np.arange(0, most + 1, 1.0)
-                lat = self.profile[side][s][:, 0] - rd.wall[s]
-                h = np.interp(d, lat, self.nodes[side][s][:, 1])
-                x = rd.pos[s][0] + sign * rd.flat[s][0] * (rd.wall[s] + d)
-                z = rd.pos[s][2] + sign * rd.flat[s][2] * (rd.wall[s] + d)
-                lean = np.abs(np.gradient(h))
-                bad = (lean > T.drive_slope) | (h - h[0] < -7)
-                for k in self.lakes:
-                    bad |= k.outside(x, z) < 2.5
-                for (px, pz), round_ in taken:
-                    bad |= np.hypot(x - px, z - pz) < round_
-                wide[s] = d[bad.argmax()] - 1.0 if bad.any() else most
-            wide = np.maximum(wide, 0)
-            wide = np.minimum.reduce([np.roll(wide, k) for k in (-1, 0, 1)])
-            for _ in range(2):
-                wide = np.minimum.reduce([np.roll(wide, k) + T.drive_turn * abs(k) for k in range(-18, 19)])
-            wide = np.where(wide < T.drive_least, 0, wide)
-            out.append(wide)
-        return out
+                outs[s] = d[k]
+                shore, ground = float(d[(off <= 0).argmax()]), lake.level + T.lake_shelf
+                far = max(float(sign * ((p[s, 6] - edge[s]) @ rd.flat[s])), d[k] + T.lake_drop[0] + T.lake_drive)
+                keep, bed = p[s, 6, 1], lake.level - T.lake_drop[1]
+                for node, at, high in ((1, shore / 3, edge[s, 1] + (ground - edge[s, 1]) / 3), (2, shore * 2 / 3, edge[s, 1] + (ground - edge[s, 1]) * 2 / 3),
+                                       (3, shore, ground), (4, d[k], ground), (5, d[k] + T.lake_drop[0], bed),
+                                       (6, far, bed)):
+                    put(s, node, at, high)
+                if lake.outside(p[s, 7, 0], p[s, 7, 2]) < 1:       # two sides' ridge in the middle of the water
+                    p[s, 7, 1] = bed
+                elif lake.outside(p[s, 6, 0], p[s, 6, 2]) > 0:      # the far shore
+                    p[s, 6, 1] = max(keep, lake.level + .3)
+                self.driven[side][s] = 6
+            open_at = np.nonzero(~np.isnan(outs))[0]
+            for s in near if len(open_at) else ():
+                if not np.isnan(outs[s]):
+                    continue
+                away = np.abs((open_at - s + n // 2) % n - n // 2)
+                k = away.argmin()
+                B = outs[open_at[k]] - T.lake_turn * away[k]
+                off = lake.outside(*ray(s))
+                if (off < 1.5).any():
+                    B = min(B, float(d[(off < 1.5).argmax()]) - .5)
+                if B < W[s] + 1.0:
+                    continue
+                a, b = T.shore_rise
+                out = max(float(np.interp(B, d, off)), 0)
+                low = max(lake.level + T.lake_shelf, min(lake.level + out * a + out * out * b, edge[s, 1]))
+                for node in range(1, 5):
+                    put(s, node, B * node / 4, edge[s, 1] + (low - edge[s, 1]) * node / 4)
+                put(s, 5, B + 1.0, low + 1.3)
+                if (off < 0).any():                             # water past it: the land goes under it
+                    put(s, 6, float(d[(off < 0).argmax()]) + 6, lake.level - T.lake_drop[1])
+                self.driven[side][s] = 4
 
     def ground(self, side, s, d):
         """The land's point d past the wall line on a side, at slice s (whole)."""
@@ -782,6 +838,9 @@ class Canyon:
         if kind == "slope" and k in (2, 3) and land.low[s] and self.brown[side][s] and rise > 0:
             return BANK_BROWN, (0, 1 - INSET, length, 1 - INSET, length, INSET, 0, INSET)
         m = 2.0 if k > 4 else 1.0
+        if k == 0:
+            wide = land.strip[side][s]
+            m = 4.0 if wide > 21 else 2.0 if wide > 9 else 1.0
         return SNOW, (0, m, length, m, length, 0, 0, 0)
 
     def rock_uv(self, side, s, k, length):
@@ -1029,8 +1088,8 @@ class Canyon:
         side = 0 if c < left else 1
         k = left - 1 - c if side == 0 else c - left - 4
         pic, (bnu, bnv, bfu, bfv, tfu, tfv, tnu, tnv) = self.side_picture(side, s, k, L)
-        d = self.land.profile[side][s][k, 0] - self.road.wall[s]
-        surf = SNOW_GROUND if k == 0 or d < Tuning.drive_most else SCENERY
+        # The game's walls are the edges of what is not SCENERY: one line, at the driven ground's end.
+        surf = SNOW_GROUND if k < min(self.land.driven[side][s], self.land.driven[side][(s + 1) % self.road.n]) else SCENERY
         if side == 0:                                 # the top (outside) is on the left
             return pic, (tnu, tnv, tfu, tfv, bfu, bfv, bnu, bnv), surf
         return pic, (bnu, bnv, bfu, bfv, tfu, tfv, tnu, tnv), surf
@@ -1067,11 +1126,11 @@ class Canyon:
         for b in range(self.count):
             if self.cover(b):
                 clear[max(0, b * 8 - 6):b * 8 + 14] = True
-        self.taken = []
+        self.boxes = []                              # what a car is stopped by as a box: middle, its two ways, half sizes, height
         spots = self.village(put)
         wet = lambda q, over=.5: any(k.outside(q[0], q[2]) < 2 or q[1] < k.level + over and k.outside(q[0], q[2]) < 30 for k in land.lakes)
         self.water(put)
-        self.drive = land.open_ground(self.taken, self.road.cover)
+        self.drive = land.limit
         # Trees, in clumps: the noise says where they like to grow.
         for b in range(self.count):
             if self.cover(b) == 1:
@@ -1087,7 +1146,7 @@ class Canyon:
                     side = run_out[0]
                 E = land.reach[side][s]
                 kind = land.kind[side][s]
-                first = {0: 7.0, 1: 7.0, 2: 9.0, 3: 6.0, 4: 40.0, 5: 12.0, LAKE: 9.0, VILLAGE: 26.0, VERGE: 9.0}[kind]
+                first = {0: 7.0, 1: 7.0, 2: 9.0, 3: 6.0, 4: 40.0, 5: 12.0, LAKE: 9.0, VILLAGE: 34.0, VERGE: 9.0}[kind]
                 if clear[s] and self.cover(b):
                     if side == 0:
                         continue
@@ -1098,6 +1157,8 @@ class Canyon:
                 if kind == LAKE and rng.random() < .6:       # the water is there to be seen
                     first = 60.0
                 d = first + (min(E - 2, {4: 100, LAKE: 130}.get(kind, 52)) - first) * rng.random() ** 1.5
+                if -1.8 < d - self.drive[side][s] < 1.8:        # none at the driven ground's edge, to catch a car sliding along it
+                    d = self.drive[side][s] + 1.8 + rng.uniform(0, 2)
                 at = land.ground(side, s, d)
                 if noise(at[None], 34.0, 555)[0] < -.12 + .4 * rng.random() - .2:
                     continue
@@ -1119,7 +1180,7 @@ class Canyon:
                 if E < 20:
                     h, w = h * .7, w * .7
                 t = tree(at - UP * .6, pic, h, w, rng.uniform(0, 6.28), blocks, .35 + .65 * lum(side, s, d))
-                t.solid = int(d < self.drive[side][s] + 2.0)
+                t.solid = int(d < self.drive[side][s])
                 put(s, t)
                 want -= 1
         # Woods along the ridges, where nothing else stands against the sky.
@@ -1152,8 +1213,8 @@ class Canyon:
                 if kind == VILLAGE:
                     continue
                 size = rng.uniform(1.1, 2.6)
-                d = {0: 5.5, 1: 5.5, 2: 5.0, 3: 6.5, 4: 2.0, 5: 11.0, LAKE: 8.0, VERGE: 24.0}[kind] + rng.uniform(0, 5) * (kind != 4)
-                d = max(d, self.drive[side][s] + size + .5) if self.drive[side][s] > 0 else d
+                d = {0: 5.5, 1: 5.5, 2: 5.0, 3: 6.5, 4: 2.0, 5: 11.0, LAKE: 8.0, VERGE: 28.0}[kind] + rng.uniform(0, 5) * (kind != 4)
+                d = max(d, self.drive[side][s] + size + .8)
                 if d + 2 > land.reach[side][s]:
                     continue
                 put(s, boulder(land.ground(side, s, d) - UP * .25 * size, size if kind != 4 else size * .55, int(rng.integers(1 << 30)),
@@ -1193,9 +1254,7 @@ class Canyon:
             run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.roll(shore, -1, 0) - shore, axis=1))])
             count = max(10, round(run[-1] / T.ice_segment))
             at = np.interp(np.arange(count) / count * run[-1], run, np.arange(361)) / 360 * 2 * math.pi
-            lo, hi = T.ice_reach
-            deep = (lo + hi) / 2 + (hi - lo) * .5 * noise(np.stack([np.cos(at), np.sin(at), np.zeros(count)], 1), .35, lake.seed + 7)
-            deep = np.minimum(deep, lake.radius(at) * .55)
+            deep = lake.ice(at)
             point = lambda k, into, y: np.array([lake.at[0] + math.cos(at[k]) * (lake.radius(at[k:k + 1])[0] - into), y,
                                                  lake.at[1] + math.sin(at[k]) * (lake.radius(at[k:k + 1])[0] - into)])
             for k in range(count):
@@ -1233,7 +1292,7 @@ class Canyon:
                                     (-9, 0, "lodge_long", 7.0), (-5, 1, "lodge_hall", 5.5), (6, 0, "lodge_hall", 6.0), (7, 1, "lodge_tower", 9.5),
                                     (12, 0, "lodge_tower", 5.5), (13, 1, "lodge_inn", 6.5), (17, 0, "lodge_long", 6.0), (19, 1, "lodge_long", 6.5), (23, 0, "lodge_inn", 8.0)):
             q = s % n
-            if land.kind[side][q] != VILLAGE or land.reach[side][q] < T.terrace + 8:
+            if land.kind[side][q] != VILLAGE or land.limit[side][q] < back + self.lodges[name][2] + 3:
                 continue
             wide, _, deep = self.lodges[name]
             sign, turn = 1 if side else -1, rng.uniform(-.09, .09)
@@ -1248,16 +1307,12 @@ class Canyon:
                 raise SystemExit(f"two houses in one place, at slice {s}")
             put(q, self.lodge(name, at, along, self.lit(side, q, back)))
             spots.append((at, wide))
-            for a in np.arange(-wide / 2 + 1, wide / 2, 2.0):          # a car's nose does not go into it
-                for b in (0, deep / 2):
-                    c = at + along * a + out * b
-                    self.taken.append(((c[0], c[2]), 2.6))
+            self.boxes.append((at, along, out, wide / 2 - .15, deep / 2 - .15, 5.0))
         spots = [(p, w / 2 + 6.0) for p, w in spots]
         self.gantry(put)
         for s in self.spec["village"]["signs"]:
             at = self.name_board(put, s % n)
             spots.append((at, 7.0))
-            self.taken.append(((at[0], at[2]), 4.0))
         return spots
 
     def ground_at(self, p):
@@ -1328,7 +1383,7 @@ class Canyon:
         put(s, t)
         for e in (-1, 1):
             c = Q(e * (reach + .8), 0, 0)
-            self.taken.append(((c[0], c[2]), 3.4))
+            self.boxes.append((c, r, f, 1.25, 1.2, 5.0))
 
     def name_board(self, put, s):
         """The village's name on two upright boards hung from a beam, one word down each."""
@@ -1357,12 +1412,14 @@ class Canyon:
             for e in (-1, 1):
                 p, q = Q(c + e * wide / 2, top - .35, 0), Q(c + e * wide / 2, top - .35 - tall, 0)
                 t.quad([p - z * .11, p + z * .11, q + z * .11, q - z * .11], blocks(own["beam"], (0, 0, 1, 0, 1, .25, 0, .25)), .7, True)
+        t.solid = 3
+        t.at = np.array([at[0], g, at[2]])
         put(s, t)
         return at
 
     def signs(self, put):
         """Chevrons round the outside of each hairpin, and a sign before it."""
-        rd, blocks = self.road, self.texblocks
+        rd, land, blocks = self.road, self.land, self.texblocks
         n = rd.n
         tight = np.abs(rd.curve) > 1 / 78.0
         s = 0
@@ -1382,7 +1439,7 @@ class Canyon:
                 for q in range(s + 1, e, 3):
                     if rd.in_tunnel[q]:
                         continue
-                    at = rd.pos[q] + sign * rd.right[q] * (rd.wall[q] + .12)
+                    at = rd.pos[q] + sign * rd.right[q] * (rd.wall[q] + (.12 if land.limit[side][q] > 3 else max(.12, land.limit[side][q] - .15)))
                     f, r = unit(np.array([rd.fwd[q][0], 0, rd.fwd[q][2]])), rd.flat[q]
                     face = unit(-f * .45 - sign * r * .9)             # to the driver coming in
                     across = unit(np.cross(UP, -face))
@@ -1622,7 +1679,7 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
     def write_frd(self):
         rd = self.road
         track = {"header": port_track.NFS3_HEADER_OPENING + b"\0" * 24, "blocks": [], "objects": [[]], "lights": []}
-        self.solids = 0
+        self.solids, self.smash = 0, []
         for b, part in enumerate(self.parts):
             v, c = part["v"], np.clip(np.round(part["c"]), 0, 255).astype(np.uint8)
             hold = [v]
@@ -1635,6 +1692,8 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
                 if th.solid:                         # a record the game's touch finds it by; its corners are from its foot
                     tv = tv - th.at
                     refs += struct.pack("<3iHH4B", *(bt.to_fixed16(float(x)) for x in th.at), SOLID_ROUND[th.solid], self.solids, *SOLID_KIND[th.solid])
+                    if th.solid > 1:                 # native_ground.cpp: the signs that break
+                        self.smash.append((self.solids, th.solid))
                     self.solids += 1
                 objects.append({
                     "cross_type": kind, "cross_no": number, "unknown": 0, "head": struct.pack("<3f", *th.at), "extra": b"",
@@ -1694,7 +1753,7 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
         """The road as build_track's own writers take it."""
         rd = self.road
         return [dict(pos=tuple(rd.pos[s]), normal=tuple(rd.normal[s]), forward=tuple(rd.fwd[s]), right=tuple(rd.right[s]),
-                     left_wall=float(rd.wall[s] + self.drive[0][s]), right_wall=float(rd.wall[s] + self.drive[1][s]), road_half=float(rd.half[s]),
+                     left_wall=float(rd.wall[s] + self.land.edge[0][s]), right_wall=float(rd.wall[s] + self.land.edge[1][s]), road_half=float(rd.half[s]),
                      curvature=float(rd.curve[s]), spacing=float(rd.step)) for s in range(rd.n)]
 
     def build(self, say=print):
@@ -1711,6 +1770,17 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
         (out / f"tr{bn}.frd").write_bytes(self.frd)
         sl = self.slices()
         (out / f"tr{bn}.col").write_bytes(bt.build_col(sl))
+        far = int(np.argmax(np.abs(rd.pos[:, 0])))   # for native_ground.cpp, which has each line's meaning
+        lines = ["walls surface", f"node {far} {rd.pos[far][0]:.2f}"]
+        ring = np.linspace(0, 2 * math.pi, 73)[:-1]
+        for k in self.land.lakes:
+            reach = k.radius(ring)
+            shore = np.stack([k.at[0] + np.cos(ring) * reach, k.at[1] + np.sin(ring) * reach], 1)
+            lines.append(f"lake {k.level:.2f} " + " ".join(f"{v:.1f}" for v in shore.ravel()))
+        for at, a, b, wide, deep, tall in self.boxes:
+            lines.append("box " + " ".join(f"{v:.3f}" for v in (*at, a[0], a[2], b[0], b[2], wide, deep, tall)))
+        lines += [f"smash {number} {'board' if what == 3 else 'sign'}" for number, what in self.smash]
+        (out / "ground.txt").write_text("\n".join(lines) + "\n")
         cover = np.repeat(self.road.cover, PER_BLOCK)
         high = np.where(cover == 1, Tuning.tunnel_height, np.where(cover == 2, Tuning.gallery_height, Tuning.open_height))
         (out / "simhts.dat").write_bytes(high.astype("<f4").tobytes())
@@ -1863,7 +1933,7 @@ def main():
           f"steepest {grade.max():.0%}; least radius {1 / np.abs(rd.curve).max():.0f} m; {len(c.hairpins)} hairpins")
     print(f"[BUILD] texture blocks, most by picture: {c.texblocks.most_used()}")
     wide = np.array(c.drive)
-    print(f"[BUILD] open snow to drive on: {(wide > 0).any(0).mean():.0%} of the lap, {wide[wide > 0].mean():.0f} m wide on average; {c.solids} trees and signs to hit")
+    print(f"[BUILD] open snow to drive on: {(wide > 5).any(0).mean():.0%} of the lap, {wide[wide > 5].mean():.0f} m wide on average; {c.solids} trees and signs to hit")
     print(f"[BUILD] track memory {c.arena:.0%}, texture blocks {len(c.texblocks.rows)}, objects {sum(map(len, c.things))}; written to {out}")
 
 

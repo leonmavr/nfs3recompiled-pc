@@ -1,8 +1,10 @@
 #include <nfs3hp.h>
+#include "native_suspension.h"
 #include "native_thrash.h"
 #include "dynamic_fullscreen.h"
 #include "car_slots.h"
 #include "native_time_of_day.h"
+#include "native_water.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <winapi/glide2x.h>
@@ -2855,6 +2857,7 @@ void viewSkyNative(win32::WinApplication* app, x86::CPU& cpu)
         if (!callTo(0x4790d0))
             return;
         nfs3hp::flushTimeOfDayBackdrop();
+        nfs3hp::drawWaterOfView(app, cpu.esi);
         cpu.eax = m.word(ebp - 4);
     }
     cpu.esi = ebp - 0x10;
@@ -3883,7 +3886,8 @@ void detailedCarLightsNative(win32::WinApplication* app, x86::CPU& cpu)
     r.esi = m.word(ebp + 0x7a);
     m.word(ebp + 0x62, r.eax);
     r.eax = m.word(ebp + 0x7e);
-    const double up = M::add(m.load(ebp + 0x62), m.load(0x540124));
+    // port (apply_suspension): on the road, not the game's 14.5 cm over it
+    const double up = M::add(m.load(ebp + 0x62), carRide(app, m.word(ebp + 0x7e), float(m.load(0x540124))));
     r.eax = m.word(r.eax + 0xa0);
     m.word(ebp + 0x66, r.eax);
     r.eax = m.word(ebp + 0x7e);
@@ -5471,7 +5475,8 @@ void mediumCarLightsNative(win32::WinApplication* app, x86::CPU& cpu)
     r.edx = ebp - 0x22;
     m.word(ebp + 0x5a, m.word(m.word(ebp + 0x7e) + 0x9c));
     {
-        const double up = M::add(m.load(ebp + 0x5a), m.load(0x54012c));
+        // port (apply_suspension): on the road, not the game's 14.5 cm over it
+        const double up = M::add(m.load(ebp + 0x5a), carRide(app, m.word(ebp + 0x7e), float(m.load(0x54012c))));
         r.eax = m.word(m.word(ebp + 0x7e) + 0xa0);
         m.word(ebp + 0x5e, r.eax);
         r.eax = m.word(ebp + 0x7e);

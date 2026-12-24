@@ -54,8 +54,11 @@ std::string carmodelRoot()
 
 /* A reading of the tool's exhausts.json -- a small, known shape:
  *
- *     { "about": "...", "exhausts": [ { "x": .., "y": .., "z": .., "radius": .. }, .. ],
+ *     { "about": "...", "exhausts": [ { "x": .., "y": .., "z": .., "radius": .., "aim": [0, 0, -1] }, .. ],
  *       "flame": "#f2380a" }
+ *
+ * `aim`, the way the pipe blows (any length), is left out of nearly every file:
+ * straight back.
  *
  * Only those numbers and the colour are taken; a key this does not know, and a
  * value of a kind it does not expect, is skipped rather than refused, so the
@@ -199,6 +202,25 @@ bool flameColour(Json& json, float (&colour)[3])
     return true;
 }
 
+/* Three numbers, the way a pipe blows; made a length of 1.  Nought, or anything
+ * but three numbers, leaves it as it was. */
+bool aimOf(Json& json, float (&aim)[3])
+{
+    float way[3] = { 0.0f, 0.0f, 0.0f };
+    if (!json.take('['))
+        return false;
+    for (int i = 0; i < 3; ++i)
+        if ((i && !json.take(',')) || !json.number(way[i]))
+            return false;
+    if (!json.take(']'))
+        return false;
+    const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    if (length > 1e-3f)
+        for (int i = 0; i < 3; ++i)
+            aim[i] = way[i] / length;
+    return true;
+}
+
 bool parse(const std::string& text, CarExhausts& out)
 {
     Json json{ text };
@@ -229,6 +251,12 @@ bool parse(const std::string& text, CarExhausts& out)
                         float value = 0.0f;
                         if (!json.string(field) || !json.take(':'))
                             return false;
+                        if (field == "aim" && json.peek('['))
+                        {
+                            if (!aimOf(json, tip.aim))
+                                return false;
+                            continue;
+                        }
                         if (!json.number(value))
                         {
                             if (!json.skip())
@@ -629,7 +657,8 @@ CarExhausts defaults()
 {
     CarExhausts exhausts;
     exhausts.folder = "defaults (NFS_EXHAUST_DEFAULTS)";
-    exhausts.tips = { ExhaustTip{ -0.42f, -0.27f, -2.05f, 0.05f }, ExhaustTip{ 0.42f, -0.27f, -2.05f, 0.05f } };
+    exhausts.tips = { ExhaustTip{ -0.42f, -0.27f, -2.05f, 0.05f, { 0.0f, 0.0f, -1.0f } },
+                      ExhaustTip{ 0.42f, -0.27f, -2.05f, 0.05f, { 0.0f, 0.0f, -1.0f } } };
     return exhausts;
 }
 
@@ -655,8 +684,9 @@ void load()
             SDL_Log("[EXHAUST] %s: %zu tips, flame %.2f %.2f %.2f", found.first.c_str(), found.second.tips.size(),
                     double(found.second.flame[0]), double(found.second.flame[1]), double(found.second.flame[2]));
             for (const ExhaustTip& tip : found.second.tips)
-                SDL_Log("[EXHAUST]     x %.3f  y %.3f  z %.3f  radius %.3f", double(tip.x), double(tip.y),
-                        double(tip.z), double(tip.radius));
+                SDL_Log("[EXHAUST]     x %.3f  y %.3f  z %.3f  radius %.3f  aim %.2f %.2f %.2f", double(tip.x),
+                        double(tip.y), double(tip.z), double(tip.radius), double(tip.aim[0]), double(tip.aim[1]),
+                        double(tip.aim[2]));
         }
 }
 

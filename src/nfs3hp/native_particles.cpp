@@ -143,6 +143,7 @@ struct Flame
     x86::reg32 car;    // the car it burns on, its exhausts moving with it
     const CarExhausts* exhausts;   // that car's exhausts and body (native_exhausts.cpp's, kept for the race)
     float at[3];       // the mouth of the exhaust in that car's space, a little out of it
+    float aim[3];      // the way that exhaust blows, in that car's space
     float age, life;   // seconds; a second
     float size;        // the radius it grows to, metres
     float light;       // how much light it throws on the road, 0 to 1
@@ -151,7 +152,7 @@ struct Flame
     float seed;
     float colour[3];
 };
-constexpr std::size_t kMostFlames = 96;
+constexpr std::size_t kMostFlames = 160;   // a car of seven tips burning nitro keeps some 120 in the air
 /* The bottle of nitro burning throws a jet out of every exhaust for as long as
  * it burns: one every kNitroEvery seconds, drawn out along the pipe rather than
  * balled up at its mouth -- kNitroLength times an ordinary flame's length at
@@ -1486,10 +1487,23 @@ void windDust(win32::WinApplication* app, float dt)
     }
 }
 
+constexpr float kOutOfPipe = 0.06f;     // m: how far out of its pipe a flame burns
+
+/* Puts a flame `out` metres out of a pipe, the way the pipe blows. */
+void placeFlame(Flame& flame, const ExhaustTip& tip, float out)
+{
+    const float mouth[3] = { tip.x, tip.y, tip.z };
+    for (int i = 0; i < 3; ++i)
+    {
+        flame.aim[i] = tip.aim[i];
+        flame.at[i] = mouth[i] + tip.aim[i] * out;
+    }
+}
+
 /* One flame out of one of a car's exhausts, where the marking tool put it, in
  * the model's own space -- x to the car's right, y up, z forward -- which is the
  * car's own space here: its centre is at +0x98 and its axes at +0xc0 (right),
- * +0xcc (up) and +0xd8 (forward).  A hand's width behind the pipe, so it is out
+ * +0xcc (up) and +0xd8 (forward).  A hand's width out of the pipe, so it is out
  * of the body and shows from behind.  Which tip is the caller's.  A pop of the
  * overrun is half a flame (`scale` 0.5), and throws half the light. */
 void throwFlame(const CarExhausts& exhausts, x86::reg32 car, std::size_t tip, float scale = 1.0f)
@@ -1497,12 +1511,10 @@ void throwFlame(const CarExhausts& exhausts, x86::reg32 car, std::size_t tip, fl
     Flame flame{};
     flame.car = car;
     flame.exhausts = &exhausts;
-    flame.at[0] = exhausts.tips[tip].x;
-    flame.at[1] = exhausts.tips[tip].y;
-    flame.at[2] = exhausts.tips[tip].z - 0.06f;
+    placeFlame(flame, exhausts.tips[tip], kOutOfPipe);
     flame.life = 1.0f;
     flame.size = SDL_clamp(exhausts.tips[tip].radius * 2.6f, 0.05f, 0.16f) * scale;
-    flame.light = scale;
+    flame.light = exhausts.tips[tip].lightsRoad() ? scale : 0.0f;
     flame.seed = random01();
     for (int i = 0; i < 3; ++i)
         flame.colour[i] = exhausts.flame[i];
@@ -1538,16 +1550,14 @@ void throwJet(const CarExhausts& exhausts, x86::reg32 car, std::size_t tip, floa
         Flame flame{};
         flame.car = car;
         flame.exhausts = &exhausts;
-        flame.at[0] = exhausts.tips[tip].x;
-        flame.at[1] = exhausts.tips[tip].y;
-        flame.at[2] = exhausts.tips[tip].z - 0.06f - (radius + step * float(bead));
+        placeFlame(flame, exhausts.tips[tip], kOutOfPipe + radius + step * float(bead));
         flame.life = 1.0f;
         flame.size = radius;
         flame.jet = true;
         flame.down = (radius + step * float(bead)) / length;
         /* Only the bead at the pipe's mouth lights the road: a whole jet of them
          * laid over the tarmac is a sun, not a glow. */
-        flame.light = bead == 0 ? kNitroRadius * strength * kNitroPool : 0.0f;
+        flame.light = bead == 0 && exhausts.tips[tip].lightsRoad() ? kNitroRadius * strength * kNitroPool : 0.0f;
         flame.seed = float(tip) * 37.0f;   // its pipe's own stretch of the noise: all its flames share it
         /* Dimmed, the beads of a jet add up to about one flame's brightness --
          * laid over each other they would burn white through the middle. */
@@ -1975,11 +1985,11 @@ void move(float dt)
                 if (q.type == EffectParticle::Droplet || q.type == EffectParticle::Flake)
                     q.life = q.age;   // a drop or a flake on the ground is gone
                 else if (q.type == EffectParticle::Grain || q.type == EffectParticle::Blade
-                         || q.type == EffectParticle::Frost)
+                         || q.type == EffectParticle::Frost || q.type == EffectParticle::Shard)
                 {
                     // Down: it lies there a moment, then is gone.
                     q.settled = true;
-                    q.life = SDL_min(q.life, q.age + 0.35f);
+                    q.life = SDL_min(q.life, q.age + (q.type == EffectParticle::Shard ? 1.2f : 0.35f));
                 }
                 else
                 {
@@ -2906,11 +2916,15 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
         if (flame.jet)
         {
             /* Which way the jet runs on the picture, and how much of it lies
-             * across the view: its radius back along the car, over the same
+             * across the view: its radius along the pipe's way, over the same
              * radius on the picture (g_particleShader's jet). */
             float tail[3], tailX = 0.0f, tailY = 0.0f, tailZ = 0.0f;
             for (int i = 0; i < 3; ++i)
-                tail[i] = at[i] - f(flame.car + 0xd8 + 4 * x86::reg32(i)) * flame.size;
+            {
+                const x86::reg32 k = 4 * x86::reg32(i);
+                tail[i] = at[i] + (f(flame.car + 0xc0 + k) * flame.aim[0] + f(flame.car + 0xcc + k) * flame.aim[1]
+                                   + f(flame.car + 0xd8 + k) * flame.aim[2]) * flame.size;
+            }
             const bool seen = project(tail, tailX, tailY, tailZ);
             const float whole = SDL_max(1e-3f, scale * flame.size / z);
             float dx = seen ? (tailX - middleX) / whole : 0.0f, dy = seen ? (tailY - middleY) / whole : 0.0f;
@@ -2924,7 +2938,7 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
             s_sparks.push_back(e);
         /* Its light goes with it: where the body hides the flame, the pool it
          * throws under the car is the body's to hide as well. */
-        if (!(light > 0.0f) || !(through > 0.0f))
+        if (!(light > 0.0f) || !(through > 0.0f) || !(flame.light > 0.0f))
             continue;
         const float pool[3] = { at[0], groundOf(flame.car) + 0.04f, at[2] };
         EffectParticle glow{};
@@ -3247,6 +3261,8 @@ void markOpponents(win32::WinApplication* app, x86::reg32 view)
     }
 }
 
+void lakeEye(const float at[3]);   // native_ground.cpp
+
 void particlesFrame(win32::WinApplication* app, x86::reg32 view)
 {
     s_frameOn = false;
@@ -3299,6 +3315,7 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
                              app->getMemory<float>(view + 0x40) };
         for (int i = 0; i < 3; ++i)
             s_camera[i] = -(t[0] * m[i * 3] + t[1] * m[i * 3 + 1] + t[2] * m[i * 3 + 2]);
+        lakeEye(s_camera);   // under the water, its colour (native_ground.cpp)
         s_cameraKnown = true;
         /* Looked at from where: the way this view looks (the third row of M,
          * which is what its z is made of) and where from.  A frame that turns
@@ -3359,6 +3376,141 @@ void particlesMirrorFrame(win32::WinApplication* app, x86::reg32 view)
 void throwHayBurst(const float at[3], const float velocity[3])
 {
     throwHayBurstImpl(at, velocity);
+}
+
+/* A sign smashed (native_objects.cpp): flat pieces of it turning in the air --
+ * planks and splinters of a wooden board, bits of a road sign's yellow and black --
+ * from all over it, on the way the car went, and the snow off it. */
+void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board)
+{
+    const float scale = setting();
+    if (scale <= 0.0f)
+        return;
+    const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[2] * velocity[2]);
+    const float pace = SDL_clamp(speed / 25.0f, 0.35f, 1.5f);
+    const float ax = speed > 0.1f ? -velocity[2] / speed : 1.0f, az = speed > 0.1f ? velocity[0] / speed : 0.0f;   // across the car's way
+    const int pieces = int((board ? 95.0f : 34.0f) * scale);
+    for (int k = 0; k < pieces; ++k)
+    {
+        Particle g{};
+        const float off = randomRange(-1.0f, 1.0f) * SDL_min(wide, 2.2f) * 0.8f, up = randomRange(0.05f, 1.0f) * high;
+        g.p[0] = at[0] + ax * off;
+        g.p[1] = at[1] + up;
+        g.p[2] = at[2] + az * off;
+        for (int i = 0; i < 3; ++i)
+            g.origin[i] = g.p[i];
+        const float low = 1.0f - 0.6f * up / SDL_max(high, 0.1f);   // hit at its foot: the top drops where it stood
+        const float carried = randomRange(0.25f, 0.8f) * low;
+        g.v[0] = velocity[0] * carried + ax * off * randomRange(0.6f, 2.4f) + randomRange(-1.5f, 1.5f) * pace;
+        g.v[2] = velocity[2] * carried + az * off * randomRange(0.6f, 2.4f) + randomRange(-1.5f, 1.5f) * pace;
+        g.v[1] = randomRange(0.5f, 6.0f) * pace * low;
+        g.floor = at[1] + 0.02f;
+        g.life = randomRange(1.6f, 3.0f);
+        g.size = (k % 3 == 0 ? randomRange(0.35f, 0.8f) : randomRange(0.10f, 0.28f)) * (board ? 1.0f : 0.7f);
+        g.seed = random01();
+        g.alpha = 1.0f;
+        g.noGround = true;
+        const float tint = randomRange(0.7f, 1.15f);
+        const bool dark = !board && k % 4 == 0;
+        g.colour[0] = (dark ? 0.10f : board ? 0.42f : 0.88f) * tint;
+        g.colour[1] = (dark ? 0.10f : board ? 0.27f : 0.68f) * tint;
+        g.colour[2] = (dark ? 0.10f : board ? 0.15f : 0.12f) * tint;
+        g.type = EffectParticle::Shard;
+        add(g);
+    }
+    const int puffs = int((board ? 9.0f : 4.0f) * scale);
+    for (int k = 0; k < puffs; ++k)
+    {
+        Particle m{};
+        for (int i = 0; i < 3; ++i)
+            m.p[i] = m.origin[i] = at[i] + randomRange(-0.8f, 0.8f);
+        m.p[1] = at[1] + randomRange(0.2f, 0.6f) * high;
+        m.v[0] = velocity[0] * randomRange(0.1f, 0.4f) + randomRange(-1.0f, 1.0f);
+        m.v[2] = velocity[2] * randomRange(0.1f, 0.4f) + randomRange(-1.0f, 1.0f);
+        m.v[1] = randomRange(0.2f, 1.2f);
+        m.floor = at[1];
+        m.life = randomRange(0.8f, 1.6f);
+        m.size = randomRange(0.4f, 0.8f);
+        m.grow = randomRange(0.8f, 1.6f);
+        m.seed = random01();
+        m.alpha = randomRange(0.3f, 0.5f);
+        m.colour[0] = 0.92f; m.colour[1] = 0.95f; m.colour[2] = 0.98f;
+        m.noGround = true;
+        m.type = EffectParticle::Puff;
+        add(m);
+    }
+}
+
+/* A car into a lake (native_ground.cpp), at the water's level: a crown of drops
+ * thrown out and up, a white column over it, and foam lying where it went in;
+ * all of it more with the strength (about 1 for a car at speed, under a third
+ * for the churning after). */
+void throwSplash(const float at[3], const float velocity[3], float level, float strength)
+{
+    const float scale = setting();
+    if (scale <= 0.0f || strength <= 0.0f)
+        return;
+    const auto place = [&](Particle& q, float spread) {
+        const float turn = randomRange(0.0f, 6.2832f), off = std::sqrt(random01()) * spread;
+        q.p[0] = at[0] + std::cos(turn) * off;
+        q.p[1] = level + 0.05f;
+        q.p[2] = at[2] + std::sin(turn) * off;
+        for (int i = 0; i < 3; ++i)
+            q.origin[i] = q.p[i];
+        q.floor = level;
+        q.seed = random01();
+        q.noGround = true;
+        return turn;
+    };
+    const float tall = std::sqrt(strength);
+    const int drops = int(170.0f * strength * scale + random01());
+    for (int k = 0; k < drops; ++k)
+    {
+        Particle d{};
+        const float turn = place(d, 1.9f), out = randomRange(0.8f, 5.2f) * tall;
+        d.v[0] = velocity[0] * randomRange(0.15f, 0.5f) + std::cos(turn) * out;
+        d.v[2] = velocity[2] * randomRange(0.15f, 0.5f) + std::sin(turn) * out;
+        d.v[1] = randomRange(2.5f, 10.5f) * tall;
+        d.life = randomRange(0.7f, 1.7f);
+        d.size = randomRange(0.018f, 0.055f);
+        d.alpha = randomRange(0.55f, 0.95f);
+        const float tint = randomRange(0.86f, 1.0f);
+        d.colour[0] = 0.86f * tint; d.colour[1] = 0.94f * tint; d.colour[2] = tint;
+        d.type = EffectParticle::Grain;
+        add(d);
+    }
+    const int puffs = int(16.0f * strength * scale + random01());
+    for (int k = 0; k < puffs; ++k)
+    {
+        Particle m{};
+        const float turn = place(m, 1.5f), out = randomRange(0.3f, 2.4f) * tall;
+        m.v[0] = velocity[0] * randomRange(0.1f, 0.35f) + std::cos(turn) * out;
+        m.v[2] = velocity[2] * randomRange(0.1f, 0.35f) + std::sin(turn) * out;
+        m.v[1] = randomRange(1.5f, 7.5f) * tall;
+        m.life = randomRange(0.7f, 1.5f);
+        m.size = randomRange(0.35f, 0.75f) * (0.6f + 0.4f * tall);
+        m.grow = randomRange(1.0f, 2.2f) * tall;
+        m.alpha = randomRange(0.35f, 0.6f);
+        m.colour[0] = 0.86f; m.colour[1] = 0.92f; m.colour[2] = 0.97f;
+        m.type = EffectParticle::Puff;
+        add(m);
+    }
+    const int foam = int(6.0f * strength * scale + random01());
+    for (int k = 0; k < foam; ++k)
+    {
+        Particle f{};
+        const float turn = place(f, 1.6f), out = randomRange(0.6f, 1.8f) * tall;
+        f.v[0] = std::cos(turn) * out;
+        f.v[2] = std::sin(turn) * out;
+        f.v[1] = 0.05f;
+        f.life = randomRange(1.4f, 2.6f);
+        f.size = randomRange(0.5f, 0.9f);
+        f.grow = randomRange(0.6f, 1.2f);
+        f.alpha = randomRange(0.2f, 0.36f);
+        f.colour[0] = 0.88f; f.colour[1] = 0.94f; f.colour[2] = 0.98f;
+        f.type = EffectParticle::Puff;
+        add(f);
+    }
 }
 
 }  // namespace nfs3hp

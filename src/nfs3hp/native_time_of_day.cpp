@@ -2,6 +2,7 @@
 #include "native_frontend.h"
 #include "native_settings.h"
 #include "native_track_imports.h"
+#include "native_water.h"
 #include <lib/winapp.h>
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
@@ -751,8 +752,21 @@ void applyTimeOfDayOnTrackLoad(win32::WinApplication* app)
     app->getMemory<x86::reg32>(kSkyHorizonRing + 64) = app->getMemory<x86::reg32>(kSkyHorizonRing);
 
     // Earth gradient & base fog.
-    app->getMemory<x86::reg32>(kEarthTopColor) = packBGRA(weather ? lerpRGB(spec.earthTop, fog, 0.55f) : spec.earthTop);
-    app->getMemory<x86::reg32>(kEarthBaseColor) = packBGRA(weather ? lerpRGB(spec.earthBase, fog, 0.55f) : spec.earthBase);
+    RGB earthTop = weather ? lerpRGB(spec.earthTop, fog, 0.55f) : spec.earthTop;
+    RGB earthBase = weather ? lerpRGB(spec.earthBase, fog, 0.55f) : spec.earthBase;
+    if (seaTrack(app))
+    {
+        // Atlantica's and Aquatica's earth is the sea: blue, not the ground's olive.
+        const SeaLight sea = seaLight(app);
+        auto toRGB = [](const float (&c)[3]) {
+            auto byte = [](float v) { return std::uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+            return RGB{ byte(c[0]), byte(c[1]), byte(c[2]) };
+        };
+        earthTop = lerpRGB(toRGB(sea.shallow), hSide, 0.35f);
+        earthBase = toRGB(sea.deep);
+    }
+    app->getMemory<x86::reg32>(kEarthTopColor) = packBGRA(earthTop);
+    app->getMemory<x86::reg32>(kEarthBaseColor) = packBGRA(earthBase);
     app->getMemory<x86::reg8>(kFogR) = fog.r;
     app->getMemory<x86::reg8>(kFogG) = fog.g;
     app->getMemory<x86::reg8>(kFogB) = fog.b;
@@ -1269,6 +1283,44 @@ bool queueTimeOfDayBackdrop(win32::WinApplication* app, x86::reg32 view)
     s_pendingBackdrop = pass;
     s_hasPendingBackdrop = true;
     return true;
+}
+
+/* The hour's light on the sea: its own colours by the world's ambient light,
+ * its reflections by the sky's (native_water.cpp). */
+SeaLight seaLight(win32::WinApplication* app)
+{
+    constexpr float kDeep[3] = { 0.016f, 0.140f, 0.240f }, kShallow[3] = { 0.050f, 0.340f, 0.430f },
+                    kFoam[3] = { 0.90f, 0.95f, 0.97f };
+    constexpr float kGreyed = 0.35f;     // how much an overcast sky takes of the colours
+    const bool wet = isWeatherOn(app);
+    const TimeOfDaySpec& spec = kSpecs[activeRaceHour(app)];
+    const RGB hSun = wet ? spec.wetHorizonSun : spec.horizonSun, hOpp = wet ? spec.wetHorizonOpp : spec.horizonOpp;
+    const RGB hSide = wet ? lerpRGB(hSun, hOpp, 0.5f) : spec.horizonSide, zenith = wet ? spec.wetZenith : spec.zenith;
+    SeaLight sea{};
+    auto unpack = [](RGB c, float (&to)[3]) {
+        to[0] = float(c.r) / 255.0f;
+        to[1] = float(c.g) / 255.0f;
+        to[2] = float(c.b) / 255.0f;
+    };
+    unpack(zenith, sea.zenith);
+    unpack(hSun, sea.horizonSun);
+    unpack(hSide, sea.horizonSide);
+    unpack(hOpp, sea.horizonOpp);
+    const float ambient[3] = { float(wet ? spec.wetAmbR : spec.ambR) / 100.0f, float(wet ? spec.wetAmbG : spec.ambG) / 100.0f,
+                               float(wet ? spec.wetAmbB : spec.ambB) / 100.0f };
+    auto lit = [&](const float (&colour)[3], float (&to)[3]) {
+        const float grey = 0.299f * colour[0] + 0.587f * colour[1] + 0.114f * colour[2];
+        for (int k = 0; k < 3; ++k)
+            to[k] = (wet ? colour[k] + (grey - colour[k]) * kGreyed : colour[k]) * ambient[k];
+    };
+    lit(kDeep, sea.deep);
+    lit(kShallow, sea.shallow);
+    lit(kFoam, sea.foam);
+    celestialUnitDir(spec, sea.lightDir);
+    const bool shines = !wet && spec.hasCelestial;
+    for (int k = 0; k < 3; ++k)
+        sea.sun[k] = !shines ? 0.0f : spec.isSun ? spec.glareTint[k] : 0.35f;
+    return sea;
 }
 
 void flushTimeOfDayBackdrop()

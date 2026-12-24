@@ -1,4 +1,5 @@
 #include <lib/winapp.h>
+#include "native_suspension.h"
 #include "native_thrash.h"
 #include "native_car_skins.h"
 #include "native_time_of_day.h"
@@ -186,6 +187,27 @@ void dimShadow(win32::WinApplication* app, win32::ThrashVertex (&v)[4])
     {
         const x86::reg32 alpha = corner.color >> 24;
         corner.color = (corner.color & 0x00ffffffu) | x86::reg32(std::lround(float(alpha) * scale)) << 24;
+    }
+}
+
+/* Port: the dark patches under a car's tyres (native_suspension.cpp), each the
+ * shadow's own picture made small: its corners take the shadow's s and t, and
+ * the depth and 1/w of where they lie.  `shadow` is the quad before it is
+ * stretched away from the sun, `patch` one corner after another as its own. */
+void tyrePatch(const win32::ThrashVertex (&shadow)[4], const ShadowPatches::Patch& patch, float zScale,
+               win32::ThrashVertex (&out)[4])
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const float oow = 1.0f / patch.corner[i].z;
+        out[i] = shadow[i];
+        out[i].x = patch.corner[i].x;
+        out[i].y = patch.corner[i].y;
+        out[i].z = patch.corner[i].z * zScale;
+        out[i].u = shadow[i].u / shadow[i].oow * oow;
+        out[i].v = shadow[i].v / shadow[i].oow * oow;
+        out[i].oow = oow;
+        out[i].color = (shadow[i].color & 0x00ffffffu) | patch.alpha << 24;
     }
 }
 
@@ -433,13 +455,24 @@ struct Vertices
             batch(b, v[1]);
             batch(c, v[2]);
             batch(d, v[3]);
+            const ShadowPatches* patches = nullptr;
+            win32::ThrashVertex shadow[4];
             if (direct->drawingShadow())
             {
+                patches = carShadowPatches(std::min({ a, b, c, d }));
+                if (patches)
+                    std::copy(v, v + 4, shadow);
                 dimShadow(app, v);
                 stretchShadow(app, v);
             }
             batch(v[0], v[1], v[2]);
             batch(v[2], v[3], v[0]);
+            for (int i = 0; patches && i < patches->count; ++i)
+            {
+                tyrePatch(shadow, patches->patch[i], zScale, v);
+                batch(v[0], v[1], v[2]);
+                batch(v[2], v[3], v[0]);
+            }
             return true;
         }
         const win32::GrVertex va = (*this)(a), vb = (*this)(b), vc = (*this)(c), vd = (*this)(d);

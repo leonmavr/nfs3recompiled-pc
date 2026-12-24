@@ -18,10 +18,16 @@ namespace nfs3hp
 /* One of a car's exhausts, as the marking tool put it (tools/car_exhausts.py,
  * or the editor's "Mark exhausts..."): in the car model's own space, metres --
  * x to the car's right, y up, z forward, the rear at the smallest z -- with the
- * pipe's radius. */
+ * pipe's radius, and the way it blows (`aim`, of length 1): straight back, unless
+ * the file says otherwise -- an engine's intakes through the hood spit ahead. */
 struct ExhaustTip
 {
     float x, y, z, radius;
+    float aim[3] = { 0.0f, 0.0f, -1.0f };
+
+    /* Out of a pipe at the rear, whose light falls on the road under it; a flame
+     * thrown ahead burns above the hood, which keeps its light off the road. */
+    bool lightsRoad() const { return aim[2] <= 0.0f; }
 };
 
 /* A car's exhausts and the colour its flames burn (0 to 1 each), read from the

@@ -323,6 +323,27 @@ struct Thunder
 };
 Thunder s_thunder;
 
+/* A car into a lake (native_ground.cpp): a slap and the wash after it, then the
+ * bubbling while it goes down. */
+std::atomic<unsigned> s_splashCount{0};
+std::atomic<float> s_splashLevel{0.0f};
+struct Splash
+{
+    static constexpr float kLevel = 8000.0f, kSeconds = 2.4f;
+    std::uint32_t seed = 0x6d2b79f5u;
+    unsigned count = 0;
+    float at = -1.0f, level = 0.0f;
+    float low[2] = {}, wash[2] = {}, gurgle[2] = {}, gurgleLow[2] = {}, bubble = 0.0f, bubbleTo = 0.0f, bubbleLeft = 0.0f;
+    float noise()
+    {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return float(seed >> 8) / 8388608.0f - 1.0f;
+    }
+};
+Splash s_splash;
+
 /* The nitro's own sounds, where there are files for them: nitro_ignition.wav
  * plays once as the bottle lights, nitro_loop.wav loops for as long as it burns
  * (its level eased with the burn, as the hiss's is).  Read from the game
@@ -2054,6 +2075,58 @@ struct Mixer
         }
     }
 
+    /* A splash (s_splash, above) into the block. */
+    void addSplash(u32 frames, u32 accumulator)
+    {
+        Splash& w = s_splash;
+        const unsigned count = s_splashCount.load(std::memory_order_acquire);
+        if (count != w.count)
+        {
+            w.count = count;
+            w.at = 0.0f;
+            w.level = s_splashLevel.load(std::memory_order_relaxed);
+        }
+        if (w.at < 0.0f)
+            return;
+        const float rate = float(SDL_max(gameSoundRate(), 8000)), step = 1.0f / rate;
+        const float k1 = 1.0f - std::exp(-6.2832f * 420.0f / rate);
+        const float f = 2.0f * std::sin(3.14159265f * 310.0f / rate);
+        for (u32 k = 0; k < frames; ++k)
+        {
+            if (w.at >= Splash::kSeconds)
+            {
+                w.at = -1.0f;
+                break;
+            }
+            // The wash falls from bright to dull as it dies.
+            const float k2 = 1.0f - std::exp(-6.2832f * (900.0f + 4200.0f * std::exp(-w.at * 2.2f)) / rate);
+            const float in = SDL_min(1.0f, w.at / 0.012f);
+            const float slap = in * std::exp(-w.at / 0.09f), wash = in * std::exp(-w.at / 0.55f);
+            const float down = SDL_min(1.0f, w.at / 0.5f) * SDL_min(1.0f, (Splash::kSeconds - w.at) / 0.6f);
+            if ((w.bubbleLeft -= step) <= 0.0f)
+            {
+                w.bubbleTo = SDL_max(0.0f, w.noise());
+                w.bubbleLeft = 0.03f + 0.06f * (w.noise() + 1.0f) * 0.5f;
+            }
+            w.bubble += (w.bubbleTo - w.bubble) * step / 0.012f;
+            float out[2];
+            for (int side = 0; side < 2; ++side)
+            {
+                const float n = w.noise();
+                w.low[side] += (n - w.low[side]) * k1;
+                w.wash[side] += (n - w.wash[side]) * k2;
+                const float high = n - w.gurgleLow[side] - 0.35f * w.gurgle[side];
+                w.gurgle[side] += f * high;
+                w.gurgleLow[side] += f * w.gurgle[side];
+                out[side] = Splash::kLevel * w.level * (3.2f * slap * w.low[side] + 1.1f * wash * w.wash[side] + 0.45f * down * w.bubble * w.gurgle[side]);
+            }
+            w.at += step;
+            const u32 at = accumulator + ((k << (r8(kShift) & 31)) << 2);
+            w16(at, u16(saturate(i32(s16(at)) + i32(out[0]))));
+            w16(at + 2, u16(saturate(i32(s16(at + 2)) + i32(out[1]))));
+        }
+    }
+
     /* sub_5006f8: one block of at most 256 frames. */
     void block(u32 target, u32 frames)
     {
@@ -2084,6 +2157,7 @@ struct Mixer
             addWind(frames, accumulator);
             addNitro(frames, accumulator);
             addThunder(frames, accumulator);
+            addSplash(frames, accumulator);
             addCarRev(frames, accumulator);
         }
         beforeOutput(frames, accumulator);
@@ -2299,6 +2373,13 @@ void thunderSound(unsigned strikes, float level, float seconds, float crack, flo
     s_thunderCrack.store(SDL_clamp(crack, 0.0f, 1.0f), std::memory_order_relaxed);
     s_thunderPan.store(pan, std::memory_order_relaxed);
     s_thunderCount.store(strikes, std::memory_order_release);
+}
+
+/* The player's car into a lake (native_ground.cpp): how hard, 1 at a good speed. */
+void splashSound(float strength)
+{
+    s_splashLevel.store(SDL_clamp(strength, 0.0f, 1.6f), std::memory_order_relaxed);
+    s_splashCount.fetch_add(1, std::memory_order_release);
 }
 
 /* How hard the nitro burns, 0 to 1, and how many times it has lit: from the

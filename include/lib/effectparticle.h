@@ -14,7 +14,7 @@ struct EffectParticle
     enum Type
     {
         Grain = 0, Puff = 1, Spark = 2, Blade = 3, Spike = 4, Streak = 5, Flame = 6, Glow = 7, Smoke = 8,
-        Droplet = 9, Flake = 10, Frost = 12, Leaf = 13   // 11 was BrakeGlow, removed
+        Droplet = 9, Flake = 10, Frost = 12, Leaf = 13, Shard = 14   // 11 was BrakeGlow, removed
     };
     float x, y;         // the centre, in the picture's pixels
     float tx, ty;       // a spark's, a drop's, a flake's: where it was a moment ago; a leaf's: the cosine of its

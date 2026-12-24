@@ -3,6 +3,10 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_suspension.py): defined in native_suspension.cpp.
+float carRide(win32::WinApplication* app, x86::reg32 car, float lift);
+float carShadowRaise(win32::WinApplication* app, x86::reg32 car, x86::reg32 view);
+void noteCarShadow(win32::WinApplication* app, x86::reg32 vertices, x86::reg32 car, x86::reg32 view);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
 bool carTextures(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
@@ -57424,7 +57428,7 @@ L_0x004b83fd:
     {  // x87 stack in locals (codegen/fpu_stack.py)
     x86::Float fpu12 = x86::Float(app->getMemory<float>(cpu.ebp + x86::reg32(-42) /* -0x2a */ + cpu.eax * 4));
     // 004b840a  d805c0ff5300           +fadd dword ptr [0x53ffc0]
-    x86::Float fpu13 = cpu.fpu.add(fpu12, x86::Float(app->getMemory<float>(x86::reg32(5504960) /* 0x53ffc0 */)));
+    x86::Float fpu13 = cpu.fpu.add(fpu12, x86::Float(carShadowRaise(app, app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(122)), app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(114))) /* port, was [0x53ffc0] */));
     // 004b8410  42                     +inc edx
     {
         x86::reg32& tmp = cpu.edx;
@@ -58063,6 +58067,7 @@ L_0x004b8686:
     // 004b86d7  8b455e                 -mov eax, dword ptr [ebp + 0x5e]
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(94) /* 0x5e */);
     // 004b86da  c74070ffffff6f         -mov dword ptr [eax + 0x70], 0x6fffffff
+    noteCarShadow(app, cpu.eax, app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(122)), app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(114))); /* port: the patches under its tyres */
     app->getMemory<x86::reg32>(cpu.eax + x86::reg32(112) /* 0x70 */) = 1879048191 /*0x6fffffff*/;
     // 004b86e1  8b455e                 -mov eax, dword ptr [ebp + 0x5e]
     cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(94) /* 0x5e */);

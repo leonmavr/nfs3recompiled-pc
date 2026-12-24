@@ -154,7 +154,8 @@ def read_marks(folder):
     if not path.exists():
         return [], None
     data = json.loads(path.read_text())
-    marks = [dict(x=float(e["x"]), y=float(e["y"]), z=float(e["z"]), radius=float(e["radius"]))
+    marks = [dict(x=float(e["x"]), y=float(e["y"]), z=float(e["z"]), radius=float(e["radius"]),
+                  **({"aim": e["aim"]} if "aim" in e else {}))      # the way it blows: kept, not edited here
              for e in data.get("exhausts", [])]
     return marks, data.get("flame")
 
@@ -168,7 +169,8 @@ def write_marks(folder, marks, flame=None):
                  "z forward; radius in metres. \"flame\" is the colour the flames burn, \"#f2380a\" "
                  "where it is left out. Written by tools/car_exhausts.py.",
         "exhausts": [{"x": round(m["x"], 4), "y": round(m["y"], 4), "z": round(m["z"], 4),
-                      "radius": round(m["radius"], 4)} for m in marks],
+                      "radius": round(m["radius"], 4), **({"aim": m["aim"]} if "aim" in m else {})}
+                     for m in marks],
     }
     if flame:
         data["flame"] = flame

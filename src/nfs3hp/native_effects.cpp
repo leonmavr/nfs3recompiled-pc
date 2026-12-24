@@ -58,6 +58,7 @@ x86::reg32 asBits(float value)
 }  // namespace
 
 bool crashHit(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);   // native_crash.cpp
+bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);   // native_ground.cpp
 
 /* Walls a car glances off instead of sticking to (NFS_WALL_SLIDE).
  *
@@ -205,12 +206,16 @@ constexpr float kAcrossCos = 0.34f;           // |normal . sideways| under this:
 constexpr float kSideBand = 2.0f;             // m off the road's middle, the corner, at least
 constexpr float kAlongSin = 0.64f;            // |velocity . sideways| / speed under this: going along the road (40 degrees)
 constexpr float kAlongSpeed = 5.0f;           // m/s, at least
+constexpr float kUnderCar = 0.6f;             // of the normal's length, its height: more is a surface under the car, not a wall
+constexpr float kEdgePush = 0.35f;            // m at most a tick, back over the driven ground's edge
 constexpr float kStepPush = 0.04f;            // m the car is set aside a tick of contact (2.6 m/s at 64 a second)
 }  // namespace
 
 /* sub_42ee10 (eax: the car, edx: the corner, ebx: the normal, ecx: the point
  * on the wall; all three float vectors in sub_4304b0's frame): the normal and
  * the point remade for a slice's step (above); the game's code runs on. */
+bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], float out[2], float& deep);   // native_ground.cpp
+
 bool wallContact(win32::WinApplication* app, x86::CPU& cpu)
 {
     const x86::reg32 car = cpu.eax;
@@ -225,6 +230,30 @@ bool wallContact(win32::WinApplication* app, x86::CPU& cpu)
     const float rLength = SDL_sqrtf(rx * rx + rz * rz);
     float nx = f(normal), nz = f(normal + 8);
     const float nLength = SDL_sqrtf(nx * nx + nz * nz);
+    /* A surface under the car: its body on the road at a dip or out of a jump, the car still
+     * noted from a wall's test that found none.  On a slope that normal leans along the road and
+     * was made a wall's, across it: a car landing at speed was stopped or spun (2026-12-24). */
+    if (SDL_fabsf(f(normal + 4)) > kUnderCar * SDL_sqrtf(nLength * nLength + f(normal + 4) * f(normal + 4)))
+    {
+        s_wallCar = 0;
+        return false;
+    }
+    // A track whose walls are its driven ground's edges: that line (native_ground.cpp).
+    {
+        const float at[3] = { f(corner), f(corner + 4), f(corner + 8) };
+        float out[2], deep = 0.0f;
+        if (groundEdge(app, car, at, out, deep))
+        {
+            const float push = SDL_clamp(deep, kStepPush * 0.5f, kEdgePush);
+            put(normal, out[0]);
+            put(normal + 4, 0.0f);
+            put(normal + 8, out[1]);
+            put(point, at[0] + out[0] * push);
+            put(point + 4, at[1]);
+            put(point + 8, at[2] + out[1] * push);
+            return false;
+        }
+    }
     if (rLength < 0.5f || nLength < 1e-4f)
         return false;
     rx /= rLength;
@@ -333,6 +362,8 @@ bool collisionEffects(win32::WinApplication* app, x86::CPU& cpu)
 {
     if (!crashHit(app, cpu, cpu.eax))
         return true;  // the game stopped in the port's crash sound
+    if (!lakeStep(app, cpu, cpu.eax))
+        return true;  // the game stopped putting a car out of a lake
     if (!skidPedals(app, cpu, cpu.eax))
         return true;  // the game stopped laying the port's tyre mark
     const float sparks = sparkSetting();
@@ -857,8 +888,11 @@ void smoothFrameDone(win32::WinApplication* app)
     s_smoothCameraCount = 0;
 }
 
+void lakeCamera(win32::WinApplication* app, x86::reg32 camera);   // native_ground.cpp
+
 bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
 {
+    lakeCamera(app, cpu.eax);   // over the water, when the car goes into it
     const float most = pullSetting();
     const x86::reg32 camera = cpu.eax;
     const x86::reg32 view = camera - 8;

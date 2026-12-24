@@ -1260,6 +1260,7 @@ x86::reg32 takeArenaPeak();
 
 namespace nfs3hp { void windSpeed(float speed); }   // native_mixer.cpp
 namespace nfs3hp { void nitroSound(float burning, unsigned ignitions); }   // native_mixer.cpp
+namespace nfs3hp { void lakeGrade(float& red, float& green, float& blue, float& saturation, float& contrast); }   // native_ground.cpp
 namespace nfs3hp { void lightningTick(win32::WinApplication* app, bool stormy); }   // native_lightning.cpp
 
 namespace
@@ -2785,6 +2786,7 @@ void colourGradeTick(win32::WinApplication* app)
             grade.saturation *= 0.9f;
             grade.contrast *= 0.97f;
         }
+        nfs3hp::lakeGrade(grade.red, grade.green, grade.blue, grade.saturation, grade.contrast);   // under a lake
     }
     win32::glide2x::nightLiftScale(nfs3hp::timeOfDayNightLiftScale(app));
     win32::glide2x::raceView(nfs3hp::raceIsRunning());
