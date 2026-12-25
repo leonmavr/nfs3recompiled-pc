@@ -12,7 +12,14 @@ Poly Haven (polyhaven.com), CC0 -- public domain, no attribution required:
 - forest_leaves_03_diff_2k.jpg -- https://polyhaven.com/a/forest_leaves_03 (the fallen leaves on Hometown's road)
 - snow_02_diff_2k.jpg -- https://polyhaven.com/a/snow_02 (the snow of Country Woods and The Summit)
 - marble_cliff_01, _02, _04, _05, _06 (diff and disp, 2k) -- https://polyhaven.com/a/marble_cliff_01 and so on (Raceway #2's rock and ice, tools/make_canyon_textures.py)
+- cliff_side (diff and disp, 2k) -- https://polyhaven.com/a/cliff_side, marble_cliff_03 (diff and disp) -- https://polyhaven.com/a/marble_cliff_03 (Raceway #3's rock, tools/make_desert_textures.py)
+- gravelly_sand_diff_2k.jpg -- https://polyhaven.com/a/gravelly_sand, sandy_gravel_02_diff_2k.jpg -- https://polyhaven.com/a/sandy_gravel_02, forrest_ground_03_diff_2k.jpg -- https://polyhaven.com/a/forrest_ground_03 (Raceway #3's ground)
+- concrete_wall_008_diff_2k.jpg -- https://polyhaven.com/a/concrete_wall_008 (Raceway #3's arched bridge)
+- pine_tree_01_twig_diff, _twig_alpha, _bark_diff (2k) -- https://polyhaven.com/a/pine_tree_01 (the needles and bark of Raceway #3's pines, tools/make_pines.py)
 - wood_planks_diff_2k.jpg -- https://polyhaven.com/a/wood_planks (the grain of Hometown's tunnel planks)
+
+`pine_*_card.png` and `arch_bridge_card.png` are pictures of the port's own models (tools/make_pines.py,
+tools/make_arch_bridge.py): what the game's own card shows where the model is too far off.
 
 The palm trees' sprites (assets/palms/) are rendered from "Free palm treeZ v3" by
 Nobiax / Yughues, CC0 -- https://opengameart.org/node/6731 (see assets/palms/README.md).

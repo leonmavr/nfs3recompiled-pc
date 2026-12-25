@@ -4,6 +4,7 @@
 #include <lib/winapp.h>
 #include <winapi/types.h>
 #include <lib/memmap.h>
+#include <functional>
 #include <vector>
 
 struct SDL_Renderer;
@@ -128,6 +129,10 @@ private:
     int             m_blitContrastUniform;
     /* The race picture's sharpening on its way to the window (NFS_SHARPEN):
      * set by ThrashRenderer for each frame, 0 for a menu or a movie. */
+    /* Drawn over the picture on the window itself, by its rectangle (x, y from
+     * the bottom, w, h), before the next swap; once (ThrashRenderer's career
+     * layer: a menu's picture is 640 x 480, and lettering in it blurs). */
+    std::function<void(int, int, int, int)> m_overWindow;
     float           m_sharpen = 0.0f;
     int             m_blitSharpenUniform = -1;
     unsigned int    m_blitVertexArray;

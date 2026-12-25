@@ -80,6 +80,7 @@ namespace nfs3hp
 void wallForget();   // native_effects.cpp: a hit not the walls'
 void groundBoxes(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& walls);   // native_ground.cpp
 int groundSmash(win32::WinApplication* app, x86::reg32 global);
+bool groundKeeps(win32::WinApplication* app, float x, float z);
 void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board);   // native_particles.cpp
 
 namespace
@@ -699,6 +700,8 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
             }
             const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
             if (length <= 0.0f || std::fabs(normal[1]) > kWall.steepest * length || piece.high - piece.low < kind.least)
+                continue;
+            if (groundKeeps(app, piece.x, piece.z))
                 continue;
             // Inside the road's walls, at the height a car is at, by the nearest node.
             const x86::sreg32 node = nearestNode(app, piece.x, piece.z);

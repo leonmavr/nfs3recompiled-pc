@@ -1,0 +1,93 @@
+{
+  "name": "Raceway #3",
+  "base": 5,
+  "length_m": 9400,
+  "blocks": 196,
+  "seed": 33,
+  "road": {"half": 6.5, "shoulder": 4.0, "least_radius": 46.0},
+  "_path": "x, y in the doodle's pixels (y down), height in metres; the first point is the start line",
+  "path": [
+    [280,445,22],[262,444],[250,436],[247,415],[246,398],[236,389],[205,391,24],[180,385],[150,368],[122,352],[108,338],[107,318],[118,300],[140,289,27],
+    [165,284],[182,268],[186,245,30],[187,222],[187,200,30],[186,170],[183,140],[176,115],[163,90],[142,66],[125,46,34],[116,26],[125,11],[150,6],[174,9],[190,28],[205,49,31],[235,71],
+    [270,88],[305,99],[340,105,27],[365,104],[388,90],[408,72],[425,60,29],[445,54],[477,53,30],[510,53],[530,57],[548,70],[562,92],[575,113,44],
+    [595,136],[612,165],[626,200,70],[640,235],[650,262,84],[657,300],[661,345,96],[666,385],[670,415],[668,440,82],[655,462],[630,472],[598,475,62],[568,470],[545,450],[535,428,56],[541,400],
+    [553,375],[559,345,62],[552,312],[532,294],[508,290],[482,302,54],[464,324],[463,350],[474,380,40],[475,405],[462,425],[438,437,26],[405,441],[373,443,23],[340,445],[305,445]
+  ],
+  "_gaps": "at: the middle of a jump over the canyon, in the doodle's pixels; height: its ramps', metres; deep: the canyon under it; river: water at its bottom",
+  "gaps": [
+    {"at":[477,53],"height":4.0,"deep":40,"river":true},
+    {"at":[373,443],"height":4.0,"deep":38,"river":true}
+  ],
+  "_bridge": "from, to: level and straight; deep: the canyon under it; open: it runs on into the valleys either side; closed: the end of a side that a ridge still closes",
+  "bridge": {"from":[186,276],"to":[187,190],"deep":43,"open":true,"closed":{"left":"to","right":"from"}},
+  "_splits": "from: where the road divides; side: the way the second road goes; blocks: how long it is till they join (3 at each end in the open, the rest through the rock); offset: how far apart the two roads run, metres",
+  "splits": [
+    {"from":[186,176],"side":"left","blocks":12,"offset":44},
+    {"from":[592,131],"side":"left","blocks":11,"offset":46},
+    {"from":[648,255],"side":"right","blocks":12,"offset":46}
+  ],
+  "_streams": "at: where a stream crosses the road; side: where it falls from the cliff; falls: 1 or 2",
+  "streams": [
+    {"at":[340,105],"side":"left","falls":1},
+    {"at":[598,475],"side":"right","falls":2}
+  ],
+  "_sanded": "where sand is driven right over the road: 4 all but the wheels' ruts, 5 all of it",
+  "sanded": [
+    {"from":[540,65],"to":[572,108],"depth":4},
+    {"from":[541,400],"to":[559,345],"depth":5},
+    {"from":[463,350],"to":[475,400],"depth":5},
+    {"from":[205,391],"to":[150,368],"depth":4}
+  ],
+  "_stretches": "from, to: the doodle point each starts and ends nearest to; left/right: cliff, mesa, slope, bank, ledge, open, verge; a later stretch goes over an earlier one, a side at a time; reach: how far a side runs out, metres",
+  "stretches": [
+    {"from":[373,443],"to":[262,444],"left":"open","right":"slope"},
+    {"from":[262,444],"to":[236,389],"left":"mesa","right":"slope"},
+    {"from":[236,389],"to":[150,368],"left":"slope","right":"verge"},
+    {"from":[150,368],"to":[107,318],"left":"open","right":"cliff"},
+    {"from":[107,318],"to":[165,284],"left":"mesa","right":"slope"},
+    {"from":[165,284],"to":[187,190],"left":"cliff","right":"cliff"},
+    {"from":[187,190],"to":[116,26],"left":"cliff","right":"cliff"},
+    {"from":[116,26],"to":[205,49],"left":"slope","right":"verge"},
+    {"from":[205,49],"to":[305,99],"left":"mesa","right":"open"},
+    {"from":[305,99],"to":[388,90],"left":"cliff","right":"slope"},
+    {"from":[388,90],"to":[477,53],"left":"slope","right":"mesa"},
+    {"from":[477,53],"to":[562,92],"left":"mesa","right":"verge"},
+    {"from":[562,92],"to":[595,136],"left":"cliff","right":"ledge"},
+    {"from":[595,136],"to":[670,415],"left":"cliff","right":"cliff"},
+    {"from":[670,415],"to":[655,462],"left":"ledge","right":"cliff"},
+    {"from":[655,462],"to":[545,450],"left":"slope","right":"cliff"},
+    {"from":[545,450],"to":[553,375],"left":"cliff","right":"verge"},
+    {"from":[553,375],"to":[532,294],"left":"open","right":"mesa"},
+    {"from":[532,294],"to":[464,324],"left":"mesa","right":"ledge"},
+    {"from":[464,324],"to":[475,405],"left":"verge","right":"mesa"},
+    {"from":[475,405],"to":[373,443],"left":"cliff","right":"open"}
+  ],
+  "_places": "slices from, to, side, kind: over the stretches, where a place asks for more than one of the doodle's points can say",
+  "places": [
+    [128,146,"right","slope"], [190,250,"left","vista"], [297,316,"right","vista"], [405,482,"left","runoff"],
+    [573,618,"right","vista"], [768,850,"left","terrace"], [1386,1430,"left","town"]
+  ],
+  "_mists": "a valley's mist: the middle of an ellipse of ground (x, z), half its length and width, the way it lies (degrees), its ground's height, how thick, metres it thins by e over upwards",
+  "mists": [[-90,1130,330,190,38,-9,0.0013,12], [-610,850,270,130,-8,-13,0.0017,12]],
+  "_props": "folder: of the track's own models (assets/objects); arch: the slice a rock arch stands over",
+  "props": {"folder":"raceway_3","arch":136,
+    "town":{"at":1408,"side":"left"},
+    "ruins":{"side":"left",
+      "at":[["stela",774,7,0],["doorway",781,8,-6],["colonnade",790,9,3],["pyramid",801,12,0],["stela",809,6,8],["kiva",815,10,0],["doorway",823,9,8],["colonnade",832,10,-4],["stela",838,7,-10],["doorway",844,10,0]],
+      "torches":[[771,2.2,0],[777,2.2,0],[785,2.2,0],[795,2.2,0],[799,2.6,2],[802,2.6,2],[811,2.2,0],[819,2.2,0],[827,2.2,0],[836,2.2,0],[842,2.2,0]]},
+    "skulls":{"seed":3,"at":[[1546,"left"],[1549,"right"],[1555,"left"],[1558,"right"],[1562,"left"],[1565,"right"],[6,"right"],[9,"left"],[14,"left"],[17,"right"],[23,"left"],[29,"right"],[36,"left"],[41,"right"],[50,"left"],[57,"right"]]}},
+  "_backdrops": "the land past the road's (tools/desert_backdrop.py), in the world's metres: from, to: its corners; valleys: a line of x, z, its floor's height, half: how far each side of each of its points the floor goes, floor: a ring that is all floor; rocks: rings of tall rock, high: metres over the land there",
+  "backdrops": [
+    {"name":"west","climate":"med","from":[-1200,260],"to":[960,2160],"cell":4.0,
+     "valleys":[
+       {"stream":true,"line":[[258,1352,22.5],[250,1300,19],[196,1250,7],[60,1185,-3],[-80,1085,-7],[-230,985,-10],[-400,915,-12],[-500,880,-13],[-620,810,-14],[-720,790,-14],[-810,850,-12],[-860,960,-8],[-880,1080,0]],
+        "half":[8,9,14,34,46,52,60,52,44,36,28,20,14],"floor":[[-40,1440],[150,1405],[215,1390],[170,1262],[-100,1060],[-330,860],[-394,880],[-394,1050],[-300,1130]]},
+       {"line":[[-560,740,-14],[-660,745,-14],[-740,700,-10]],"half":[42,46,22]}],
+     "rocks":[
+       {"high":62,"ring":[[-606, 1763], [-497, 1777], [-422, 1613], [-327, 1498], [-177, 1443], [-82, 1409], [-122, 1300], [-252, 1232], [-306, 1300], [-422, 1450], [-504, 1586]]},
+       {"high":66,"ring":[[-361, 1954], [-265, 1988], [-102, 1920], [54, 1804], [102, 1681], [68, 1600], [-54, 1620], [-177, 1688], [-272, 1790], [-347, 1865]]},
+       {"high":64,"ring":[[313, 1613], [381, 1756], [531, 1865], [701, 1892], [735, 1804], [626, 1736], [476, 1668], [395, 1586]]}]},
+    {"name":"east","climate":"dry","from":[1120,-660],"to":[1620,-130],"cell":3.5,
+     "valleys":[{"stream":true,"line":[[1357,-216,56.2],[1352,-252,54.6],[1334,-292,52.5],[1336,-340,50],[1362,-392,47],[1368,-450,43],[1338,-520,39],[1296,-600,35]],"half":[9,9,9,10,11,12,12,12],"foot":0.4,"wander":0.3}],"rocks":[]}
+  ]
+}

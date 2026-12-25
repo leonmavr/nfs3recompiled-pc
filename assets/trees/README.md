@@ -30,3 +30,8 @@ game's flat billboards (`src/lib/thrashmodels.cpp`, TECHNICAL.md "3D trees"), ma
   and `tools/make_fence_pictures.py`.
 - `lodge_*.mesh`, `lodge_*.png`: Glacier Village's houses (Raceway #2), OpenGameArt's CC0 medieval houses 75519, 75861,
   75862 and 75864 under snow, by `tools/make_snow_lodges.py` (`row ... set` in `models.txt`: never turned).
+- `pine_umbrella`, `pine_aleppo`, `pine_young` (`.mesh`, `.png`): Raceway #3's Mediterranean pines, grown by
+  `tools/make_pines.py` with the needles and bark of Poly Haven's `pine_tree_01` (CC0); some 900 to 1100 triangles, a
+  third of them near by only, a flat card past 460 m.
+- `arch_bridge.mesh`, `arch_bridge.png`: Raceway #3's arched concrete bridge, one 48 m span (`row ... set`), modelled by
+  `tools/make_arch_bridge.py`; its concrete is Poly Haven's `concrete_wall_008` (CC0).

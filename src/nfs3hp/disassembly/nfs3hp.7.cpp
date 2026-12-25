@@ -3,12 +3,13 @@
 
 namespace nfs3hp
 {
-// Port (tools/apply_native_effects.py): defined in native_effects.cpp.
-bool groundWall(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_object_shapes.py): defined in native_objects.cpp.
 int objectTouch(win32::WinApplication* app, x86::reg32 ebp);
 bool objectsEveryTick();
+bool groundWalled(win32::WinApplication* app);
 void objectNeighbours(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);
+// Port (tools/apply_native_effects.py): defined in native_effects.cpp.
+bool groundWall(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_effects.py): defined in native_effects.cpp.
 bool wallContact(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_autorace.py): defined in native_autorace.cpp.
@@ -17916,7 +17917,7 @@ L_0x00431230:
     cpu.clear_co();
     cpu.set_szp(static_cast<x86::reg8>(app->getMemory<x86::reg8>(cpu.edx + x86::reg32(392) /* 0x188 */) & 128 /*0x80*/));
     // 00431237  7407                   -je 0x431240
-    if (cpu.flags.zf)
+    if (cpu.flags.zf && !groundWalled(app)) /* port: tools/apply_object_shapes.py */
     {
         goto L_0x00431240;
     }

@@ -46,7 +46,7 @@
     "amd7": {"engine": "Aston Martin 3.2 supercharged inline 6", "family": "i6_classic", "set": {"blower": 0.3, "order": 10, "muffler": 2300, "valves": 0.15, "boom": 0.42}},
     "amvq": {"engine": "Aston Martin 5.9 V12", "family": "v12_gt", "set": {"muffler": 2800, "rasp": 0.44, "boom": 0.48, "pops": 0.2}},
     "attc": {"engine": "Audi 1.8T 20V inline 4", "family": "i4_turbo", "set": {"muffler": 1800, "rasp": 0.28, "pops": 0.1, "dump": 0.35}},
-    "av6l": {"engine": "PRV 3.0 turbo V6 (Alpine A610 family)", "family": "v6_turbo", "set": {"muffler": 2700, "rough": 0.28}},
+    "av6l": {"engine": "PRV 2.5 turbo V6 (Alpine V6 Turbo Le Mans)", "family": "v6_turbo", "set": {"muffler": 2700, "rough": 0.28}},
     "b164": {"engine": "Bugatti 8.0 quad-turbo W16", "family": "v8_blown", "set": {"layout": "w16", "pulse": 62, "lope": 0, "blower": 0, "turbo": 0.6, "turbohz": 3600, "hiss": 0.42, "muffler": 2300, "rasp": 0.45, "body": 90, "pops": 0.2, "dump": 0.7, "banks": 0.45, "rough": 0.16}},
     "bcsl": {"engine": "BMW M30/M49 3.0 inline 6", "family": "i6_classic", "set": {"rasp": 0.5, "muffler": 3000, "intake": 0.62, "intakehz": 620}},
     "cadi": {"engine": "Cadillac 4.2 supercharged Northstar V8", "family": "v8_modern", "set": {"blower": 0.3, "order": 11, "muffler": 2000, "rasp": 0.32}},
@@ -86,7 +86,7 @@
     "knoc": {"engine": "Knockout's stand-in: taken as a V8", "family": "v8_modern"},
     "l037": {"engine": "Lancia-Abarth 2.1 supercharged inline 4", "family": "i4_rally", "set": {"turbo": 0, "dump": 0, "blower": 0.4, "order": 9}},
     "lcop": {"engine": "Lamborghini 5.7 V12 (pursuit Diablo SV)", "family": "v12", "set": {"muffler": 3600, "rasp": 0.56, "body": 140}},
-    "lexu": {"engine": "Toyota 1G-FE 2.0 inline 6 (IS200)", "family": "i6_classic", "set": {"muffler": 1800, "rasp": 0.25, "intake": 0.35, "valves": 0.12, "pops": 0.05, "rough": 0.1}},
+    "lexu": {"engine": "Toyota 3S-GE 2.0 VVT-i inline 4 (Altezza RS200)", "family": "i4_road", "set": {"pulse": 56, "muffler": 2500, "rasp": 0.36, "intake": 0.56, "intakehz": 740, "valves": 0.18, "body": 150}},
     "lgal": {"engine": "Lamborghini 5.0 V10, even firing", "family": "v10"},
     "lgt1": {"engine": "Lotus 3.5 twin-turbo V8 (Elise GT1)", "family": "v8_flat_turbo", "set": {"muffler": 4500, "gears": 0.3, "rasp": 0.65}},
     "lrgt": {"engine": "Lamborghini 6.0 race V12 (R-GT)", "family": "v12_race"},
@@ -104,6 +104,7 @@
     "peug": {"engine": "Peugeot XU9 J4 2.0 turbo inline 4 (206 WRC)", "family": "i4_rally"},
     "plem": {"engine": "Pontiac 400 V8", "family": "v8_muscle", "set": {"muffler": 1500, "rasp": 0.3, "lope": 0.2, "pops": 0.05, "intake": 0.35}},
     "pmf1": {"engine": "BMW S70/2 6.0 V12 (F1 GTR)", "family": "v12_race", "set": {"body": 165, "muffler": 5600}},
+    "r34g": {"engine": "Nissan RB26DETT 2.6 twin-turbo inline 6 (Skyline GT-R R34)", "family": "i6_classic", "set": {"pulse": 58, "rough": 0.18, "pipe": 2.0, "ring": 0.52, "muffler": 3200, "rasp": 0.54, "hiss": 0.3, "body": 128, "boom": 0.42, "intake": 0.44, "intakehz": 640, "valves": 0.15, "turbo": 0.55, "turbohz": 5200, "dump": 0.7, "pops": 0.42, "crack": 0.3, "offlevel": 0.6, "bass": 1}},
     "rx7a": {"engine": "Mazda 13B-REW twin-turbo 2-rotor", "family": "rotary"},
     "rx7r": {"engine": "Mazda 13B-REW twin-turbo 2-rotor", "family": "rotary", "set": {"muffler": 3400, "rasp": 0.62, "pops": 0.4}},
     "scig": {"engine": "Alfa Romeo 3.0 twin-turbo V6 (Scighera)", "family": "v6_turbo", "set": {"ring": 0.5, "muffler": 2900, "rasp": 0.5}},
@@ -118,7 +119,7 @@
     "vcop": {"engine": "Chevrolet LS1 5.7 V8 (pursuit Corvette)", "family": "v8_modern"},
     "vol2": {"engine": "Volkswagen 1.8T 20V inline 4", "family": "i4_turbo", "set": {"muffler": 1900, "rasp": 0.3, "pops": 0.15}},
     "walm": {"engine": "Chevrolet LS1 5.7 V8 (pace car)", "family": "v8_modern"},
-    "yenk": {"engine": "Chevrolet L72 427 V8, supercharged (Yenko S/C)", "family": "v8_muscle", "set": {"blower": 0.3, "order": 10, "lope": 0.6, "rasp": 0.58, "muffler": 2500, "intake": 0.5}},
+    "yenk": {"engine": "Chevrolet L72 427 V8 (Yenko S/C)", "family": "v8_muscle", "set": {"lope": 0.6, "rasp": 0.58, "muffler": 2500, "intake": 0.5}},
     "zonf": {"engine": "Mercedes-AMG M120 6.0 race V12 (Zonda R)", "family": "v12_race", "set": {"body": 150, "muffler": 6800}}
   }
 }

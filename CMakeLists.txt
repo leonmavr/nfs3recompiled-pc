@@ -282,6 +282,15 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/vinyls"
         COMMENT "Copying vinyl decal atlas beside nfs3hp"
         VERBATIM)
+    # The career's data, story and pictures (native_career_menu.cpp).
+    file(GLOB CAREER_FILES CONFIGURE_DEPENDS "${NFS_ROOT_DIR}/assets/career/*.txt" "${NFS_ROOT_DIR}/assets/career/*.png" "${NFS_ROOT_DIR}/assets/career/art/*")
+    set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${CAREER_FILES}")
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${NFS_ROOT_DIR}/assets/career"
+            "$<TARGET_FILE_DIR:nfs3hp>/assets/career"
+        COMMENT "Copying the career's data beside nfs3hp"
+        VERBATIM)
     set(MINIMAP_ATLAS "${NFS_ROOT_DIR}/assets/minimap/minimap-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${MINIMAP_ATLAS}")
     add_custom_command(TARGET nfs3hp POST_BUILD
@@ -311,6 +320,9 @@ if(NOT ANDROID)
         VERBATIM)
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/objects/objects.txt"
                  "${NFS_ROOT_DIR}/assets/objects/placements.txt")
+    if (EXISTS "${NFS_ROOT_DIR}/assets/objects/raceway_3/models.txt")   # tools/desert_props.py writes it last
+        set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/objects/raceway_3/models.txt")
+    endif()
     add_custom_command(TARGET nfs3hp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${NFS_ROOT_DIR}/assets/objects"

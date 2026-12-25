@@ -25,6 +25,9 @@ bool aiBrainOn();
  * Priority: UI slider / setAiDifficulty() -> NFS_AUTORACE_DIFFICULTY ->
  * NFS_DIFFICULTY env/ini -> guest [0x6fd4f0] (Beginner=0.15, Expert=0.75). */
 float aiDifficulty(win32::WinApplication* app = nullptr);
+/* Whether it was set on its own, and back to the game's Skill (a career race over). */
+bool aiDifficultySet();
+void forgetAiDifficulty();
 
 /* Set difficulty explicitly (UI slider or autorace). When `persist` is true,
  * writes NFS_DIFFICULTY to nfs3hp.ini and saves. */

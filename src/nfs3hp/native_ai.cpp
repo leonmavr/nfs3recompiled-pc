@@ -2721,6 +2721,7 @@ static void weigh(win32::WinApplication* app, x86::reg32 car, int i)
 }
 
 bool copBackupStep(win32::WinApplication* app, x86::CPU& cpu);   // native_backup.cpp
+bool careerHeld(x86::reg32 car);                                 // native_career_race.cpp
 
 bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
 {
@@ -2736,6 +2737,8 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
      * not for them -- a racer's flag in [+0x200] is 8 (sub_428700). */
     const bool racer = (app->getMemory<x86::reg8>(car + 0x200) & 8) != 0;
     weigh(app, car, i);
+    if (careerHeld(car))
+        return false;   // out of a career race (native_career_race.cpp)
     if (pursuitHolds(app, car))
         return false;   // a cop standing by its spike strip (native_pursuit.cpp)
     if (!networkRace(app))
@@ -2971,6 +2974,11 @@ int s_copsMade = 0;
 
 }  // namespace
 
+static x86::reg32 word0(win32::WinApplication* app, x86::reg32 at)
+{
+    return app->getMemory<x86::reg32>(at);
+}
+
 bool gridTrafficOn()
 {
     static const bool on = gridSetting("NFS_GRID_TRAFFIC");
@@ -2983,8 +2991,21 @@ bool pursuitGridOn()
     return on;
 }
 
+bool careerGrid(win32::WinApplication* app);                 // native_career_race.cpp
+x86::reg32 careerCopModel(int number);
+int careerOpponent(win32::WinApplication* app);
+bool careerHeld(x86::reg32 car);
+
+void gridOpponents(win32::WinApplication* app)
+{
+    if (word0(app, kRaceType) == 0)
+        careerGrid(app);
+}
+
 void gridTraffic(win32::WinApplication* app)
 {
+    if (word0(app, kRaceType) == 0 && careerGrid(app))
+        return;   // the career's races have their own
     auto word = [app](x86::reg32 address) -> decltype(auto) { return app->getMemory<x86::reg32>(address); };
     if (!gridTrafficOn() || networkRace(app) || word(kRaceType) != 0 || word(kOpponentNumber) != 2)
         return;
@@ -3002,6 +3023,9 @@ void backupGrid(win32::WinApplication* app);   // native_backup.cpp
 void pursuitGrid(win32::WinApplication* app)
 {
     backupGrid(app);   // the player a cop: its backup's cops (native_backup.cpp)
+    s_copsMade = 0;
+    if (word0(app, kRaceType) == 3 && word0(app, kPlayersCops) == 0 && careerGrid(app))
+        return;
     auto word = [app](x86::reg32 address) -> decltype(auto) { return app->getMemory<x86::reg32>(address); };
     if (!pursuitGridOn() || networkRace(app) || word(kRaceType) != 3 || word(kOpponentNumber) != 2)
         return;
@@ -3035,6 +3059,12 @@ void copModel(win32::WinApplication* app, x86::reg32 record)
 {
     if (backupCopModel(app, record))
         return;   // the player-cop's backup: the track's own car
+    if (const x86::reg32 model = careerCopModel(s_copsMade))
+    {
+        ++s_copsMade;
+        app->getMemory<x86::reg32>(record + 0x14) = model;   // the career's last run
+        return;
+    }
     if (!s_pursuitGrid)
         return;
     const int k = s_copsMade++;
@@ -3315,6 +3345,12 @@ bool drawBySubclass(win32::WinApplication* app, x86::CPU& cpu, int sub)
  * is the player's own; the rest are the game's draw. */
 bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu)
 {
+    if (const int place = careerOpponent(app); place >= 0)
+    {
+        cpu.eax = x86::reg32(place);
+        cpu.esp += 4;   // ret
+        return true;
+    }
     const int row = opponentSubclassRow(app->getMemory<x86::reg32>(kOpponentSetting));
     if (row >= 0 && drawBySubclass(app, cpu, row))
         return true;

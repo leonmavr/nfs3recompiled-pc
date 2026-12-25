@@ -1,0 +1,657 @@
+# The career's tracks and events, by tools/career_data.py; see CAREER.md for every key.
+# start and length are metres along the road (start from the start line, the way the track is numbered).
+
+[track Hometown]
+folder = trk000
+length = 5755
+
+[track Redrock Ridge]
+folder = trk001
+length = 8776
+
+[track Atlantica]
+folder = trk002
+length = 7982
+
+[track Rocky Pass]
+folder = trk003
+length = 8895
+
+[track Country Woods]
+folder = trk004
+length = 8397
+
+[track Lost Canyons]
+folder = trk005
+length = 10165
+
+[track Aquatica]
+folder = trk006
+length = 8629
+
+[track The Summit]
+folder = trk007
+length = 10335
+
+[track Empire City]
+folder = trk008
+length = 7368
+
+[track Mystic Peaks]
+folder = trk011
+length = 7310
+
+[track Raceway #2]
+folder = trk013
+length = 9918
+
+[event c1_circuit]
+chapter = 1
+type = circuit
+title = Home Roads
+track = Hometown
+start = 0
+length = 11510
+laps = 2
+hour = 16
+class = CC
+rivals = CC
+skill = 0.25
+prize = 8000
+fee = 960
+
+[event c1_sprint]
+chapter = 1
+type = sprint
+title = Woodland Run
+track = Country Woods
+start = 4020
+length = 3000
+laps = 0
+hour = 18
+class = CC
+rivals = CC
+skill = 0.25
+prize = 7200
+fee = 860
+
+[event c1_check]
+chapter = 1
+type = checkpoint
+title = Against the Clock
+track = Aquatica
+start = 6360
+length = 3000
+laps = 0
+hour = 12
+class = CC
+rivals = CC
+skill = 0.25
+prize = 6400
+fee = 770
+limit = 75
+splits = 17 16 13 16 13
+gates = 5
+
+[event c1_drag]
+chapter = 1
+type = drag
+title = Quarter Mile
+track = Atlantica
+start = 6007
+length = 400
+laps = 0
+hour = 23
+class = CC
+rivals = CC
+skill = 0.25
+prize = 6400
+fee = 770
+
+[event c1_police]
+chapter = 1
+type = pursuit
+title = Outrun the Law
+track = Hometown
+start = 2765
+length = 3000
+laps = 0
+hour = 21
+class = CC
+rivals = CC
+skill = 0.25
+prize = 8800
+fee = 1060
+backward = 1
+police = 2
+opponents = 1
+
+[event c1_test]
+chapter = 1
+type = line
+title = Not Your Line
+track = Country Woods
+start = 3880
+length = 2200
+laps = 0
+hour = 20
+class = CC
+rivals = CC
+skill = 0.25
+prize = 4800
+fee = 0
+backward = 1
+opponents = 3
+
+[event c1_boss1]
+chapter = 1
+type = duel
+title = Danny Reyes
+track = Country Woods
+start = 0
+length = 8397
+laps = 1
+hour = 22
+class = CC
+rivals = CC
+skill = 0.25
+prize = 8000
+fee = 0
+wet = 1
+rival = supr
+driver = Danny
+archetype = Drifter
+opponents = 1
+
+[event c1_boss2]
+chapter = 1
+type = duel
+title = Danny Reyes: The Return
+track = Aquatica
+start = 5640
+length = 3000
+laps = 0
+hour = 23
+class = CC
+rivals = CC
+skill = 0.25
+prize = 8000
+fee = 0
+backward = 1
+traffic = 1
+rival = supr
+driver = Danny
+archetype = Drifter
+prize_car = supr
+opponents = 1
+
+[event c2_circuit]
+chapter = 2
+type = circuit
+title = Desert Laps
+track = Redrock Ridge
+start = 0
+length = 8776
+laps = 1
+hour = 15
+class = BB
+rivals = BB
+skill = 0.45
+prize = 18000
+fee = 2160
+
+[event c2_sprint]
+chapter = 2
+type = sprint
+title = Rockfall
+track = Rocky Pass
+start = 300
+length = 3000
+laps = 0
+hour = 9
+class = BB
+rivals = BB
+skill = 0.45
+prize = 16200
+fee = 1940
+wet = 1
+
+[event c2_last]
+chapter = 2
+type = lastcar
+title = Last Car Out
+track = Atlantica
+start = 4200
+length = 4200
+laps = 0
+hour = 21
+class = BB
+rivals = BB
+skill = 0.45
+prize = 18000
+fee = 2160
+mirror = 1
+gates = 7
+
+[event c2_drag]
+chapter = 2
+type = drag
+title = City Strip
+track = Empire City
+start = 5429
+length = 400
+laps = 0
+hour = 23
+class = BB
+rivals = BB
+skill = 0.45
+prize = 14400
+fee = 1730
+
+[event c2_police]
+chapter = 2
+type = pursuit
+title = Uninvited Guests
+track = Redrock Ridge
+start = 644
+length = 4200
+laps = 0
+hour = 19
+class = BB
+rivals = BB
+skill = 0.45
+prize = 19800
+fee = 2380
+backward = 1
+police = 3
+opponents = 6
+
+[event c2_test]
+chapter = 2
+type = band
+title = Too Familiar
+track = Atlantica
+start = 0
+length = 15963
+laps = 2
+hour = 17
+class = BB
+rivals = BB
+skill = 0.45
+prize = 10800
+fee = 0
+band = 163.6
+opponents = 3
+
+[event c2_boss1]
+chapter = 2
+type = duel
+title = Rita Kowalski
+track = Redrock Ridge
+start = 8280
+length = 4200
+laps = 0
+hour = 18
+class = BB
+rivals = BB
+skill = 0.45
+prize = 18000
+fee = 0
+traffic = 1
+rival = gt5e
+driver = Rita
+archetype = Bully
+opponents = 1
+
+[event c2_boss2]
+chapter = 2
+type = duel
+title = Rita Kowalski: Paid in Full
+track = Rocky Pass
+start = 5160
+length = 4200
+laps = 0
+hour = 23
+class = BB
+rivals = BB
+skill = 0.45
+prize = 18000
+fee = 0
+rival = gt5e
+driver = Rita
+archetype = Bully
+prize_car = gt5e
+opponents = 1
+
+[event c3_circuit]
+chapter = 3
+type = circuit
+title = Cold Circuit
+track = Raceway #2
+start = 0
+length = 9918
+laps = 1
+hour = 10
+class = AA
+rivals = AA
+skill = 0.60
+prize = 40000
+fee = 4800
+
+[event c3_sprint]
+chapter = 3
+type = sprint
+title = Canyon Descent
+track = Lost Canyons
+start = 8880
+length = 4200
+laps = 0
+hour = 14
+class = AA
+rivals = AA
+skill = 0.60
+prize = 36000
+fee = 4320
+
+[event c3_check]
+chapter = 3
+type = checkpoint
+title = Thin Air
+track = Mystic Peaks
+start = 900
+length = 3000
+laps = 0
+hour = 7
+class = AA
+rivals = AA
+skill = 0.60
+prize = 32000
+fee = 3840
+wet = 1
+limit = 66
+splits = 14 14 13 11 13
+gates = 5
+
+[event c3_drag]
+chapter = 3
+type = drag
+title = Harbour Lights
+track = Atlantica
+start = 6447
+length = 400
+laps = 0
+hour = 22
+class = AA
+rivals = AA
+skill = 0.60
+prize = 32000
+fee = 3840
+wet = 1
+backward = 1
+
+[event c3_police]
+chapter = 3
+type = pursuit
+title = Mountain Hunt
+track = The Summit
+start = 4380
+length = 4200
+laps = 0
+hour = 20
+class = AA
+rivals = AA
+skill = 0.60
+prize = 44000
+fee = 5280
+police = 4
+opponents = 3
+
+[event c3_test]
+chapter = 3
+type = look
+title = Eyes on Him
+track = The Summit
+start = 0
+length = 10335
+laps = 1
+hour = 22
+class = AA
+rivals = AA
+skill = 0.60
+prize = 0
+fee = 0
+
+[event c3_boss1]
+chapter = 3
+type = duel
+title = Grizzly: Your Own Car
+track = The Summit
+start = 0
+length = 10335
+laps = 1
+hour = 2
+class = AA
+rivals = AA
+skill = 0.60
+prize = 40000
+fee = 0
+wet = 1
+rival = diab
+driver = Grizzly
+archetype = Bully
+opponents = 1
+
+[event c3_boss2]
+chapter = 3
+type = duel
+title = Grizzly: The Heavy
+track = Raceway #2
+start = 2322
+length = 4200
+laps = 0
+hour = 3
+class = AA
+rivals = AA
+skill = 0.60
+prize = 40000
+fee = 0
+backward = 1
+rival = cl63
+driver = Grizzly
+archetype = Bully
+prize_car = cl63
+opponents = 1
+
+[event c4_circuit]
+chapter = 4
+type = circuit
+title = Empire Laps
+track = Empire City
+start = 0
+length = 14736
+laps = 2
+hour = 20
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 90000
+fee = 10800
+mirror = 1
+
+[event c4_sprint]
+chapter = 4
+type = sprint
+title = Glass Tunnel
+track = Aquatica
+start = 671
+length = 4200
+laps = 0
+hour = 23
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 81000
+fee = 9720
+backward = 1
+
+[event c4_last]
+chapter = 4
+type = lastcar
+title = Nobody Waits
+track = Lost Canyons
+start = 7140
+length = 4200
+laps = 0
+hour = 5
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 90000
+fee = 10800
+backward = 1
+gates = 7
+
+[event c4_drag]
+chapter = 4
+type = drag
+title = The Long Light
+track = Empire City
+start = 5869
+length = 400
+laps = 0
+hour = 1
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 72000
+fee = 8640
+backward = 1
+
+[event c4_police]
+chapter = 4
+type = pursuit
+title = County Line
+track = Rocky Pass
+start = 6720
+length = 4200
+laps = 0
+hour = 22
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 99000
+fee = 11880
+backward = 1
+police = 5
+opponents = 3
+
+[event c4_cop]
+chapter = 4
+type = cop
+title = Badge for a Night
+track = Hometown
+start = 0
+length = 11510
+laps = 2
+hour = 22
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 108000
+fee = 0
+limit = 290
+arrests = 3
+if = sent
+replaces = c4_police
+
+[event c4_test]
+chapter = 4
+type = wreck
+title = Prove It
+track = Lost Canyons
+start = 0
+length = 10165
+laps = 1
+hour = 21
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 72000
+fee = 0
+opponents = 5
+wrecks = 3
+
+[event c4_boss1]
+chapter = 4
+type = duel
+title = Ray Dunning
+track = Empire City
+start = 0
+length = 7368
+laps = 1
+hour = 0
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 90000
+fee = 0
+rival = mac2
+driver = Ray
+archetype = Maniac
+opponents = 1
+
+[event c4_boss2]
+chapter = 4
+type = duel
+title = Ray Dunning: No Excuses
+track = The Summit
+start = 10320
+length = 4200
+laps = 0
+hour = 1
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 90000
+fee = 0
+backward = 1
+rival = zonf
+driver = Ray
+archetype = Maniac
+prize_car = zonf
+opponents = 1
+
+[event c4_escape]
+chapter = 4
+type = escape
+title = Captain Boyd
+track = Empire City
+start = 0
+length = 7368
+laps = 1
+hour = 3
+class = AAA
+rivals = AAA
+skill = 0.75
+prize = 180000
+fee = 0
+backward = 1
+limit = 147
+police = 6
+opponents = 0
+
+[event recovery]
+chapter = 0
+type = sprint
+title = Get It Back
+track = Hometown
+start = 1080
+length = 2200
+laps = 0
+hour = 22
+class = C
+rivals = C
+skill = 0.15
+prize = 4000
+fee = 0
+opponents = 3

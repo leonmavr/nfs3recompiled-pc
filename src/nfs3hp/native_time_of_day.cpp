@@ -179,14 +179,14 @@ constexpr TimeOfDaySpec kSpecs[kTimeOfDayHours] = {
       { 0.28f, 0.35f, 0.48f }, 18, 24, 34,
       0.88f, 0.96f, 1.13f, 0.92f, 1.02f, 0.48f, 0.35f },
 
-    // 06:00 - Cool Dawn / Early Sunrise (between 05:00 blue hour and 07:00 early morning)
-    { true, true, 90.0f, 6.0f, 360.0f, 0xffffdfb8u,
-      0.95f, { 1.00f, 0.84f, 0.66f },
-      { 36, 72, 138 }, { 222, 192, 162 }, { 122, 152, 190 }, { 64, 96, 152 }, { 44, 50, 56 }, { 60, 62, 68 }, { 126, 136, 152 },
-      { 0.84f, 0.86f, 0.94f }, 66, 74, 88,
+    // 06:00 - Blue Hour's end (clear light blue over everything, a warm sun low on the horizon, lights off)
+    { true, true, 90.0f, 6.0f, 460.0f, 0xffffa850u,
+      0.65f, { 1.00f, 0.64f, 0.30f },
+      { 26, 51, 105 }, { 210, 188, 182 }, { 83, 133, 195 }, { 38, 70, 124 }, { 26, 37, 54 }, { 18, 26, 40 }, { 79, 99, 118 },
+      { 0.62f, 0.76f, 0.94f }, 44, 59, 82,
       { 52, 62, 82 }, { 100, 108, 120 }, { 82, 92, 108 }, { 88, 94, 104 },
       { 0.46f, 0.50f, 0.58f }, 46, 52, 62,
-      0.96f, 0.99f, 1.06f, 0.98f, 1.01f, 0.78f, 0.0f },
+      0.90f, 1.06f, 1.34f, 0.92f, 1.02f, 0.60f, 0.0f },
 
     // 07:00 - Early Morning
     { true, true, 102.0f, 16.0f, 320.0f, 0xffffd898u,
@@ -1133,13 +1133,13 @@ void computeBackdropLighting(int hour, bool wet,
     }
     else if (hour == 6)
     {
-        // Cool dawn between blue hour and early morning: cool blue shadows with soft pale-gold sunrise.
-        ambientColor[0] = wet ? 0.16f : 0.16f;
-        ambientColor[1] = wet ? 0.18f : 0.21f;
-        ambientColor[2] = wet ? 0.24f : 0.34f;
-        sunColor[0] = wet ? 0.13f : 0.76f;
-        sunColor[1] = wet ? 0.14f : 0.68f;
-        sunColor[2] = wet ? 0.17f : 0.56f;
+        // The blue hour's end: clear blue hills, the low sun warm on their ridges alone.
+        ambientColor[0] = wet ? 0.16f : 0.12f;
+        ambientColor[1] = wet ? 0.18f : 0.18f;
+        ambientColor[2] = wet ? 0.24f : 0.32f;
+        sunColor[0] = wet ? 0.13f : 0.34f;
+        sunColor[1] = wet ? 0.14f : 0.36f;
+        sunColor[2] = wet ? 0.17f : 0.44f;
         rimColor[0] = 0.92f; rimColor[1] = 0.80f; rimColor[2] = 0.66f;
         rimStrength = wet ? 0.0f : 0.30f;
         fogDensity = wet ? 0.50f : 0.15f;
@@ -1364,9 +1364,9 @@ x86::reg32 timeOfDayHorizonVertexColor(win32::WinApplication* app)
     }
     else if (hour == 6)
     {
-        r = wet ? 0.46f : 0.72f;
-        g = wet ? 0.50f : 0.78f;
-        b = wet ? 0.58f : 0.90f;
+        r = wet ? 0.46f : 0.36f;
+        g = wet ? 0.50f : 0.52f;
+        b = wet ? 0.58f : 0.86f;
     }
     else if (hour == 18)
     {

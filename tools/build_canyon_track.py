@@ -1603,8 +1603,20 @@ class Canyon:
         self.backs = backs
         return out, holes
 
+    def more_eyes(self):
+        """Where else than along the road a track is looked at from."""
+        return []
+
+    def open_view(self, s):
+        """Which slices may see as far as they do: something else stands there for the land the game leaves out."""
+        return np.zeros(len(s), bool)
+
     def middle(self, b):
         return self.road.pos[(b * PER_BLOCK + 4) % self.road.n]
+
+    def told_middle(self, b):
+        """A block's middle as the game has it: one behind the view's plane is not drawn."""
+        return self.middle(b)
 
     def settle(self, say=print):
         """Raise the ridges until nothing past the sight distance shows; then each block's list."""
@@ -1617,11 +1629,13 @@ class Canyon:
             self.scenery()
             step = 2
             eyes = [(s, a, h) for s in range(0, n, step) for a, h in ((-.6 * rd.half[s], 1.3), (.6 * rd.half[s], 3.4))]
+            eyes = sorted(eyes + self.more_eyes(), key=lambda e: e[0] // PER_BLOCK)
             eyes += [((lip + k) % n, 0.0, 7.5) for lip in rd.lips for k in range(0, T.jump_air, 2)]   # a car in the air
             seen, holes = self.look(eyes)
             at = np.array([s // PER_BLOCK for s, _, _ in eyes])
             far = (apart[at] > T.sight) & (apart[at] < T.sight + T.beyond)
             leak = np.where(far, seen, 0)
+            leak[self.open_view(np.array([s for s, _, _ in eyes]))] = 0
             total = leak.sum(1)
             say(f"[LOOK] pass {turn}: {(total > T.leak).sum()} of {len(eyes)} views see land {T.sight:.0f} to {T.sight + T.beyond:.0f} m off "
                 f"(worst {100 * total.max():.2f}% of the view); sky below level in {(holes > .002).sum()}, the back of a ridge in {(self.backs.sum(1) > .002).sum()}")
@@ -1676,6 +1690,10 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
 
     # -- writing ----------------------------------------------------------
 
+    def as_road(self, s, surf, normal):
+        """Whether a quad is told to the game as leaning as the road does, or as itself."""
+        return surf not in (SNOW_GROUND, SCENERY)
+
     def write_frd(self):
         rd = self.road
         track = {"header": port_track.NFS3_HEADER_OPENING + b"\0" * 24, "blocks": [], "objects": [[]], "lights": []}
@@ -1707,20 +1725,20 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
             for s, col, surf, i0, i1, i2 in part["meta"]:
                 nrm = unit(np.cross(v[i1] - v[i0], v[i2] - v[i0]))
                 nrm = -nrm if nrm[1] < 0 else nrm
-                if surf not in (SNOW_GROUND, SCENERY):
+                if self.as_road(s, surf, nrm):
                     nrm = rd.normal[s]
                 key = tuple(bt.clamp_i16(x) for x in (*nrm, *rd.fwd[s]))
                 if key not in index:
                     index[key] = len(vectors)
                     vectors.append(key)
                 poly_road += bytes([index[key], surf, 0, 0, 0, 0, 0, 0])
-            quads = part["width"] - 1
+            per = part.get("per_slice") or [part["width"] - 1] * PER_BLOCK
             w = part["width"]
             nb = [(q, -1) for q in self.lists[b]] + [(-1, -1)] * (300 - len(self.lists[b]))
             chunk = lambda data: {"room": len(data) // 14, "data": data} if data else None
             lo_, med, hi_ = part["levels"]
             track["blocks"].append({
-                "centre": tuple(float(x) for x in v[:part["main"]].mean(0) * [1, 0, 1] + self.middle(b) * [0, 1, 0]) if False else tuple(float(x) for x in self.middle(b)),
+                "centre": tuple(float(x) for x in self.told_middle(b)),
                 "bounding": [(lo[0], lo[1], hi[2]), (hi[0], hi[1], hi[2]), (hi[0], lo[1], lo[2]), (lo[0], hi[1], lo[2])],
                 "vertices": len(v), "hires": len(v), "lores": 3 * w, "medres": 5 * w, "dup": len(v), "object_vertices": 0,
                 "vertex_data": v.astype("<f4").tobytes(),
@@ -1728,7 +1746,7 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
                 "neighbours": b"".join(struct.pack("<hh", *x) for x in nb),
                 "start_positions": b * PER_BLOCK, "positions": PER_BLOCK, "polygons": len(part["meta"]), "road_vectors": len(vectors),
                 "xobj": len(refs) // 20, "polyobj": 0, "sounds": 0, "lights": 0,
-                "position_data": b"".join(struct.pack("<4H", k * quads, quads, 0xFFFF, 0xFFFF) for k in range(PER_BLOCK)),
+                "position_data": b"".join(struct.pack("<4H", sum(per[:k]), per[k], 0xFFFF, 0xFFFF) for k in range(PER_BLOCK)),
                 "polygon_road": bytes(poly_road), "road_data": b"".join(struct.pack("<6h", *x) for x in vectors),
                 "xobj_data": bytes(refs), "polyobj_data": b"", "sound_data": b"", "light_data": b"",
                 # Each level's rails go with it: every one of a block's drawn levels has the same (few) quads.

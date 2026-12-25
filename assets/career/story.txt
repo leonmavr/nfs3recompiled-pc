@@ -1,0 +1,271 @@
+# The career's chapters and story pages.  CAREER.md explains every key.
+# A page is shown once, when `when` is so:  begin | open:EVENT | won:EVENT, and `if` (flags; !flag: without it).
+# art: a PNG in assets/career/art; while it is missing the game draws a placeholder with this name on it.
+# choice: text | flag it sets | money | suspicion
+
+[chapter 1]
+title = Sunglasses at Night
+place = Back roads
+shop = C ae86 attc amd7 txyr mcob
+middle = CC
+bonus = corv
+
+[chapter 2]
+title = Papers, Please
+place = The desert
+shop = B
+middle = BB
+bonus = al8c
+
+[chapter 3]
+title = The Yard
+place = The mountains
+shop = A
+middle = AA
+bonus = scig
+
+[chapter 4]
+title = Road Clear
+place = Empire City
+shop = fogt scig lrgt tf40 gt90
+middle = AAA
+bonus = b164
+
+# --- the opening: a film later (see CAREER.md), pages for now -----------------
+
+[slide open1]
+when = begin
+art = open_1.png
+caption = The Summit, 2:10 in the morning
+text = Night Works closes public roads for repairs that never happen.
+text = There are barriers, fake badge cards and two pavers that nobody uses.
+text = Then the group races on the empty road until sunrise.
+
+[slide open2]
+when = begin
+art = open_2.png
+caption = You
+text = You were a racing driver once. The Diablo SV was your first real race car.
+text = In Night Works you were the newest member, and you were winning too often.
+text = Before each race you drove the road alone, then said two words on the radio: "Road clear."
+
+[slide open3]
+when = begin
+art = open_3.png
+caption = One week earlier
+speaker = Ray Dunning
+text = "The bus goes up at 2:10. He will say it himself."
+text = You did not understand it, but your voice recorder was on.
+text = You put it in the glove compartment and forgot it.
+
+[slide open4]
+when = begin
+art = open_4.png
+caption = The accident
+text = "Road clear." It was your voice on the radio, but you had not said it.
+text = A bus came up the closed road and slid into the barrier. Nobody was hurt.
+text = They blamed you and put you out. Then they towed the Diablo, with the recorder inside.
+
+[slide open5]
+when = begin
+art = open_5.png
+caption = Three months later
+text = You have some prize money, a hat and a pair of sunglasses.
+text = "My eyes are sensitive to light," you tell them. Nobody asks again.
+text = They call you Sunglasses at Night. Buy a cheap car, and climb.
+
+# --- chapter 1: Danny ---------------------------------------------------------
+
+[slide danny_test]
+when = open:c1_test
+art = danny_calm.png
+speaker = Danny Reyes
+caption = Barriers, signs, pavers
+text = "I know that line. Someone used to take this road exactly like you do."
+text = Danny watched every race you drove. He knows where you turn in.
+text = Stay off the red parts of the road. They are the fastest, and they are yours.
+
+[slide danny_boss]
+when = open:c1_boss1
+art = danny_calm.png
+speaker = Danny Reyes
+text = "All right, Sunglasses. You and me, one lap, in the rain."
+text = "If you win, we go again somewhere else. Win both and you can have the Supra."
+
+[slide danny_beaten]
+when = won:c1_boss2
+art = danny_beaten.png
+speaker = Danny Reyes
+text = "I only moved one barrier that night. I did not know what it was for."
+text = He looks at your hat, then at the road. He knows something is wrong with the story.
+choice = Say nothing, and let him go. He will help you later. | danny_friend
+choice = Make him pay for his silence. | danny_paid | 8000
+
+# --- chapter 2: Rita ----------------------------------------------------------
+
+[slide rita_test]
+when = open:c2_test
+art = rita_calm.png
+speaker = Rita Kowalski
+caption = Badge cards, permits, race times
+text = "Your card says you are new. Your times say something else."
+text = Rita writes down every lap. She still has yours from last year.
+text = Win, but do not finish a lap inside the red band on the clock.
+
+[slide rita_boss]
+when = open:c2_boss1
+art = rita_calm.png
+speaker = Rita Kowalski
+text = "The Eleanor is a copy. So is the plate, and so is the paper. All good work."
+text = "Let us see if you are a copy too."
+
+[slide rita_beaten]
+when = won:c2_boss2
+art = rita_beaten.png
+speaker = Rita Kowalski
+text = "I wrote a permit for a bus once. The driver's name was already on it."
+text = Gary Munson. He lost his job, but he drives a very expensive old Mercury.
+text = "Do not ask me who paid. Ask who owns the yard."
+
+[slide rita_danny]
+when = won:c2_boss2
+if = danny_friend
+art = danny_calm.png
+speaker = Danny Reyes
+text = "It is me. Grizzly keeps the Diablo inside, under the big light."
+text = "He watches who looks at it. Do not look at it."
+
+# --- chapter 3: Grizzly -------------------------------------------------------
+
+[slide grizzly_test]
+when = open:c3_test
+art = grizzly_calm.png
+speaker = Grizzly
+caption = The impound yard
+text = "Come in, Sunglasses. Everything here belonged to someone who could not pay."
+text = Behind him is your car. Your old race number still shows under the new paint.
+text = Keep your eyes on Grizzly. Do not look at the Diablo.
+
+[slide grizzly_boss]
+when = open:c3_boss1
+art = grizzly_diablo.png
+speaker = Grizzly
+text = "You like it? Everybody likes it. I will drive it, so you can see it from behind."
+
+[slide grizzly_switch]
+when = won:c3_boss1
+art = grizzly_recorder.png
+speaker = Grizzly
+text = "This thing is made for small people. Give me the Mercedes!"
+text = He leaves the Diablo open and walks away. The recorder is in the glove compartment.
+choice = Take it now. Someone may see you. | recorder | 0 | 35
+choice = Leave it. Win the car first. If you lose, he may find it. | recorder_left
+
+[slide grizzly_beaten]
+when = won:c3_boss2
+art = grizzly_beaten.png
+speaker = Grizzly
+text = "Take both. A car that loses is only metal."
+text = The Diablo SV is yours again, but everybody knows it. It stays under a cover until the end.
+
+[slide nolan_offer]
+when = won:c3_boss2
+if = recorder
+art = nolan.png
+speaker = Inspector Ruth Nolan
+caption = Regional police
+text = "I chased you up this mountain. The city never helps me, and now I think I know why."
+text = "If you have something, send it to me and not to Captain Boyd. Then drive one night for me."
+choice = Send her the recording. | sent
+choice = Keep it. It is worth more in your pocket. | kept
+
+[slide no_recorder]
+when = won:c3_boss2
+if = recorder_gone
+art = recorder_broken.png
+caption = The recorder
+text = It is on the floor of the yard, in four pieces.
+text = Nobody will ever hear it. You will have to win this in another way.
+
+# --- chapter 4: Ray -----------------------------------------------------------
+
+[slide ray_test]
+when = open:c4_test
+art = ray_calm.png
+speaker = Ray Dunning
+caption = The leader
+text = "There was a driver here who never touched another car. Never once. I hated that."
+text = "You drive a little like him. Show me that you are not him."
+text = Wreck three of them, and win. Your own car takes no damage.
+
+[slide ray_boss]
+when = open:c4_boss1
+art = ray_calm.png
+speaker = Ray Dunning
+text = "One lap of my city. I built this Mustang from cars that people could not get back."
+
+[slide ray_switch]
+when = won:c4_boss1
+art = ray_zonda.png
+speaker = Ray Dunning
+text = "No. Not again. Bring the Zonda, and take us up The Summit."
+text = "Take off the glasses. I want to see who I am going to beat."
+
+[slide ray_beaten]
+when = won:c4_boss2
+art = ray_beaten.png
+speaker = Ray Dunning
+text = You take off the glasses. He is quiet for a long time.
+text = "Boyd? It is him. He is back. Close every road in the city."
+
+[slide boyd]
+when = open:c4_escape
+art = boyd.png
+speaker = Captain Harris Boyd
+caption = City police
+text = "I signed your accident myself. I can sign another one tonight."
+text = Boyd does not follow the rules, and he does not get tired. Get across the city.
+
+[slide boyd_nolan]
+when = open:c4_escape
+if = sent
+art = nolan.png
+speaker = Inspector Ruth Nolan
+text = "I have heard the recording. I am coming, but I am twenty minutes away."
+text = "Some of his officers have heard it too. Not all of them will chase you."
+
+[slide end_law]
+when = won:c4_escape
+if = sent
+art = end_law.png
+caption = Sunrise
+text = Nolan plays the recording at the city office. Boyd, Ray and Gary listen to it standing up.
+text = The pavers finally repair a road.
+choice = Drive home in the Diablo. | end_home
+choice = Ask Nolan if she needs a driver. | end_nolan
+
+[slide end_kept]
+when = won:c4_escape
+if = kept
+art = end_kept.png
+caption = Sunrise
+text = Boyd stops his car and turns off the lights. You hold up the recorder.
+text = He understands. So does Ray.
+choice = Send it now. Finish Night Works. | end_home
+choice = Keep it. Night Works belongs to you. | end_leader
+
+[slide end_none]
+when = won:c4_escape
+if = recorder_gone
+art = end_none.png
+caption = Sunrise
+text = There is no recording, and there will be no trial. But everyone saw you win.
+choice = Take the Diablo and leave the city. | end_home
+choice = Take Ray's chair. | end_leader
+
+[slide end_last]
+when = won:c4_escape
+art = end_last.png
+caption = Road clear
+text = You drive the road alone before the sun comes up, as you did before.
+text = Then you pick up the radio and say the two words. This time it is really you.

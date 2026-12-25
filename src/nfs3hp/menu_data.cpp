@@ -1,4 +1,5 @@
 #include <lib/file.h>
+#include "native_career.h"
 #include "native_track_imports.h"
 #include <SDL3/SDL.h>
 #include <cctype>
@@ -232,6 +233,9 @@ std::string portMenu(const std::string& path, const char* name, std::string (*fi
 std::string menuData(const std::string& path)
 {
     static MadeMenu split, setup;
+    // Port: the career's tuned car and its own records (native_career_race.cpp).
+    if (std::string own = careerFile(path, false); !own.empty())
+        return own;
     // Port: a race on an imported track reads its own folder (native_track_imports.cpp).
     if (std::string track = tracks::importedTrackFile(path); !track.empty())
         return track;

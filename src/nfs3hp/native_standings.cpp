@@ -32,7 +32,8 @@
  * the player's place and the racers' count, a prism in the opponent's colour
  * (the minimap's sprite, bigger) pointing towards it -- the player's car
  * facing up, as the minimap's rotating view -- in a square slot any turn of it
- * fits, so it never meets the letters -- the opponent's name or car, and how far it is, straight, in the
+ * fits, so it never meets the letters -- the opponent's name or car, and how far it is along the road
+ * (roadBetween: the track's nodes, whole laps with them), in the
  * HUD's units: metres (kilometres from 1000 m) where the speedometer is Kph
  * (layout +0x6fbc68 3 or 4: sub_4703a0 takes the metric figures for those),
  * else feet (miles from 1000 ft).
@@ -63,6 +64,8 @@
 namespace nfs3hp
 {
 
+float careerHealth(x86::reg32 car);   // native_career_race.cpp
+
 bool raceIsRunning();                                                    // nfs3hp_main.cpp
 bool minimapSprites(OverlayArt& out);                                     // native_minimap.cpp
 
@@ -84,6 +87,14 @@ constexpr x86::reg32 kPlayerCars = 0x5efa48;
 constexpr x86::reg32 kCarSlot = 0x1f0;          // a car's place in the list of the loaded
 constexpr x86::reg32 kCarFolder = 0x1e4;        // and its folder, its own copy of the name
 constexpr x86::reg32 kCarPos = 0x98;            // floats x, y, z: metres
+constexpr x86::reg32 kCarNode = 0x1c;           // the track's node it is at
+constexpr x86::reg32 kCarProgress = 0x224;      // nodes come since the start, the race's way, laps and all: what the game ranks by
+constexpr x86::reg32 kNodes = 0x5dd948, kNodeCount = 0x5dd940, kNodeSize = 0x24;   // the track's, x, y, z first
+constexpr x86::reg32 kGuestLow = 0x400000, kGuestHigh = 0x11000000;
+constexpr x86::sreg32 kNodesLeast = 8, kNodesMost = 50000;
+constexpr float kNodeFixed = 1.0f / 65536.0f;   // a node's place, 16.16
+constexpr float kRoadLeast = 100.0f;            // metres: a shorter track is none
+constexpr x86::reg32 kBackward = 0x6fd4c0;      // nonzero: raced against the nodes' numbers
 constexpr std::size_t kFedataStrings = 0x2f;    // a fedata's table of its strings
 constexpr x86::reg32 kCarFlags = 0x200;
 constexpr x86::reg8 kCopBit = 0x20;
@@ -122,6 +133,7 @@ constexpr float kCap = 12.0f;            // a capital's height, HUD units, at si
 constexpr float kGapFactor = 0.45f;      // the room between the line's parts, of a capital
 constexpr float kLinePrism = 1.7f;       // the prism's height, of a capital
 // The markers.
+constexpr float kHealthWide = 34.0f, kHealthHigh = 4.0f;   // a rival's health in the career's test, HUD units
 constexpr float kMarkerCap = 8.0f;       // a capital's height, HUD units, at size 1, near
 constexpr float kMarkerPrism = 1.4f;     // the prism's height, of a capital
 constexpr float kMarkerAbove = 4.0f;     // HUD units between the point over the car and the prism's tip
@@ -432,6 +444,7 @@ x86::reg32 playerRow(win32::WinApplication* app, x86::reg32 rows)
     return rows;
 }
 
+/* Straight, for the markers: how big one is drawn, and whether. */
 float metresBetween(win32::WinApplication* app, x86::reg32 a, x86::reg32 b)
 {
     using namespace standings;
@@ -442,6 +455,100 @@ float metresBetween(win32::WinApplication* app, x86::reg32 a, x86::reg32 b)
         d2 += d * d;
     }
     return std::sqrt(d2);
+}
+
+/* The track's nodes as a line: metres from the first to each, and all the way
+ * round.  Read again when the nodes are others. */
+struct Road
+{
+    x86::reg32 base = 0;
+    x86::sreg32 count = 0;
+    x86::reg32 marks[6] = {};      // the first node's place and the middle one's: whose nodes these are
+    std::vector<float> at;
+    float length = 0.0f;
+};
+Road s_road;
+
+void nodePlace(win32::WinApplication* app, x86::reg32 base, x86::sreg32 node, float out[3])
+{
+    using namespace standings;
+    for (x86::reg32 i = 0; i < 3; ++i)
+        out[i] = float(x86::sreg32(app->getMemory<x86::reg32>(base + x86::reg32(node) * kNodeSize + 4 * i))) * kNodeFixed;
+}
+
+const Road* road(win32::WinApplication* app)
+{
+    using namespace standings;
+    const x86::reg32 base = app->getMemory<x86::reg32>(kNodes);
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    if (base < kGuestLow || base >= kGuestHigh || count < kNodesLeast || count > kNodesMost)
+        return nullptr;
+    x86::reg32 marks[6];
+    for (x86::reg32 i = 0; i < 3; ++i)
+    {
+        marks[i] = app->getMemory<x86::reg32>(base + 4 * i);
+        marks[3 + i] = app->getMemory<x86::reg32>(base + x86::reg32(count / 2) * kNodeSize + 4 * i);
+    }
+    if (base != s_road.base || count != s_road.count || !std::equal(marks, marks + 6, s_road.marks))
+    {
+        s_road.base = base;
+        s_road.count = count;
+        std::copy(marks, marks + 6, s_road.marks);
+        s_road.at.assign(std::size_t(count), 0.0f);
+        float run = 0.0f, here[3], next[3];
+        nodePlace(app, base, 0, here);
+        for (x86::sreg32 k = 0; k < count; ++k)
+        {
+            s_road.at[std::size_t(k)] = run;
+            nodePlace(app, base, (k + 1) % count, next);
+            run += std::sqrt((next[0] - here[0]) * (next[0] - here[0]) + (next[1] - here[1]) * (next[1] - here[1])
+                             + (next[2] - here[2]) * (next[2] - here[2]));
+            std::copy(next, next + 3, here);
+        }
+        s_road.length = run;
+    }
+    return s_road.length >= kRoadLeast ? &s_road : nullptr;
+}
+
+/* How far along the nodes a car is, metres: its node, and how far past it (or
+ * short of it) the car is, no more than to the next node either way.  False
+ * for a car with no node. */
+bool alongRoad(win32::WinApplication* app, const Road& r, x86::reg32 car, float& metres)
+{
+    using namespace standings;
+    const x86::sreg32 node = x86::sreg32(app->getMemory<x86::reg32>(car + kCarNode));
+    if (node < 0 || node >= r.count)
+        return false;
+    const x86::sreg32 before = (node + r.count - 1) % r.count, after = (node + 1) % r.count;
+    float a[3], n[3], b[3];
+    nodePlace(app, r.base, before, a);
+    nodePlace(app, r.base, node, n);
+    nodePlace(app, r.base, after, b);
+    const float tx = b[0] - a[0], tz = b[2] - a[2], t = std::hypot(tx, tz);
+    float past = 0.0f;
+    if (t > 0.0f)
+        past = ((app->getMemory<float>(car + kCarPos) - n[0]) * tx + (app->getMemory<float>(car + kCarPos + 8) - n[2]) * tz) / t;
+    const float back = std::hypot(n[0] - a[0], n[2] - a[2]), on = std::hypot(b[0] - n[0], b[2] - n[2]);
+    metres = r.at[std::size_t(node)] + SDL_clamp(past, -back, on);
+    return true;
+}
+
+/* How far apart two cars are along the road, metres; under 0 when it cannot be
+ * told.  Where they are on the lap gives the metres, but for whole laps; the
+ * game's own progress, coarse, gives those: the gap nearest to what it says.
+ * So one most of a lap ahead is that far, not the short way back round. */
+float roadBetween(win32::WinApplication* app, x86::reg32 a, x86::reg32 b)
+{
+    using namespace standings;
+    const Road* r = road(app);
+    float from, to;
+    if (!r || !alongRoad(app, *r, a, from) || !alongRoad(app, *r, b, to))
+        return -1.0f;
+    const float gap = app->getMemory<x86::reg32>(kBackward) ? from - to : to - from;
+    const float nodes = float(x86::sreg32(app->getMemory<x86::reg32>(b + kCarProgress))
+                              - x86::sreg32(app->getMemory<x86::reg32>(a + kCarProgress)));
+    const float coarse = nodes * r->length / float(r->count);
+    return std::fabs(gap + std::round((coarse - gap) / r->length) * r->length);
 }
 
 /* A distance in the HUD's units: "124 M", "1.2 KM", or "406 FT", "0.42 MI". */
@@ -666,7 +773,8 @@ void drawLine(win32::WinApplication* app, Overlay& o, const Art& a, x86::reg32 r
     const std::string place = ordinal(int(me) + 1) + "/" + std::to_string(int(rows));
     std::string rest = whoOf(app, them, car);
     if (theirCar && myCar)
-        rest += " - " + distanceText(app, metresBetween(app, myCar, theirCar));
+        if (const float metres = roadBetween(app, myCar, theirCar); metres >= 0.0f)
+            rest += " - " + distanceText(app, metres);
     const float prismH = cap * kLinePrism;
     const float slot = 2.0f * kPrismReach / (kPrismBaseY - kPrismTipY) * prismH;   // any turn fits in it
     const float placeW = hudTextAdvance(a.font, place.c_str()) * scale;
@@ -721,6 +829,15 @@ void drawMarkers(win32::WinApplication* app, Overlay& o, const Art& a, x86::reg3
         const float textW = hudTextAdvance(a.font, text.c_str()) * scale;
         const float textTop = tip - prismH - cap * (1.0f + kGapFactor) - a.font.capTop * scale;
         addText(o, a, x - textW * 0.5f, textTop, scale, text, night, bright);
+        // The career's test of force: what a rival has left, over its place.
+        if (const float health = careerHealth(m.car); health >= 0.0f)
+        {
+            const float w = kHealthWide * near, h = kHealthHigh * near, left = x - w * 0.5f;
+            const float top = tip - prismH - cap * (1.0f + kGapFactor) - h * 2.2f;
+            o.quads.push_back({ left - 1.0f, top - 1.0f, left + w + 1.0f, top + h + 1.0f, 0, 0, 0, 0, 0, 0, 0, 0.6f, OverlayQuad::Flat });
+            o.quads.push_back({ left, top, left + w * health, top + h, 0, 0, 0, 0, 1.0f - 0.7f * health, 0.15f + 0.75f * health,
+                                0.12f, 0.95f, OverlayQuad::Flat });
+        }
     }
 }
 

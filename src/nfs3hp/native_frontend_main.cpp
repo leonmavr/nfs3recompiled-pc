@@ -1,4 +1,5 @@
 #include "native_frontend.h"
+#include "native_career.h"
 #include <iterator>
 
 /* The main menu, the screen a race is set up on -- the track, the car, the
@@ -60,6 +61,8 @@ constexpr x86::reg32 kNetworkGame = 0x7a22dc;
 // Plays the attract-mode movie once the menu has been left alone long
 // enough, and says whether it did.
 constexpr x86::reg32 kAttractMode = 0x496200;
+// Starts that wait afresh.
+constexpr x86::reg32 kAttractRestart = 0x4961e0;
 // Whether a name is one to keep: 1 to 10 characters.
 constexpr x86::reg32 kNameValid = 0x4721f0;
 // Leaves the network game: the session closed, the network let go.
@@ -369,7 +372,10 @@ x86::reg32 onSplitEnter(Guest& guest, x86::reg32 menu)
 x86::reg32 onFrame(Guest& guest, x86::reg32 menu)
 {
     // Left alone long enough, the screen gives way to the attract-mode movie.
-    if (guest.call(kAttractMode, fe::args({ menu })) != 0)
+    // Port: not from the career's screens, which take time to read.
+    if (fe::careerMenuIsOpen())
+        guest.call(kAttractRestart);
+    else if (guest.call(kAttractMode, fe::args({ menu })) != 0)
         return fe::kMenuMoviePlayed;
 
     // The opponents' button pops up the list of the series' cars in a series,

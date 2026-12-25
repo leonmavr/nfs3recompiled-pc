@@ -729,6 +729,20 @@ away and a nudge of at most 1.2 m/s -- the corner's impulse still turned the
 car into the wall, sticky; then a bounce of 0.8 to 2.5 m/s and the car turned
 parallel to the wall -- far too much bounce, and the car's direction changed.
 
+**The added tracks' walls (2026-12-25).** On Raceway #2 and #3 (`walls surface` in
+`ground.txt`) a wall is the driven ground's edge, the line of the nodes' wall
+distances. The game runs `sub_4304b0` only while the polygon under the car's
+middle has 0x80 in its surface (`0x431230`, `[car+0x188]`), which the snow and
+the dirt beside these roads have not: a car sliding there had only the scenery's
+faces against it and went up to 2 m into the rock. Now it runs every tick there
+(`groundWalled`, `tools/apply_object_shapes.py`), and `groundHold`
+(`native_ground.cpp`, from `wallTest`) takes the **deepest** corner of the box
+rather than the first found: the car is set back until no corner is more than
+2 cm in, up to three corners a tick, and that corner is the hit given to
+`sub_42ee10`. Seven slides at 0 to 90 degrees turned: 2 cm at most, 2.13 m
+before. Test: `NFS_GROUND_TEST`'s sixth number turns the car's nose from its way;
+`NFS_WALL_TRACE=1` logs each corner of the player's box past the wall.
+
 ### Sparks off walls
 
 A car's collision effects come each frame from `sub_42ac40`. What the car
@@ -2243,6 +2257,34 @@ that down for the mirror (a reach of 100 against 500, the far track model, cars
 at 0.6 of their size, a flat sky). There is no menu option;
 `NFS_MIRROR_FULL=0` brings the original's mirror back (`tools/apply_mirror_detail.py`).
 
+### The start's countdown on a panel of lamps
+
+The 3, 2, 1, GO at the start is on one wide panel of lamps, after NFS High
+Stakes' three (`native_countdown.cpp`; `NFS_LED_COUNTDOWN`, on), in place of the
+game's solid letters turning in the middle of the picture (`sub_482620`, which
+stays behind it: `off` draws it again).
+
+The times are the game's. Its race clock (`[0x7d3684]`, 64 a second) puts 3, 2,
+1 and 0 for GO in `[0x552858]` at `0x140`, `0x180`, `0x1c0` and `0x200` and
+says each aloud (`0x4c48f5`, not touched); GO ends at `0x220`, as the cars are
+let go. The panel adds only its fade in, dark, over the half second before the
+3 and its fade out in the quarter of a second after GO. What it shows follows
+from the clock and that number alone, so a pause and a restart need nothing.
+
+The light follows High Stakes', measured off frames of it: full at once on the
+number's tick, the glare then down in a straight line over 0.6 s to steady white
+lamps with a dark spot under their middle, until the next. The lamps of the
+number before cool off over a tenth of a second.
+
+The panel (`led_panel.cpp`) has no asset: a plate of 17 by 7 lamps, a lit lamp
+and a halo are worked out into one atlas, on a thread as the first race starts
+(about 0.15 s), and drawn as a layer of the port's overlay (`OverlayCountdown`).
+A halo's alpha is 0, so the overlay's premultiplied blend adds it. The unlit
+lamps' glass is thinner than the plate, so the road shows a little through.
+`led::drawPanel` takes any text of A to Z, 0 to 9, `!` and `-`; two characters
+fit. Sizes, greys and light are constants at the top of that file; the times and
+the place on the picture are at the top of `native_countdown.cpp`.
+
 ### The song now playing
 
 A second into every race, a 1998 Single-DIN car stereo faceplate slides in at the
@@ -2543,7 +2585,13 @@ NFS Velocity font (below):
   the minimap's rotating view (`towards`); turned about the middle of the
   sprite's drawn texels as two free triangles (`addTurnedPrism`) in a square
   slot twice its tip's reach (`kPrismReach`), so no turn meets the letters --
-  the opponent's name or car, and the straight distance between the two cars.
+  the opponent's name or car, and the distance between the two cars along the
+  road (`roadBetween`), not straight across a bend: the metres of the nodes
+  from the first to each car's (`+0x1c`), and the car's own place past it. How
+  many whole laps go with that comes from the game's own progress, `[car+0x224]`:
+  (laps done `+0x234`, less those started behind the line `+0x208`) times the
+  nodes, and the node, numbered the race's way (`sub_4ce280`) -- what it ranks
+  the racers by (`sub_4cdd30`). The markers' sizes go by the straight distance.
 - **The markers**: over each opponent the main view shows, a small prism
   pointing down at it in its colour, and over that its place only (`3RD`). `markOpponents`
   (`native_particles.cpp`) projects a point 1.4 m over each racer along its up,
@@ -3715,6 +3763,61 @@ gets a bank of the cops' radio calls about it (`sub_40a010`, banks 0xf to
 One or none keeps the game's own Hot Pursuit, and the player as a cop is left
 as the game has it. Neither change is made in a network race, whose machines
 must set up alike.
+
+### The career
+
+[CAREER.md](CAREER.md) says how it plays and what its data files hold. In the
+game it is a layer over what is there:
+
+- **Its screens** (`native_career_menu.cpp`) are drawn over the first
+  screen as the vinyl editor's are over the car screen's: while they are up
+  `drawItems` draws none of the game's and `menuLoop` gives them the keys.
+  The menus are a 640x480 picture stretched over the window, which blurs small
+  letters, so their layer (`OverlayCareer`) is drawn on the window itself after
+  it (`Renderer::m_overWindow`), with its own font (`assets/career/font.png`,
+  made at five sizes by `tools/make_career_font.py`). One
+  Player's "Select race type" opens them: `openQuestion` puts Career before
+  its Cancel (`careerRaceTypes`, `native_frontend_dialogs.cpp`). The shop and
+  the garage go to the game's `car1` screen for its turning car
+  (`kMenuCareerCar`); after a race the menus are left from `postgame` for the
+  main ones, with the career still up.
+- **Its races** (`native_career_race.cpp`) are single races or Hot Pursuits.
+  `prepareRace` keeps the race settings it changes and writes the event's;
+  `raceDone`, back in the menus, puts them back. The game saves `config.dat`
+  on its way out of a race, before that: that one goes to `career/` instead
+  (`careerFile`). The grid's counts, the rivals' cars and
+  the cops' come from hooks in `native_ai.cpp`.
+- **A start from a point**: each car is put on the road through the game's own
+  reset (`backupPutOnRoad`) in the race's first step, moved to its place from
+  the road's middle, and held until the go (0x220 of the race's clock): the
+  game's hold is on its own grid. The reset leaves a car a metre up, to fall:
+  each is set down at the ride height it had on the game's grid.
+- **Lost cars**: `sub_409b70` puts an opponent back on the road every six
+  seconds if its progress ([car+8]) has not grown since the clock kept at
+  `[car+0x704]`. That count stands still when a race from a point is driven
+  backward, so `careerRaceStep` writes the clock there while the car moves.
+- **The police of a run** (`runPolice`) stand behind the grid and give chase
+  at the go (`backupChase`); one left more than 260 m behind is put back 90 m
+  behind. Tickets allowed (`0x6fd4bc`, the laps + 1) are set to 1.
+- **Who is where** is metres along the nodes from each car's node (+0x1c), not
+  the game's laps, which count from the start line. A race from a point is
+  given two laps, so that the game never ends it itself.
+- **The end**: `0x4ce750` with eax 1, `[0x7d36b4]` 0 and `[0x7d369c]` 1, as the
+  race's own end leaves the loop; the results screen under the career's is the
+  game's `postgame`. An arrest is a cop having stopped the car,
+  `[car+0x9a4]`, when "ARRESTED" comes up: the ticket (`+0x2c8`) is written
+  seconds later and `[car+0x2c4]` = 4 is taken back at once.
+- **Nitro and EMP shields** are bought for one car (`career_core.h`:
+  `kNitroPrice`, `kShieldPrice`). `careerNitro` false leaves the bottle empty
+  and off the HUD (`native_nitro.cpp`). A press of the shield's key
+  (`NFS_EMP_SHIELD_KEY`, E) calls `careerUseShield`; `native_emp.cpp` then ends
+  the player's EMP and drops the shots that would take for
+  `NFS_EMP_SHIELD_SECONDS` (15). The icon is made by `tools/make_shield_icon.py`.
+- **The tuned car** is a copy of `car.viv` given to the game in place of its own
+  (`careerFile`, called from `menuData`). No rival drives the player's model:
+  it would have the upgrades too.
+- **Undrawn frames**: `NFS_DRAW_EVERY` (ms), for tests with no GPU, lets the
+  frames between go undrawn, as a loading race's are.
 
 ### Decompiled menus
 
@@ -4926,7 +5029,8 @@ refresh. Measured here on Atlantica: 13.5 s, of which the game's own work was
 about a second. Now, from the loading picture to the race
 (`loadingScreenFit`, `glide2x::unpacedFrames`), the flips are not paced and
 at most one frame in 50 ms is drawn and shown (`ThrashRenderer::swap`), the
-rest let go: the same race loads in about 0.3 s. One catch came with it: the
+rest let go -- but never the frame with the picture itself, or the screen stays
+black behind the bar: the same race loads in about 0.3 s. One catch came with it: the
 race's clock (the timer `sub_42dcb0` sets going; `[0x5efdf8]` a tick every
 two of its calls) must have ticked once by the time the race begins, or
 `sub_4c4e40` takes the race for dead and quits the game -- and with no flips
@@ -5028,7 +5132,7 @@ in git, and they hold more than the disc: the added cars, tracks, texture pack
 and car stats. `tools/game_assets.sh pack` (in the repo you play from) writes
 them, the backdrops and what the detailed cars are made from (`build/car-backups`: `*-orig-model`,
 `*-hd`) to one archive beside the repo (`--with-music` adds `USER/`,
-`--with-settings` your settings and saves); `tools/game_assets.sh install
+`--with-settings` your settings and saves, the career among them); `tools/game_assets.sh install
 ARCHIVE` (in the new clone) unpacks it, makes `build/game` and checks every file
 against the archive's list. `tools/game_assets.sh check` says what is missing.
 The archive is EA's data: keep it private.
@@ -5355,7 +5459,7 @@ An added car of our own: an imaginary hot rod on the Mustang Mach 1, ID 110, fro
 `tools/make_mac2.py` makes all of it from code, on the Eleanor's (`gt5e`) measured sections (1.12 times as wide, 0.92 as
 high); `tools/make_mac2_skin.py` draws the 2048 picture and holds the outlines of the details, in metres:
 
-    python3 tools/make_mac2.py OUT        # car.fce, car00.tga (512), car00-hd.png, exhausts.json; needs bpy
+    python3 tools/make_mac2.py OUT [--badge emblem.png]        # car.fce, car00.tga (512), car00-hd.png, exhausts.json; needs bpy
 
 - The skins are functions of two coordinates (`side`, `top`, `roof`, `pillar`, `nose`, `tail`), triangulated by `patch`,
   which cuts outlines in them and pushes them in or out (`Cut`): grille, lamps, vents, tail panel, hood opening.
@@ -5363,7 +5467,7 @@ high); `tools/make_mac2_skin.py` draws the 2048 picture and holds the outlines o
 - `cut` takes 22 cm out of the hood: the tables are of the longer first version. `MID` centres the car on its length.
 - `under` is the floor, round the wheel wells, with the exhaust, sump, gearbox and rear axle: without it the car was
   hollow from below.
-- 10,016 triangles, near model only, as the Eleanor has. An FCE wants 0x84 bytes a triangle behind its header; `pack` pads it.
+- 10,524 triangles, near model only, as the Eleanor has. An FCE wants 0x84 bytes a triangle behind its header; `pack` pads it.
 - The archive is a clone of the Eleanor's with its entries at their exact sizes: `replace_archive_entry` leaves a smaller
   file in the old one's slot, and then the picture in the archive is not the loose one the HD texture is matched by.
 - Performance ("Blower"): 1,000 hp, 1,200 Nm, 1,600 kg, 3.20 s to 100 km/h, 380 km/h, class A, sub-class AAA, six gears. The
@@ -5373,7 +5477,10 @@ high); `tools/make_mac2_skin.py` draws the 2048 picture and holds the outlines o
   the game's own drag ("The player's pull and drag"); now 3.8. Sound: preset `mac2`, a loud blower.
 - Seven tips in its `exhausts.json`: the four pipes, and the blower's three intakes with an `aim` up and ahead, which
   spit the same flames on a gear change, a downshift, the overrun and the nitro.
-- No stripe and no lettering yet, and no horse badge.
+- `--badge emblem.png` puts the emblem Leo gave on the tail's cap (`badge`): the snake stands 5.5 mm off it and the word
+  8.5, both cut out of the picture, with polished sides. The picture is `build/car-backups/mac2-hd/emblem.png`, not in
+  git; without it the cap is plain.
+- No stripe and no other lettering yet, and no horse badge.
 
 The installed files are kept in `build/car-backups/mac2-hd`. Not in git: the game's data.
 
@@ -5697,6 +5804,33 @@ track's own files in `gamedata/tracks/`.
    3 s of the race from its 9th, each place in turn, and logs where it is, its speed and what
    it touches (`[GROUND]`); `NFS_WALL_TRACE=1` logs each wall it meets. A slide along a wall
    should lose no speed at once and the car's height should follow the road's.
+7. **Make its loading screen**, last, and again whenever the track is built again:
+
+       python3 tools/make_loading_screen.py trk0NN
+
+   Half a minute; `--all` does every added track. See "Loading screens of the added tracks", below.
+
+**A track in another landscape** (how Raceway #3 was made). Subclass, do not copy:
+`tools/build_desert_track.py` has its own `Road`, `Land` and `Canyon`, and keeps the looking, the
+memory check and the writers.
+
+- *Pictures*: a `make_*_textures.py` with one function a picture, from CC0 photographs (Poly Haven),
+  each with a size in metres and wrapping round. Write them out and look at them before a build.
+- *Trees and other models*: `tools/model_mesh.py`, `make_pines.py`, `make_arch_bridge.py` make a
+  `.mesh` and its picture; the track holds a card, and a line in `assets/trees/models.txt` puts the
+  model there. A thing that repeats along the road is `row ... set`.
+- *A jump*: the columns between two slices go down to the canyon's floor, the `.col`'s nodes stay at
+  the lips' height, and `pit` in `ground.txt` has the speed for the opponents. Keep it straight and
+  level for 170 m each side, and test it at speeds just under and over the one that clears it.
+- *A split*: both roads in the same slices, the nodes' split mask, and `island` for the rock between.
+- *A stream*: a dip of the road, a level sheet with a picture the renderer knows as a stream, `stream`.
+- *One surface into another*: never one picture next to the other. Several steps, each with all that
+  the last one showed and a little more (Raceway #1's cobbles: `tools/make_cobble_steps.py`).
+- *Haze*: the fog line of the `.hrz` files (`set_haze`); each weather and the night has its own file.
+- *Test a slide*: `NFS_GROUND_TEST`'s optional sixth number turns the nose from the way the car goes;
+  `NFS_GROUND_TEST_SECONDS` is the time between places, `NFS_JUMP_TRACE=1` logs the flights. It
+  needs a `lake`, `pit` or `stream` line in the track's `ground.txt`. Then run whole races
+  (`NFS_AUTORACE=1`) in a slow and a fast class: every opponent must finish.
 
 **What goes wrong, and why** (each cost a build of Raceway #2):
 
@@ -5708,7 +5842,36 @@ track's own files in `gamedata/tracks/`.
 - *A picture stretched*: a texture block for each picture with each set of corners; keep u and
   v to eighths.
 - *A thing floats*: put it on the lowest ground under its whole foot (`ground_at`).
+- *"Too many texture blocks"*: each picture times each set of corners counts, mirrored and turned
+  round too. Fewer sizes for the rock's quads first (`SPANS`, `faces`), then fewer steps.
+- *Cars stop at a lip or in an opening*: scenery polygons that stand up are walls (`groundKeeps`).
+- *The sky goes black at some nodes*: the game has the base track's node numbers built in.
+- *A picture changed but the track did not*: the pack knows pictures by their hash; build again.
 - Every texture is the base track's own, a CC0 photograph's or made here; note where it is from.
+
+### Loading screens of the added tracks
+
+`tools/make_loading_screen.py` makes `tB_00.qfs` (B the base) in the track's folder: the view from
+behind the start line, over it the height map with nothing but the land beside the road and the road
+itself -- see-through elsewhere, no heights, no node numbers -- in the frame of the game's own
+screens, with the name from `track.ini`. 640 x 480, 16 bits, as theirs.
+
+- *The view* is the game's own: an automatic race by day with no window, the camera put at
+  `NFS_VIEW_FROM="x y z tx ty tz"` (`cameraToView`; no car is drawn then), and the 40th race frame
+  kept before its HUD (`NFS_WORLD_DUMP=<folder>`, half size, `drawPending`). So the game must be built;
+  `--game` and `--gamedir` choose another build than `build/`.
+- *Where from*: 14 m behind node 0, in the middle, 2.2 m up. `--back`, `--side`, `--up` try another
+  place; one to keep goes in the tool's `VIEWS`, by the track's name (Proving Grounds' node 0 is not
+  in the road's middle, Autumn Valley's line is before its node 0).
+- *Its look*: tinted blue and darker towards its edges (`BLUE`, `HUE`, `VIGNETTE`); the map over it is not.
+- *The map* is `tools/height_map.cpp --clear`, the land's edges faded (`FADE`), the road whole.
+- `--preview DIR` keeps a `.png`; `--out DIR` leaves the tracks alone. A screen that an imported
+  track brought is kept unless `--force`; those made here end in a mark. Mystic Peaks' own said
+  "Winter Drive 45", so it has one made here.
+
+The game shows the *car's* picture while it loads (`fedata/art/slides/NN_NN.qfs`), and the track's only
+for a car that has none. On an added track with a screen in its folder that screen is shown whatever
+the car (`substitute` in `native_track_imports.cpp`); the nine are as they were.
 
 ### ground.txt: what the game's files cannot say
 
@@ -5722,6 +5885,9 @@ it, by hand it is one line a thing). A track without one is as it was.
 | `lake <level> <x> <z> ...` | Open water: its height and its shore. |
 | `box <x y z> <ax az> <bx bz> <half a> <half b> <high>` | Stops a car as a box: a house, a tower's foot. |
 | `smash <object> board` (or `sign`) | The sign with this global number breaks to pieces. |
+| `island <x> <z> ...` | The rock between two roads of a split: a closed line, its walls. |
+| `pit <level> <a> <b> <half> <deep> <speed>` | A canyon jumped from node a to node b, either way: the lips' height, how far to each side, how deep, and the speed an opponent is given for it, m/s. |
+| `stream <level> <x> <z> ...` | Shallow water over the road: slippery. |
 
 **Walls.** `sub_4304b0` takes each corner of a car, finds the polygon under it, and
 `sub_430350` calls that a wall when its surface is 14 or 0, or *when any corner of it is higher
@@ -5741,6 +5907,30 @@ shore throws up a splash (`throwSplash`, `splashSound`), loses its speed to the 
 at 1.1 m/s, and after 2.6 s is put back on the road by the game's own reset (`sub_429100`).
 The camera is kept 2.6 m over the water meanwhile (`lakeCamera`): nearer, and the near plane
 cuts the water away.
+
+**A jump that fails** (`pitStep`). A car whose underside is under the lips' level when its nose
+meets the far face hits the rock: thrown back at a fifth of its speed, it falls, and 2 s later
+stands on the road 235 m before the jump, facing the way it came. Between the faces it is held
+off both of them, as the ground there is all but upright and would lift it out. For the same reason
+a car's flight is the port's own from 4 m before the first lip to 4 m past the other: the speed it
+came with, up as steep as the ramp's last slice, and gravity; else the wheels' springs took hold of
+the canyon's wall beside the lip and cost it a third of its speed. The scenery makes no walls there
+(`groundKeeps`). The chase camera stays where it was from the car over the drop (`pitCamera`; the
+game's keeps its height over the ground below, and dived), and after a fall watches from the lip.
+`NFS_JUMP_TRACE=1` logs each tick of a flight. On the run up
+every car but the player's is helped to `speed` (7 m/s2, from up to 120 m before the lip);
+the opponents' driving wants it as well (`groundJumpSpeed` in `computeTargetSpeed`), and
+`speedsf.bin`/`speedsr.bin` have it.
+
+**A stream over the road** (`streamSlide`, `native_surface.cpp`): the slipperiest ground there
+is. What the tyres and the engine did to a car's velocity and its turning since the last tick is
+let through at a tenth (the others' cars: 0.45, their driving does not know of it), and the grip
+is back 0.8 s after the water. `streamStep` throws the water up:
+low sheets of drops off both lines of tyres (`throwWash`). It also keeps the ways cars went through (`wakeStep`,
+eight straight stretches at most, 3 s each), which the water's shader draws (`u_wakes`): the water cut open
+along each line of tyres, two foaming edges running apart, and ripples going out to both sides, from
+nothing but the distance to a stretch and the seconds since the car was there. No picture, no pass, no
+mesh; a pixel outside `u_wakeBox` does none of it.
 
 **Signs that break** (`smashSign`, `native_objects.cpp`). At 4 m/s or more a sign's model is
 drawn with no polygons and flat pieces fly from where it was (`throwShards`, the particle
@@ -5846,6 +6036,66 @@ but a light (`v_lamp`), the picture's own colour whatever the hour. The houses s
 lowest ground under them. The name boards' and the gantry's letters are Germania One (OFL,
 `assets/fonts/`).
 
+### Raceway #3: a desert in two climates
+
+`tools/build_desert_track.py` builds it from `tools/tracks/raceway_3.json` (a doodle's points, in its
+pixels) into `trk014`, as Lost Canyons (base 5). It is `Canyon` (above) with its own road, land and
+scenery: 9.4 km, 196 blocks, 21 to 94 m high. A deep canyon splits it: the road jumps it twice, and
+the climate changes there, dry (red strata, cacti) to the east, Mediterranean (ochre rock, pines) to
+the west. What is new in it:
+
+- **The jumps.** Five slices' columns go down to the canyon's floor; the `.col`'s nodes stay up at the
+  lips' height. Each lip is a ramp whichever way it is driven, on a straight level at both ends.
+  30 m over: 106 km/h at the lip clears it, and the opponents are given 131 at least.
+- **Splits** (three). The second road is in the first one's slices: its offset grows from nothing to
+  44 m over 32 slices, an island of rock stands up between, and both go through the cliff in tunnels
+  of bare rock (one block's columns hold two tubes; the quad between them is left out). The nodes'
+  split mask (u16 at +0xc, a bit a sixteenth of the way over, 15 the left edge) tells the
+  opponents of both. A slice may have any number of quads: `position_data` has each one's.
+- **The bridge.** No ground past the deck's edge down to the floor, 43 m under it. Its arches are a
+  model a block long (`tools/make_arch_bridge.py`), placed by `props.txt` (below).
+- **Streams and falls.** A dip of the road under a level sheet of Lost Canyons' river (the renderer
+  knows the picture), from a fall over a cove in the cliff, one step or two. The fall's picture
+  (`fall_texels`) is only what the mirror shows; `kWaterPictures` knows it by its hash.
+- **The sky.** The game draws none at Lost Canyons' nodes 906 to 1064, its long tunnel, by those
+  numbers in `sub_47a4c0`; on an added track it does (`skylessTrack`, `tools/apply_added_track_sky.py`).
+- **Haze.** The day's two `.hrz` files get a sandy fog, denser than Lost Canyons' (`Own.haze`), so the
+  far land fades into the sky; the nights keep the game's own.
+- **Asphalt to pebbles** (`Road.pebble_steps`, `make_desert_textures.py`'s `stones`, `strewn`, `pebbled`):
+  over some 80 m to each stream the road goes over to pebbles in `PEBBLES` (6) steps, one picture each
+  12 m. Every stone has its turn to appear, so from step to step stones are only added. The way out is
+  the same picture turned round. From step 3 the paint is gone, from 4 the ground is loose (surface 13).
+- **The land past the road's** (`tools/desert_backdrop.py`, the spec's `backdrops`). The game keeps no
+  more track than fits its memory and draws none past 500 m. What is seen over a side's edge (the two
+  valleys the bridge is seen across, the tall rock, the gorges the streams run off through) is a height
+  every 4 m, equal to the road's land where that is and a little under it, run on from its edge. Where
+  no eye on the road sees it (`seen`), it is left out. The renderer draws it (`props.txt`), rock and
+  sand by its slope, from pictures laid by place, so no seam shows where the two lands meet.
+- **What stands beside the road** (`tools/desert_props.py`, the spec's `props`): the rock arch, the ghost
+  town, the temple's ruins, torches and skulls, all made there. The spec's `places` gives the ground they
+  need, by slices: `vista`, `runoff`, `terrace`, `town`.
+- **Texture blocks** are what runs out first: a quad's share of a rock's picture is one of eight
+  sizes and holds along the road as long as it can (`SPANS`, `faces`).
+
+### Things of a track's own: props.txt
+
+A line each in an added track's `props.txt` (`native_world_objects.cpp` reads it as the race loads), its
+models `assets/objects/<folder>/*.nfm` (`tools/track_model.py` writes them: corners with their light,
+up to two pictures, and frames for what moves). Metres and degrees, in the track's own places; a
+mirrored race turns them over.
+
+- `made <b> <g> <r>`: the baked light the models were made for. The hour's own is measured off the
+  road's corners and the models are lit by the ratio, so dusk and night fit.
+- `object <name> <x> <y> <z> <yaw> <scale> <far> <fog>`: drawn out to `far`, its haze never over `fog`.
+- `break <name> ... <half x> <half z> <high> <keep>`: a box; a car that hits it plays `<name>_fall.nfm`
+  and keeps `keep` of its speed. It stands again after 40 s, with the player 260 m away.
+- `torch <x> <y> <z> <size>`: a flame.
+- `mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>`: fog on a valley's floor, four at most. On a
+  track with any, the haze stops at `FAR_FOG` (`NFS_MIST_GLSL`), or no valley would show through it.
+
+What must stop a car is a `box` in `ground.txt` as before. To look at a place: `NFS_VIEW_FROM` for the
+eye, `NFS_GROUND_TEST` to put the player's car near it (the game draws the road round the car).
+
 ### Water
 
 The game's open water is a picture of waves, four of them flipped through. `NFS_WATER` (on;
@@ -5878,10 +6128,12 @@ which:
   the stones there in the picture's own coordinates. The water takes the red first and the more
   the deeper, and a net of light plays on the stones by day. Where the quad is steep
   it is a rapid (`fallingWater`);
-- **a waterfall** (3; 4 one of several quads): Atlantica's and Aquatica's, and Redrock Ridge's 58 m
-  one. Threads run down it at two paces, whiter the further they have fallen, into foam at the
-  foot. Which way is down and which across comes from the quad itself, so one laid
-  the other way round joins the next;
+- **a waterfall** (3; 4 Redrock Ridge's 58 m one; 6 Raceway #3's, `WholeFall`): `fallingWater`. The
+  water is found by where a pixel is in the world, not by the picture's corners, so any number of
+  quads make one sheet (until 2026-12-25 each quad had its own threads, and the seams showed). Threads
+  run down it at two paces, wander, thin out and close up, whiter where they are thick, into foam at
+  the foot. Kind 6 is see-through where the water is thin, so the rock behind shows, and its
+  sides fray. The game's own falls have nothing but sky behind them, so a wet wall is drawn there;
 - **a wall under the sea** (5): below.
 
 The bed and the threads are two 256-square pictures made at the start (`thrashwater.cpp`,
@@ -5907,7 +6159,8 @@ that runs.
 `src/nfs3hp/native_height_map.cpp` draws a track from above as a sculpted greyscale relief
 with iso-height lines: triangles and the road in, a picture out, with no call into the game or
 SDL. **A draft: nothing in the game calls it yet.** `tools/height_map.cpp` makes one of any
-track's files (its head has the two commands), and lists where a race keeps the same data in
+track's files (its head has the two commands; `--nodes 25` writes the road's node numbers along it, `--clear` leaves
+the empty places see-through and the heights out, for a loading screen), and lists where a race keeps the same data in
 memory. The steps: the ground seen from straight above into a grid of heights; gaps closed and
 the edge carried on, so that smoothing draws no false lines there; a low light from the upper
 left and two weaker ones over a tint by height; a line wherever a cell's height is within a
@@ -6247,7 +6500,12 @@ found it, so a car's colour is set by hand.
 An exhaust may have an `"aim": [x, y, z]` too, the way it blows, of any length: straight back, `[0, 0, -1]`, where it is
 left out. The flame burns 6 cm out of the pipe that way and the nitro's jet runs along it (`placeFlame`,
 `native_particles.cpp`). One that blows ahead lights no road: it burns above the hood (`lightsRoad`). `mac2` has three.
+`gt5e`'s two in the sills and `slr3`'s two on the right side blow out to the side with it.
 The tool keeps it and does not edit it.
+
+Every car but `knoc` (a joke car with no pipe) is marked (2026-12-25), on the pipes its model or picture shows. These show none, so
+theirs are where the real car has them, by memory: `63im`, `a166`, `lexu`, `hum3`, `rx7a`, `vol2`, `plem`, `cama`, `jxjr`, `sl60`,
+`sr42`. The seven files changed that day are in `build/car-backups/exhausts-before-20261225`, a file a car.
 
 Three things are worth knowing before tuning:
 
@@ -6285,6 +6543,58 @@ The drag leaves the efficiency out, so at `vmax` a car pulls only as much as its
 under that it never gets there (0.68 settled at 311 km/h of 342), and the game's own cars have 1.02 to 1.14. A higher
 `vmax` is also less drag everywhere below it. The wheels' grip, slopes and the wind of other cars are not in this.
 `car_perf.py`'s dashed estimate fits its drag another way and is more hopeful near the top.
+
+#### The cars with a borrowed engine, put right (2026-12-25)
+
+Many add-on cars came with a stronger car's torque curve: a Beetle with 365 kW, a Golf with 490 Nm. Only the player's car
+goes by it (above), and the opponents go by the AI tables, so the same car did 0-100 in 3.2 s for the player and in 7.6 s
+for an opponent. These 28 now have an engine, a mass and a top speed near the real car's, and AI tables made again from
+them, so that both do the same. 0-100 in s; the player's by the formula above, on the flat, not measured in the game.
+
+| car | player before | opponent before | player | opponent | kW | Nm | kg | redline | top km/h |
+|---|---|---|---|---|---|---|---|---|---|
+| `vol2` | 3.2 | 7.6 | 8.1 | 8.1 | 110 | 210 | 1270 | 6700 | 216 |
+| `txyr` | 3.2 | 7.1 | 7.0 | 7.0 | 134 | 180 | 1140 | 8300 | 225 |
+| `dats` | 3.8 | 9.0 | 8.6 | 8.6 | 110 | 198 | 1050 | 7000 | 200 |
+| `a110` | 3.4 | 7.1 | 7.1 | 7.0 | 96 | 153 | 720 | 7000 | 210 |
+| `l037` | 3.2 | 6.3 | 4.4 | 4.4 | 239 | 314 | 960 | 8500 | 240 |
+| `ae86` | 3.3 | 6.3 | 8.4 | 8.4 | 96 | 149 | 940 | 7700 | 190 |
+| `rx7a` | 3.2 | 5.8 | 5.4 | 5.4 | 188 | 294 | 1270 | 8000 | 250 |
+| `yenk` | 3.0 | 5.1 | 5.5 | 5.4 | 317 | 624 | 1600 | 6500 | 225 |
+| `suba` | 3.1 | 5.2 | 5.2 | 5.2 | 206 | 363 | 1270 | 8000 | 234 |
+| `cadi` | 3.3 | 5.1 | 5.7 | 5.7 | 302 | 522 | 1769 | 7000 | 250 |
+| `fer2` | 3.1 | 4.8 | 5.7 | 5.6 | 221 | 294 | 950 | 8500 | 270 |
+| `evo3` | 3.1 | 4.6 | 5.2 | 5.2 | 199 | 309 | 1260 | 7500 | 240 |
+| `rx7r` | 3.3 | 4.6 | 5.0 | 5.0 | 206 | 314 | 1260 | 8000 | 255 |
+| `mcob` | 4.1 | 5.5 | 5.7 | 5.7 | 239 | 430 | 1555 | 6800 | 243 |
+| `attc` | 4.9 | 6.4 | 6.6 | 6.5 | 165 | 280 | 1450 | 6800 | 243 |
+| `av6l` | 3.5 | 4.5 | 6.8 | 6.7 | 136 | 288 | 1210 | 6300 | 240 |
+| `esv8` | 3.6 | 4.6 | 4.8 | 4.8 | 261 | 400 | 1380 | 7300 | 282 |
+| `a166` | 5.2 | 6.5 | 7.9 | 7.8 | 166 | 275 | 1550 | 7000 | 240 |
+| `bcsl` | 4.6 | 5.6 | 6.9 | 6.9 | 152 | 287 | 1270 | 6500 | 220 |
+| `etyp` | 5.3 | 6.2 | 6.9 | 6.8 | 198 | 384 | 1200 | 6000 | 240 |
+| `cl63` | 3.3 | 3.7 | 4.5 | 4.5 | 378 | 630 | 1920 | 7200 | 300 |
+| `lexu` | 4.5 | 4.8 | 7.5 | 7.5 | 154 | 216 | 1360 | 8000 | 230 |
+| `peug` | 3.2 | 3.7 | 3.9 | 3.9 | 226 | 535 | 1230 | 7500 | 225 |
+| `ferr` | 2.8 | 3.4 | 3.4 | 3.4 | 478 | 677 | 940 | 8000 | 370 |
+| `fogt` | 2.9 | 3.4 | 3.5 | 3.6 | 410 | 678 | 1535 | 7500 | 312 |
+| `70ss` | 3.7 | 4.4 | 5.5 | 5.9 | 265 | 610 | 1760 | 6000 | 215 |
+| `79ok` | 4.1 | 3.6 | 9.0 | 9.0 | 85 | 162 | 920 | 6300 | 190 |
+| `68bu` | 3.7 | 9.8 | 9.7 | 9.8 | 75 | 150 | 870 | 5600 | 171 |
+
+- The lower three gears' efficiency stands in for clutch and wheelspin and sets the 0-100; the upper gears have 1.05, for
+  the drag. Field 9 has to be written with decimals: in a file that has whole numbers there, `car_perf.py set` rounds.
+- `68bu` is not a stock 1500 (44 hp, over 20 s): it keeps the level it had as an opponent, 9.8 s.
+- `lexu`: its text gives 210 (PS, not kW) at 7600 rpm from a 4-cylinder 1998 cc, which is the Altezza RS200's 3S-GE and not the
+  IS200's six. It has that engine and that sound. `yenk`'s L72 has no blower: S/C is for Super Car. Its sound lost it.
+- `a110`'s fifth gear had a `velocity to rpm ratio` of 0, so no pull and no drag; both sets are now made from its ratios.
+- `79ok`, `bcsl` and `70ss` went from class B to C. The others stayed; the sub-classes, `carstats.txt` and the career's
+  prices and limits were made again (`car_classes.py`, `car_stats.py`, `career_data.py`, each `--write`).
+- New sound where the redline or the engine changed: `vol2 txyr 68bu a110 rx7a rx7r evo3 mcob attc av6l a166 bcsl 79ok fer2
+  lexu yenk`.
+- Left alone: the game's own cars and its official add-ons, and cars that are near the real one or their own brochure (`850t`,
+  `gt90`, `plem`, `tv12` among them). `63im` still has a top speed of 900 km/h in its file.
+- From before: `build/car-backups/<car>-orig-perf` (`car.viv`, with everything in it) and `lists-before-perf-20261225`.
 
 #### Building the performance for a car of your own
 
@@ -6710,6 +7020,57 @@ Diablo's and the Daytona's tools.
 **Going back.** In `build/car-backups`: `lrgt-orig-model` is the car as it was, whole; `lrgt-hd` the one in use. Copy
 `lrgt-orig-model`'s files over `gamedata/carmodel/lrgt/` and take `car00-hd.png` away.
 
+### The Scighera in detail
+
+`scig` (2026-12-25), an added car: 1592 triangles in its near model, now 5404, and a 2048 texture. Only the side vents, the
+wheels and the arches' edges are new. `tools/detail_scig.py` and `tools/detail_scig_skin.py` (px of the 2048 sheet), on the
+Corvette's tools.
+
+    python3 tools/detail_scig.py build/car-backups/scig-orig-model OUT [--install]
+
+- *Vents* (`vents`): the six panels ahead of the rear wheel and in the door, which were painted lines, are one opening
+  (`VENT_DEPTH`, 165 mm) with six vanes. A vane's front edge is at the skin and its rear edge 120 mm in (`VANE_IN`), as on the real
+  car: dark gaps with thin bright edges from ahead, the vanes' faces from behind. Its top is level while the arc over it rises
+  to the rear, which leaves the dark wedges. The outlines follow the painted lines (`LINES`, `ARC`). The two
+  in the door are gaps only on the real car; Leo wanted them open too (`WEDGE`).
+- *The medium model* has no opening: the flank's chart shows the vents as a picture (`vents_flat`) under the cut.
+- *Wheels*: 880 triangles each: a tyre of 32 segments, a deep rim, eighteen slanted spokes (`SWEEP`, as in the car's own
+  picture), a hub, a drilled disc. No caliper: it would turn with the wheel.
+- *Arches* (`arches`): a corner more on each edge, or the round tyre looks angular beside them.
+- *The texture* is the car's 512 one made four times bigger; the far models' wheel pictures are smaller and moved (`far`) to make
+  room for the new ones. In `car00.tga`, what did not change is the same texel for texel.
+
+**Going back.** In `build/car-backups`: `scig-orig-model` is the car as it was (`car.viv`, `car.fce`, `car00.tga`,
+`exhausts.json`); `scig-hd` the one in use,
+`scig-hd-first` the same with the door's two panels shut. Copy `scig-orig-model`'s files over `gamedata/carmodel/scig/` and take
+`car00-hd.png` away.
+
+### The Elise GT1 in detail
+
+`lgt1` (2026-12-25), an added car: 7792 triangles in its near model, and a 2048 texture. `tools/detail_lgt1.py` (parts),
+`tools/detail_lgt1_body.py` (body) and `tools/detail_lgt1_skin.py` (px of a sheet 1536 wide), on the Corvette's tools.
+Needs `bpy` (Blender as a module), `trimesh` and `mapbox_earcut`.
+
+    python3 tools/detail_lgt1.py build/car-backups/lgt1-orig-model OUT --model "2006 Lotus Elise.zip" \
+        --badge build/car-backups/lgt1-hd/emblem.png [--lines doors|none] [--install]
+
+- *The body is not the game's own mesh*, unlike the other cars done in detail: it is the surfaces of the reference model Leo
+  supplied, fitted (`warp`) to the game car's length, width, height, wheelbase and wheels. The box around it is within
+  8 cm of the old one at each end, 1 cm at the sides and the top. Panel gaps are closed (`close_gaps`, `fold`) and
+  one half is reduced by Blender's decimate (`simplify`, `BODY`), then mirrored.
+- *The game does not draw a face seen from behind* and Cycles does. `seen` looks at the car from all round: faces seen only from
+  behind are turned, those seen from both sides are doubled (the copy 1.2 mm in), those never seen are left out.
+- *Real depth*: front and side intakes, hood vents, louvres over the engine, tail lamps in their pockets, the arch in the rear
+  bumper over the black panel, nets and pipes. `closers` puts dark strips behind the wheel arches, louvres and rear window.
+- *Drawn on the flat*: lamps, nets, the doors' lines, the badge. The slot behind the front wheel is gone, as Leo asked.
+- *The name on the tail* (`script`): ELISE in raised metal, 540 mm wide and 5.5 mm high off the skin, 208 triangles. Its outlines
+  (`SCRIPT`) are traced from a picture of the emblem, the perspective taken out; `SCRIPT_M` is its size and height on the car.
+- *The far models* are the game's, painted again with the new openings; the name is not on them.
+
+**Going back.** In `build/car-backups`: `lgt1-orig-model` is the car as it was, whole; `lgt1-hd` the one in use,
+`lgt1-hd-first` the same without the name. Copy
+`lgt1-orig-model`'s files over `gamedata/carmodel/lgt1/` and take `car00-hd.png` away.
+
 ### Desktop (Windows)
 
 Uses the prebuilt SDL3 in `sdl3/`. CMake ≥ 3.15 and a C++17 compiler:
@@ -6856,6 +7217,7 @@ the next time the game starts.
 | `NFS_PLAYER_COLLISIONS` | on | `0`/`off`: the player's car does not collide with other cars -- opponents, traffic, cops (Timing the opponents against a target). |
 | `NFS_AUTORACE` | off | `1`: straight into a race with no one driving, the result written and the game ended once the opponents are done; `NFS_AUTORACE_TRACK`, `_LAPS`, `_WEATHER`, `_TIME`, `_CLASS`, `_SKILL`, `_LIMIT`, `_RESULT` (Timing the opponents against a target). `tools/tune_difficulty.py` sets them. |
 | `NFS_HEADLESS` | off | `1`: no window shown, no vsync, focus ignored (for `NFS_AUTORACE`). |
+| `NFS_VIEW_FROM`, `NFS_WORLD_DUMP` | unset | `"x y z tx ty tz"`: the race's main view from that place towards the other, no car drawn; a folder: the 40th race frame without its HUD, half size, as `frame-00000.bmp` there. For `tools/make_loading_screen.py`. |
 | `NFS_TIME_SCALE` | `1` | The game's timers, the race's clock among them, this many times faster, up to 16; the frame cap raised as much. |
 | `NFS_NET_PORT` | `9803` | TCP port of network races, as the Modern Patch has it; the launcher's Network screen offers the original's `1030`. |
 | `NFS_NET_TRACE` | off | `1` (extra `net_trace`) writes a network race into the log: EA's comm library events and packet sends (`[COMM]`), up to 400 datagrams per socket instead of 16 (`[NET]`), and each new indirect call target once per thread after the IPX transport opens (`[CALL]`). For finding where two machines stop on the way into a race. |
@@ -6868,6 +7230,7 @@ the next time the game starts.
 | `NFS_MINIMAP_SCALE` | `1` | A zoom on top of the menu's Map Scale: 2 twice as close, 0.5 twice as far (0.1 to 5). |
 | `NFS_MINIMAP_TRACE` | off | `1`: once a second, where the minimap is and how the track's nodes lie against the player's car. |
 | `NFS_AI_BEGINNER` | `1.23` | How much quicker Beginner opponents are: their pull and the speed they aim for (in the wet 60% of it through the corners); `1`/`0`/`off` for the game's Beginner, up to 1.5 (The opponents' driving, tuned). |
+| `NFS_LED_COUNTDOWN` | on | `0`/`off`: the start's 3, 2, 1, GO in the game's own solid letters, not on the panel of lamps (The start's countdown on a panel of lamps). |
 | `NFS_NOW_PLAYING` | on | `0`/`off`: no panel naming the song as a race starts. `1`/`on`: it stays five seconds; another number up to 30: that many (The song now playing). |
 | `NFS_NEXT_SONG_KEY` | `0x5d001b04` (`]`) | The key that starts the next song in a race, as the game writes a binding: its character << 24, its scan code << 8, 4 for the keyboard. Set from Controls (Next song); `0` for none (The song now playing). |
 | `NFS_RADIO` | on | `0`/`off`: the game's own music, no radio. On, a race plays the MP3s in `USER/MUSIC` instead (The radio). |
@@ -6945,6 +7308,7 @@ the next time the game starts.
 | `NFS_OPPONENT_LIST` | on | `0`/`off`: the game's own standings table instead of the port's list. |
 | `NFS_OPPONENT_LIST_SIZE` | `1` | The nearest opponent's line and the markers' size, 0.5 to 2: the race's HUD menu's Opponent List Size slider writes it (Size, under the opponent list). |
 | `NFS_LAKES` | on (`1`) | `0`/`off`: a car that drives into a lake stands on its bed, with no splash and no reset (ground.txt). |
+| `NFS_AUTORACE_BACKWARD`, `NFS_AUTORACE_MIRROR` | | `1`: the automatic race in reverse, on the mirrored track. |
 | `NFS_GROUND_TEST` | | `node across x z speed`, more after `;`: puts the player's car there every 3 s, and logs it (Making a track). |
 | `NFS_WATER` | on (`1`) | `0`/`off`: the game's own pictures of water and waterfalls, and no sea pass on Atlantica and Aquatica; up to 1, how much of the port's (Water). |
 | `NFS_KNOCK_TREES` | on (`1`) | `0`/`off`: trees and lamp posts stand as the game has them, solid (Trees and lamp posts knocked down). |

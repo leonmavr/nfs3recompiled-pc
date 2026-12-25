@@ -1,4 +1,5 @@
 #include <nfs3hp.h>
+#include "native_career.h"
 #include "native_guest.h"
 #include "native_ai.h"
 #include "native_exhausts.h"
@@ -2584,6 +2585,10 @@ bool deeper(const EffectParticle& a, const EffectParticle& b)
     return a.depth > b.depth;   // back to front
 }
 
+/* The track's torches (props.txt): x, y, z and size each. */
+std::vector<std::array<float, 4>> s_torches;
+constexpr float kTorchFar = 420.0f;   // past this it is a pixel or two
+
 /* The frame's particles moved on and made: once a frame, before any view of it
  * is turned into the picture. */
 void frameParticles(win32::WinApplication* app)
@@ -2961,6 +2966,61 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
         glow.tx = glow.ty = -1.0f;
         s_sparks.push_back(glow);
     }
+    /* The torches of the track: licks of fire that come out of the bowl, rise and
+     * shrink, one after the other.  Where each is comes from the race's clock alone,
+     * so nothing is kept, and far ones have fewer. */
+    for (std::size_t n = 0; n < s_torches.size(); ++n)
+    {
+        const std::array<float, 4>& torch = s_torches[n];
+        const float dx = torch[0] - eye[0], dz = torch[2] - eye[2], away = std::sqrt(dx * dx + dz * dz);
+        if (away > kTorchFar)
+            continue;
+        const float seconds = float(clock) / 64.0f, own = float(n) * 0.618f, shown = 1.0f - smoothStep(0.8f * kTorchFar, kTorchFar, away);
+        const int licks = away < 60.0f ? 7 : away < 160.0f ? 5 : 3;
+        for (int k = 0; k < licks; ++k)
+        {
+            const float run = seconds * 1.35f + own + float(k) / float(licks);
+            const float up = run - std::floor(run), turn = std::floor(run) * 2.4f + float(k) * 1.9f + own * 5.0f;
+            const float sway = 0.10f * std::sin(seconds * 3.1f + own * 9.0f) * up;
+            const float at[3] = { torch[0] + torch[3] * (0.16f * std::cos(turn) * (1.0f - up) + sway),
+                                  torch[1] + torch[3] * (0.05f + 1.05f * up),
+                                  torch[2] + torch[3] * (0.16f * std::sin(turn) * (1.0f - up) + sway * 0.6f) };
+            EffectParticle e{};
+            float z = 0.0f;
+            if (!project(at, e.x, e.y, z) || z < 1.5f)
+                continue;
+            e.depth = z;
+            e.size = SDL_min(SDL_max(1.0f, scale * torch[3] * (0.42f - 0.30f * up) / z), 300.0f);
+            e.r = 1.0f;
+            e.g = 0.50f - 0.22f * up;
+            e.b = 0.10f;
+            e.a = 0.85f * SDL_min(1.0f, up / 0.12f) * (1.0f - smoothStep(0.55f, 1.0f, up)) * smoothStep(1.5f, 3.5f, z) * shown;
+            const float shape = turn * 0.159f;
+            e.seed = shape - std::floor(shape);
+            e.type = float(EffectParticle::Flame);
+            e.tx = e.ty = -1.0f;
+            s_sparks.push_back(e);
+        }
+    }
+    /* The career's lights on the road: a gate, the finish, the old line to
+     * keep off (native_career_race.cpp). */
+    for (const CareerMark& mark : careerMarks(app))
+    {
+        EffectParticle g{};
+        float z = 0.0f;
+        if (!project(mark.at, g.x, g.y, z) || z < 2.0f)
+            continue;
+        g.depth = z;
+        g.size = SDL_min(SDL_max(1.0f, scale * mark.radius / z), 600.0f);
+        g.r = mark.colour[0];
+        g.g = mark.colour[1];
+        g.b = mark.colour[2];
+        g.a = mark.alpha * smoothStep(2.0f, 5.0f, z);
+        g.type = float(EffectParticle::Glow);
+        g.turn = 0.35f;
+        g.tx = g.ty = -1.0f;
+        s_sparks.push_back(g);
+    }
     /* The cops' lights at night (coplights): pools down each side, a wash
      * beside, red then blue. */
     if (s_showCops && app->getMemory<x86::reg32>(coplights::kNight) != 0)
@@ -3303,7 +3363,7 @@ void particlesFrame(win32::WinApplication* app, x86::reg32 view)
     s_showTrails = trailsOn() && app->getMemory<x86::reg32>(0x6fd3b0) != 1;
     s_showFlames = exhaustFlamesOn();
     s_showCops = copLightsSetting() > 0.0f;
-    if (setting() <= 0.0f && s_teeth.empty() && !s_showTrails && !s_showFlames && !s_showCops)
+    if (setting() <= 0.0f && s_teeth.empty() && !s_showTrails && !s_showFlames && !s_showCops && s_torches.empty())
         return;
     /* Where the camera is, for the weather to fall round: the view turns a
      * point p into p M + t (M at +0x44, t at +0x38), so the camera, at 0 in
@@ -3376,6 +3436,14 @@ void particlesMirrorFrame(win32::WinApplication* app, x86::reg32 view)
 void throwHayBurst(const float at[3], const float velocity[3])
 {
     throwHayBurstImpl(at, velocity);
+}
+
+/* The torches that burn beside this race's road (native_world_objects.cpp). */
+void worldTorches(const float (*torches)[4], int count)
+{
+    s_torches.resize(std::size_t(SDL_max(count, 0)));
+    for (std::size_t k = 0; k < s_torches.size(); ++k)
+        std::copy(torches[k], torches[k] + 4, s_torches[k].begin());
 }
 
 /* A sign smashed (native_objects.cpp): flat pieces of it turning in the air --
@@ -3510,6 +3578,65 @@ void throwSplash(const float at[3], const float velocity[3], float level, float 
         f.colour[0] = 0.88f; f.colour[1] = 0.94f; f.colour[2] = 0.98f;
         f.type = EffectParticle::Puff;
         add(f);
+    }
+}
+
+/* A car through a stream (native_ground.cpp), a few ticks' worth: a low sheet of drops off each line of
+ * tyres, out to its side and back, and a little mist.  Few on purpose: the wake itself is the water's shader's. */
+void throwWash(const float at[3], const float velocity[3], float level, float strength)
+{
+    const float scale = setting(), speed = std::hypot(velocity[0], velocity[2]);
+    if (scale <= 0.0f || strength <= 0.0f || speed < 0.5f)
+        return;
+    const float fx = velocity[0] / speed, fz = velocity[2] / speed, tall = std::sqrt(strength);
+    const auto start = [&](Particle& q, float side) {
+        const float along = randomRange(0.0f, 1.0f) < 0.6f ? randomRange(1.0f, 1.6f) : randomRange(-1.6f, -1.0f);
+        const float off = side * randomRange(0.75f, 1.05f);
+        q.p[0] = at[0] + fx * along - fz * off;
+        q.p[1] = level + 0.04f;
+        q.p[2] = at[2] + fz * along + fx * off;
+        for (int i = 0; i < 3; ++i)
+            q.origin[i] = q.p[i];
+        q.floor = level;
+        q.seed = random01();
+        q.noGround = true;
+    };
+    for (const float side : { -1.0f, 1.0f })
+    {
+        const int drops = int((6.0f + 22.0f * strength) * scale + random01());
+        for (int k = 0; k < drops; ++k)
+        {
+            Particle d{};
+            start(d, side);
+            const float out = side * randomRange(1.2f, 5.5f) * tall, on = speed * randomRange(0.35f, 0.75f);
+            d.v[0] = fx * on - fz * out;
+            d.v[2] = fz * on + fx * out;
+            d.v[1] = randomRange(1.4f, 5.6f) * tall;
+            d.life = randomRange(0.4f, 1.0f);
+            d.size = randomRange(0.018f, 0.055f);
+            d.alpha = randomRange(0.5f, 0.9f);
+            const float tint = randomRange(0.86f, 1.0f);
+            d.colour[0] = 0.86f * tint; d.colour[1] = 0.94f * tint; d.colour[2] = tint;
+            d.type = EffectParticle::Grain;
+            add(d);
+        }
+        const int puffs = int(2.6f * strength * scale + random01());
+        for (int k = 0; k < puffs; ++k)
+        {
+            Particle m{};
+            start(m, side);
+            const float out = side * randomRange(0.8f, 2.6f) * tall, on = speed * randomRange(0.3f, 0.6f);
+            m.v[0] = fx * on - fz * out;
+            m.v[2] = fz * on + fx * out;
+            m.v[1] = randomRange(0.8f, 2.4f) * tall;
+            m.life = randomRange(0.4f, 0.9f);
+            m.size = randomRange(0.18f, 0.40f);
+            m.grow = randomRange(0.8f, 1.6f);
+            m.alpha = randomRange(0.30f, 0.55f);
+            m.colour[0] = 0.86f; m.colour[1] = 0.92f; m.colour[2] = 0.97f;
+            m.type = EffectParticle::Puff;
+            add(m);
+        }
     }
 }
 

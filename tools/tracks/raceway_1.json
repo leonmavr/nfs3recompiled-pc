@@ -570,19 +570,59 @@
   ],
   "paint": [
     {
+      "start": 176,
+      "end": 177,
+      "surface_preset": "cobble_step_01"
+    },
+    {
+      "start": 178,
+      "end": 179,
+      "surface_preset": "cobble_step_02"
+    },
+    {
+      "start": 180,
+      "end": 181,
+      "surface_preset": "cobble_step_03"
+    },
+    {
+      "start": 182,
+      "end": 183,
+      "surface_preset": "cobble_step_04"
+    },
+    {
+      "start": 184,
+      "end": 185,
+      "surface_preset": "cobble_step_05"
+    },
+    {
       "start": 186,
+      "end": 187,
+      "surface_preset": "cobble_step_06"
+    },
+    {
+      "start": 188,
       "end": 189,
-      "surface_preset": "cobble_25"
+      "surface_preset": "cobble_step_07"
     },
     {
       "start": 190,
+      "end": 191,
+      "surface_preset": "cobble_step_08"
+    },
+    {
+      "start": 192,
       "end": 193,
-      "surface_preset": "cobble_50"
+      "surface_preset": "cobble_step_09"
     },
     {
       "start": 194,
+      "end": 195,
+      "surface_preset": "cobble_step_10"
+    },
+    {
+      "start": 196,
       "end": 197,
-      "surface_preset": "cobble_75"
+      "surface_preset": "cobble_step_11"
     },
     {
       "start": 198,
@@ -591,18 +631,58 @@
     },
     {
       "start": 295,
+      "end": 296,
+      "surface_preset": "cobble_step_11"
+    },
+    {
+      "start": 297,
       "end": 298,
-      "surface_preset": "cobble_75"
+      "surface_preset": "cobble_step_10"
     },
     {
       "start": 299,
+      "end": 300,
+      "surface_preset": "cobble_step_09"
+    },
+    {
+      "start": 301,
       "end": 302,
-      "surface_preset": "cobble_50"
+      "surface_preset": "cobble_step_08"
     },
     {
       "start": 303,
+      "end": 304,
+      "surface_preset": "cobble_step_07"
+    },
+    {
+      "start": 305,
       "end": 306,
-      "surface_preset": "cobble_25"
+      "surface_preset": "cobble_step_06"
+    },
+    {
+      "start": 307,
+      "end": 308,
+      "surface_preset": "cobble_step_05"
+    },
+    {
+      "start": 309,
+      "end": 310,
+      "surface_preset": "cobble_step_04"
+    },
+    {
+      "start": 311,
+      "end": 312,
+      "surface_preset": "cobble_step_03"
+    },
+    {
+      "start": 313,
+      "end": 314,
+      "surface_preset": "cobble_step_02"
+    },
+    {
+      "start": 315,
+      "end": 316,
+      "surface_preset": "cobble_step_01"
     },
     {
       "start": 810,

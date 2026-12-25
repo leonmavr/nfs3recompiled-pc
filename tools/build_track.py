@@ -1057,7 +1057,7 @@ def build_material_library(
         ms_p = ASSETS_TEX_DIR / "raceway1_mossy_stone.png"
         add_mat("wall_mossy_stone", load_tile_image(ms_p, size) if ms_p.exists() else make_concrete_barrier_wall(concrete))
         # Real Poly Haven rounded European cobblestones + organic asphalt blend transitions.
-        for cp_key in ("cobble_25", "cobble_50", "cobble_75", "cobble_full"):
+        for cp_key in ("cobble_full", *(f"cobble_step_{k:02d}" for k in range(1, 12))):   # tools/make_cobble_steps.py
             cp_p = ASSETS_TEX_DIR / f"raceway1_{cp_key}.png"
             add_mat(cp_key, load_tile_image(cp_p, size) if cp_p.exists() else race_a)
         add_mat("sc_road_l", make_shortcut_road(race_a, "left"))

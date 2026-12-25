@@ -67,6 +67,10 @@ constexpr x86::reg32 kOpponentText    = 0xA9D400;   /* kOpponentRows x 2 bytes *
 constexpr x86::reg32 kOpponentOffered = 0xA9D400 + kOpponentRows * 2;   /* kOpponentRows x 2 bytes */
 constexpr x86::reg32 kOpponentColour  = 0xA9D400 + kOpponentRows * 4;   /* kOpponentRows x 4 bytes */
 
+/* One Player's race types with Career among them: ten buttons, their help and
+ * the word (native_frontend_dialogs.cpp). */
+constexpr x86::reg32 kCareerButtons = 0xAA5F00;
+
 /* The section all of it lives in, added to the map in nfs3hp.cpp.  It ends
  * past the last of the group lists. */
 constexpr x86::reg32 kCarArrayBase = kCarArrayA;

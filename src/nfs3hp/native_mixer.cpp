@@ -344,6 +344,29 @@ struct Splash
 };
 Splash s_splash;
 
+/* A wooden thing driven through (native_world_objects.cpp): a crack, and boards
+ * knocking against each other as they come down. */
+std::atomic<unsigned> s_timberCount{0};
+std::atomic<float> s_timberLevel{0.0f};
+struct Timber
+{
+    static constexpr float kLevel = 7000.0f;
+    static constexpr int kBoards = 4;
+    std::uint32_t seed = 0x2545f491u;
+    unsigned count = 0;
+    float at = -1.0f, level = 0.0f, low = 0.0f, next = 0.0f;
+    struct { float y1, y2, a, b, side; } boards[kBoards] = {};   // each a damped tone
+    int turn = 0;
+    float noise()
+    {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return float(seed >> 8) / 8388608.0f - 1.0f;
+    }
+};
+Timber s_timber;
+
 /* The nitro's own sounds, where there are files for them: nitro_ignition.wav
  * plays once as the bottle lights, nitro_loop.wav loops for as long as it burns
  * (its level eased with the burn, as the hiss's is).  Read from the game
@@ -2127,6 +2150,61 @@ struct Mixer
         }
     }
 
+    /* Boards breaking (s_timber, above) into the block. */
+    void addTimber(u32 frames, u32 accumulator)
+    {
+        Timber& w = s_timber;
+        const unsigned count = s_timberCount.load(std::memory_order_acquire);
+        if (count != w.count)
+        {
+            w.count = count;
+            w.at = w.next = 0.0f;
+            w.level = s_timberLevel.load(std::memory_order_relaxed);
+        }
+        if (w.at < 0.0f)
+            return;
+        const float rate = float(SDL_max(gameSoundRate(), 8000)), step = 1.0f / rate;
+        const float lasts = 0.35f + 1.5f * w.level;
+        const float k1 = 1.0f - std::exp(-6.2832f * 1500.0f / rate);
+        for (u32 k = 0; k < frames; ++k)
+        {
+            if (w.at >= lasts + 0.25f)
+            {
+                w.at = -1.0f;
+                break;
+            }
+            const float left = SDL_max(0.0f, 1.0f - w.at / lasts);
+            if (w.at >= w.next && left > 0.0f)
+            {
+                // Another board: its own tone, hit as hard as what is left of it.
+                auto& board = w.boards[w.turn++ % Timber::kBoards];
+                const float tone = 170.0f + 330.0f * (w.noise() + 1.0f), dies = std::exp(-step / (0.012f + 0.010f * (w.noise() + 1.0f)));
+                board.a = 2.0f * dies * std::cos(6.2832f * tone / rate);
+                board.b = -dies * dies;
+                board.y1 += left * (0.5f + 0.25f * (w.noise() + 1.0f)) * std::sin(6.2832f * tone / rate);
+                board.side = 0.5f + 0.35f * w.noise();
+                w.next = w.at + 0.018f + (0.03f + 0.10f * (1.0f - left)) * (w.noise() + 1.0f) * 0.5f;
+            }
+            const float n = w.noise();
+            w.low += (n - w.low) * k1;
+            const float crack = SDL_min(1.0f, w.at / 0.002f) * (1.4f * std::exp(-w.at / 0.035f) + 0.30f * std::exp(-w.at / (0.35f * lasts))) * w.low;
+            float out[2] = { crack, crack };
+            for (auto& board : w.boards)
+            {
+                const float y = board.a * board.y1 + board.b * board.y2;
+                board.y2 = board.y1;
+                board.y1 = y;
+                out[0] += 2.0f * y * (1.0f - board.side);
+                out[1] += 2.0f * y * board.side;
+            }
+            w.at += step;
+            const u32 at = accumulator + ((k << (r8(kShift) & 31)) << 2);
+            const float level = Timber::kLevel * w.level;
+            w16(at, u16(saturate(i32(s16(at)) + i32(level * out[0]))));
+            w16(at + 2, u16(saturate(i32(s16(at + 2)) + i32(level * out[1]))));
+        }
+    }
+
     /* sub_5006f8: one block of at most 256 frames. */
     void block(u32 target, u32 frames)
     {
@@ -2158,6 +2236,7 @@ struct Mixer
             addNitro(frames, accumulator);
             addThunder(frames, accumulator);
             addSplash(frames, accumulator);
+            addTimber(frames, accumulator);
             addCarRev(frames, accumulator);
         }
         beforeOutput(frames, accumulator);
@@ -2380,6 +2459,13 @@ void splashSound(float strength)
 {
     s_splashLevel.store(SDL_clamp(strength, 0.0f, 1.6f), std::memory_order_relaxed);
     s_splashCount.fetch_add(1, std::memory_order_release);
+}
+
+/* A wooden thing the player's car went through: how hard, 1 for a house. */
+void timberSound(float strength)
+{
+    s_timberLevel.store(SDL_clamp(strength, 0.0f, 1.2f), std::memory_order_relaxed);
+    s_timberCount.fetch_add(1, std::memory_order_release);
 }
 
 /* How hard the nitro burns, 0 to 1, and how many times it has lit: from the

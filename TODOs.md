@@ -47,10 +47,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   - Leo (2026-12-20): the markers show the place only ("2ND"); the line follows
     the HUD positions (the table's element, as the old list did); the table's
     metal frame and fill are hidden. To be tested.
-- [ ] Replace the 3,2,1,GO spinning text when race is beginning with a move race-relaced UI,
+- [x] Replace the 3,2,1,GO spinning text when race is beginning with a move race-relaced UI,
   such as a LED panel with circular lamps lighting 3,2,1,GO. You can remove it
   and add a native one, however keep the 3,2,1 voice sound and the cadence at
   3,2,1.
+  - Done (2026-12-25), to be tested: `native_countdown.cpp`, `led_panel.cpp`.
+    `NFS_LED_COUNTDOWN=off` brings the game's own back.
 - [ ] When race is beginning, instead of directly panning/zooming into player's
   car, camera moves along the opponents car's, reaching player's car and
   adjusting behing it, in the same duration as before.
@@ -375,10 +377,12 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 
 ## Cars: models and customization
 - [ ] Less blocky car models: the Corvette, the Countach, the Diablo SV, the Charger Daytona
-  and the Viper GTS-R Concept are done; the Murcielago R-GT has new paint and wheels, its body left as it was
+  and the Viper GTS-R Concept are done; the Murcielago R-GT has new paint and wheels, its body left as it was;
+  the Scighera has open side vents and new wheels, the rest left as it was;
+  the Elise GT1 has a new body from a reference model
   (`tools/detail_corv.py`, `tools/detail_cout.py`, `tools/detail_diab.py`, `tools/detail_dcdy.py`,
-  `tools/detail_dvgr.py`, `tools/detail_lrgt.py`;
-  TECHNICAL.md, "The Corvette in detail" and the five after it);
+  `tools/detail_dvgr.py`, `tools/detail_lrgt.py`, `tools/detail_scig.py`, `tools/detail_lgt1.py`;
+  TECHNICAL.md, "The Corvette in detail" and the seven after it);
   the Corvette is the reference for the rest: smoothing and wheels carry
   over, lamps, slots and letters are measured per car.
 - [ ] Vinyls on a car with an HD texture: their mask and panel shading are still 256.
@@ -769,6 +773,14 @@ Obviously this effect depends on speed.
 [CRASH]   ./build/nfs3hp(+0xb926f5) [0x5cea3cb226f5]
 [CRASH]   ./build/nfs3hp(+0xbc0893) [0x5cea3cb50893]
 [CRASH]   ./build/nfs3hp(+0x137fe3) [0x5cea3c0c7fe3]
+
+## Career
+- [ ] The pictures of the story (`assets/career/art/README.md` lists them;
+  placeholders until then) and the opening as a film.
+- [ ] A long straight neon track for the drags (inspired by Atlantica, Las
+  Vegas at night); the drags use 400 m of Atlantica and Empire City now.
+- [ ] Best of three in a drag; a lower camera there.
+- [ ] A driven playthrough: prices, `skill` per chapter and limits by feel.
 
 ## Tools and testing
 - [ ] Timing the opponents against a target: `NFS_PLAYER_COLLISIONS` to turn

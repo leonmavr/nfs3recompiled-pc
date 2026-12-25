@@ -63,6 +63,11 @@
  * the renderer's post-processing: kHitFlash or kFireFlash, gone in
  * kFlashSeconds).
  *
+ * The player's shield, in the career only: a press of its key (NFS_EMP_SHIELD_KEY,
+ * E) with one bought uses it up (careerUseShield), ends the EMP the car is under
+ * and stops every shot that would take for kShieldSeconds (takeShots); the cops
+ * do not know of it, and spend their charge.
+ *
  * NFS_EMP_TEST: the first cop fires at the player kTestAfter seconds into the
  * race, wherever it is; NFS_EMP_TRACE says who fires at whom, the speed each
  * is held under, and once a second what the player's charger is doing. */
@@ -70,6 +75,8 @@ namespace nfs3hp
 {
 
 bool raceIsRunning();   // nfs3hp_main.cpp
+int careerShields();                // native_career_race.cpp: the EMP shields to use now, 0 out of the career
+bool careerUseShield();
 bool backupHeld(x86::reg32 car);   // native_backup.cpp: a backup cop waiting off the road
 
 namespace
@@ -111,6 +118,8 @@ constexpr x86::reg32 kMostGears = 10;
 // The port's.
 constexpr const char* kKeySetting = "NFS_EMP_KEY";
 constexpr x86::reg32 kDefaultKey = 0x65001204;   // 'e': its character, its scan code, the keyboard
+constexpr const char* kShieldKeySetting = "NFS_EMP_SHIELD_KEY";
+constexpr float kShieldSeconds = 15.0f;          // a shield lasts this long, NFS_EMP_SHIELD_SECONDS
 constexpr float kSeconds = 15.0f;                // an EMP lasts this long, NFS_EMP_SECONDS
 constexpr float kMostSeconds = 60.0f;
 constexpr float kRecharge = 10.0f;               // s: a charger from empty to full, NFS_EMP_RECHARGE
@@ -214,6 +223,12 @@ float empSeconds()
     return seconds;
 }
 
+float shieldSeconds()
+{
+    static const float seconds = settingOf("NFS_EMP_SHIELD_SECONDS", kShieldSeconds, kMostSeconds);
+    return seconds;
+}
+
 float activateSeconds()
 {
     static const float seconds = settingOf("NFS_EMP_ACTIVATE_SECONDS", kActivate, kMostActivate);
@@ -279,6 +294,9 @@ struct State
     Hunter hunters[kMaxCars];    // the cops', and the player's own when it drives one
     bool armed = false;          // the player drives a cop
     bool keyWas = false;
+    bool shieldKeyWas = true;    // held since before the start: no press
+    float shieldUntil = -1.0f;   // the player's EMP shield, on until then
+    unsigned shieldStops = 0;    // the shots it stopped
     int target = -1;             // the player's, picked with its key
     float lock = 0.0f;           // and the lock on it, 0 to 1
     float targetDistance = -1.0f;
@@ -294,6 +312,8 @@ State s_state;
 
 x86::reg32 s_key = 0;
 bool s_keyRead = false;
+x86::reg32 s_shieldKey = 0;
+bool s_shieldKeyRead = false;
 
 
 float valueAt(win32::WinApplication* app, x86::reg32 at)
@@ -544,6 +564,13 @@ void takeShots(win32::WinApplication* app, int playerSlot)
         hunter.shot = -1;
         if (!canFireAt(target))
             continue;   // hit by another meanwhile
+        if (aimed == s_state.player && s_state.time < s_state.shieldUntil)
+        {
+            ++s_state.shieldStops;
+            if (tracing())
+                SDL_Log("[EMP] cop %d's shot stopped by the player's shield", slot);
+            continue;
+        }
         hit(app, target, slot);
         if (slot == playerSlot)
             flash(kFireFlash);
@@ -716,6 +743,42 @@ void setEmpKey(x86::reg32 code)
     settingsSave();
 }
 
+x86::reg32 empShieldKey()
+{
+    if (!s_shieldKeyRead)
+    {
+        const char* text = SDL_getenv(kShieldKeySetting);
+        s_shieldKey = x86::reg32(text && *text ? SDL_strtoul(text, nullptr, 0) : kDefaultKey);
+        s_shieldKeyRead = true;
+    }
+    return s_shieldKey;
+}
+
+void setEmpShieldKey(x86::reg32 code)
+{
+    s_shieldKey = code;
+    s_shieldKeyRead = true;
+    char text[16];
+    SDL_snprintf(text, sizeof text, "0x%08x", unsigned(code));
+    settingsSet(kShieldKeySetting, text);
+    settingsSave();
+}
+
+float empShieldLeft()
+{
+    return SDL_max(0.0f, s_state.shieldUntil - s_state.time);
+}
+
+float empShieldLength()
+{
+    return shieldSeconds();
+}
+
+unsigned empShieldStops()
+{
+    return s_state.shieldStops;
+}
+
 bool empPlayerArmed()
 {
     return enabled() && s_state.armed;
@@ -886,6 +949,20 @@ void empFrame(win32::WinApplication* app, int ticks)
                 unsigned(kindOf(app, player)), unsigned(app->getMemory<x86::reg32>(kRaceType)), unsigned(link));
     s_said = int(armed);
     s_state.armed = armed;
+
+    // The career's shield: before the cars under an EMP, so that its own is over at once.
+    const bool shieldKey = keyHeld(app, empShieldKey());
+    if (shieldKey && !s_state.shieldKeyWas && !armed && playerSlot >= 0 && s_state.time >= s_state.shieldUntil
+        && careerShields() > 0 && careerUseShield())
+    {
+        s_state.shieldUntil = s_state.time + shieldSeconds();
+        Hit& mine = s_state.hits[playerSlot];
+        if (mine.on)
+            putBack(app, playerSlot, mine);
+        mine.clearUntil = s_state.time;
+        SDL_Log("[EMP] the player's shield is up at %.1f s", double(s_state.time));
+    }
+    s_state.shieldKeyWas = shieldKey;
 
     // The cars under one: speed held under the cap, steering fought, and the spent let go.
     for (int slot = 0; slot < kMaxCars; ++slot)

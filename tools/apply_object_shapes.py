@@ -6,7 +6,9 @@ test of the object's circle -- and answers hit (on to sub_41d350 at 0x430efc,
 the label L_port_object_hit), not (on to the next object at 0x4310a9) or the
 game's test; and in sub_4311d0 objectNeighbours runs after sub_430da0
 (0x43122b) for the blocks either side of the car's, and both run whether or
-not the car's slice of road is flagged for objects (0x431223).
+not the car's slice of road is flagged for objects (0x431223).  So does the
+walls' test, sub_4304b0 (0x431237), on a track whose walls are its driven
+ground's edges (groundWalled, native_ground.cpp).
 """
 from pathlib import Path
 
@@ -14,6 +16,7 @@ NAME = "nfs3hp.7.cpp"
 HEADER = "// Port (tools/apply_object_shapes.py): defined in native_objects.cpp.\n"
 DECLARATION = ("int objectTouch(win32::WinApplication* app, x86::reg32 ebp);\n"
                "bool objectsEveryTick();\n"
+               "bool groundWalled(win32::WinApplication* app);\n"
                "void objectNeighbours(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car);\n")
 NAMESPACE = "namespace nfs3hp\n{\n"
 
@@ -23,6 +26,10 @@ SITES = [
     ("00431223  740b",
      "    if (cpu.flags.zf)\n",
      "    if (cpu.flags.zf && !objectsEveryTick()) /* port: tools/apply_object_shapes.py */\n"),
+    # The walls tested whatever the ground under the car's middle says (its flag 0x80).
+    ("00431237  7407",
+     "    if (cpu.flags.zf)\n",
+     "    if (cpu.flags.zf && !groundWalled(app)) /* port: tools/apply_object_shapes.py */\n"),
     ("00430eaf  8b45f0",
      "    cpu.eax = app->getMemory<x86::reg32>(cpu.ebp + x86::reg32(-16) /* -0x10 */);\n",
      "    {  /* port: objects hit by their own walls (tools/apply_object_shapes.py) */\n"

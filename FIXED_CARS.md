@@ -25,3 +25,4 @@
 | `35z1` | 2007–2008 Nissan 350Z (VQ35HR) | B | 1,520 kg | 229 kW (306 hp) | 358 Nm | 5.56 s / ~5.46 s | 13.74 s | 265 km/h | `34% / 65% / 48%` |
 | `pcgt` | Porsche Carrera GT (tuned, added car) | AA | 1,380 kg | 493 kW (670 PS) | 630 Nm | 3.60 s / not measured | 11.04 s | 335 km/h | `67% / 82% / 74%` |
 | `mac2` | Mustang Mach-2 (imaginary, added car) | AAA | 1,600 kg | 746 kW (1,000 hp) | 1,200 Nm | 3.20 s / not measured | 9.83 s | 380 km/h | `100% / 93% / 51%` |
+| `opsp` | 2001 Opel Speedster 2.2 16V (Z22SE) | CC | 870 kg | 108 kW (147 PS) | 203 Nm | 5.94 s / not measured | 14.37 s | 217 km/h | `28% / 53% / 51%` |

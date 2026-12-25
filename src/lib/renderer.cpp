@@ -481,11 +481,27 @@ void Renderer::initBlit()
     glBindVertexArray(0);
 }
 
+namespace
+{
+std::atomic<Renderer*>* activeSlot()
+{
+    static std::atomic<Renderer*> slot{nullptr};
+    return &slot;
+}
+}
+
 Renderer::~Renderer()
 {
+    /* No movie through a renderer that is gone: a race's mode change deletes
+     * the menus' one, and the attract movie after it posted its first frame to
+     * freed memory (2026-12-25).  With none, that frame goes through the
+     * game's own surface, whose unlock makes the new renderer the active one. */
+    Renderer* self = this;
+    activeSlot()->compare_exchange_strong(self, nullptr);
     SDL_RemoveEventWatch(keyboardEventWatch, nullptr);
     glthread::release();
     free(m_convertBuffer);
+    delete m_videoMemory;   // guest memory: 8 MB a race at 1080p, of 128, and the seventh race found none
     SDL_GL_DestroyContext(static_cast<SDL_GLContext>(m_renderer));
 }
 
@@ -666,6 +682,12 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
     glBindVertexArray(0);
     glUseProgram(0);
     glEnable(GL_BLEND);
+    if (m_overWindow)
+    {
+        const std::function<void(int, int, int, int)> draw = std::move(m_overWindow);
+        m_overWindow = nullptr;
+        draw(vpX, vpY, vpW, vpH);
+    }
 
     glFlush();
     maybeGrabFrame(w, h);
@@ -754,15 +776,6 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
     // NFS_FRAME_TRACE: a present over 40 ms, with its swap's and its fence's ms.
     glthread::noteSlow("present", SDL_GetTicksNS() - presentStart, swapNs / SDL_NS_PER_MS, fenceNs / SDL_NS_PER_MS);
     glthread::presentDone();
-}
-
-namespace
-{
-std::atomic<Renderer*>* activeSlot()
-{
-    static std::atomic<Renderer*> slot{nullptr};
-    return &slot;
-}
 }
 
 Renderer* Renderer::active()

@@ -379,6 +379,8 @@ float nearMisses(win32::WinApplication* app, x86::reg32 player)
 }
 }  // namespace
 
+bool careerNitro();   // native_career_race.cpp: false in the career with no bottle bought for the car
+
 void nitroFrame(win32::WinApplication* app, int ticks)
 {
     using namespace nitro;
@@ -434,7 +436,8 @@ void nitroFrame(win32::WinApplication* app, int ticks)
      * is 0 then, so the clock does not move and the bottle neither burns nor
      * fills.  NFS_NITRO_TEST skips the key, the countdown and the car's own
      * state, so a run with no hands can watch the push. */
-    const bool usable = car && ticks > 0 && setting > 0.0f && raceIsRunning()
+    const bool bottle = careerNitro();
+    const bool usable = bottle && car && ticks > 0 && setting > 0.0f && raceIsRunning()
                         && app->getMemory<x86::reg32>(kSplitScreen) != 1;
     const bool allowed = usable && (test || clock > kCountdownTo);
     const bool keyDown = heldKey(app, nitroKey()) != 0;
@@ -482,6 +485,8 @@ void nitroFrame(win32::WinApplication* app, int ticks)
             s_state.earned += gain;
         }
     }
+    if (!bottle)
+        s_state.charge = 0.0f;   // the near misses are counted all the same
 
     if (s_state.lit)
     {

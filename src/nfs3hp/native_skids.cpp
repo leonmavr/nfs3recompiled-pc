@@ -91,13 +91,14 @@ struct SurfaceMark
     x86::reg32 tint;
     float alpha, width, life;
 };
-constexpr SurfaceMark kSurfaceMarks[6] = {
+constexpr SurfaceMark kSurfaceMarks[7] = {
     { true, 0x000000, 1.0f, 1.0f, 1.0f },    // pavement: the black rubber it is
     { true, 0x223d18, 0.3f, 0.8f, 0.33f },   // grass: a dark green flattened strip
     { true, 0x6a3d1c, 0.5f, 0.8f, 0.5f },    // sand, dirt, gravel: burnt orange-brown
     { true, 0xb9c6cf, 0.2f, 0.8f, 0.15f },   // snow: a pale line, briefly
     { true, 0x2e2114, 0.7f, 0.9f, 0.4f },    // mud: a wet, nearly black brown
     { true, 0x4a3a2a, 0.4f, 0.8f, 0.5f },    // other ground: a faint brown-grey
+    { false, 0x000000, 0.0f, 0.0f, 0.0f },   // water: none
 };
 
 }  // namespace

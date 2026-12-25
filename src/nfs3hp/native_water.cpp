@@ -92,6 +92,8 @@ bool seaTrack(win32::WinApplication* app)
     return track == kAtlantica || track == kAquatica;
 }
 
+int streamWakes(win32::WinApplication* app, float out[8][8]);   // native_ground.cpp
+
 void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
 {
     if (!app || !view)
@@ -104,7 +106,9 @@ void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
         move[k] = app->getMemory<float>(view + kViewMove + x86::reg32(k) * 4);
     for (int j = 0; j < 3; ++j)
         pass.eye[j] = -(move[0] * pass.matrix[3 * j] + move[1] * pass.matrix[3 * j + 1] + move[2] * pass.matrix[3 * j + 2]);
-    win32::glide2x::waterEye(pass.eye[1]);
+    win32::glide2x::waterView(pass.eye, pass.matrix);
+    float wakes[8][8];
+    win32::glide2x::waterWakes(streamWakes(app, wakes), wakes);
     if (!seaTrack(app))
         return;
     const bool atlantica = app->getMemory<x86::reg32>(kTrack) == kAtlantica;

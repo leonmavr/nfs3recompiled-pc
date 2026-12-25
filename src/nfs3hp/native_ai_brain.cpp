@@ -15,6 +15,10 @@
 namespace nfs3hp
 {
 
+float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node);   // native_ground.cpp
+
+const char* careerArchetype();   // native_career_race.cpp
+
 /* Defined in native_objects.cpp */
 struct HardObject
 {
@@ -889,6 +893,12 @@ void shufflePersonalities(win32::WinApplication* app)
         b.straightLaneBias = (SDL_randf() * 2.0f - 1.0f) * 0.35f;
         b.preferAltFork = (SDL_rand(100) < 40);
     }
+    // A boss of the career drives his own way (native_career_race.cpp).
+    if (const char* name = careerArchetype())
+        for (int a = 0; a < kArchCount; ++a)
+            if (SDL_strcmp(kArchetypes[a].name, name) == 0)
+                for (BrainState& b : s_brain)
+                    b.archetype = ArchetypeId(a);
     s_shuffledThisRace = true;
     const BrainTune& tune = brainTune();
     SDL_Log("[BRAIN] race start: difficulty=%.2f grip=%.2f brake=%.2f pull=%.2f react=%.2f floor=%.1f nitro=%.1f stiff=%.2f",
@@ -1321,8 +1331,11 @@ float computeTargetSpeed(win32::WinApplication* app, x86::reg32 car, int node, f
     // Nitro straightaway lift (only when straight ahead is clear)
     if (aiNitroBurn(car) > 0.1f && s_track.nodes[size_t(node)].optCurv < 0.003f)
         vBest *= 1.12f;
+    // A jump ahead (ground.txt's "pit"): never slower than clears it
+    const float jump = groundJumpSpeed(app, node);
+    vBest = SDL_max(vBest, jump);
     // Traffic / slower car ahead cap
-    vBest = SDL_min(vBest, trafficSpeedCap);
+    vBest = SDL_min(vBest, SDL_max(trafficSpeedCap, jump));
     // EMP cap
     const float empCap = empSpeedCap(car);
     if (empCap > 0.0f)
@@ -1388,6 +1401,17 @@ float aiDifficulty(win32::WinApplication* app)
     if (app)
         return app->getMemory<x86::reg32>(kSkill) != 0 ? 0.15f : 0.75f;
     return s_difficultyValue;
+}
+
+bool aiDifficultySet()
+{
+    initDifficultyFromEnv();
+    return s_difficultyExplicit;
+}
+
+void forgetAiDifficulty()
+{
+    s_difficultyExplicit = false;
 }
 
 void setAiDifficulty(float value, bool persist)
@@ -1669,6 +1693,27 @@ bool aiBrainDrive(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, int
     cpu.edi = savedEdi;
     cpu.ebp = savedEbp;
     cpu.esp += 4;
+    return true;
+}
+
+/* The line the opponents drive at a node, for the career's red zones
+ * (native_career_race.cpp); false before one of them has driven. */
+void aiLineReady(win32::WinApplication* app, x86::reg32 car)
+{
+    buildTrackMap(app, car);
+}
+
+bool aiLineAt(int node, float centre[3], float right[2], float& lateral)
+{
+    if (!s_track.valid || node < 0 || node >= int(s_track.nodes.size()))
+        return false;
+    const TrackNode& n = s_track.nodes[size_t(node)];
+    centre[0] = n.cx;
+    centre[1] = n.cy;
+    centre[2] = n.cz;
+    right[0] = n.rx;
+    right[1] = n.rz;
+    lateral = n.optLat;
     return true;
 }
 

@@ -71,6 +71,10 @@ const char* chosenName();
  * ("gamedata/tracks/trk010"): the imported track's in a race on one. */
 std::string raceFolder(x86::reg32 track);
 
+/* Whether the race on track `track` is on an imported one: what the game does at
+ * places of its own track of that number does not belong there. */
+bool raceIsImported(x86::reg32 track);
+
 /* The text of number `id` when it is an imported track's name; 0 for any
  * other or before the list is made. */
 x86::reg32 trackNameText(x86::reg32 id);

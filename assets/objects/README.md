@@ -14,3 +14,8 @@ src/nfs3hp/native_world_objects.cpp).
   barrel fibres with two dark sisal twine bands, coiled spiral end cap, and
   loose fibrous interior) and a 36-frame, 1.4 s directional break-apart
   animation aligned with the hitting car's velocity on impact.
+
+- raceway_3/: Raceway #3's far land, rock arch, bridge, ghost town, temple ruins,
+  torches and cow skulls, written by tools/build_desert_track.py
+  (tools/desert_backdrop.py, tools/desert_props.py) from the photographs in
+  assets/textures (Poly Haven, CC0). Built with the track: do not edit by hand.

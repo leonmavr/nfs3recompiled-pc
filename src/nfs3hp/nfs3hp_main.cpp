@@ -29,6 +29,7 @@
 #include "native_car_classes.h"
 #include "native_car_rev.h"
 #include "native_car_stats.h"
+#include "native_career.h"
 #include "native_vinyl_menu.h"
 #include <unordered_map>
 #include <vector>
@@ -2333,6 +2334,11 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
     switch (event->type)
     {
     case SDL_EVENT_MOUSE_WHEEL:
+        if (nfs3hp::fe::careerMenuIsOpen())
+        {
+            nfs3hp::fe::careerMenuWheel(event->wheel.y);
+            return true;
+        }
         if (nfs3hp::fe::vinylMenuIsOpen())
         {
             nfs3hp::fe::vinylMenuWheel(event->wheel.y, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
@@ -2836,12 +2842,14 @@ void onSwap(win32::WinApplication* app)
     colourGradeTick(app);
     nfs3hp::nowPlayingTick(app);
     nfs3hp::slipstreamTick(app);
+    nfs3hp::careerHudTick(app);
     nfs3hp::standingsTick(app);
     nfs3hp::nitroGaugeTick(app);
     nfs3hp::empGaugeTick(app);   // after the bottle: it stands beside it
     nfs3hp::backupGaugeTick(app);   // after the charger: it stands beside that
     nfs3hp::fpsMeterTick(app);
-    nfs3hp::carStatsTick(app);
+    if (!nfs3hp::fe::careerMenuIsOpen())   // the career has its own
+        nfs3hp::carStatsTick(app);
 #ifndef __ANDROID__
     scriptTick();
 #endif

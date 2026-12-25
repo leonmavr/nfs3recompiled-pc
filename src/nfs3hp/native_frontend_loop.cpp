@@ -1,5 +1,6 @@
 #include "native_frontend.h"
 #include "native_track_imports.h"
+#include "native_career.h"
 #include "native_vinyls.h"
 #include "native_vinyl_menu.h"
 #include <iterator>
@@ -77,6 +78,7 @@ constexpr x86::reg32 kNetworkConnected = 0x7a22e0;
 constexpr x86::reg32 kLobbyLocked = 0x6fd508;      // a network race's lobby: only "racenow"
 constexpr x86::reg32 kMouseX = 0x55e5e4;
 constexpr x86::reg32 kMouseY = 0x55e5e8;
+constexpr x86::reg32 kOffScreen = 2000;
 constexpr x86::reg32 kMouseBlocked = 0x5556d0;     // the network screens have the mouse
 constexpr x86::reg32 kMouseHeld = 0x559250;        // byte: the item under the mouse stays the selected one
 // The depth range 2D is drawn in: one for the five lowest layers, one above.
@@ -891,12 +893,14 @@ x86::reg32 drawItems(Guest& guest, x86::reg32 menu)
             const x86::reg32 item = itemAt(index);
             if (signedWord(guest, item + kPriority) != layer)
                 continue;
+            if (fe::careerMenuIsOpen() && !fe::careerMenuShows(guest, item))   // Port: the career has the screen (native_career_menu.cpp)
+                continue;
             if (fe::vinylMenuHidesItem(guest, item))   // Port: the vinyl editor has the screen
                 continue;
             // Port: with the vinyl editor open the screen's selection stays as it was when it opened.  That
             // is the car when the row's text was clicked over the car's box, and a selected car takes every
             // press as a drag of it, the panel's too: only Ctrl selects it then.
-            const bool isSelected = fe::vinylMenuIsOpen() ? fe::vinylMenuTurnsCar(guest, item)
+            const bool isSelected = fe::careerMenuIsOpen() ? false : fe::vinylMenuIsOpen() ? fe::vinylMenuTurnsCar(guest, item)
                                                           : index == firstItem(guest, menu) + selected(guest, menu);
             if (guest.dword(item + kOnDraw) != 0 && (guest.byte(item + fe::item::kFlags) & fe::item::kHidden) == 0)
             {
@@ -1464,13 +1468,20 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             }
             guest.call(kPollEvents);
             const x86::reg32 menu = guest.dword(kCurrentMenu);
+            // Port: the career -- back from its race its screens open, and into one it leaves the menus.
+            if (const x86::reg32 leaves = fe::careerMenuFrame(guest, menu))
+            {
+                guest.setDword(action, leaves);
+                break;
+            }
             if (guest.dword(menu + fe::menu::kOnFrame) != 0)
                 guest.setDword(action, guest.call(guest.dword(menu + fe::menu::kOnFrame), fe::args({ menu, menu })));
             // Port: the HUD menu's Opponent List Size (native_frontend_menus.cpp).
             fe::opponentListSizeFrame(guest, guest.dword(kCurrentMenu));
             fe::opponentDifficultyFrame(guest, guest.dword(kCurrentMenu));   // Port: linear AI difficulty slider
             fe::timeOfDayFrame(guest, guest.dword(kCurrentMenu));            // Port: 24-hour Time of Day selector
-            fe::tuningStatsFrame(guest, guest.dword(kCurrentMenu));   // Port: the tuned car's stats, live
+            if (!fe::careerMenuIsOpen())
+                fe::tuningStatsFrame(guest, guest.dword(kCurrentMenu));   // Port: the tuned car's stats, live
             guest.call(kFitRaceSettings);
             tracks::syncTrackChoice(guest);
             if (guest.dword(action) == 0)
@@ -1479,18 +1490,29 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
                 guest.setDword(action, guest.call(kDrawItems, fe::args({ guest.dword(kCurrentMenu) })));
                 if ((guest.call(kDialogShown) & 0xff) != 0)
                     guest.setDword(action, guest.call(kDialogPass));
-                if (vinylsEnabled())
+                if (vinylsEnabled() && !fe::careerMenuIsOpen())
                     fe::drawVinylMenu(guest, guest.dword(kCurrentMenu));
+                fe::drawCareerMenu(guest);
                 guest.call(kPassItems, fe::args({ guest.dword(kCurrentMenu) }));
+                // Port: under the career's screens the game's pointer is drawn off the screen; they have their own.
+                const x86::reg32 pointerX = guest.dword(kMouseX);
+                if (fe::careerMenuIsOpen())
+                    guest.setDword(kMouseX, kOffScreen);
                 guest.call(kPresentFrame);
+                if (fe::careerMenuIsOpen())
+                    guest.setDword(kMouseX, pointerX);
                 const std::uint8_t noHelp = guest.byte(kNoHelpFlags);
-                if ((noHelp & 0x10) == 0 && (noHelp & 0x20) == 0 && !fe::vinylMenuIsOpen())
+                if ((noHelp & 0x10) == 0 && (noHelp & 0x20) == 0 && !fe::vinylMenuIsOpen() && !fe::careerMenuIsOpen())
                     guest.call(kDrawHelp);
                 guest.call(kEndFrame);
             }
             if (guest.dword(action) == 0)
             {
-                if (vinylsEnabled() && fe::vinylMenuIsOpen())
+                if (fe::careerMenuIsOpen())
+                {
+                    fe::handleCareerMenuKey(guest, std::uint16_t(guest.call(kReadKey, fe::args({ 1 }))));
+                }
+                else if (vinylsEnabled() && fe::vinylMenuIsOpen())
                 {
                     const std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
                     fe::handleVinylMenuInput(guest, guest.dword(kCurrentMenu), key);
@@ -1648,6 +1670,22 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
             guest.setDword(kFlagEb10, 0);
             guest.call(kLeaveScreen, fe::args({ guest.dword(kCurrentMenu), guest.dword(action) }));
             break;
+        case fe::kMenuCareerCar:
+        {
+            // Port: the career's shop and garage are on the game's car screen, gone to as kGoOn goes on.
+            const x86::reg32 nameAt = guest.frame() + 8;
+            const char kName[] = "car1";
+            for (x86::reg32 k = 0; k < sizeof kName; ++k)
+                guest.setByte(nameAt + k, std::uint8_t(kName[k]));
+            if (const x86::reg32 car = guest.call(kMenuByName, fe::args({ nameAt })))
+            {
+                guest.call(kPushMenu);
+                guest.call(kLeaveScreen, fe::args({ guest.dword(kCurrentMenu), guest.dword(action) }));
+                guest.setDword(kCurrentMenu, car);
+            }
+            running = true;
+            break;
+        }
         case fe::kMenuMoviePlayed:
             guest.call(kLeaveScreen, fe::args({ guest.dword(kCurrentMenu), guest.dword(action) }));
             if (guest.dword(kAfterMovieScreen) != 0

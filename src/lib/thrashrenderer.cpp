@@ -34,6 +34,34 @@ static const GLenum kMaxTextureMaxAnisotropy = 0x84FF;
 
 /* GlideRenderer's vertex shader without the atlas: the fog factor from the
  * draw's table at the corner's w, worked out here (see gliderenderer.cpp). */
+/* A valley's mist (setMists): what the ray from the eye goes through of an ellipse of ground, the air over it thinning by
+ * e every so many metres up.  Its edge needs no softening: a ray that only grazes it goes through next to none. */
+#define NFS_MIST_GLSL \
+"const float FAR_FOG = 0.52;" \
+"uniform int u_mistCount;" \
+"uniform vec4 u_mists[8];" \
+"uniform vec4 u_mistTurns[4];" \
+"float mistAt(vec3 eye, vec3 to)" \
+"{" \
+"    float deep = 0.0;" \
+"    vec3 way = to - eye;" \
+"    for (int i = 0; i < u_mistCount; ++i) {" \
+"        vec4 a = u_mists[2 * i], b = u_mists[2 * i + 1];" \
+"        vec2 c = u_mistTurns[i].xy;" \
+"        vec2 o = eye.xz - a.xy;" \
+"        vec2 p = vec2(dot(o, c), dot(o, vec2(-c.y, c.x))) / a.zw, d = vec2(dot(way.xz, c), dot(way.xz, vec2(-c.y, c.x))) / a.zw;" \
+"        float A = dot(d, d), B = dot(p, d), D = B * B - A * (dot(p, p) - 1.0);" \
+"        if (D <= 0.0 || A < 1e-9) continue;" \
+"        float r = sqrt(D), t0 = clamp((-B - r) / A, 0.0, 1.0), t1 = clamp((-B + r) / A, 0.0, 1.0);" \
+"        if (t1 <= t0) continue;" \
+"        float h0 = max(eye.y + way.y * t0 - b.y, 0.0) / b.w, h1 = max(eye.y + way.y * t1 - b.y, 0.0) / b.w;" \
+"        float dh = h1 - h0;" \
+"        float air = abs(dh) < 1e-2 ? exp(-0.5 * (h0 + h1)) : (exp(-h0) - exp(-h1)) / dh;" \
+"        deep += b.z * length(way) * (t1 - t0) * air;" \
+"    }" \
+"    return 1.0 - exp(-min(deep, 0.8));" \
+"}"
+
 static const char g_vertexShader[] = ""
 "in vec3 g_position;"
 "in vec4 g_color;"
@@ -125,7 +153,12 @@ static const char g_fragmentShader[] =
 "uniform float u_glass;"      /* a window's glass (the texture pack's glass.txt): how much it shines, 0 none */
 "uniform float u_water;"      /* open water (water.txt and kWaterPictures): how much of it is the port's, 0 the game's picture */
 "uniform int u_waterKind;"    /* water::Kind */
-"uniform float u_waterEye;"   /* how high the eye is in the world, for a tall waterfall's foot */
+"uniform vec3 u_waterEye;"    /* where the eye is in the world, and its axes in the view */
+"uniform vec3 u_waterAxes[3];"
+NFS_MIST_GLSL
+"uniform int u_wakeCount;"    /* cars through a stream (native_ground.cpp): how many stretches, and the ground they lie in */
+"uniform vec4 u_wakeBox;"
+"uniform vec4 u_wakes[16];"   /* a stretch: x, z of its ends; seconds since the car was at each, its strength */
 "uniform sampler2D u_waterBed;"    /* a stream's stones, and the light on them in its alpha (thrashwater.cpp) */
 "uniform sampler2D u_waterFlow;"   /* threads, foam, a slow mottle */
 "uniform float u_waterTime;"
@@ -371,27 +404,42 @@ static const char g_fragmentShader[] =
 "    float a = tex.a * face * endFade * edgeMask;"
 "    return vec4(rgb, a);"
 "}"
-/* Falling water: a waterfall's quad, and the steep places of a stream.  Threads
- * run down it at their own paces over a sheet dark at its lip and whiter the
- * further it has fallen; `foot`, how far it still has to fall in metres, turns the last of
- * it to foam that heaves.  Its light is the quad's own (v_color). */
-"vec3 fallingWater(float across, float down, float metres, float foot, vec3 light)"
+/* Falling water: a waterfall's quad, and the steep places of a stream.  It is found by where it is
+ * in the world (`at`, metres), not by the picture's corners, so that a fall made of any number of
+ * quads is one sheet: threads drawn on the two upright planes and weighed by the way the wall
+ * faces (`side`).  They wander, thin out and close up; where they are thin the rock behind shows, wet and
+ * darker (the result's alpha).  `down`, 0 at the lip and 1 at the foot, frays the lip; `foot`, how
+ * far it still has to fall in metres, turns the last of it to foam that heaves.  Its light is the
+ * quad's own (v_color). */
+"vec4 fallingOn(vec2 at, float t)"      /* across, how far fallen: the threads (r, g), how much water is there (b), foam (a) */
 "{"
-"    const float kPace = 5.5, kThread = 14.0;"     /* metres a second; metres of fall a picture of threads covers */
-"    float fallen = down * metres;"
-"    float t = u_waterTime * kPace;"
-"    float coarse = texture(u_waterFlow, vec2(across, (fallen - t) / kThread)).r;"
-"    float fine = texture(u_waterFlow, vec2(across * 2.0 + 0.37, (fallen - t * 1.45) / (kThread * 1.3) + 0.2)).r;"
-"    float threads = coarse * 0.55 + fine * 0.45;"
-"    float white = smoothstep(0.22, 0.75, threads) * mix(0.40, 0.88, smoothstep(0.0, 4.0, fallen));"
-"    vec3 sheet = mix(vec3(0.20, 0.38, 0.46), vec3(0.55, 0.73, 0.79), threads);"
-"    sheet = mix(sheet, u_fogColor, 0.12 * (1.0 - smoothstep(0.0, 0.8, fallen)));"
-"    vec3 water = mix(sheet, vec3(0.88, 0.95, 0.98), white);"
-"    float churn = 0.5 * texture(u_waterFlow, vec2(across * 2.0, foot * 0.22 - u_waterTime * 0.55)).g"
-"                + 0.5 * texture(u_waterFlow, vec2(across * 3.0 + 0.41, foot * 0.31 + u_waterTime * 0.38)).g;"
-"    float foam = smoothstep(0.0, 0.8, churn * 5.0 - 0.4 - foot);"
-"    water = mix(water, vec3(0.86, 0.92, 0.94) * (0.72 + 0.45 * churn), foam);"
-"    return water * mix(vec3(dot(light, vec3(0.299, 0.587, 0.114)) * 1.12), light, 0.35);"
+"    float bend = texture(u_waterFlow, at / vec2(11.0, 17.0) + vec2(0.0, -t * 0.012)).b - 0.5;"
+"    float across = at.x + bend * 1.1;"
+"    vec4 threads = texture(u_waterFlow, vec2(across / 13.0, (at.y - t) / 15.0));"
+"    float fine = texture(u_waterFlow, vec2(across / 5.3 + 0.37, (at.y - t * 1.4) / 10.0)).r;"
+"    float body = texture(u_waterFlow, vec2(across / 19.0 + 0.13, (at.y - t * 0.55) / 60.0)).b;"
+"    float clumps = texture(u_waterFlow, vec2(across / 3.7, (at.y - t * 1.15) / 9.0)).g;"
+"    return vec4(threads.r, fine, body, clumps);"
+"}"
+"vec4 fallingWater(vec3 at, vec2 side, float down, float foot, vec3 light)"
+"{"
+"    float t = u_waterTime * 5.5;"        /* metres a second */
+"    float faces = smoothstep(0.30, 0.70, side.x / max(side.x + side.y, 1e-4));"
+"    vec4 seen = mix(fallingOn(vec2(at.x, -at.y), t), fallingOn(vec2(at.z + 5.0, -at.y), t), faces);"
+"    float threads = seen.r * 0.45 + seen.g * 0.30 + seen.a * 0.25;"
+"    float lip = 1.0 - smoothstep(0.0, 0.22, down);"
+"    float thick = smoothstep(0.30, 0.72, seen.b * 0.62 + threads * 0.50 + lip * 0.06);"
+"    float white = smoothstep(0.34, 0.74, threads) * mix(0.55, 1.0, thick);"
+"    vec3 water = mix(vec3(0.16, 0.24, 0.26), vec3(0.52, 0.66, 0.70), thick);"
+"    water = mix(water, vec3(0.90, 0.95, 0.97), white);"
+"    float a = clamp(0.30 + 0.45 * thick + 0.45 * white, 0.0, 0.96);"
+"    vec2 spray = vec2(mix(at.x, at.z, faces), foot);"
+"    float churn = 0.5 * texture(u_waterFlow, spray * vec2(0.16, 0.22) - vec2(0.0, u_waterTime * 0.55)).g"
+"                + 0.5 * texture(u_waterFlow, spray * vec2(0.27, 0.31) + vec2(0.41, u_waterTime * 0.38)).g;"
+"    float foam = smoothstep(0.0, 1.6, churn * 4.2 - 0.6 - foot);"
+"    water = mix(water, vec3(0.88, 0.93, 0.95) * (0.74 + 0.40 * churn), foam);"
+"    a = max(a, foam * 0.94);"
+"    return vec4(water * mix(vec3(dot(light, vec3(0.299, 0.587, 0.114)) * 1.10), light, 0.35), a);"
 "}"
 "void main()"
 "{"
@@ -434,7 +482,7 @@ static const char g_fragmentShader[] =
  * sprites -- writes it only where it shows: the all but clear rest of its
  * square left the square's depth over what lies behind, and the port's
  * particles (drawParticles), hidden behind it, left a hole of its shape. */
-"    if (color.a < u_depthCut) discard;"
+"    if (color.a < u_depthCut && !(u_water > 0.0 && u_waterKind >= 2 && u_waterKind != 5)) discard;"
 /* The lines under the leaves (NFS_LANES_UNDER_LEAVES): discard fragments behind
  * the 5 cm lifted leaf depth stored in m_leafMask (encoded 1..65535 in RG8; 0
  * means no leaf).  The shared depth buffer keeps the true road depth. */
@@ -546,7 +594,8 @@ static const char g_fragmentShader[] =
 "        float det = gx.x * gy.y - gx.y * gy.x;"
 "        vec3 up = u_level;"
 "        float upright = dot(n, n) > 0.0 && abs(det) > 1e-14 ? abs(dot(normalize(n), up)) : -1.0;"
-"        vec3 falling = vec3(0.0);"
+"        vec4 falling = vec4(0.0);"
+"        vec3 inWorld = u_waterEye + vec3(dot(P, u_waterAxes[0]), dot(P, u_waterAxes[1]), dot(P, u_waterAxes[2]));"
 "        float falls = 0.0;"
 "        if (u_waterKind >= 2 && upright >= 0.0 && (u_waterKind != 2 || upright < 0.985)) {"
 "            vec3 du = (px * gy.y - py * gx.y) / det, dv = (py * gx.x - px * gy.x) / det;"   /* metres a picture */
@@ -554,7 +603,6 @@ static const char g_fragmentShader[] =
 "            vec3 fall = mix(dv, du, drop);"
 "            float down = mix(uv.y, uv.x, drop), across = mix(uv.x, uv.y, drop);"
 "            if (dot(fall, up) > 0.0) { down = 1.0 - down; fall = -fall; }"
-"            if (dot(cross(fall, mix(du, dv, drop)), P) < 0.0) across = 1.0 - across;"   /* a quad laid the other way round: its threads go on into the next's */
 "            float metres = length(fall);"
 "            if (u_waterKind == 5) {"
 "                float depth = clamp(down, 0.0, 1.0) * metres;"
@@ -572,13 +620,25 @@ static const char g_fragmentShader[] =
 "                const float kUpperFoot = 20.0, kLowerFoot = 6.5, kLip = 78.0;"
 "                float foot = max(1.0 - down, 0.0) * metres;"
 "                if (u_waterKind == 4) {"
-"                    float high = u_waterEye + dot(P, up);"
+"                    float high = inWorld.y;"
 "                    foot = high - (high > kUpperFoot ? kUpperFoot : kLowerFoot);"
 "                    metres = kLip - kUpperFoot;"                       /* one sheet over all its quads */
 "                    down = (kLip - high) / metres;"
 "                } else if (u_waterKind == 2)"
 "                    foot = 1.6 + 1.2 * texture(u_waterFlow, uv * vec2(1.0, 2.0)).b;"   /* rapids foam all the way */
-"                falling = fallingWater(across, down, metres, foot, v_color.rgb);"
+"                falling = fallingWater(inWorld, abs(vec2(dot(n, u_waterAxes[0]), dot(n, u_waterAxes[2]))), down, foot, v_color.rgb);"
+/* One picture is a whole fall from side to side: its sides fray. */
+/* The game's falls hang before the open sky, and a stream's rapids have no bed: a wet wall is drawn behind (Redrock Ridge's of its rock). */
+"                if (u_waterKind != 6) {"
+"                    float grain = texture(u_waterFlow, vec2(inWorld.x + inWorld.z, inWorld.y * 1.7) / 6.0).b;"
+"                    vec3 wall = (u_waterKind == 4 ? vec3(0.36, 0.25, 0.15) : vec3(0.28, 0.34, 0.36)) * (0.75 + 0.5 * grain) * v_color.rgb;"
+"                    falling = vec4(mix(wall, falling.rgb, falling.a), 1.0);"
+"                }"
+"                if (u_waterKind == 6) {"
+"                    float in1 = min(across, 1.0 - across) * length(mix(du, dv, drop));"
+"                    float ragged = texture(u_waterFlow, vec2(inWorld.y + u_waterTime * 4.0, 0.0) / vec2(13.0, 1.0) + step(0.5, across) * 0.37).b;"
+"                    falling.a *= smoothstep(0.0, 1.0, in1 / 0.9 - ragged * 1.3);"
+"                }"
 "                falls = u_waterKind == 2 ? 1.0 - smoothstep(0.90, 0.985, upright) : 1.0;"
 "            }"
 "        }"
@@ -593,8 +653,35 @@ static const char g_fragmentShader[] =
 "                float seen = 1.0 - smoothstep(0.12, 0.45, fine * length(w.xy));"
 "                slope += w.xy * TAU * w.z * seen * cos(TAU * (dot(w.xy, uv) + bend.x * 0.35) + u_waterTime * w.w);"
 "            }"
+/* A car's way through it: along each line of tyres the water is cut open, two curled edges running
+ * apart from it, and ripples go out to both sides, wider and fainter with the seconds since. */
+"            vec2 swell = vec2(0.0);"
+"            float froth = 0.0, cut = 0.0, crest = 0.0, calm = 0.0;"
+"            if (u_wakeCount > 0 && all(greaterThan(inWorld.xz, u_wakeBox.xy)) && all(lessThan(inWorld.xz, u_wakeBox.zw))) {"
+"                for (int i = 0; i < u_wakeCount; ++i) {"
+"                    vec4 way = u_wakes[2 * i], when = u_wakes[2 * i + 1];"
+"                    vec2 ab = way.zw - way.xy, from = inWorld.xz - way.xy;"
+"                    float long2 = max(dot(ab, ab), 1e-4), h = dot(from, ab) / long2;"
+"                    float over = max(-h, h - 1.0) * sqrt(long2);"      /* metres past its ends */
+"                    if (over > 1.0) continue;"
+"                    float past = mix(when.x, when.y, clamp(h, 0.0, 1.0));"
+"                    vec2 aside = vec2(-ab.y, ab.x) / sqrt(long2);"
+"                    float lateral = dot(from, aside), off = abs(lateral + (texture(u_waterFlow, inWorld.xz / 7.0).b - 0.5) * 0.5 * min(past, 1.0)) - 0.78;"
+"                    float strength = when.z * (1.0 - smoothstep(0.0, 1.0, over));"
+"                    float run = abs(off) - 0.45 - 1.9 * past, wide = 0.45 + 0.75 * past;"
+"                    float fade = strength * exp(-past * 0.7);"
+"                    float ring = fade * exp(-run * run / (wide * wide));"
+"                    float turn = TAU * run / (0.42 + 0.20 * past);"
+"                    swell += aside * (sign(lateral) * sign(off) * ring * cos(turn));"
+"                    calm = max(calm, ring);"      /* where the ripples run the bed is lost to sight */
+"                    crest += ring * smoothstep(0.35, 1.0, sin(turn));"
+"                    float curl = (abs(off) - 0.16 - 1.15 * past) / (0.09 + 0.30 * past);"
+"                    froth = max(froth, strength * (off > 0.0 ? 1.0 : 0.55) * exp(-past * 1.5) * exp(-curl * curl));"
+"                    cut = max(cut, strength * exp(-past * 1.8) * (1.0 - smoothstep(0.08, 0.20 + 0.7 * past, abs(off))));"
+"                }"
+"            }"
 "            vec3 lean = along * (slope.x / dot(along, along)) + across * (slope.y / dot(across, across));"
-"            vec3 wave = normalize(up - lean * (u_waterKind == 2 ? kSteep * 0.5 : kSteep));"   /* a stream's quads are smaller: its waves would be steeper */
+"            vec3 wave = normalize(up - lean * (u_waterKind == 2 ? kSteep * 0.5 : kSteep) - (u_waterAxes[0] * swell.x + u_waterAxes[2] * swell.y) * 0.6);"   /* a stream's quads are smaller: its waves would be steeper */
 "            vec3 look = normalize(P);"
 "            float facing = clamp(-dot(look, wave), 0.0, 1.0);"
 "            float edge = 1.0 - facing;"
@@ -636,15 +723,27 @@ static const char g_fragmentShader[] =
 "                stones *= 1.15 + net * (u_waterSun.w > 0.0 ? 1.2 : 0.3) * (1.0 - 0.4 * deepness);"
 "                vec3 left = exp(-kTaken * deepness * (1.0 + 1.0 / steepness));"
 "                body = (stones * left + kOwn * (1.0 - left)) * v_color.rgb;"
-"                fresnel *= 0.85;"
+"                body *= 1.0 - 0.45 * cut;"
+"                body = mix(body, kOwn * 1.2 * v_color.rgb, clamp(calm * 0.8, 0.0, 0.6));"
+"                fresnel *= 0.85 * (1.0 - 0.7 * cut);"
 "            }"
 "            vec3 water = mix(body, mirror * vec3(0.90, 0.95, 0.98), fresnel);"
 "            float glint = pow(max(dot(ray, u_waterSun.xyz), 0.0), 220.0) * u_waterSun.w;"
 "            water += vec3(1.0, 0.95, 0.85) * glint;"
+"            water = mix(water, vec3(0.80, 0.88, 0.90) * v_color.rgb, clamp(crest * 2.6, 0.0, 1.0) * 0.52);"
+"            if (froth > 0.01) {"
+"                float bubbles = 0.5 * texture(u_waterFlow, inWorld.xz / 3.1).g + 0.5 * texture(u_waterFlow, inWorld.xz / 1.3 + 0.3).g;"
+"                water = mix(water, vec3(0.90, 0.95, 0.97) * v_color.rgb, 0.72 * smoothstep(0.02, 0.55, froth) * smoothstep(0.50 - 0.42 * froth, 0.90 - 0.42 * froth, bubbles + 0.12));"
+"            }"
 "            color.rgb = mix(color.rgb, water, min(u_water, 1.0));"
 "        }"
-"        if (falls > 0.0)"
-"            color.rgb = mix(color.rgb, falling, falls * min(u_water, 1.0));"
+"        if (falls > 0.0) {"
+"            color.rgb = mix(color.rgb, falling.rgb, falls * min(u_water, 1.0));"
+"            if (u_waterKind == 6) {"      /* rock stands behind it; the others have a wall drawn, above */
+"                color.a = mix(color.a, falling.a * v_color.a, min(u_water, 1.0));"
+"                if (color.a < 0.02) discard;"
+"            }"
+"        }"
 "    }"
 /* The rest of the world's grain (initGl, NFS_OBJECT_DETAIL): the same noise,
  * fainter and twice to a texture, on the walls, the buildings, the grass and
@@ -853,6 +952,8 @@ static const char g_fragmentShader[] =
 "        m = clamp(mix(1.0, m, u_heightFog.x), 0.65, 1.45);"
 "        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
 "    }"
+/* A track with far valleys shows them through its fog: that never closes. */
+"    if (u_mistCount > 0 && v_combine.q > 0.5) fog = min(fog, FAR_FOG);"
 "    if (fog > 0.001) {"
 "        if (u_haze > 0.0 && v_combine.q > 0.5) {"
 "            vec3 sky = textureLod(u_sky, gl_FragCoord.xy / u_screen, 4.5).rgb;"
@@ -869,6 +970,11 @@ static const char g_fragmentShader[] =
 "            fogColor = mix(fogColor, vec3(fogL), damp);"
 "        }"
 "        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
+"    }"
+"    if (u_mistCount > 0 && v_combine.q > 0.5) {"
+"        float z = 1.0 / max(v_texCoord.p, 1e-6);"
+"        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
+"        color.rgb = mix(color.rgb, u_fogColor, mistAt(u_waterEye, u_waterEye + vec3(dot(P, u_waterAxes[0]), dot(P, u_waterAxes[1]), dot(P, u_waterAxes[2]))));"
 "    }"
 "    if (u_gamma != 1.0)"
 "        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
@@ -967,10 +1073,13 @@ static const char g_modelVertexShader[] =
 "layout (location=3) in vec4 a_footDepth;"
 "layout (location=4) in vec4 a_axisXDepth;"
 "layout (location=5) in vec3 a_axisY;"
-"layout (location=6) in vec3 a_axisZ;"
+"layout (location=6) in vec4 a_axisZ;"      /* w: how much of the haze it takes at most, 0 all */
 "layout (location=7) in vec4 a_instColor;"
 "out vec2 v_uv;"
 "out vec4 v_color;"
+"out vec3 v_local;"
+"out vec3 v_view;"
+"out float v_fogMost;"
 "out float v_fog;"
 "out float v_lamp;"           /* a shade over 1.5 is no shade: the corner is a light, a house's lit window (tools/make_snow_lodges.py) */
 "uniform vec2 u_frameSize;"
@@ -991,9 +1100,13 @@ static const char g_modelVertexShader[] =
 "    float t = span > 0.0 ? (w - u_fogW[lo]) / span : 0.0;"
 "    return u_fogTable[lo] + (u_fogTable[lo + 1] - u_fogTable[lo]) * t;"
 "}"
+"uniform bool u_land;"
 "void main()"
 "{"
-"    vec3 P = a_footDepth.xyz + a_pos.x * a_axisXDepth.xyz + a_pos.y * a_axisY + a_pos.z * a_axisZ;"
+"    vec3 P = a_footDepth.xyz + a_pos.x * a_axisXDepth.xyz + a_pos.y * a_axisY + a_pos.z * a_axisZ.xyz;"
+"    v_local = a_pos;"
+"    v_view = P;"
+"    v_fogMost = a_axisZ.w > 0.0 ? a_axisZ.w : 1.0;"
 "    float z = P.z;"
 "    float d0 = a_footDepth.w;"
 "    float d1 = a_axisXDepth.w;"
@@ -1005,13 +1118,24 @@ static const char g_modelVertexShader[] =
 "    v_uv = a_uv;"
 "    v_lamp = step(1.5, a_shade);"
 "    v_color = vec4(min(a_instColor.rgb * mix(a_shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
+/* A track's land has the baked light of the road beside it: from the desert's violet shade to its warm sun
+ * (tools/build_desert_track.py, SHADE and SUNLIT). */
+"    if (u_land) v_color.rgb = a_instColor.rgb * mix(vec3(0.541, 0.518, 0.549), vec3(1.0, 0.965, 0.886), a_shade);"
 "    v_fog = u_fogged != 0 ? fogFactor(1.0 / max(z, 1.0)) : 0.0;"
 "}";
 
 static const char g_modelFragmentShader[] =
 "in vec2 v_uv;"
 "in vec4 v_color;"
+"in vec3 v_local;"
+"in vec3 v_view;"
+"in float v_fogMost;"
 "in float v_fog;"
+"uniform vec3 u_eye;"
+"uniform vec3 u_axes[3];"
+"uniform bool u_land;"
+"uniform sampler2D u_ground;"
+NFS_MIST_GLSL
 "in float v_lamp;"
 "layout (location=0) out vec4 o_color;"
 "uniform sampler2D u_texture;"
@@ -1036,7 +1160,48 @@ static const char g_modelFragmentShader[] =
 "void main()"
 "{"
 "    vec2 gx = dFdx(v_uv), gy = dFdy(v_uv);"
-"    vec4 textureColor = texture(u_texture, v_uv);"
+"    vec4 textureColor;"
+/* A track's land past its road (props.txt's): its u and v are its normal's x and z, its corners metres.  Rock from the
+ * sides where it is steep, ground from above, the one coming through the other by the rock's own light and dark. */
+"    if (u_land) {"
+"        vec3 q = v_local / 12.0, qx = dFdx(q), qy = dFdy(q);"
+"        vec3 n = vec3(v_uv.x, sqrt(max(0.0, 1.0 - dot(v_uv, v_uv))), v_uv.y);"
+"        vec3 a = abs(n);"
+"        float side = smoothstep(-0.12, 0.12, a.x - a.z);"
+/* Far off its pictures four times as large, turned a little: no pattern of theirs shows on a whole mountain; past 320 m
+ * those alone, the near ones being one colour by then.  Only what shows is looked up: a mountain fills the picture. */
+"        float off = smoothstep(90.0, 320.0, v_view.z);"
+"        vec3 even = textureLod(u_texture, vec2(0.5), 12.0).rgb, evenGround = textureLod(u_ground, vec2(0.5), 12.0).rgb;"
+"        const vec3 third = vec3(1.0 / 3.0);"
+"        float broad = dot(texture(u_ground, q.xz * 0.137 + 0.3).rgb - evenGround, third);"
+"        float lean = 0.74 - n.y + broad * 0.5;"
+"        vec3 rock = even, ground = evenGround;"
+"        if (lean > -0.4) {"
+"            if (off < 1.0)"
+"                rock = side <= 0.0 ? textureGrad(u_texture, vec2(q.x, -q.y), vec2(qx.x, -qx.y), vec2(qy.x, -qy.y)).rgb"
+"                     : side >= 1.0 ? textureGrad(u_texture, vec2(q.z + 0.37, -q.y), vec2(qx.z, -qx.y), vec2(qy.z, -qy.y)).rgb"
+"                     : mix(textureGrad(u_texture, vec2(q.x, -q.y), vec2(qx.x, -qx.y), vec2(qy.x, -qy.y)).rgb,"
+"                           textureGrad(u_texture, vec2(q.z + 0.37, -q.y), vec2(qx.z, -qx.y), vec2(qy.z, -qy.y)).rgb, side);"
+"            if (off > 0.0) {"
+"                vec3 w = q * 0.23 + 0.11 * q.zxy, wx = qx * 0.23 + 0.11 * qx.zxy, wy = qy * 0.23 + 0.11 * qy.zxy;"
+"                vec3 big = side <= 0.0 ? textureGrad(u_texture, vec2(w.x, -w.y), vec2(wx.x, -wx.y), vec2(wy.x, -wy.y)).rgb"
+"                         : side >= 1.0 ? textureGrad(u_texture, vec2(w.z + 0.37, -w.y), vec2(wx.z, -wx.y), vec2(wy.z, -wy.y)).rgb"
+"                         : mix(textureGrad(u_texture, vec2(w.x, -w.y), vec2(wx.x, -wx.y), vec2(wy.x, -wy.y)).rgb,"
+"                               textureGrad(u_texture, vec2(w.z + 0.37, -w.y), vec2(wx.z, -wx.y), vec2(wy.z, -wy.y)).rgb, side);"
+"                rock = mix(rock, even + (big - even) * 1.35 + (rock - even) * 0.3, off * 0.85);"
+"            }"
+"        }"
+"        float steep = smoothstep(-0.09, 0.09, lean + dot(rock - even, third) * 0.45);"
+"        if (steep < 1.0) {"
+"            if (off < 1.0) ground = textureGrad(u_ground, q.xz, qx.xz, qy.xz).rgb;"
+"            if (off > 0.0) {"
+"                vec3 w = q * 0.23 + 0.11 * q.zxy, wx = qx * 0.23 + 0.11 * qx.zxy, wy = qy * 0.23 + 0.11 * qy.zxy;"
+"                ground = mix(ground, textureGrad(u_ground, w.xz + 0.2, wx.xz, wy.xz).rgb, off * 0.7);"
+"            }"
+"        }"
+"        textureColor = vec4(mix(ground, rock, steep) * (1.0 + broad * 0.8), 1.0);"
+"    } else"
+"        textureColor = texture(u_texture, v_uv);"
 "    vec4 color = vec4(mix(v_color.rgb, vec3(1.0), v_lamp) * textureColor.rgb, textureColor.a);"
 "    if (color.a <= u_alphaRef) discard;"
 "    float oow = gl_FragCoord.w;"
@@ -1057,7 +1222,7 @@ static const char g_modelFragmentShader[] =
 "        float lit = u_headlight * cone * reach * (0.3 + 0.7 * facing) * mix(1.0, kLevelShare, level);"
 "        color.rgb += textureColor.rgb * vec3(1.0, 0.96, 0.86) * lit;"
 "    }"
-"    if (u_surface > 0.0 && u_fogged != 0 && textureColor.a > 0.99) {"
+"    if (u_surface > 0.0 && u_fogged != 0 && textureColor.a > 0.99 && !u_land) {"
 "        float fine = textureGrad(u_detailTexture, v_uv * 2.0 + vec2(0.21, 0.53), gx * 2.0, gy * 2.0).r;"
 "        color.rgb *= 1.0 + u_surface * (fine - 0.5) * 2.0;"
 "    }"
@@ -1070,6 +1235,7 @@ static const char g_modelFragmentShader[] =
 "        m = clamp(mix(1.0, m, u_heightFog.x), 0.65, 1.45);"
 "        fog = 1.0 - pow(1.0 - clamp(fog, 0.0, 1.0), m);"
 "    }"
+"    fog = min(fog, u_mistCount > 0 ? min(v_fogMost, FAR_FOG) : v_fogMost);"
 "    if (fog > 0.001) {"
 "        vec3 fogColor = u_fogColor;"
 "        if (u_haze > 0.0 && u_fogged != 0) {"
@@ -1088,6 +1254,8 @@ static const char g_modelFragmentShader[] =
 "        }"
 "        color.rgb = mix(color.rgb, fogColor, clamp(fog, 0.0, 1.0));"
 "    }"
+"    if (u_mistCount > 0 && u_fogged != 0)"
+"        color.rgb = mix(color.rgb, u_fogColor, mistAt(u_eye, u_eye + vec3(dot(v_view, u_axes[0]), dot(v_view, u_axes[1]), dot(v_view, u_axes[2]))));"
 "    if (u_gamma != 1.0)"
 "        color.rgb = pow(max(color.rgb, vec3(0.0)), vec3(1.0 / max(u_gamma, 0.001)));"
 "    if (u_nightLift > 0.0) {"
@@ -1330,7 +1498,7 @@ static const char g_backdropFragmentShader[] =
 /* Open water (g_fragmentShader's u_water). */
 namespace water
 {
-enum Kind : int { None = 0, Lake = 1, Stream = 2, Fall = 3, TallFall = 4, Submerged = 5 };
+enum Kind : int { None = 0, Lake = 1, Stream = 2, Fall = 3, TallFall = 4, Submerged = 5, WholeFall = 6 };
 constexpr int kBedUnit = 11, kFlowUnit = 12;    // texture units
 constexpr int kKeepFrames = 30;             // the last frame is kept this long after water was last drawn
 constexpr Uint64 kClockWrap = 600;          // seconds
@@ -1344,7 +1512,11 @@ struct ThrashDraw
     std::vector<ThrashRenderer::Batch>  batches;
     std::vector<ThrashRenderer::BackdropPass> backdropPasses;
     std::vector<ThrashRenderer::SeaPass> seaPasses;
-    float                               waterEye;    // how high the main view's eye is in the world
+    int                                 mistCount = 0;
+    float                               mists[ThrashRenderer::kMists][8];
+    float                               waterView[12]; // where the main view's eye is in the world, and its axes in the view
+    int                                 wakeCount;
+    float                               wakes[ThrashRenderer::kWakes][8];
     std::vector<ThrashRenderer::InFrameOverlay> inFrameOverlays;
     std::vector<ThrashRenderer::QueuedModelInstance> modelInstances;
     std::vector<ThrashRenderer::ModelDrawGroup>      modelGroups;
@@ -2007,6 +2179,15 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.water = glGetUniformLocation(m_program, "u_water");
     m_locations.waterKind = glGetUniformLocation(m_program, "u_waterKind");
     m_locations.waterEye = glGetUniformLocation(m_program, "u_waterEye");
+    m_locations.mistCount = glGetUniformLocation(m_program, "u_mistCount");
+    m_locations.mists = glGetUniformLocation(m_program, "u_mists");
+    m_locations.mistTurns = glGetUniformLocation(m_program, "u_mistTurns");
+    m_locations.waterAxes[0] = glGetUniformLocation(m_program, "u_waterAxes[0]");
+    m_locations.waterAxes[1] = glGetUniformLocation(m_program, "u_waterAxes[1]");
+    m_locations.waterAxes[2] = glGetUniformLocation(m_program, "u_waterAxes[2]");
+    m_locations.wakeCount = glGetUniformLocation(m_program, "u_wakeCount");
+    m_locations.wakeBox = glGetUniformLocation(m_program, "u_wakeBox");
+    m_locations.wakes = glGetUniformLocation(m_program, "u_wakes");
     m_locations.waterBed = glGetUniformLocation(m_program, "u_waterBed");
     m_locations.waterFlow = glGetUniformLocation(m_program, "u_waterFlow");
     m_locations.waterTime = glGetUniformLocation(m_program, "u_waterTime");
@@ -2456,10 +2637,20 @@ void ThrashRenderer::compileModelShaders()
     m_modelLocations.level = glGetUniformLocation(m_modelProgram, "u_level");
     m_modelLocations.heightFog = glGetUniformLocation(m_modelProgram, "u_heightFog");
     m_modelLocations.nightLift = glGetUniformLocation(m_modelProgram, "u_nightLift");
+    m_modelLocations.land = glGetUniformLocation(m_modelProgram, "u_land");
+    m_modelLocations.ground = glGetUniformLocation(m_modelProgram, "u_ground");
+    m_modelLocations.mistCount = glGetUniformLocation(m_modelProgram, "u_mistCount");
+    m_modelLocations.mists = glGetUniformLocation(m_modelProgram, "u_mists");
+    m_modelLocations.mistTurns = glGetUniformLocation(m_modelProgram, "u_mistTurns");
+    m_modelLocations.eye = glGetUniformLocation(m_modelProgram, "u_eye");
+    m_modelLocations.axes[0] = glGetUniformLocation(m_modelProgram, "u_axes[0]");
+    m_modelLocations.axes[1] = glGetUniformLocation(m_modelProgram, "u_axes[1]");
+    m_modelLocations.axes[2] = glGetUniformLocation(m_modelProgram, "u_axes[2]");
     glUseProgram(m_modelProgram);
     glUniform1i(m_modelLocations.texture, 0);
     glUniform1i(m_modelLocations.detailTexture, 1);
     glUniform1i(m_modelLocations.sky, 3);
+    glUniform1i(m_modelLocations.ground, 2);
     float w[64];
     fogW(w);
     glUniform1fv(m_modelLocations.fogW, 64, w);
@@ -2968,7 +3159,11 @@ void ThrashRenderer::renderPending()
     draw->batches.swap(m_batches);
     draw->backdropPasses.swap(m_backdropPasses);
     draw->seaPasses.swap(m_seaPasses);
-    draw->waterEye = m_waterEye;
+    std::copy(std::begin(m_waterView), std::end(m_waterView), draw->waterView);
+    draw->mistCount = m_mistCount;
+    std::copy(&m_mists[0][0], &m_mists[0][0] + kMists * 8, &draw->mists[0][0]);
+    draw->wakeCount = m_wakeCount;
+    std::copy(&m_wakes[0][0], &m_wakes[0][0] + kWakes * 8, &draw->wakes[0][0]);
     draw->inFrameOverlays.swap(m_inFrameOverlays);
     m_inFrameOverlays.clear();
     draw->modelInstances.swap(m_modelInstances);
@@ -7135,6 +7330,23 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform2f(m_locations.projection, draw.sun[4] * sx, draw.sun[5] * sy);
         glUniform2f(m_locations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
     }
+    // A valley's mist (u_mists): the main view's, which the eye and the axes are.
+    const int mists = m_glassProjected && draw.race && !m_hudBegun && !without(kPerfHaze) ? draw.mistCount : 0;
+    glUniform1i(m_locations.mistCount, mists);
+    if (mists > 0)
+    {
+        glUniform4fv(m_locations.mists, mists * 2, &draw.mists[0][0]);
+        float turns[kMists][4] = {};
+        for (int i = 0; i < mists; ++i)
+        {
+            turns[i][0] = std::cos(draw.mists[i][4]);
+            turns[i][1] = std::sin(draw.mists[i][4]);
+        }
+        glUniform4fv(m_locations.mistTurns, mists, &turns[0][0]);
+        glUniform3f(m_locations.waterEye, draw.waterView[0], draw.waterView[1], draw.waterView[2]);
+        for (int k = 0; k < 3; ++k)
+            glUniform3f(m_locations.waterAxes[k], draw.waterView[3 + 3 * k], draw.waterView[4 + 3 * k], draw.waterView[5 + 3 * k]);
+    }
     /* Open water (u_water) needs the way up as well, the time, the sun and the last frame. */
     m_waterProjected = m_glassProjected && draw.race && draw.level[3] > 0.5f && m_waterStrength > 0.0f && m_detailTexture;
     if (m_waterProjected)
@@ -7142,7 +7354,22 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         glUniform3f(m_locations.level, draw.level[0], draw.level[1], draw.level[2]);
         glUniform1f(m_locations.waterTime,
                     float(double(SDL_GetTicksNS() % (water::kClockWrap * SDL_NS_PER_SECOND)) * 1e-9));
-        glUniform1f(m_locations.waterEye, draw.waterEye);
+        const float* const view = draw.waterView;
+        glUniform3f(m_locations.waterEye, view[0], view[1], view[2]);
+        for (int k = 0; k < 3; ++k)
+            glUniform3f(m_locations.waterAxes[k], view[3 + 3 * k], view[4 + 3 * k], view[5 + 3 * k]);
+        glUniform1i(m_locations.wakeCount, draw.wakeCount);
+        if (draw.wakeCount > 0)
+        {
+            constexpr float kReach = 5.0f;   // as far as the ripples get
+            float box[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+            for (int i = 0; i < draw.wakeCount; ++i)
+                for (int k = 0; k < 4; ++k)
+                    box[k] = k < 2 ? std::min({ box[k], draw.wakes[i][k] - kReach, draw.wakes[i][k + 2] - kReach })
+                                   : std::max({ box[k], draw.wakes[i][k] + kReach, draw.wakes[i][k - 2] + kReach });
+            glUniform4fv(m_locations.wakeBox, 1, box);
+            glUniform4fv(m_locations.wakes, draw.wakeCount * 2, &draw.wakes[0][0]);
+        }
         ensureWaterTextures();
         for (const auto& [unit, texture] : { std::pair(water::kBedUnit, m_waterBed), std::pair(water::kFlowUnit, m_waterFlow) })
         {
@@ -7402,6 +7629,12 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                 if (post && !m_postDone)
                 {
                     postProcess(draw);
+                    // NFS_WORLD_DUMP=<folder>: the 40th race frame without its HUD, as NFS_FRAME_DUMP's
+                    // (frame-00000.bmp, half size), for a track's loading screen.
+                    static const char* worldTo = SDL_getenv("NFS_WORLD_DUMP");
+                    static int worldFrames = 0;
+                    if (worldTo && ++worldFrames == 40)
+                        dumpFrame(worldTo, 0, int(draw.width), int(draw.height));
                     previous = nullptr;   // every state set again below
                     scissor = false;
                     fogTable = -1;
@@ -7880,6 +8113,24 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
     {
         glUniform2f(m_modelLocations.heightFog, 0.0f, 1.0f);
     }
+    const int mists = draw.race && !m_hudBegun && !without(kPerfHaze) ? draw.mistCount : 0;
+    glUniform1i(m_modelLocations.mistCount, mists);
+    if (mists > 0)
+    {
+        glUniform4fv(m_modelLocations.mists, mists * 2, &draw.mists[0][0]);
+        float turns[kMists][4] = {};
+        for (int i = 0; i < mists; ++i)
+        {
+            turns[i][0] = std::cos(draw.mists[i][4]);
+            turns[i][1] = std::sin(draw.mists[i][4]);
+        }
+        glUniform4fv(m_modelLocations.mistTurns, mists, &turns[0][0]);
+        glUniform3f(m_modelLocations.eye, draw.waterView[0], draw.waterView[1], draw.waterView[2]);
+        for (int k = 0; k < 3; ++k)
+            glUniform3f(m_modelLocations.axes[k], draw.waterView[3 + 3 * k], draw.waterView[4 + 3 * k], draw.waterView[5 + 3 * k]);
+    }
+    glUniform1i(m_modelLocations.land, 0);
+    bool lastLand = false;
     glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift * draw.nightLiftScale : 0.0f);
 
     glEnable(GL_DEPTH_TEST);
@@ -7908,6 +8159,9 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                                 draw.modelInstances.begin() + std::ptrdiff_t(off + cnt));
     std::sort(m_glModelSortScratch.begin(), m_glModelSortScratch.end(),
               [](const QueuedModelInstance& a, const QueuedModelInstance& b) {
+                  // A track's land last and the nearest first: it is behind the rest, and dear to shade.
+                  if (a.land != b.land) return b.land;
+                  if (a.land && a.gpu.foot[2] != b.gpu.foot[2]) return a.gpu.foot[2] < b.gpu.foot[2];
                   if (a.model != b.model) return a.model < b.model;
                   if (a.texture != b.texture) return a.texture < b.texture;
                   return a.near < b.near;
@@ -7921,6 +8175,7 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                  GL_STREAM_DRAW);
 
     int lastModel = -1;
+    bool usedSecond = false;
     x86::reg32 lastTex = 0xffffffffu;
     std::size_t i = 0;
     while (i < cnt)
@@ -7947,6 +8202,20 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                     glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(5 * sizeof(float)));
                     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
                 }
+                if (first.land != lastLand)
+                {
+                    lastLand = first.land;
+                    glUniform1i(m_modelLocations.land, lastLand ? 1 : 0);
+                    glBindSampler(0, m_samplers[lastLand ? 3 : 0]);   // a land's pictures run on
+                }
+                if (first.land)
+                {
+                    glActiveTexture(GL_TEXTURE2);
+                    glBindSampler(2, m_samplers[3]);
+                    glBindTexture(GL_TEXTURE_2D, first.second < m_glTextures.size() ? m_glTextures[first.second] : 0);
+                    glActiveTexture(GL_TEXTURE0);
+                    usedSecond = true;
+                }
                 if (first.texture != lastTex)
                 {
                     lastTex = first.texture;
@@ -7960,7 +8229,7 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                                       (const void*)(base + offsetof(GpuModelInstance, axisX)));
                 glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
                                       (const void*)(base + offsetof(GpuModelInstance, axisY)));
-                glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
+                glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(GpuModelInstance),
                                       (const void*)(base + offsetof(GpuModelInstance, axisZ)));
                 glVertexAttribPointer(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuModelInstance),
                                       (const void*)(base + offsetof(GpuModelInstance, color)));
@@ -7969,6 +8238,15 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
         }
         i = j;
     }
+    if (usedSecond)                      // unit 2 is the world's reflection
+    {
+        glActiveTexture(GL_TEXTURE2);
+        glBindSampler(2, 0);
+        glBindTexture(GL_TEXTURE_2D, m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH ? m_reflection : 0);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    if (lastLand)
+        glBindSampler(0, m_samplers[0]);
 
     glBindVertexArray(m_vertexArray);
     glUseProgram(m_program);
@@ -7991,12 +8269,13 @@ static const char g_overlayVertexShader[] =
 "out vec4 v_color;"
 "flat out int v_kind;"
 "uniform vec2 u_size;"
+"uniform float u_down;"
 "void main()"
 "{"
 "    v_uv = a_uv;"
 "    v_color = a_color;"
 "    v_kind = int(a_kind + 0.5);"
-"    gl_Position = vec4(a_position / u_size * 2.0 - 1.0, 0.0, 1.0);"
+"    gl_Position = vec4((a_position / u_size * 2.0 - 1.0) * vec2(1.0, u_down), 0.0, 1.0);"
 "}";
 
 static const char g_overlayShader[] =
@@ -8075,7 +8354,7 @@ static unsigned int overlayTexture(int width, int height, const std::vector<std:
  * turn; every state touched put back as it was, once for them all, the next
  * frame's drawing assuming its own. */
 void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay>, OverlayLayerCount>& overlays,
-                                  int width, int height)
+                                  int width, int height, const int* window)
 {
     constexpr GLint kFontUnit = 9, kIconUnit = 10, kMapUnit = 11;   // clear of every unit the frame uses
     auto drawable = [](const std::shared_ptr<const Overlay>& o) {
@@ -8111,6 +8390,7 @@ void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay
         m_overlayPanel = glGetUniformLocation(m_overlayProgram, "u_panel");
         m_overlayGlow = glGetUniformLocation(m_overlayProgram, "u_glow");
         m_overlayUnit = glGetUniformLocation(m_overlayProgram, "u_unit");
+        m_overlayDown = glGetUniformLocation(m_overlayProgram, "u_down");
         GLint was = 0;
         glGetIntegerv(GL_CURRENT_PROGRAM, &was);
         glUseProgram(m_overlayProgram);
@@ -8154,9 +8434,18 @@ void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay
     const GLboolean depth = glIsEnabled(GL_DEPTH_TEST), cull = glIsEnabled(GL_CULL_FACE),
                     blend = glIsEnabled(GL_BLEND), scissor = glIsEnabled(GL_SCISSOR_TEST);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
-    glViewport(0, 0, width, height);
+    if (window)
+    {
+        // On the window, its corner at window[0], window[1]: y goes up there.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(window[0], window[1], width, height);
+    }
+    else
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glViewport(0, 0, width, height);
+    }
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
@@ -8166,6 +8455,7 @@ void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay
     const float unit = float(height) / kOverlayUnits;
     glUniform2f(m_overlaySize, float(width), float(height));
     glUniform1f(m_overlayUnit, unit);
+    glUniform1f(m_overlayDown, window ? -1.0f : 1.0f);
     glBindVertexArray(m_overlayArray);
     glBindBuffer(GL_ARRAY_BUFFER, m_overlayBuffer);
 
@@ -8363,10 +8653,20 @@ void ThrashRenderer::swap()
      * flipped again and again as the files come in: at most one of those
      * frames in 50 ms is drawn and shown, the rest let go -- each one shown
      * waited for the screen's refresh, and the loading with it. */
-    if (m_renderer->unpaced())
+    // NFS_DRAW_EVERY, ms, for tests on a machine with no GPU: only a frame in so long is drawn all the time.
+    static const Uint64 s_drawEvery = [] {
+        const char* text = SDL_getenv("NFS_DRAW_EVERY");
+        return text ? Uint64(SDL_max(0, SDL_atoi(text))) : Uint64(0);
+    }();
+    if (m_renderer->unpaced() || s_drawEvery)
     {
         const Uint64 now = SDL_GetTicksNS();
-        if (m_lastShownNs && now - m_lastShownNs < 50 * SDL_NS_PER_MS)
+        /* But not the frame with the picture itself (300 tiles; the others are the bar's few
+         * corners over it): drawn twice, 50 ms not between, it was let go and the screen stayed
+         * black behind the bar (2026-12-25). */
+        constexpr std::size_t kPictureCorners = 600;
+        const bool picture = m_renderer->unpaced() && std::size_t(m_vertexCount) >= kPictureCorners;
+        if (!picture && m_lastShownNs && now - m_lastShownNs < (s_drawEvery ? s_drawEvery : 50) * SDL_NS_PER_MS)
         {
             if (m_vertexCount || !m_modelInstances.empty())
             {
@@ -8405,12 +8705,23 @@ void ThrashRenderer::swap()
     std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> overlays;
     for (std::size_t k = 0; k < overlays.size(); ++k)
     {
-        if (m_raceView || k == OverlayMenu)
+        if (m_raceView || k == OverlayMenu || k == OverlayCareer)
             overlays[k] = m_overlays[k];
         if (m_overlayOneFrame[k])
             m_overlays[k].reset();
     }
-    glthread::post(m_renderer, [this, keepFrame, frameW, frameH, overlays]() {
+    // The career's screens go on the window, at its own size: a menu's picture is 640 x 480.
+    std::shared_ptr<const Overlay> onWindow;
+    if (!m_raceView)
+        onWindow.swap(overlays[OverlayCareer]);
+    glthread::post(m_renderer, [this, keepFrame, frameW, frameH, overlays, onWindow]() {
+        if (onWindow)
+            m_renderer->m_overWindow = [this, onWindow](int x, int y, int w, int h) {
+                std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> one;
+                one[OverlayCareer] = onWindow;
+                const int window[2] = { x, y };
+                drawOverlays(one, w, h, window);
+            };
         /* The texture the next frame's wet road reflects (only while the road
          * is wet); drawPending fills it as the HUD begins. */
         // The world's size this frame: the scaled target's (NFS_RENDER_SCALE) or the frame's.
@@ -9204,6 +9515,8 @@ constexpr WaterPicture kWaterPictures[] = {
     { "32_5ed4e215.png", water::TallFall }, { "32_33881e94.png", water::TallFall }, { "32_0e9ffb29.png", water::TallFall },
     { "32_9df58535.png", water::TallFall }, { "32_b689ed12.png", water::TallFall }, { "32_a75c22d8.png", water::TallFall },
     { "32_afe08a46.png", water::TallFall }, { "32_29912695.png", water::TallFall },
+    // Raceway #3's, one picture from side to side (tools/build_desert_track.py's FALL_NAME)
+    { "64_c850361a.png", water::WholeFall },
     // Atlantica's and Aquatica's walls going down into the sea
     { "32_9bee5905.png", water::Submerged }, { "64_f6016145.png", water::Submerged },
 };

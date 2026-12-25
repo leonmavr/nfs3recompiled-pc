@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -114,6 +116,13 @@ struct ModelMesh
      * `period` seconds, drawn between the two frames either side. */
     std::vector<std::vector<float>> frames;
     double period = 0.0;
+    /* A track's own (readModelFile): its corners are in metres.  A land's picture is its rock; its ground is the other. */
+    bool land = false;
+    double radius = 0.0, tall = 0.0;
+    int secondSide = 0;
+    std::shared_ptr<const std::vector<std::vector<unsigned char>>> secondLevels;
+    x86::reg32 secondAddress = 0;
+    std::string pictures[2];
     bool gpuUploaded = false;
     bool hasNearLod = false;
     int farTriangleCount = 0;
@@ -158,6 +167,10 @@ struct ThrashRenderer::ModelSet
     bool pending = false;                        // a view begun whose known patches and objects are not drawn yet
     std::unordered_map<std::string, int> byName; // the world's objects' models (objects.txt)
     std::vector<WorldObject> objects;            // this frame's (setWorldObjects)
+    /* A track's own models, read away from the game's thread once they are asked for by name (readTrackModels). */
+    std::unordered_set<std::string> asked;
+    std::future<std::vector<std::pair<std::string, ModelMesh>>> reading;
+    std::map<std::string, x86::reg32> pictureAddress;   // one texture for a picture several of them have
     double seconds = 0.0;
     std::vector<float> animated;                 // an animated mesh's corners now (kept: no allocation an object)
     /* The depth the game's cards have against what setModelView says they
@@ -386,6 +399,136 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPicture(const std::
 
 }  // namespace
 
+namespace
+{
+/* A track's own model, tools/build_desert_track.py's (assets/objects/<name>.nfm): "NFM2", whether it is a land, its
+ * corners, triangles and frames, seconds an animation lasts, its reach from its foot and its height, two pictures' names
+ * (48 bytes each, beside it), then the corners (x y z u v shade), the triangles, each one's lod, the frames' corners. */
+bool readModelFile(const std::string& path, ModelMesh& model)
+{
+    std::size_t length = 0;
+    char* const data = static_cast<char*>(SDL_LoadFile(path.c_str(), &length));
+    if (!data)
+        return false;
+    struct Free { void* p; ~Free() { SDL_free(p); } } const free{ data };
+    std::uint32_t head[4];
+    float size[3];
+    constexpr std::size_t kHead = 4 + sizeof head + sizeof size + 96;
+    if (length < kHead || std::memcmp(data, "NFM2", 4) != 0)
+        return false;
+    std::memcpy(head, data + 4, sizeof head);
+    std::memcpy(size, data + 4 + sizeof head, sizeof size);
+    const std::size_t corners = head[1], triangles = head[2], frames = head[3];
+    if (corners > 2000000 || triangles > 2000000 || frames > 64
+        || length != kHead + corners * 24 + triangles * 13 + frames * corners * 12)
+        return false;
+    model.land = head[0] != 0;
+    model.period = double(size[0]);
+    model.radius = double(size[1]);
+    model.tall = double(size[2]);
+    for (int k = 0; k < 2; ++k)
+        model.pictures[k] = std::string(data + kHead - 96 + 48 * k, strnlen(data + kHead - 96 + 48 * k, 48));
+    const char* at = data + kHead;
+    model.vertices.resize(corners * 6);
+    std::memcpy(model.vertices.data(), at, corners * 24);
+    at += corners * 24;
+    model.triangles.resize(triangles * 3);
+    std::memcpy(model.triangles.data(), at, triangles * 12);
+    at += triangles * 12;
+    model.lod.resize(triangles);
+    std::memcpy(model.lod.data(), at, triangles);
+    at += triangles;
+    for (std::size_t f = 0; f < frames; ++f, at += corners * 12)
+    {
+        model.frames.emplace_back(corners * 3);
+        std::memcpy(model.frames.back().data(), at, corners * 12);
+    }
+    for (std::uint32_t index : model.triangles)
+        if (index >= corners)
+            return false;
+    for (std::uint8_t isNear : model.lod)
+        isNear ? void(model.hasNearLod = true) : void(++model.farTriangleCount);
+    return corners > 0 && triangles > 0;
+}
+}  // namespace
+
+/* The track's own models the race's objects name and nobody read yet: read in the background, there once they are. */
+void ThrashRenderer::readTrackModels()
+{
+    ModelSet& set = *m_models;
+    if (set.reading.valid())
+    {
+        if (set.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        for (auto& [name, model] : set.reading.get())
+        {
+            const auto address = [&](const std::string& picture) {
+                const auto [it, fresh] = set.pictureAddress.emplace(picture, 0);
+                if (fresh)
+                    it->second = kModelAddress + 0x8000u + x86::reg32(set.pictureAddress.size());
+                return it->second;
+            };
+            model.address = address(model.pictures[0]);
+            if (model.secondLevels)
+                model.secondAddress = address(model.pictures[1]);
+            set.byName[name] = int(set.models.size());
+            set.models.push_back(std::move(model));
+        }
+    }
+    std::vector<std::string> names;
+    for (const WorldObject& o : set.objects)
+        if (o.own)
+        {
+            std::string name(o.name, strnlen(o.name, sizeof o.name));
+            if (set.asked.insert(name).second)
+                names.push_back(std::move(name));
+        }
+    if (names.empty())
+        return;
+    const char* base = SDL_GetBasePath();
+    set.reading = std::async(std::launch::async, [names, folder = std::string(base ? base : "") + "assets/objects/"]() {
+        const Uint64 began = SDL_GetTicks();
+        std::vector<std::pair<std::string, ModelMesh>> out;
+        std::map<std::string, std::pair<std::shared_ptr<const std::vector<std::vector<unsigned char>>>, int>> pictures;
+        std::size_t triangles = 0;
+        for (const std::string& name : names)
+        {
+            ModelMesh model;
+            if (!readModelFile(folder + name + ".nfm", model))
+            {
+                SDL_Log("[MODEL] cannot read %s%s.nfm: left out", folder.c_str(), name.c_str());
+                continue;
+            }
+            const std::string beside = folder + name.substr(0, name.find_last_of('/') + 1);
+            for (std::string& picture : model.pictures)
+            {
+                if (picture.empty())
+                    continue;
+                picture = beside + picture;
+                if (!pictures.count(picture))
+                {
+                    int side = 0;
+                    auto levels = readPicture(picture, side);
+                    pictures[picture] = { levels, side };
+                }
+            }
+            std::tie(model.levels, model.side) = pictures[model.pictures[0]];
+            if (model.land)
+                std::tie(model.secondLevels, model.secondSide) = pictures[model.pictures[1]];
+            if (!model.levels || (model.land && !model.secondLevels))
+            {
+                SDL_Log("[MODEL] %s has no picture: left out", name.c_str());
+                continue;
+            }
+            triangles += model.lod.size();
+            out.emplace_back(name, std::move(model));
+        }
+        SDL_Log("[MODEL] the track's own: %zu models, %zu triangles, %zu pictures in %.1f s", out.size(), triangles, pictures.size(),
+                double(SDL_GetTicks() - began) * 1e-3);
+        return out;
+    });
+}
+
 /* assets/trees/models.txt: "<the game's picture, side_hash.png> <mesh> <picture>" a line. */
 int ThrashRenderer::modelFor(const std::string& picture)
 {
@@ -590,21 +733,22 @@ void ThrashRenderer::modelFrameDone()
 
 /* The model's picture as one of the game's textures, at an address of its
  * own: uploaded again after the game's are all let go (resetTextures). */
-x86::reg32 ThrashRenderer::modelTexture(int model)
+x86::reg32 ThrashRenderer::modelTexture(int model, bool second)
 {
     ModelSet::Model& m = m_models->models[std::size_t(model)];
-    auto found = m_textures.find(m.address);
+    const x86::reg32 address = second ? m.secondAddress : m.address;
+    auto found = m_textures.find(address);
     if (found != m_textures.end())
         return found->first;
     Texture texture{};
     texture.index = m_nextTexture++;
-    texture.size = x86::reg32(m.side);
-    texture.levels = x86::reg32(m.levels->size());
+    texture.size = x86::reg32(second ? m.secondSide : m.side);
+    texture.levels = x86::reg32((second ? m.secondLevels : m.levels)->size());
     texture.format = 0;
-    m_textures.emplace(m.address, texture);
+    m_textures.emplace(address, texture);
     const x86::reg32 index = texture.index;
-    const int side = m.side;
-    std::shared_ptr<const std::vector<std::vector<unsigned char>>> levels = m.levels;
+    const int side = second ? m.secondSide : m.side;
+    std::shared_ptr<const std::vector<std::vector<unsigned char>>> levels = second ? m.secondLevels : m.levels;
     glthread::post(m_renderer, [this, index, side, levels]() {
         if (index >= m_glTextures.size())
             m_glTextures.resize(index + 1, 0);
@@ -621,7 +765,7 @@ x86::reg32 ThrashRenderer::modelTexture(int model)
                             (*levels)[level].data());
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     });
-    return m.address;
+    return address;
 }
 
 /* A triangle of a tree's card: the tree it tells drawn, once a view (true),
@@ -1007,6 +1151,8 @@ void ThrashRenderer::setWorldObjects(const WorldObject* objects, int count, doub
         modelFor(std::string());   // objects.txt is read with the models
     ModelSet& set = *m_models;
     set.objects.assign(objects, objects + std::max(0, count));
+    if (set.on)
+        readTrackModels();
     set.seconds = seconds;
 }
 
@@ -1056,8 +1202,6 @@ void ThrashRenderer::drawWorldExtras()
         }
         ++it;
     }
-    if (set.view > 1 && !set.mirror)
-        return;
     for (const WorldObject& o : set.objects)
     {
         const auto found = set.byName.find(std::string(o.name, strnlen(o.name, sizeof o.name)));
@@ -1066,8 +1210,40 @@ void ThrashRenderer::drawWorldExtras()
         const ModelSet::Model& m = set.models[std::size_t(found->second)];
         const double at[3] = { o.at[0], o.at[1], o.at[2] }, nose[3] = { o.nose[0], o.nose[1], o.nose[2] },
                      upW[3] = { o.up[0], o.up[1], o.up[2] };
+        if (set.view > 1 && !set.mirror && !m.land && !(o.own && o.far > 480.0f))
+            continue;   // the mirror's view: a track's land, without which the sky would stand there
         double foot[3], up[3], right[3];
         intoView(set.matrix, set.move, at, foot, true);
+        if (o.own)
+        {
+            const double reach = m.radius * double(o.scale);
+            const double wide = std::fabs(set.centreX / set.scaleX), side = std::sqrt(1.0 + wide * wide);
+            if (foot[2] < -reach || foot[2] - reach > double(o.far) || std::fabs(foot[0]) > wide * std::max(0.0, foot[2]) + reach * side)
+                continue;
+            double axes[3][3];
+            const float* const from[3] = { o.nose, o.up, o.across };
+            for (int a = 0; a < 3; ++a)
+            {
+                const double w[3] = { double(from[a][0] * o.scale), double(from[a][1] * o.scale), double(from[a][2] * o.scale) };
+                intoView(set.matrix, set.move, w, axes[a], false);
+            }
+            const float* positions = nullptr;
+            if (!m.frames.empty() && o.phase < -1.0f)
+            {
+                const double pos = std::clamp(-double(o.phase) - 1.0, 0.0, 1.0) * double(m.frames.size() - 1);
+                const std::size_t a = std::min(std::size_t(pos), m.frames.size() - 1), b = std::min(a + 1, m.frames.size() - 1);
+                const float f = float(pos - std::floor(pos));
+                set.animated.resize(m.frames[a].size());
+                for (std::size_t i = 0; i < set.animated.size(); ++i)
+                    set.animated[i] = m.frames[a][i] + (m.frames[b][i] - m.frames[a][i]) * f;
+                positions = set.animated.data();
+            }
+            x86::reg32 light = 0;
+            for (int k = 0; k < 3; ++k)
+                light |= x86::reg32(std::clamp(o.light[k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k);
+            drawModelBasis(found->second, foot, axes[0], axes[1], axes[2], m.tall * double(o.scale), light, positions, o.fogMost);
+            continue;
+        }
         if (foot[2] < -10.0 || foot[2] > kObjectFar)
             continue;
         const double z = std::max(1.0, foot[2]);
@@ -1232,7 +1408,7 @@ void ThrashRenderer::flushModels()
 }
 
 void ThrashRenderer::drawModelBasis(int model, const double foot[3], const double X[3], const double Y[3],
-                                    const double Z[3], double screenHeight, x86::reg32 rgb, const float* positions)
+                                    const double Z[3], double screenHeight, x86::reg32 rgb, const float* positions, float fogMost)
 {
     ModelSet& set = *m_models;
     const ModelSet::Model& m = set.models[std::size_t(model)];
@@ -1245,6 +1421,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
     if (m_modelsGpu && positions == nullptr && set.treeDepth[1] > 1.0)
     {
         ensureModelGpuMesh(model);
+        const x86::reg32 second = m.land ? m_textures[modelTexture(model, true)].index : 0;
         const Texture& own = m_textures[modelTexture(model)];
         const bool fogged = (m_fogMode & 0x3) == 0x2;
         const bool pendingVerts = m_vertexCount != (m_batches.empty() ? 0 : m_batches.back().end);
@@ -1284,6 +1461,8 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         QueuedModelInstance inst{};
         inst.model = model;
         inst.texture = own.index;
+        inst.second = second;
+        inst.land = m.land;
         inst.near = near && m.hasNearLod;
         inst.gpu.foot[0] = float(foot[0]);
         inst.gpu.foot[1] = float(foot[1]);
@@ -1300,7 +1479,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         inst.gpu.axisZ[0] = float(Z[0]);
         inst.gpu.axisZ[1] = float(Z[1]);
         inst.gpu.axisZ[2] = float(Z[2]);
-        inst.gpu.pad = 0.0f;
+        inst.gpu.fogMost = fogMost;
         m_modelInstances.push_back(inst);
         if (set.trace)
         {

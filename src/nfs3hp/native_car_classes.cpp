@@ -93,6 +93,8 @@ bool subclassesKnown()
  * has points at it. */
 namespace
 {
+constexpr unsigned char kLatin1Printable = 0xa0;   // from here up; below, control codes
+
 void readNames()
 {
     s_namesRead = true;
@@ -124,7 +126,9 @@ void readNames()
         };
         for (size_t i = 0; i < size; ++i)
         {
-            if (bytes[i] >= 0x20 && bytes[i] < 0x7f)
+            // Latin-1's letters too: the 300 SLR Coup\xe9 and the El Ni\xf1o had no folder, so no sub-class
+            // and no place in the career (2026-12-25).
+            if ((bytes[i] >= 0x20 && bytes[i] < 0x7f) || bytes[i] >= kLatin1Printable)
                 run += char(bytes[i]);
             else
                 flush();

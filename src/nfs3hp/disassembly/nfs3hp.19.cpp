@@ -3,6 +3,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_added_track_sky.py): defined in native_track_imports.cpp.
+x86::reg32 skylessTrack(x86::reg32 track);
 // Port (native_time_of_day.cpp): 24-hour Time of Day hooks.
 void applyTimeOfDayOnTrackLoad(win32::WinApplication* app);
 bool timeOfDayEnsureSunLoaded(win32::WinApplication* app);
@@ -19355,7 +19357,7 @@ void Application::sub_47a4c0(WinApplication* __restrict app, x86::CPU& cpu_)
 L_0x0047a4f2:
     // 0047a4f2  833dacd46f0005         +cmp dword ptr [0x6fd4ac], 5
     {
-        x86::reg32 tmp1 = app->getMemory<x86::reg32>(x86::reg32(7328940) /* 0x6fd4ac */);
+        x86::reg32 tmp1 = skylessTrack(app->getMemory<x86::reg32>(x86::reg32(7328940) /* 0x6fd4ac */)); /* port: Lost Canyons' tunnel, not an added track's place */
         x86::reg32 tmp2 = x86::reg32(x86::sreg32(5 /*0x5*/));
         x86::reg32 result = tmp1 - tmp2;
         cpu.flags.cf = tmp1 < tmp2;

@@ -197,7 +197,28 @@ public:
         int footCount;
     };
     void drawSea(const SeaPass& pass);
-    void setWaterEye(float height) { m_waterEye = height; }
+    static constexpr int kMists = 4;
+    void setMists(int count, const float (*mists)[8])
+    {
+        m_mistCount = count < 0 ? 0 : count > kMists ? kMists : count;
+        std::copy(&mists[0][0], &mists[0][0] + m_mistCount * 8, &m_mists[0][0]);
+    }
+    void setWaterView(const float eye[3], const float axes[9])
+    {
+        for (int k = 0; k < 3; ++k)
+            m_waterView[k] = eye[k];
+        for (int k = 0; k < 9; ++k)
+            m_waterView[3 + k] = axes[k];
+    }
+    /* Cars' ways through a stream (glide2x::waterWakes). */
+    static constexpr int kWakes = 8;
+    void setWakes(int count, const float (*wakes)[8])
+    {
+        m_wakeCount = count < 0 ? 0 : count > kWakes ? kWakes : count;
+        for (int i = 0; i < m_wakeCount; ++i)
+            for (int k = 0; k < 8; ++k)
+                m_wakes[i][k] = wakes[i][k];
+    }
     /* Port: an overlay drawn at this point of the frame (glide2x::overlayInFrame),
      * with the textures of its layer. */
     struct InFrameOverlay
@@ -309,10 +330,16 @@ public:
      * seconds, for their animation.  Drawn in each view (drawWorldExtras). */
     struct WorldObject
     {
-        char name[24];
+        char name[48];
         float at[3], nose[3], up[3];
         float scale;
         float phase;   // >= 0: looping cycle offset 0..1; < 0: one-shot progress -(1 + t), t in 0..1
+        /* A track's own (props.txt): its mesh is in metres and its axes are nose, up and across as they are; drawn as
+         * far as `far` metres, in its own light, and faded into the haze by `fogMost` at most. */
+        bool own = false;
+        float across[3] = {};
+        float far = 0.0f, fogMost = 1.0f;
+        float light[3] = { 1.0f, 1.0f, 1.0f };
     };
     void setWorldObjects(const WorldObject* objects, int count, double seconds);
     void modelViewBegun();
@@ -471,7 +498,7 @@ private:
         float           axisY[3];
         x86::reg32      color;      // r | g << 8 | b << 16 | 0xff000000u
         float           axisZ[3];
-        float           pad;
+        float           fogMost;    // how much of the haze it takes at most; 0: all
     };
     static_assert(sizeof(GpuModelInstance) == 64, "the attribute offsets in thrashrenderer.cpp assume this layout");
 
@@ -479,6 +506,8 @@ private:
     {
         int                 model;
         x86::reg32          texture;
+        x86::reg32          second = 0;   // a land's other picture (its ground)
+        bool                land = false;
         bool                near;
         GpuModelInstance    gpu;
     };
@@ -509,7 +538,7 @@ private:
     void drawModel(int model, const double foot[3], const double up[3], const double right[3], double reach,
                    double height, x86::reg32 rgb, const float* positions = nullptr);
     void drawModelBasis(int model, const double foot[3], const double X[3], const double Y[3], const double Z[3],
-                        double screenHeight, x86::reg32 rgb, const float* positions = nullptr);
+                        double screenHeight, x86::reg32 rgb, const float* positions = nullptr, float fogMost = 0.0f);
     void ensureModelGpuMesh(int model);
     void flushModels();
     void compileModelShaders();
@@ -534,7 +563,11 @@ private:
     void noteWaterDrawn();
     void drawSeaPass(const SeaPass& pass, float frameW, float frameH, int targetW, int targetH, float sx, float sy, float time);
     std::vector<SeaPass>    m_seaPasses;
-    float                   m_waterEye = 0.0f;      // the game thread's: how high the main view's eye is
+    int                     m_mistCount = 0;        // the game thread's: the track's valleys of mist (setMists)
+    float                   m_mists[kMists][8] = {};
+    float                   m_waterView[12] = {};   // the game thread's: the main view's eye and axes
+    int                     m_wakeCount = 0;        // the game thread's, too
+    float                   m_wakes[kWakes][8] = {};
     unsigned int            m_seaProgram = 0, m_seaArray = 0;
     int                     m_seaAt[SeaUniforms] = {};
     unsigned int            m_waterBed = 0, m_waterFlow = 0;    // a stream's bed; falling and foaming water
@@ -564,7 +597,8 @@ private:
     void emitModelTriangle(const ModelCorner (&corners)[3]);
     bool drawModelRow(int model, const void* corners, x86::reg32 rgb);     // a field's rows (thrashmodels.cpp)
     bool drawModelFence(int model, const void* corners, x86::reg32 rgb);   // a fence's bays (thrashmodels.cpp)
-    x86::reg32 modelTexture(int model);
+    x86::reg32 modelTexture(int model, bool second = false);
+    void readTrackModels();
     void modelFrameDone();
     std::shared_ptr<ModelSet> m_models;   // made when first asked (thrashmodels.cpp)
     int                     m_textureModel = -1;    // the selected picture's model
@@ -594,7 +628,7 @@ private:
     {
         int frameSize, viewProj, fogW, fogTable, fogColor, fogged, alphaRef, gamma, screen, texture,
             detailTexture, surface, sky, haze, headlight, headOrigin, headDir, headUp, projScale,
-            projCentre, level, heightFog, nightLift;
+            projCentre, level, heightFog, nightLift, land, ground, mistCount, mists, mistTurns, eye, axes[3];
     } m_modelLocations{};
     std::vector<GpuModelMesh>        m_glModelMeshes;
     std::vector<QueuedModelInstance> m_glModelSortScratch;
@@ -605,7 +639,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterKind, waterEye, waterBed, waterFlow, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterKind, waterEye, waterAxes[3], mistCount, mists, mistTurns, wakeCount, wakeBox, wakes, waterBed, waterFlow, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
             carPos, vinyl, vinylSymmetry, vinylColor, paintMask,
             vinylAtlas, vinylLayerCount, vinylData;
     } m_locations;
@@ -688,7 +722,7 @@ private:
     void placeMirrorParticles(ThrashDraw& draw);
     void drawMirrorParticles(const ThrashDraw& draw);
     void drawOverlays(const std::array<std::shared_ptr<const Overlay>, OverlayLayerCount>& overlays, int width,
-                      int height);
+                      int height, const int* window = nullptr);
     void postProcess(const ThrashDraw& draw);
     /* The world drawn smaller than the frame (NFS_RENDER_SCALE): its own
      * target, made or remade to its size (false if it cannot be made); a
@@ -844,6 +878,7 @@ private:
     std::array<OverlayTextures, OverlayLayerCount> m_overlayTextures;   // each layer's pictures, uploaded
     unsigned int            m_overlayProgram = 0, m_overlayArray = 0, m_overlayBuffer = 0;
     int                     m_overlaySize = -1, m_overlayPanel = -1, m_overlayGlow = -1, m_overlayUnit = -1;
+    int m_overlayDown = -1;          // 1 into a texture, whose first row is the picture's top; -1 on the window
     std::vector<float>      m_overlayCorners;   // a layer's corners, its storage kept from frame to frame
     bool                    m_overlayFailed = false;
     // The soft particles' half-size layer (drawParticles; NFS_PARTICLES_HALF).

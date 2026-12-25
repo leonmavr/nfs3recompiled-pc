@@ -20,6 +20,10 @@
  *     lake <level> <x> <z> ...  open water: its height and its shore, a closed line
  *     box <x y z> <ax az> <bx bz> <half a> <half b> <high>     what stops a car as a box: a house, a tower
  *     smash <object> board|sign     a sign (by its global number) that breaks to pieces
+ *     island <x> <z> ...        what stands between two roads of a split: a closed line, its walls
+ *     pit <level> <a> <b> <half> <deep> <speed>     a canyon jumped from node a to node b (either way): the
+ *                               lips' height, how far to each side, how deep, and the speed that clears it, m/s
+ *     stream <level> <x> <z> ...    shallow water over the road: slippery
  *
  * Walls (groundWall, at sub_430350's top).  The game has a car's corner in a wall
  * when the polygon under it is scenery (its surface 14, or 0) -- or when any
@@ -28,13 +32,15 @@
  * walls nobody sees, and was turned round.  With "walls surface" the surface
  * alone decides.
  *
- * Lakes (NFS_LAKES, on; 0 or off: only pictures).  A car whose middle is under a
- * lake's level, inside its shore, is in it (lakeStep, for each car each tick, from
- * collisionEffects):
+ * Lakes (NFS_LAKES, on; 0 or off: only pictures).  A car whose underside is kUnder
+ * below a lake's level, inside its shore, is in it (lakeStep, for each car each tick,
+ * from collisionEffects).  The ice and the shore are over the level, so a car on them is not:
  *   - it throws up a splash, as big as it is fast (throwSplash), with its sound
  *     (splashSound) and a jolt for the player;
- *   - the water holds it: its speed and spin die away, and it goes down no
- *     faster than kSink, so it settles rather than drops;
+ *   - the water holds it: its speed and spin die away, the faster it goes the
+ *     harder (kHold, kHoldFast), and it goes down no faster than kSink, so it settles
+ *     rather than drops.  It is off its wheels meanwhile, and airSpeed
+ *     (native_surface.cpp) must not give the speed back: it asks lakeHolds;
  *   - it churns the water while it goes down, less and less;
  *   - kSeconds after, the game's own reset (sub_429100, what the Reset key
  *     runs) puts it back on the road.  That says no while a car is being reset
@@ -43,15 +49,31 @@
  * near plane cuts the water away before it); one that is under it all the same sees
  * the water's colour (lakeGrade).
  *
+ * Pits (pitStep; Raceway #3's canyon).  A car under the lips' level that meets the far
+ * face hits the rock: it is thrown back, falls, and kPitSeconds later is put back
+ * kPitBack before the jump, the way it came, to try again.  Between the faces it is kept
+ * off them, so the steep ground there never lifts it out.  Every car but the player's is
+ * helped up to the speed that clears it on the run up (the opponents' own driving wants
+ * it too: groundJumpSpeed, native_ai_brain.cpp).
+ *
+ * The canyon's wall is steep ground, and the wheels' springs and dampers took hold of it
+ * beside the lip: a car lost a third of its speed as it left the ramp.  So from the one lip to
+ * the other its velocity is the one it came with, and gravity's (Flight).
+ *
+ * Streams: a car on its wheels in one has next to no grip (streamUnder, for
+ * native_surface.cpp) and throws up water (streamStep).
+ *
  * Boxes go to the scenery's walls (groundBoxes, from native_objects.cpp's
  * sceneryOf), smashed signs are native_objects.cpp's too (groundSmash). */
 namespace nfs3hp
 {
 
 void throwSplash(const float at[3], const float velocity[3], float level, float strength);   // native_particles.cpp
+void throwWash(const float at[3], const float velocity[3], float level, float strength);     // the same
 void splashSound(float strength);                                                            // native_mixer.cpp
 void crashSoftJolt(win32::WinApplication* app, x86::reg32 car, float speed, float side);     // native_crash.cpp
 bool raceIsRunning();
+bool placeOnRoad(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sreg32 node, x86::sreg32 way);   // native_backup.cpp
 
 namespace
 {
@@ -60,13 +82,16 @@ constexpr x86::reg32 kTrack = 0x6fd4ac, kRaceClock = 0x7d3684, kPlayerCar = 0x5e
 constexpr x86::reg32 kNodes = 0x5dd948, kNodeCount = 0x5dd940, kNodeSize = 0x24;
 constexpr x86::reg32 kCars = 0x5e1120, kCarSize = 0x9ac, kMostCars = 16;
 constexpr x86::reg32 kCarCentre = 0x98, kCarVelocity = 0xa4, kCarSpin = 0xe4;   // floats, three each
+constexpr x86::reg32 kCarHalfHigh = 0x118;       // float: half its box's height
 constexpr x86::reg32 kReset = 0x429100;          // eax the car
 
 constexpr float kSeconds = 2.6f;      // from the splash to the reset
-constexpr float kUnder = 0.15f;       // m: the car's middle this far under the level is in
+constexpr float kUnder = 0.15f;       // m: the car's underside this far under the level is in
 constexpr float kHold = 2.6f;         // of its speed a second, lost to the water
+constexpr float kHoldFast = 0.08f;    // ... and as much more for each m/s: 50 m/s are gone in some 12 m
 constexpr float kHoldSpin = 3.5f;
-constexpr float kSink = 1.1f;         // m/s down at most, once the splash is over
+constexpr float kSink = 1.5f;         // m/s down at most, once the splash is over
+constexpr float kRise = 0.4f;         // m/s up at most: it does not skip off the water or its bed
 constexpr float kPlunge = 0.25f;      // s: how long it may fall faster
 constexpr float kEyeUnder = 0.05f;    // m under the level the camera sees the water's colour
 
@@ -81,6 +106,38 @@ struct Lake
     float low[2] = {}, high[2] = {};
 };
 
+struct Pit
+{
+    float level, half, deep, speed;
+    x86::reg32 from, to;   // the lips' nodes
+};
+
+/* A car that has fallen into one. */
+struct Fall
+{
+    const Pit* pit = nullptr;
+    x86::sreg32 since = 0, way = 1;
+    float v[3] = {};
+};
+
+/* A car on its way over one: as it was a car's length before the lip, and falling since. */
+struct Flight
+{
+    const Pit* pit = nullptr;
+    float v[3] = {}, spin[3] = {};
+    bool off = false;   // over the lip
+};
+
+constexpr float kFlightEdge = 4.0f;       // m before the first lip to after the other: the flight is the port's
+constexpr float kFlightNote = 9.0f;       // m before that, where its velocity is taken from
+constexpr float kFlightLeast = 6.0f;      // m/s: a slower car just drops off
+constexpr float kGravity = 9.81f;
+constexpr float kPitSeconds = 2.0f, kPitBack = 235.0f;   // from the fall to the reset; m before the jump
+constexpr float kNose = 2.2f;                            // m from a car's middle to its front
+constexpr float kFaceClear = 0.8f;                       // m kept off a face: nearer and the springs take hold of it
+constexpr float kPitRun = 7.0f;                          // m/s2: how the others are helped up to a jump's speed
+constexpr float kStreamOver = 0.45f;                     // m: a car's underside this far over a stream is still in it
+
 struct Bath
 {
     bool in = false;
@@ -88,7 +145,21 @@ struct Bath
 };
 
 std::string s_folder;
-std::vector<Lake> s_lakes;
+std::vector<Lake> s_lakes, s_streams, s_islands;   // (an island has no level)
+std::vector<Pit> s_pits;
+Fall s_falls[16];
+Flight s_flights[16];
+x86::sreg32 s_wetSince[16] = {}, s_sprayed[16] = {};
+/* The ways cars went through the streams: straight stretches, the oldest used again. */
+struct Wake
+{
+    x86::reg32 slot = 0;
+    float from[2] = {}, to[2] = {}, strength = 0.0f;
+    x86::sreg32 since = 0, last = 0;
+    bool live = false;
+};
+constexpr float kWakeSeconds = 3.0f, kWakeAhead = 1.2f;       // how long one shows; its tip, before the car's middle
+Wake s_wakes[8];
 struct Box
 {
     float at[3], a[2], b[2], halfA, halfB, high;
@@ -116,6 +187,11 @@ void read(const std::string& folder)
 {
     s_folder = folder;
     s_lakes.clear();
+    s_streams.clear();
+    s_islands.clear();
+    s_pits.clear();
+    std::fill(std::begin(s_falls), std::end(s_falls), Fall{});
+    std::fill(std::begin(s_flights), std::end(s_flights), Flight{});
     s_boxes.clear();
     s_smash.clear();
     s_surfaceWalls = false;
@@ -160,7 +236,11 @@ void read(const std::string& folder)
             s_smash[x86::reg32(n[0])] = line.find("board") != std::string::npos;
         else if (what == "box" && n.size() >= 10)
             s_boxes.push_back({ { n[0], n[1], n[2] }, { n[3], n[4] }, { n[5], n[6] }, n[7], n[8], n[9] });
-        if (what != "lake" || n.size() < 7 || n.size() % 2 == 0)
+        else if (what == "pit" && n.size() >= 6)
+            s_pits.push_back({ n[0], n[3], n[4], n[5], x86::reg32(n[1]), x86::reg32(n[2]) });
+        if (what == "island")
+            n.insert(n.begin(), 0.0f);
+        if ((what != "lake" && what != "stream" && what != "island") || n.size() < 7 || n.size() % 2 == 0)
             continue;
         Lake lake;
         lake.level = n[0];
@@ -174,9 +254,10 @@ void read(const std::string& folder)
                 lake.high[k] = SDL_max(lake.high[k], lake.shore[i]);
             }
         }
-        s_lakes.push_back(std::move(lake));
+        (what == "lake" ? s_lakes : what == "stream" ? s_streams : s_islands).push_back(std::move(lake));
     }
-    SDL_Log("[GROUND] %s: %zu lakes, %zu boxes, %zu signs that break%s", path.c_str(), s_lakes.size(), s_boxes.size(), s_smash.size(),
+    SDL_Log("[GROUND] %s: %zu lakes, %zu boxes, %zu signs that break, %zu islands, %zu jumps, %zu streams%s", path.c_str(), s_lakes.size(), s_boxes.size(), s_smash.size(),
+            s_islands.size(), s_pits.size(), s_streams.size(),
             s_surfaceWalls ? ", walls by surface" : "");
 }
 
@@ -191,12 +272,12 @@ void known(win32::WinApplication* app)
         s_flipped = float(x86::sreg32(app->getMemory<x86::reg32>(nodes + s_node * kNodeSize))) / 65536.0f * s_nodeX < 0.0f;
 }
 
-/* The lake a place is over, or nullptr. */
-const Lake* lakeAt(float x, float z)
+/* Which of some closed lines a place is inside of, or nullptr. */
+const Lake* insideOf(const std::vector<Lake>& lakes, float x, float z)
 {
     if (s_flipped)
         x = -x;
-    for (const Lake& lake : s_lakes)
+    for (const Lake& lake : lakes)
     {
         if (x < lake.low[0] || x > lake.high[0] || z < lake.low[1] || z > lake.high[1])
             continue;
@@ -211,7 +292,310 @@ const Lake* lakeAt(float x, float z)
     return nullptr;
 }
 
+/* The lake a place is over, or nullptr. */
+const Lake* lakeAt(float x, float z) { return insideOf(s_lakes, x, z); }
+
+/* The stream a car stands in, or nullptr. */
+const Lake* streamOf(win32::WinApplication* app, x86::reg32 car)
+{
+    if (s_streams.empty())
+        return nullptr;
+    const Lake* stream = insideOf(s_streams, app->getMemory<float>(car + kCarCentre), app->getMemory<float>(car + kCarCentre + 8));
+    const float under = app->getMemory<float>(car + kCarCentre + 4) - app->getMemory<float>(car + kCarHalfHigh);
+    return stream && under < stream->level + kStreamOver && under > stream->level - 2.0f ? stream : nullptr;
+}
+
+/* A place across a jump: `along` from node `from` to node `to`, `across` from that line; how long it is, and which way. */
+struct Leap
+{
+    float along, across, length, way[2];
+};
+
+Leap leapOf(win32::WinApplication* app, const Pit& pit, float x, float z)
+{
+    const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes);
+    const auto fixed = [&](x86::reg32 node, x86::reg32 o) { return float(x86::sreg32(app->getMemory<x86::reg32>(nodes + node * kNodeSize + o))) / 65536.0f; };
+    const float ax = fixed(pit.from, 0), az = fixed(pit.from, 8), dx = fixed(pit.to, 0) - ax, dz = fixed(pit.to, 8) - az;
+    Leap leap{};
+    leap.length = SDL_max(std::hypot(dx, dz), 0.1f);
+    leap.way[0] = dx / leap.length;
+    leap.way[1] = dz / leap.length;
+    leap.along = (x - ax) * leap.way[0] + (z - az) * leap.way[1];
+    leap.across = (z - az) * leap.way[0] - (x - ax) * leap.way[1];
+    return leap;
+}
+
+/* A car's tick at the jumps; false when the game stopped in its reset. */
+bool pitStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sreg32 clock, x86::sreg32 ticks)
+{
+    const x86::reg32 slot = (car - kCars) / kCarSize;
+    Fall& fall = s_falls[slot];
+    const x86::reg32 count = app->getMemory<x86::reg32>(kNodeCount);
+    const bool player = car == app->getMemory<x86::reg32>(kPlayerCar);
+    const float dt = float(SDL_clamp(ticks, 0, 8)) / 64.0f;
+    const auto value = [&](x86::reg32 o) -> float { return app->getMemory<float>(car + o); };
+    const auto put = [&](x86::reg32 o, float v) { app->getMemory<float>(car + o) = v; };
+    if (ticks < 0 || ticks > 64)
+        fall = Fall{}, s_flights[slot] = Flight{};
+    Flight& flight = s_flights[slot];
+    for (const Pit& pit : s_pits)
+    {
+        if (pit.from >= count || pit.to >= count)
+            continue;
+        const Leap leap = leapOf(app, pit, value(kCarCentre), value(kCarCentre + 8));
+        float speed = value(kCarVelocity) * leap.way[0] + value(kCarVelocity + 8) * leap.way[1];
+        const float gone = speed > 0.0f ? leap.along : leap.length - leap.along;   // past the lip it comes to
+        const bool there = std::fabs(leap.across) < pit.half && !fall.pit;
+        if (there && gone > -kFlightEdge - kFlightNote && gone < -kFlightEdge && std::fabs(speed) > kFlightLeast)
+        {
+            flight.pit = &pit;
+            flight.off = false;
+            for (x86::reg32 k = 0; k < 3; ++k)
+            {
+                flight.v[k] = value(kCarVelocity + 4 * k);
+                flight.spin[k] = value(kCarSpin + 4 * k);
+            }
+        }
+        else if (flight.pit == &pit)
+        {
+            if (there && leap.along > -kFlightEdge && leap.along < leap.length + kFlightEdge)
+            {
+                if (!flight.off)
+                {
+                    // Up as steep as the ramp's last slice: the springs lag behind it, more one way than the other.
+                    flight.off = true;
+                    const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes);
+                    const auto high = [&](x86::reg32 node) { return float(x86::sreg32(app->getMemory<x86::reg32>(nodes + (node + count) % count * kNodeSize + 4))) / 65536.0f; };
+                    const float step = leap.length / float(SDL_max(1, x86::sreg32(pit.to) - x86::sreg32(pit.from)));
+                    const float rise = (speed > 0.0f ? high(pit.from) - high(pit.from - 1) : high(pit.to) - high(pit.to + 1)) / step;
+                    flight.v[1] = SDL_max(flight.v[1], SDL_clamp(rise, 0.0f, 0.3f) * std::fabs(speed));
+                }
+                static const bool traced = SDL_getenv("NFS_JUMP_TRACE") != nullptr;
+                if (traced)
+                    SDL_Log("[JUMP] car %u %.1f of %.1f m over, %.1f m/s, %.2f up, %.2f m over the lips, clock %d", unsigned(slot), double(gone),
+                            double(leap.length), double(std::fabs(speed)), double(flight.v[1]), double(value(kCarCentre + 4) - value(kCarHalfHigh) - pit.level), int(clock));
+                if (gone > 0.0f)
+                    flight.v[1] -= kGravity * dt;
+                for (x86::reg32 k = 0; k < 3; ++k)
+                {
+                    put(kCarVelocity + 4 * k, flight.v[k]);
+                    if (std::fabs(value(kCarSpin + 4 * k) - flight.spin[k]) > 0.25f)
+                        put(kCarSpin + 4 * k, flight.spin[k]);   // the wall's push, not the air's
+                    flight.spin[k] = value(kCarSpin + 4 * k) * (1.0f - 0.6f * dt);
+                }
+                speed = flight.v[0] * leap.way[0] + flight.v[2] * leap.way[1];
+            }
+            else
+                flight = Flight{};
+        }
+        const float under = pit.level - (value(kCarCentre + 4) - value(kCarHalfHigh));
+        const bool over = leap.along > 0.0f && leap.along < leap.length && std::fabs(leap.across) < pit.half;
+        if (!player && !fall.pit && std::fabs(leap.across) < 13.0f && std::fabs(speed) > 2.0f && under < 8.0f)
+        {
+            // The run up, as fast as clears it at the lip.
+            const float left = speed > 0.0f ? -leap.along : leap.along - leap.length;
+            const float want = std::sqrt(SDL_max(0.0f, pit.speed * pit.speed - 2.0f * kPitRun * left));
+            if (left > -1.0f && left < 120.0f && std::fabs(speed) < want)
+            {
+                const float add = SDL_min(want - std::fabs(speed), 2.2f * kPitRun * dt) * (speed > 0.0f ? 1.0f : -1.0f);
+                put(kCarVelocity, value(kCarVelocity) + leap.way[0] * add);
+                put(kCarVelocity + 8, value(kCarVelocity + 8) + leap.way[1] * add);
+            }
+        }
+        if (!fall.pit && over && under > 0.6f)
+        {
+            const float left = (speed > 0.0f ? leap.length - leap.along : leap.along) - kNose - kFaceClear - 6.0f * under / pit.deep;
+            const bool hit = left < 0.0f;
+            if (!hit && under < 5.0f)
+                continue;
+            fall.pit = &pit;
+            flight = Flight{};
+            fall.since = clock;
+            fall.way = speed > 0.0f ? 1 : -1;
+            for (x86::reg32 k = 0; k < 3; ++k)
+                fall.v[k] = value(kCarVelocity + 4 * k);
+            if (hit)
+            {
+                const float back = -1.22f * speed;                   // off the rock, a fifth of its speed
+                fall.v[0] += leap.way[0] * back;
+                fall.v[2] += leap.way[1] * back;
+                fall.v[1] = SDL_min(fall.v[1], 0.0f);
+                if (player)
+                {
+                    crashSoftJolt(app, car, SDL_max(std::fabs(speed), 12.0f), (clock & 1) ? 1.0f : -1.0f);
+                    win32::forcefeedback::pulse(0.7f, 320);
+                }
+            }
+            SDL_Log("[JUMP] car %u %s at node %u, %.1f m/s, %.1f m under the lip, clock %d", unsigned(slot), hit ? "hits the rock" : "falls",
+                    unsigned(app->getMemory<x86::reg32>(car + 0x1c)), double(std::fabs(speed)), double(under), int(clock));
+        }
+        if (fall.pit != &pit)
+            continue;
+        // Off both faces, which lean apart towards the lips.
+        const float clear = kNose + kFaceClear + 6.0f * SDL_clamp(under / pit.deep, 0.0f, 1.0f);
+        const float to = SDL_clamp(leap.along, clear, SDL_max(leap.length - clear, clear));
+        put(kCarCentre, value(kCarCentre) + leap.way[0] * (to - leap.along));
+        put(kCarCentre + 8, value(kCarCentre + 8) + leap.way[1] * (to - leap.along));
+        const float now = fall.v[0] * leap.way[0] + fall.v[2] * leap.way[1];
+        if ((to > leap.along && now < 0.0f) || (to < leap.along && now > 0.0f))
+        {
+            fall.v[0] -= leap.way[0] * now;
+            fall.v[2] -= leap.way[1] * now;
+        }
+        if (under < pit.deep - 4.0f)   // free of the ground's hold till the canyon's floor
+        {
+            fall.v[1] -= kGravity * dt;
+            for (x86::reg32 k = 0; k < 3; ++k)
+                put(kCarVelocity + 4 * k, fall.v[k]);
+        }
+        if (float(clock - fall.since) / 64.0f < kPitSeconds)
+            continue;
+        const x86::sreg32 nodes = x86::sreg32(count);
+        const float step = leap.length / float(SDL_max(1, x86::sreg32(pit.to) - x86::sreg32(pit.from)));
+        const x86::sreg32 back = x86::sreg32(kPitBack / step);
+        const x86::sreg32 node = ((fall.way > 0 ? x86::sreg32(pit.from) - back : x86::sreg32(pit.to) + back) % nodes + nodes) % nodes;
+        const x86::reg32 kept[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi };
+        if (!placeOnRoad(app, cpu, car, node, fall.way))
+            return false;
+        cpu.eax = kept[0];
+        cpu.ebx = kept[1];
+        cpu.ecx = kept[2];
+        cpu.edx = kept[3];
+        cpu.esi = kept[4];
+        cpu.edi = kept[5];
+        SDL_Log("[JUMP] car %u put back at node %d", unsigned(slot), int(node));
+        fall = Fall{};
+        return true;
+    }
+    return true;
+}
+
+/* The stretch of water a car opens: the last one goes on while the car goes straight, or a new one starts at its end. */
+void wakeStep(x86::reg32 slot, const float at[3], const float v[3], float speed, x86::sreg32 clock)
+{
+    const float x = at[0] + v[0] / speed * kWakeAhead, z = at[2] + v[2] / speed * kWakeAhead;
+    Wake* last = nullptr;
+    Wake* oldest = &s_wakes[0];
+    for (Wake& wake : s_wakes)
+    {
+        if (wake.live && wake.slot == slot && clock >= wake.last && clock - wake.last < 12 && (!last || wake.last > last->last || wake.since > last->since))
+            last = &wake;
+        if (!wake.live || (oldest->live && wake.last < oldest->last))
+            oldest = &wake;
+    }
+    const float strength = SDL_clamp(0.55f + speed / 35.0f, 0.55f, 1.0f);
+    if (last && std::hypot(x - last->to[0], z - last->to[1]) > 6.0f)      // put somewhere else: a reset
+        last = nullptr;
+    if (last)
+    {
+        const float dx = last->to[0] - last->from[0], dz = last->to[1] - last->from[1], length = std::hypot(dx, dz);
+        if (length < 1.5f || dx * v[0] + dz * v[2] > 0.985f * length * speed)     // within 10 degrees
+        {
+            last->to[0] = x;
+            last->to[1] = z;
+            last->last = clock;
+            last->strength = SDL_max(last->strength, strength);
+            return;
+        }
+    }
+    Wake next;
+    next.slot = slot;
+    next.from[0] = last ? last->to[0] : x;
+    next.from[1] = last ? last->to[1] : z;
+    next.since = last ? last->last : clock;
+    next.to[0] = x;
+    next.to[1] = z;
+    next.last = clock;
+    next.strength = strength;
+    next.live = true;
+    *oldest = next;
+}
+
+/* A car's tick in the streams: the water it throws up. */
+void streamStep(win32::WinApplication* app, x86::reg32 car, x86::sreg32 clock)
+{
+    const x86::reg32 slot = (car - kCars) / kCarSize;
+    const Lake* stream = streamOf(app, car);
+    if (!stream)
+    {
+        s_wetSince[slot] = 0;
+        return;
+    }
+    float at[3], v[3];
+    for (x86::reg32 k = 0; k < 3; ++k)
+    {
+        at[k] = app->getMemory<float>(car + kCarCentre + 4 * k);
+        v[k] = app->getMemory<float>(car + kCarVelocity + 4 * k);
+    }
+    const float speed = std::hypot(v[0], v[2]);
+    if (speed > 1.0f)
+        wakeStep(slot, at, v, speed, clock);
+    if (speed < 2.5f)
+        return;
+    const bool first = s_wetSince[slot] == 0;
+    if (first)
+        s_wetSince[slot] = SDL_max(clock, 1);
+    if (!first && clock >= s_sprayed[slot] && clock - s_sprayed[slot] < 4)
+        return;
+    s_sprayed[slot] = clock;
+    const float strength = SDL_clamp(speed / 40.0f, 0.08f, 1.0f);
+    if (first)
+        throwSplash(at, v, stream->level, 0.4f * strength);
+    throwWash(at, v, stream->level, strength);
+    if (first && car == app->getMemory<x86::reg32>(kPlayerCar))
+    {
+        splashSound(0.35f + 0.6f * strength);
+        win32::forcefeedback::pulse(0.12f + 0.15f * strength, 180);
+        SDL_Log("[STREAM] the player's car in at %.1f m/s, clock %d", double(speed), int(clock));
+    }
+}
+
 }  // namespace
+
+/* The ways cars went through the streams lately, for the water's shader (glide2x::waterWakes). */
+int streamWakes(win32::WinApplication* app, float out[8][8])
+{
+    const x86::sreg32 clock = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    int count = 0;
+    for (Wake& wake : s_wakes)
+    {
+        if (!wake.live)
+            continue;
+        if (clock < wake.last || float(clock - wake.last) / 64.0f > kWakeSeconds)
+        {
+            wake.live = false;
+            continue;
+        }
+        const float all[8] = { wake.from[0], wake.from[1], wake.to[0], wake.to[1], float(clock - wake.since) / 64.0f,
+                               float(clock - wake.last) / 64.0f, wake.strength, 0.0f };
+        std::copy(std::begin(all), std::end(all), out[count++]);
+    }
+    return count;
+}
+
+/* Whether a car stands in a stream (native_surface.cpp). */
+bool streamUnder(win32::WinApplication* app, x86::reg32 car)
+{
+    known(app);
+    return streamOf(app, car) != nullptr;
+}
+
+/* The speed an opponent at `node` must have for a jump ahead of it, or 0 (native_ai_brain.cpp). */
+float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node)
+{
+    known(app);
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(kNodeCount));
+    const bool backwards = app->getMemory<x86::reg32>(0x6fd4c0) != 0;
+    for (const Pit& pit : s_pits)
+    {
+        const x86::sreg32 left = ((backwards ? node - x86::sreg32(pit.to) : x86::sreg32(pit.from) - node) % count + count) % count;
+        if (left <= 28 || left >= count - 8)
+            return pit.speed * 1.12f;
+    }
+    return 0.0f;
+}
+
+bool groundKeeps(win32::WinApplication* app, float x, float z);   // below
 
 /* sub_430350 (eax: a car, edx: the polygon a corner of it is over): whether that
  * is a wall, by its surface alone. */
@@ -300,7 +684,109 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
         out[1] = nz / length;
         deep = -((at[0] - ax) * out[0] + (at[2] - az) * out[1]);
     }
+    // The rock between two roads, where that is nearer: out of it, whichever side of it the corner is.
+    const float x = s_flipped ? -at[0] : at[0], z = at[2];
+    for (const Lake& island : s_islands)
+    {
+        if (x < island.low[0] - 6.0f || x > island.high[0] + 6.0f || z < island.low[1] - 6.0f || z > island.high[1] + 6.0f)
+            continue;
+        const std::vector<float>& s = island.shore;
+        const bool in = insideOf(s_islands, at[0], at[2]) == &island;
+        float near = 36.0f, ex = 0.0f, ez = 0.0f;
+        for (std::size_t i = 0, j = s.size() - 2; i < s.size(); j = i, i += 2)
+        {
+            const float dx = s[i] - s[j], dz = s[i + 1] - s[j + 1], length2 = dx * dx + dz * dz;
+            if (length2 < 0.01f)
+                continue;
+            const float t = SDL_clamp(((x - s[j]) * dx + (z - s[j + 1]) * dz) / length2, 0.0f, 1.0f);
+            const float ox = s[j] + dx * t - x, oz = s[j + 1] + dz * t - z, off = ox * ox + oz * oz;   // to the line
+            if (off < near)
+            {
+                near = off;
+                ex = ox;
+                ez = oz;
+            }
+        }
+        const float off = std::sqrt(near);
+        if (near >= 36.0f || (!in && best < 1e8f && deep > -off))
+            continue;
+        const float sign = (in ? 1.0f : -1.0f) / SDL_max(off, 1e-3f);
+        if (off < 1e-3f)
+            continue;
+        out[0] = ex * sign * (s_flipped ? -1.0f : 1.0f);
+        out[1] = ez * sign;
+        deep = in ? off : -off;
+        return true;
+    }
     return best < 1e8f;
+}
+
+/* Whether this track's walls are its driven ground's edges.  sub_4304b0 is then run every
+ * tick (0x431237 in sub_4311d0): the game runs it only while the polygon under the car's
+ * middle has 0x80 in its surface, which the added tracks' ground beside the road has not --
+ * a car sliding along there had only the scenery's faces to stop it, and went into the
+ * rock by up to 2 m (2026-12-25). */
+bool groundWalled(win32::WinApplication* app)
+{
+    known(app);
+    return s_surfaceWalls;
+}
+
+/* Before sub_4304b0 (wallTest, native_effects.cpp): the car set back so that no corner of
+ * its box is more than kTouching past the wall.  The game handles the first corner it finds,
+ * and a turned car has another one deeper.  The deepest is taken first, and again, as one
+ * corner's way out can leave another's in.  Whether it was; then `corner` is where the last
+ * one taken stands now, `normal` the way out of the wall there and `kind` the wall's (the
+ * node's, sub_4304b0's 0x4xxxx): the hit, which wallTest gives the game. */
+bool groundHold(win32::WinApplication* app, x86::reg32 car, float corner_[3], float normal[3], x86::reg32& kind)
+{
+    constexpr float kTouching = 0.02f, kDeepest = 3.0f;   // m; deeper than a car can get in is no wall of its own
+    if (!groundWalled(app))
+        return false;
+    const auto value = [&](x86::reg32 o) { return float(app->getMemory<float>(car + o)); };
+    const float hw = value(0x114), hl = value(0x11c);
+    float at[3] = { value(kCarCentre), value(kCarCentre + 4), value(kCarCentre + 8) }, out[2] = {}, deep = 0.0f;
+    if (groundKeeps(app, at[0], at[2]) || !groundEdge(app, car, at, out, deep) || deep > 0.0f || deep < -std::hypot(hw, hl) - 1.0f)
+        return false;   // over a jump's canyon, outside altogether (the reset's), or well clear
+    bool moved = false;
+    for (int turn = 0; turn < 3; ++turn)
+    {
+        float most = kTouching, way[2] = {};
+        for (int k = 0; k < 4; ++k)
+        {
+            const float side = k & 1 ? hw : -hw, front = k & 2 ? hl : -hl;
+            float corner[3];
+            for (x86::reg32 i = 0; i < 3; ++i)
+                corner[i] = at[i] + value(0xc0 + 4 * i) * side + value(0xd8 + 4 * i) * front;
+            if (groundEdge(app, car, corner, out, deep) && deep > most && deep < kDeepest)
+            {
+                most = deep;
+                way[0] = out[0];
+                way[1] = out[1];
+                SDL_memcpy(corner_, corner, sizeof corner);
+            }
+        }
+        if (most <= kTouching)
+            break;
+        const float back = most - kTouching * 0.5f;
+        at[0] += way[0] * back;
+        at[2] += way[1] * back;
+        corner_[0] += way[0] * back;
+        corner_[2] += way[1] * back;
+        normal[0] = way[0];
+        normal[1] = 0.0f;
+        normal[2] = way[1];
+        moved = true;
+    }
+    if (!moved)
+        return false;
+    const x86::reg32 node = app->getMemory<x86::reg32>(kNodes) + app->getMemory<x86::reg32>(car + 0x1c) * kNodeSize;
+    const x86::reg32 kinds = app->getMemory<x86::reg8>(node + 0xe);
+    const float across = normal[0] * float(x86::sreg8(app->getMemory<x86::reg8>(node + 0x18))) + normal[2] * float(x86::sreg8(app->getMemory<x86::reg8>(node + 0x1a)));
+    kind = 0x40000u | (across > 0.0f ? kinds & 0xf : kinds >> 4);   // out of the wall to the right: the left one's
+    app->getMemory<float>(car + kCarCentre) = at[0];
+    app->getMemory<float>(car + kCarCentre + 8) = at[2];
+    return true;
 }
 
 /* The boxes nearest to node numbers first to last: each one's four walls, their corners. */
@@ -337,6 +823,27 @@ void groundBoxes(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, 
     }
 }
 
+/* Whether what stands at a place is this file's own to stop a car: a jump's canyon (pitStep), a split's rock
+ * (groundEdge).  Not a wall of the scenery's then (native_objects.cpp's sceneryOf). */
+bool groundKeeps(win32::WinApplication* app, float x, float z)
+{
+    known(app);
+    for (const Pit& pit : s_pits)
+    {
+        const Leap leap = leapOf(app, pit, x, z);
+        if (leap.along > -1.5f && leap.along < leap.length + 1.5f && std::fabs(leap.across) < pit.half)
+            return true;
+    }
+    return insideOf(s_islands, x, z) != nullptr;
+}
+
+/* Whether the race's world is mirrored: x the other way round from the track as made (props.txt's places). */
+bool worldFlipped(win32::WinApplication* app)
+{
+    known(app);
+    return s_flipped;
+}
+
 /* Whether a sign (its global number) breaks: 0 not, 1 a road sign, 2 a wooden board. */
 int groundSmash(win32::WinApplication* app, x86::reg32 global)
 {
@@ -345,33 +852,41 @@ int groundSmash(win32::WinApplication* app, x86::reg32 global)
     return it == s_smash.end() ? 0 : it->second ? 2 : 1;
 }
 
+/* Whether a car is in a lake, or fallen into a canyon: its speed is not to be given back. */
+bool lakeHolds(x86::reg32 car)
+{
+    return car >= kCars && car < kCars + kMostCars * kCarSize
+           && (s_baths[(car - kCars) / kCarSize].in || s_falls[(car - kCars) / kCarSize].pit);
+}
+
 /* A car's tick; false when the game stopped in its reset. */
 bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
 {
     if (!setting() || car < kCars || car >= kCars + kMostCars * kCarSize)
         return true;
     known(app);
-    if (s_lakes.empty())
+    if (s_lakes.empty() && s_pits.empty() && s_streams.empty())
         return true;
     const x86::reg32 slot = (car - kCars) / kCarSize;
     if (const char* test = SDL_getenv("NFS_GROUND_TEST"); test && car == app->getMemory<x86::reg32>(kPlayerCar))
     {
         /* Test only: "node across x z speed", more of them after a ';': every 3 s of the
          * clock from the 9th (the race is on) the player's car is put that far to the right of
-         * the node, at that speed towards (x, z), each in turn. */
+         * the node, at that speed towards (x, z), each in turn; a sixth number: how many
+         * degrees its nose is turned from the way it goes, for a slide. */
         static unsigned turn = 0;
         static x86::sreg32 next = 0;
         const x86::sreg32 now = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
         unsigned node = 0;
-        float across = 0.0f, x = 0.0f, z = 0.0f, speed = 0.0f;
+        float across = 0.0f, x = 0.0f, z = 0.0f, speed = 0.0f, turned = 0.0f;
         if (now < 64)
             next = 9 * 64;
         const char* one = test;
         for (unsigned k = 0, count = 1 + unsigned(std::count(test, test + SDL_strlen(test), ';')); k < turn % count; ++k)
             one = SDL_strchr(one, ';') + 1;
-        if (now >= next && next && SDL_sscanf(one, "%u %f %f %f %f", &node, &across, &x, &z, &speed) == 5)
+        if (now >= next && next && SDL_sscanf(one, "%u %f %f %f %f %f", &node, &across, &x, &z, &speed, &turned) >= 5)
         {
-            next = now + 3 * 64;
+            next = now + x86::sreg32((SDL_getenv("NFS_GROUND_TEST_SECONDS") ? SDL_atof(SDL_getenv("NFS_GROUND_TEST_SECONDS")) : 3.0) * 64.0);
             ++turn;
             const x86::reg32 record = app->getMemory<x86::reg32>(kNodes) + node * kNodeSize;
             const auto fixed = [&](x86::reg32 k) { return float(x86::sreg32(app->getMemory<x86::reg32>(record + k))) / 65536.0f; };
@@ -381,7 +896,8 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
             const float set[] = { from[0], from[1], from[2], fx * speed, 0.0f, fz * speed };
             for (x86::reg32 k = 0; k < 6; ++k)
                 app->getMemory<float>(car + kCarCentre + 4 * k) = set[k];
-            const float way[] = { fz, 0.0f, -fx, 0.0f, 1.0f, 0.0f, fx, 0.0f, fz };
+            const float c = std::cos(turned * 0.0174533f), n = std::sin(turned * 0.0174533f), hx = fx * c + fz * n, hz = fz * c - fx * n;
+            const float way[] = { hz, 0.0f, -hx, 0.0f, 1.0f, 0.0f, hx, 0.0f, hz };
             for (x86::reg32 k = 0; k < 9; ++k)
                 app->getMemory<float>(car + 0xc0 + 4 * k) = way[k];
         }
@@ -392,6 +908,9 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
     s_steps[slot] = clock;
     if (ticks < 0 || ticks > 64)
         bath = Bath{};   // another race, or a car long out of it
+    if (!pitStep(app, cpu, car, clock, ticks))
+        return false;
+    streamStep(app, car, clock);
 
     float at[3], v[3];
     for (x86::reg32 k = 0; k < 3; ++k)
@@ -407,6 +926,25 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
     if (player_ && SDL_getenv("NFS_GROUND_TEST") && (lost || clock % 16 == 0))
         SDL_Log("[GROUND] t %d at %.1f %.2f %.1f, %.1f m/s, touch %x", int(clock), double(at[0]), double(at[1]), double(at[2]),
                 double(std::hypot(v[0], v[2])), unsigned(app->getMemory<x86::reg32>(car + 0x170)));
+    if (static const bool traced = SDL_getenv("NFS_WALL_TRACE") != nullptr; traced && player_ && s_surfaceWalls)
+    {
+        // How far each corner of its box is past the wall (front left, front right, back right, back left).
+        const float hw = app->getMemory<float>(car + 0x114), hl = app->getMemory<float>(car + 0x11c);
+        float past[4] = {}, most = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            const float side = k == 0 || k == 3 ? -hw : hw, front = k < 2 ? hl : -hl;
+            float corner[3], out[2], deep = -99.0f;
+            for (x86::reg32 i = 0; i < 3; ++i)
+                corner[i] = at[i] + app->getMemory<float>(car + 0xc0 + 4 * i) * side + app->getMemory<float>(car + 0xd8 + 4 * i) * front;
+            if (groundEdge(app, car, corner, out, deep))
+                past[k] = deep;
+            most = SDL_max(most, past[k]);
+        }
+        if (most > 0.0f)
+            SDL_Log("[WALL] t %d the box's corners %.2f %.2f %.2f %.2f m past the wall (box %.2f x %.2f), %.1f m/s, slice %x", int(clock), double(past[0]), double(past[1]),
+                    double(past[2]), double(past[3]), double(2.0f * hw), double(2.0f * hl), double(std::hypot(v[0], v[2])), unsigned(app->getMemory<x86::reg32>(car + 0x188)));
+    }
     const Lake* lake = lakeAt(at[0], at[2]);
     if (!lake || at[1] > lake->level + 1.5f)
     {
@@ -416,7 +954,7 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
     const bool player = car == app->getMemory<x86::reg32>(kPlayerCar);
     if (!bath.in)
     {
-        if (at[1] > lake->level - kUnder)
+        if (at[1] - app->getMemory<float>(car + kCarHalfHigh) > lake->level - kUnder)
             return true;
         bath.in = true;
         bath.since = bath.churned = clock;
@@ -433,11 +971,12 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
     }
     const float seconds = float(clock - bath.since) / 64.0f;
     const float dt = float(SDL_clamp(ticks, 0, 8)) / 64.0f;
-    const float keep = std::exp(-kHold * dt), keepSpin = std::exp(-kHoldSpin * dt);
+    const float keep = std::exp(-(kHold + kHoldFast * std::hypot(v[0], v[2])) * dt), keepSpin = std::exp(-kHoldSpin * dt);
     v[0] *= keep;
     v[2] *= keep;
     if (seconds > kPlunge)
-        v[1] = SDL_clamp(v[1], -kSink, 0.4f);
+        v[1] = SDL_max(v[1], -kSink);
+    v[1] = SDL_min(v[1], kRise);
     for (x86::reg32 k = 0; k < 3; ++k)
     {
         app->getMemory<float>(car + kCarVelocity + 4 * k) = v[k];
@@ -490,6 +1029,111 @@ void lakeCamera(win32::WinApplication* app, x86::reg32 camera)
     const Lake* lake = lakeAt(app->getMemory<float>(player + kCarCentre), app->getMemory<float>(player + kCarCentre + 8));
     if (lake && y < lake->level + kEyeOver)
         app->getMemory<float>(camera + 4) = y + (lake->level + kEyeOver - y) * s_lift;
+}
+
+/* The main view's camera (its place, then its axes: right, up, forward) over a jump's canyon.  The
+ * game's keeps its height over the ground under it, so over the drop it went down there and looked up
+ * at the car's floor.  While the player's car flies, it stays where it was from the car before the lip;
+ * once the car has fallen it stands over the lip and looks after it.  `moved`: how far the car is drawn
+ * from where it is, which the caller adds to the camera's place. */
+void pitCamera(win32::WinApplication* app, x86::reg32 camera, x86::reg32 car, const float moved[3])
+{
+    static float s_from[3] = {}, s_axes[9] = {}, s_stand[3] = {}, s_ease = 0.0f;
+    static bool s_known = false, s_fallen = false;
+    static Uint64 s_was = 0;
+    if (s_pits.empty() || car < kCars || car >= kCars + kMostCars * kCarSize)
+        return;
+    const Uint64 now = SDL_GetTicksNS();
+    const float seconds = SDL_min(float(now - s_was) * 1e-9f, 0.1f);
+    s_was = now;
+    const x86::reg32 slot = (car - kCars) / kCarSize;
+    const Pit* fallen = s_falls[slot].pit;
+    float at[3], off[3], axes[9];
+    for (x86::reg32 k = 0; k < 3; ++k)
+    {
+        at[k] = app->getMemory<float>(car + kCarCentre + 4 * k) - moved[k];
+        off[k] = app->getMemory<float>(camera + 4 * k) - at[k];
+    }
+    for (x86::reg32 k = 0; k < 9; ++k)
+        axes[k] = app->getMemory<float>(camera + 0xc + 4 * k);
+    const float distance = std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
+    bool over = false;
+    for (const Pit& pit : s_pits)
+    {
+        const Leap leap = leapOf(app, pit, at[0], at[2]);
+        // From the first lip until the camera behind it is over the ground again, whichever way.
+        const float speed = app->getMemory<float>(car + kCarVelocity) * leap.way[0] + app->getMemory<float>(car + kCarVelocity + 8) * leap.way[1];
+        const float before = speed > 0.0f ? 1.0f : 14.0f, after = speed > 0.0f ? 14.0f : 1.0f;
+        over = over || (leap.along > -before && leap.along < leap.length + after && std::fabs(leap.across) < pit.half);
+    }
+    if (!over && !fallen)
+    {
+        s_fallen = false;
+        if (s_ease <= 0.0f || distance > 15.0f)
+        {
+            s_ease = 0.0f;
+            s_known = distance > 3.0f && distance < 15.0f && off[1] > 0.5f;   // a chase camera, where it belongs
+            std::copy(off, off + 3, s_from);
+            std::copy(axes, axes + 9, s_axes);
+            return;
+        }
+        s_ease = SDL_max(0.0f, s_ease - seconds * 2.0f);     // and back to the game's own
+    }
+    else
+        s_ease = 1.0f;
+    if (!s_known)
+        return;
+    if (fallen)
+    {
+        if (!s_fallen)
+        {
+            for (int k = 0; k < 3; ++k)
+                s_stand[k] = at[k] + s_from[k];
+            s_fallen = true;
+        }
+        // To the lip it came over, which looks at the far rock rather than straight down.
+        const Leap leap = leapOf(app, *fallen, at[0], at[2]);
+        const float edge = (s_falls[slot].way > 0 ? -2.0f : leap.length + 2.0f) - leap.along;
+        const float to[3] = { at[0] + leap.way[0] * edge, fallen->level + 3.2f, at[2] + leap.way[1] * edge };
+        const float share = 1.0f - std::exp(-seconds * 5.0f);
+        for (int k = 0; k < 3; ++k)
+            s_stand[k] += (to[k] - s_stand[k]) * share;
+        float look[3] = { at[0] - s_stand[0], at[1] - s_stand[1], at[2] - s_stand[2] };
+        look[1] = SDL_max(look[1], -1.0f * std::hypot(look[0], look[2]));   // 45 degrees down at most
+        const float length = SDL_max(std::sqrt(look[0] * look[0] + look[1] * look[1] + look[2] * look[2]), 0.1f);
+        for (float& v : look)
+            v /= length;
+        // Its right, level, on the side the game has it; its up square to both.
+        const float flat = SDL_max(std::hypot(look[0], look[2]), 1e-3f);
+        float right[3] = { look[2] / flat, 0.0f, -look[0] / flat };
+        if (right[0] * s_axes[0] + right[2] * s_axes[2] < 0.0f)
+            right[0] = -right[0], right[2] = -right[2];
+        float up[3] = { look[1] * right[2] - look[2] * right[1], look[2] * right[0] - look[0] * right[2], look[0] * right[1] - look[1] * right[0] };
+        const float sign = up[1] < 0.0f ? -1.0f : 1.0f;
+        for (x86::reg32 k = 0; k < 3; ++k)
+        {
+            app->getMemory<float>(camera + 4 * k) = s_stand[k] - moved[k];
+            app->getMemory<float>(camera + 0xc + 4 * k) = right[k];
+            app->getMemory<float>(camera + 0x18 + 4 * k) = up[k] * sign;
+            app->getMemory<float>(camera + 0x24 + 4 * k) = look[k];
+        }
+        return;
+    }
+    const float ease = s_ease * s_ease * (3.0f - 2.0f * s_ease);
+    for (x86::reg32 k = 0; k < 3; ++k)
+        app->getMemory<float>(camera + 4 * k) = at[k] + off[k] + (s_from[k] - off[k]) * ease;
+    for (int row = 0; row < 3; ++row)
+    {
+        float v[3], length = 0.0f;
+        for (int k = 0; k < 3; ++k)
+        {
+            v[k] = axes[row * 3 + k] + (s_axes[row * 3 + k] - axes[row * 3 + k]) * ease;
+            length += v[k] * v[k];
+        }
+        length = SDL_max(std::sqrt(length), 1e-3f);
+        for (int k = 0; k < 3; ++k)
+            app->getMemory<float>(camera + 0xc + 4 * x86::reg32(row * 3 + k)) = v[k] / length;
+    }
 }
 
 /* Where the main view's camera is, each frame (particlesFrame). */

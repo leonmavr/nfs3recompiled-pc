@@ -4,7 +4,7 @@
 # tracks, texture pack, car stats and art added here --, the generated horizon
 # backdrops (assets/backdrops, and the paintings they are made from), the cars
 # tools/detail_*.py start from and make (build/car-backups/) and, if asked,
-# USER/ (your music) and your settings and saves.
+# USER/ (your music) and your settings and saves (the career's too).
 #
 #   tools/game_assets.sh pack [--with-music] [--with-settings] [ARCHIVE]
 #       In the repo you play from: writes one archive, by default
@@ -24,6 +24,7 @@
 #
 # The archive holds EA's game data: keep it private, never in a public repo.
 set -euo pipefail
+export LC_ALL=C   # one order for sort and comm, whatever the language (a song's name made them differ, and check stopped)
 
 CALLER_DIR=$(pwd)
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,11 +41,15 @@ CAR_SOURCES=(build/car-backups/*-orig-model build/car-backups/*-hd  # packed whe
              build/car-backups/*-hd-v[0-9])  # the detailed cars: as they came, and in use
 MUSIC_DIR=USER                               # --with-music
 GAME_LINKS=(fedata gamedata USER)            # linked into GAME_DIR when present
-SETTINGS_PATHS=(fedata/config fedata/save "$GAME_DIR/nfs3hp.ini")  # --with-settings
+SETTINGS_PATHS=(fedata/config fedata/save "$GAME_DIR/nfs3hp.ini"  # --with-settings
+                "$GAME_DIR/career.sav" "$GAME_DIR/vinyls" "$GAME_DIR/ghost.gst")
 MANIFEST=gamedata/.assets-manifest.txt       # what was packed, to check against
 REQUIRED_FILES=(gamedata/carstats.txt gamedata/subclasses.txt gamedata/carorder.txt)
 REQUIRED_DIRS=(gamedata/carmodel gamedata/tracks gamedata/texturepack
                gamedata/audio gamedata/dashhud fedata/art fedata/plac)
+REQUIRED_ASSETS=(actions backup career collision fonts leaves minimap nitro objects  # in git, under assets/
+                 radio snowflakes trees vinyls)
+CAR_LISTS=(gamedata/carorder.txt gamedata/subclasses.txt assets/career/cars.txt)  # a car folder first on a line
 STOCK_TRACK_SLOTS=9                          # trk000..trk008
 UNPACKED_CAR_FILE=car.fce                    # what tools/extract_viv.py makes
 CAR_FOLDERS_WITHOUT_MODEL=(traffic)          # a folder of folders, not a car
@@ -122,6 +127,30 @@ list_files() {
     find "${existing[@]}" -type f ! -path "$MANIFEST" -printf '%s %p\n' | sort -k2
 }
 
+# What the cars, the tracks and the lists name and is not here, a line each.
+missing_assets() {
+    local d list car t model
+    for d in "${REQUIRED_ASSETS[@]}"; do
+        [ -d "assets/$d" ] && [ -n "$(ls -A "assets/$d")" ] || echo "assets/$d/ (in git)"
+    done
+    for list in "${CAR_LISTS[@]}"; do
+        [ -f "$list" ] || continue
+        while read -r car; do
+            [[ " ${CAR_FOLDERS_WITHOUT_MODEL[*]} " == *" $car "* ]] && continue
+            [ -f "gamedata/carmodel/$car/car.viv" ] || [ -f "gamedata/carmodel/$car/$UNPACKED_CAR_FILE" ] ||
+                echo "car $car, named in $list"
+        done < <(tr -d '\r' < "$list" | awk '!/^#/ && NF {print $1}')
+    done
+    for t in gamedata/tracks/trk*/; do
+        [ $((10#$(basename "$t" | tr -dc 0-9))) -lt $STOCK_TRACK_SLOTS ] && continue
+        compgen -G "${t}t?_00.qfs" >/dev/null || echo "${t%/}'s loading screen (tools/make_loading_screen.py)"
+        [ -f "${t}props.txt" ] || continue   # a track's own things: their models are in git
+        while read -r model; do
+            [ -f "assets/objects/$model.nfm" ] || echo "assets/objects/$model.nfm, named in ${t}props.txt"
+        done < <(awk '$1 == "object" {print $2} $1 == "break" {print $2; print $2 "_fall"}' "${t}props.txt" | sort -u)
+    done
+}
+
 cmd_pack() {
     local with_music=0 with_settings=0 archive=""
     for arg in "$@"; do
@@ -139,6 +168,9 @@ cmd_pack() {
     fi
     local compressor; compressor=$(compress_cmd "$archive")
     for d in "${DATA_DIRS[@]}"; do [ -d "$d" ] || die "no $d/ here: pack from the repo you play from"; done
+
+    local missing; missing=$(missing_assets)
+    [ -z "$missing" ] || { echo "warning: the game wants these and they are not here:"; sed 's/^/    /' <<<"$missing"; }
 
     local paths=("${DATA_DIRS[@]}") excludes=()
     for d in "${GENERATED_DIRS[@]}"; do
@@ -258,6 +290,9 @@ cmd_check() {
         compgen -G "$t*.frd" >/dev/null || [[ " ${stock_slots[*]} " == *" $(basename "$t") "* ]] || err "${t%/} (no .frd)"
     done
     echo "$(ls -d gamedata/tracks/trk* 2>/dev/null | wc -l) track folders"
+
+    local line
+    while read -r line; do [ -z "$line" ] || err "$line"; done <<<"$(missing_assets)"
 
     if [ -f "$MANIFEST" ]; then
         note "against the manifest ($(head -1 "$MANIFEST" | sed 's/^# //'))"

@@ -1,9 +1,11 @@
 #include <nfs3hp.h>
 #include "native_track_imports.h"
+#include <lib/file.h>
 #include <lib/forcefeedback.h>
 #include <winapi/glide2x.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -32,12 +34,32 @@
  * Breakable props ("haystack"): checked once per race tick against every car's
  * oriented footprint; on hit, the car's horizontal momentum is reduced, straw
  * particles burst outward (throwHayBurst), and the haystack plays its one-shot
- * break-apart animation aligned with the car's travel direction. */
+ * break-apart animation aligned with the car's travel direction.
+ *
+ * A track's own (props.txt in its folder; Raceway #3's is written by
+ * tools/build_desert_track.py): what the game's track files have no room for or
+ * cannot reach, drawn by the renderer from its own models, however far.  A line each,
+ * places in the track's own world (a mirrored race turns them round), a model's name
+ * being its file under assets/objects without ".nfm":
+ *
+ *     made <b> <g> <r>                                        the mean of the road's baked light, as made: what the hour
+ *                                                             makes of it (night) is what the models are dimmed by
+ *     object <name> <x> <y> <z> <yaw> <scale> <far> <fog>     drawn to `far` metres; the haze takes `fog` of it at most
+ *     break <name> <x> <y> <z> <yaw> <scale> <half x> <half z> <high> <keep>
+ *                                                             a thing of wood: a car that drives into its box goes on with
+ *                                                             `keep` of its speed, and it falls to pieces (<name>_fall)
+ *     torch <x> <y> <z> <size>                                a flame (native_particles.cpp)
+ *     mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>     a valley's mist (ThrashRenderer::setMists)
+ */
 namespace nfs3hp
 {
 
 void throwHayBurst(const float at[3], const float velocity[3]);   // native_particles.cpp
 void crashSoftJolt(win32::WinApplication* app, x86::reg32 car, float speed, float side);   // native_crash.cpp
+void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board);   // native_particles.cpp
+void worldTorches(const float (*torches)[4], int count);   // the same
+void timberSound(float strength);   // native_mixer.cpp
+bool worldFlipped(win32::WinApplication* app);   // native_ground.cpp
 
 namespace
 {
@@ -155,6 +177,233 @@ void read()
     SDL_Log("[OBJECTS] %s: %zu placed", path.c_str(), s_placements.size());
 }
 
+/* A track's own things (props.txt). */
+struct Prop
+{
+    std::string name;
+    float at[3], yaw, scale, far, fogMost;
+    bool breaks;
+    float halfX, halfZ, high, keep;
+    double hitAt;   // seconds; under 0: it stands
+};
+std::string s_propFolder;
+std::vector<Prop> s_props;
+std::vector<std::array<float, 4>> s_torches;
+std::vector<std::array<float, 8>> s_mists;
+float s_made[3] = {};
+double s_propSeconds = 0.0;
+constexpr float kFallSeconds = 2.6f, kStandsAfter = 40.0f, kStandsAway = 260.0f;   // a wreck is whole again once nobody is near
+
+void readProps(const std::string& folder)
+{
+    s_propFolder = folder;
+    s_props.clear();
+    s_torches.clear();
+    s_mists.clear();
+    std::fill(std::begin(s_made), std::end(s_made), 0.0f);
+    std::size_t length = 0;
+    char* const text = static_cast<char*>(SDL_LoadFile((win32::File::dataDirectory() + folder + "/props.txt").c_str(), &length));
+    if (!text)
+        return;
+    const std::string all(text, length);
+    SDL_free(text);
+    for (std::size_t at = 0; at < all.size();)
+    {
+        const std::size_t end = std::min(all.find('\n', at), all.size());
+        const std::string line = all.substr(at, end - at);
+        at = end + 1;
+        char what[16] = {}, name[48] = {};
+        float n[10] = {};
+        if (SDL_sscanf(line.c_str(), "%15s", what) != 1)
+            continue;
+        const std::string kind = what;
+        const char* const rest = line.c_str() + line.find(kind) + kind.size();
+        if (kind == "object" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
+            s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0 });
+        else if (kind == "break"
+                 && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8]) == 10)
+            s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], 480.0f, 1.0f, true, n[5], n[6], n[7], n[8], -1.0 });
+        else if (kind == "torch" && SDL_sscanf(rest, "%f %f %f %f", &n[0], &n[1], &n[2], &n[3]) == 4)
+            s_torches.push_back({ n[0], n[1], n[2], n[3] });
+        else if (kind == "mist"
+                 && SDL_sscanf(rest, "%f %f %f %f %f %f %f %f", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7]) == 8)
+            s_mists.push_back({ n[0], n[1], n[2], n[3], n[4] * 3.14159265f / 180.0f, n[5], n[6], n[7] });
+        else if (kind == "made" && SDL_sscanf(rest, "%f %f %f", &n[0], &n[1], &n[2]) == 3)
+            std::copy(n, n + 3, s_made);
+    }
+    SDL_Log("[OBJECTS] %s/props.txt: %zu things, %zu torches, %zu mists", folder.c_str(), s_props.size(), s_torches.size(), s_mists.size());
+}
+
+/* What the hour makes of the road's baked light: its mean now over its mean as made, red, green, blue. */
+void hourLight(win32::WinApplication* app, float light[3])
+{
+    constexpr x86::reg32 kBlocks = 0x571370, kBlockSize = 0x5c0, kVertexCount = 0x58, kShading = 0x74;
+    light[0] = light[1] = light[2] = 1.0f;
+    if (!(s_made[0] > 0.0f))
+        return;
+    double sum[3] = {};
+    unsigned seen = 0;
+    for (x86::reg32 b = 0; b < 40; b += 4)
+    {
+        const x86::reg32 block = kBlocks + b * kBlockSize, count = app->getMemory<x86::reg32>(block + kVertexCount),
+                         shading = app->getMemory<x86::reg32>(block + kShading);
+        if (shading < 0x400000 || shading >= 0x11000000 || count > 4096)
+            continue;
+        for (x86::reg32 v = 0; v < count; v += 3, ++seen)
+            for (x86::reg32 k = 0; k < 3; ++k)
+                sum[k] += double(app->getMemory<x86::reg8>(shading + v * 4 + k));
+    }
+    if (seen)
+        for (int k = 0; k < 3; ++k)
+            light[2 - k] = SDL_clamp(float(sum[k] / seen) / s_made[k], 0.02f, 1.0f);
+}
+
+/* A car's box over a thing's, both turned: apart along some side of either, or touching. */
+bool boxesMeet(const float a[2], const float ax[2], const float az[2], float aw, float al,
+               const float b[2], const float bx[2], const float bz[2], float bw, float bl)
+{
+    const float d[2] = { b[0] - a[0], b[1] - a[1] };
+    for (const float* axis : { ax, az, bx, bz })
+    {
+        const auto along = [axis](const float v[2]) { return std::fabs(v[0] * axis[0] + v[1] * axis[1]); };
+        if (along(d) > aw * along(ax) + al * along(az) + bw * along(bx) + bl * along(bz))
+            return false;
+    }
+    return true;
+}
+
+void breakProp(win32::WinApplication* app, Prop& p, const float at[3], const float px[2], const float pz[2], double seconds)
+{
+    const x86::reg32 cars = std::min(x86::reg32(app->getMemory<x86::reg32>(kCarCount)), kMaxCars);
+    for (x86::reg32 i = 0; i < cars; ++i)
+    {
+        const x86::reg32 car = app->getMemory<x86::reg32>(kCarList + i * 4);
+        if (car < 0x400000 || car >= 0x11000000)
+            continue;
+        auto f = [&](x86::reg32 where) { return float(app->getMemory<float>(car + where)); };
+        const float c[3] = { f(kCarPosition), f(kCarPosition + 4), f(kCarPosition + 8) };
+        if (std::hypot(c[0] - at[0], c[2] - at[2]) > p.halfX + p.halfZ + 6.0f || c[1] < at[1] - 1.5f || c[1] > at[1] + p.high)
+            continue;
+        const float right[2] = { f(kCarRight), f(kCarRight + 8) }, on[2] = { f(kCarForward), f(kCarForward + 8) };
+        const float middle[2] = { c[0], c[2] }, own[2] = { at[0], at[2] };
+        if (!boxesMeet(middle, right, on, SDL_clamp(f(kCarHalfWidth), 0.5f, 2.5f), SDL_clamp(f(kCarHalfLength), 1.0f, 4.0f), own, px, pz,
+                       p.halfX, p.halfZ))
+            continue;
+        p.hitAt = seconds;
+        const float v[3] = { f(kCarVelocity), f(kCarVelocity + 4), f(kCarVelocity + 8) };
+        const float speed = std::hypot(v[0], v[2]);
+        app->getMemory<float>(car + kCarVelocity) = v[0] * p.keep;
+        app->getMemory<float>(car + kCarVelocity + 8) = v[2] * p.keep;
+        // Boards and dust from where the car goes in, and for a house from along its way through it.
+        const int bursts = p.halfX > 2.0f ? 4 : 1;
+        for (int k = 0; k < bursts; ++k)
+        {
+            const float ahead = bursts > 1 ? 2.0f + 2.4f * float(k) : 0.6f, side = bursts > 1 ? (float(k % 2) - 0.5f) * 2.6f : 0.0f;
+            const float where[3] = { c[0] + on[0] * ahead + right[0] * side, at[1], c[2] + on[1] * ahead + right[1] * side };
+            throwShards(where, v, SDL_min(p.halfX, 2.2f), SDL_min(p.high, 3.4f), true);
+        }
+        if (car == app->getMemory<x86::reg32>(kPlayerCar))
+        {
+            const float strength = SDL_clamp((1.0f - p.keep) * 5.0f, 0.12f, 1.0f) * SDL_clamp(speed / 25.0f, 0.3f, 1.0f);
+            timberSound(strength);
+            if (bursts > 1)
+                crashSoftJolt(app, car, speed * 0.5f, i & 1 ? 1.0f : -1.0f);
+            win32::forcefeedback::pulse(0.15f + 0.35f * strength, 180);
+        }
+        if (SDL_getenv("NFS_KNOCK_TRACE"))
+            SDL_Log("[OBJECTS] %s broken by car %u at %.1f m/s, it keeps %.0f%%", p.name.c_str(), unsigned(i), double(speed), double(p.keep * 100.0f));
+        return;
+    }
+}
+
+/* The track's own things of this view: broken by whoever drives into them, stood up again, and to the renderer. */
+void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2x::WorldObject>& out, double seconds)
+{
+    const std::string folder = tracks::raceFolder(app->getMemory<x86::reg32>(kTrack));
+    if (folder != s_propFolder)
+        readProps(folder);
+    if (seconds < s_propSeconds)
+        for (Prop& p : s_props)
+            p.hitAt = -1.0;
+    s_propSeconds = seconds;
+    const bool flipped = !(s_props.empty() && s_torches.empty() && s_mists.empty()) && worldFlipped(app);
+    const float way = flipped ? -1.0f : 1.0f;
+    std::vector<std::array<float, 4>> torches = s_torches;
+    std::vector<std::array<float, 8>> mists = s_mists;
+    for (std::array<float, 4>& t : torches)
+        t[0] *= way;
+    for (std::array<float, 8>& m : mists)
+    {
+        m[0] *= way;
+        m[4] *= way;
+    }
+    worldTorches(torches.empty() ? nullptr : reinterpret_cast<const float (*)[4]>(torches.data()), int(torches.size()));
+    static const float s_none[1][8] = {};
+    win32::glide2x::mists(int(mists.size()), mists.empty() ? s_none : reinterpret_cast<const float (*)[8]>(mists.data()));
+    if (s_props.empty())
+        return;
+    float light[3];
+    hourLight(app, light);
+    if (newTick && SDL_getenv("NFS_KNOCK_TRACE") && std::fmod(seconds, 10.0) < 0.016)
+        SDL_Log("[OBJECTS] the hour's light %.2f %.2f %.2f", double(light[0]), double(light[1]), double(light[2]));
+    const x86::reg32 player = app->getMemory<x86::reg32>(kPlayerCar);
+    for (Prop& p : s_props)
+    {
+        const float at[3] = { p.at[0] * way, p.at[1], p.at[2] };
+        // Its own x and z in the world: turned from x towards z by its yaw, and the world's x the other way round if it is.
+        const float c = std::cos(p.yaw * 3.14159265f / 180.0f), s = std::sin(p.yaw * 3.14159265f / 180.0f);
+        const float px[2] = { c * way, s }, pz[2] = { -s * way, c };
+        if (p.breaks && newTick)
+        {
+            if (p.hitAt < 0.0)
+                breakProp(app, p, at, px, pz, seconds);
+            else if (seconds - p.hitAt > double(kStandsAfter) && player >= 0x400000 && player < 0x11000000
+                     && std::hypot(float(app->getMemory<float>(player + kCarPosition)) - at[0],
+                                   float(app->getMemory<float>(player + kCarPosition + 8)) - at[2]) > kStandsAway)
+                p.hitAt = -1.0;
+        }
+        win32::glide2x::WorldObject o{};
+        SDL_strlcpy(o.name, p.name.c_str(), sizeof o.name);
+        if (p.breaks)
+        {
+            if (p.hitAt >= 0.0)
+                SDL_strlcat(o.name, "_fall", sizeof o.name);
+            else
+            {
+                // The one that falls is read with the one that stands.
+                static std::string s_said;
+                if (s_said != s_propFolder)
+                {
+                    s_said = s_propFolder;
+                    for (const Prop& q : s_props)
+                        if (q.breaks)
+                        {
+                            win32::glide2x::WorldObject far{};
+                            SDL_strlcpy(far.name, (q.name + "_fall").c_str(), sizeof far.name);
+                            far.own = true;
+                            far.at[1] = 1e6f;
+                            out.push_back(far);
+                        }
+                }
+            }
+        }
+        for (int k = 0; k < 3; ++k)
+        {
+            o.at[k] = at[k];
+            o.up[k] = k == 1 ? 1.0f : 0.0f;
+            o.light[k] = light[k];
+        }
+        o.nose[0] = px[0], o.nose[2] = px[1];
+        o.across[0] = pz[0], o.across[2] = pz[1];
+        o.own = true;
+        o.scale = p.scale;
+        o.far = p.far;
+        o.fogMost = p.fogMost;
+        o.phase = p.hitAt < 0.0 ? -1.0f : -(1.001f + 0.999f * SDL_clamp(float(seconds - p.hitAt) / kFallSeconds, 0.0f, 1.0f));
+        out.push_back(o);
+    }
+}
+
 }  // namespace
 
 /* A view of the race: this frame's objects to the renderer. */
@@ -181,6 +430,7 @@ void worldObjectsFrame(win32::WinApplication* app)
     s_lastTick = clock;
 
     std::vector<win32::glide2x::WorldObject> out;
+    propsOf(app, checkHits, out, seconds);
     const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes);
     const x86::reg32 count = app->getMemory<x86::reg32>(kNodeCount);
     const x86::reg32 carCount = std::min(x86::reg32(app->getMemory<x86::reg32>(kCarCount)), kMaxCars);

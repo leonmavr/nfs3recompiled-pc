@@ -581,6 +581,45 @@ void ram(win32::WinApplication* app, x86::reg32 cop, x86::reg32 racer, float dt)
 
 }  // namespace
 
+/* A cop after a racer at once (the career's runs, native_career_race.cpp):
+ * out of what it was in, put on the road at `node` at the racer's speed -- or,
+ * for -1, where it is -- and joined to the racer's pursuit. */
+bool backupChase(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 cop, x86::reg32 racer, x86::sreg32 node)
+{
+    const x86::reg32 pursuit = word(app, racer + kCarPursuit);
+    if (!pursuit || !leavePursuit(app, cpu, cop))
+        return !cpu.terminate;
+    const x86::sreg32 way = carWay(app, racer);
+    setWay(app, cop, way);
+    if (node >= 0)
+    {
+        if (!putOnRoad(app, cpu, cop, node))
+            return false;
+        faceWay(app, cop, node, way);
+        const float speed = std::sqrt(f(app, racer + kCarVelocity) * f(app, racer + kCarVelocity)
+                                      + f(app, racer + kCarVelocity + 8) * f(app, racer + kCarVelocity + 8));
+        for (x86::reg32 i = 0; i < 3; ++i)
+            app->getMemory<float>(cop + kCarVelocity + 4 * i) = f(app, cop + kCarForward + 4 * i) * speed;
+        app->getMemory<float>(cop + kCarSpeed) = speed;
+    }
+    if (x86::sreg32(word(app, pursuit + kPursuitCops)) >= kMostInPursuit)
+        return true;
+    cpu.eax = kJoinQuietly;
+    cpu.edx = cop;
+    cpu.ebx = racer;
+    if (!guest::call(app, cpu, kJoinPursuit, { 0 }))
+        return false;
+    SDL_Log("[CAREER] cop %d %s car %d%s", slotOf(cop), word(app, cop + kCarChasing) == racer ? "after" : "did not join",
+            slotOf(racer), node >= 0 ? ", put behind it" : "");
+    return true;
+}
+
+/* The same for the career's starts from a point (native_career_race.cpp). */
+bool backupPutOnRoad(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sreg32 node)
+{
+    return putOnRoad(app, cpu, car, node);
+}
+
 /* sub_474640's counts come together (pursuitGrid, native_ai.cpp): with the
  * player a cop, NFS_COP_BACKUP cops added for it, within the sixteen slots. */
 void backupGrid(win32::WinApplication* app)
@@ -713,6 +752,18 @@ bool backupHeld(x86::reg32 car)
 {
     const int slot = slotOf(car);
     return slot >= 0 && s_state.duty == Duty::Benched && s_state.parked[slot];
+}
+
+/* For native_ground.cpp: a car put on the road at `node`, facing `way` along the
+ * nodes, standing; false if the game stopped in it. */
+bool placeOnRoad(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sreg32 node, x86::sreg32 way)
+{
+    if (!putOnRoad(app, cpu, car, node))
+        return false;
+    faceWay(app, car, node, way);
+    for (x86::reg32 k = 0; k < 3; ++k)
+        app->getMemory<float>(car + kCarSpin + 4 * k) = 0.0f;
+    return true;
 }
 
 }  // namespace nfs3hp

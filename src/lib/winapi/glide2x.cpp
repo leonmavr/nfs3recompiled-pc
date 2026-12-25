@@ -197,10 +197,16 @@ void drawSea(const SeaPass& pass)
         s_directRenderer->drawSea(*reinterpret_cast<const ThrashRenderer::SeaPass*>(&pass));
 }
 
-void waterEye(float height)
+void waterView(const float eye[3], const float axes[9])
 {
     if (s_directRenderer)
-        s_directRenderer->setWaterEye(height);
+        s_directRenderer->setWaterView(eye, axes);
+}
+
+void waterWakes(int count, const float (*wakes)[8])
+{
+    if (s_directRenderer)
+        s_directRenderer->setWakes(count, wakes);
 }
 
 void modelCameraSource(ModelCameraSource source)
@@ -225,6 +231,12 @@ void worldObjects(const WorldObject* objects, int count, double seconds)
     static_assert(sizeof(WorldObject) == sizeof(ThrashRenderer::WorldObject), "the same layout");
     if (s_directRenderer)
         s_directRenderer->setWorldObjects(reinterpret_cast<const ThrashRenderer::WorldObject*>(objects), count, seconds);
+}
+
+void mists(int count, const float (*mists)[8])
+{
+    if (s_directRenderer)
+        s_directRenderer->setMists(count, mists);
 }
 
 void cameraMotion(bool known, const float R[9], const float T[3])

@@ -128,8 +128,14 @@ struct SeaPass
     int footCount;
 };
 void drawSea(const SeaPass& pass);
-/* Port: how high the view's eye is in the world, for the waterfalls' feet. */
-void waterEye(float height);
+/* Port: where the view's eye is in the world and the world's axes in the view (its matrix), for the falling water. */
+void waterView(const float eye[3], const float axes[9]);
+/* Port: the ways cars went through a stream, 8 at most: x, z of a stretch's two ends, the seconds since the car was
+ * at each, how strong (0 to 1), nothing. */
+void waterWakes(int count, const float (*wakes)[8]);
+/* Port: a track's valleys of mist (props.txt, native_world_objects.cpp), 4 at most: x, z of its middle, half its length
+ * and width, the way it lies (radians), its ground's height, how thick (a metre there), metres it thins by e over upwards. */
+void mists(int count, const float (*mists)[8]);
 
 /* The 3D trees' camera (ThrashRenderer::setModelCameraSource): a function the
  * renderer calls at the first tree card of each view, which reads that view's
@@ -150,10 +156,16 @@ void depthRange(float far, float span, bool mirror = false);
  * for their animation.  ThrashRenderer::WorldObject's layout. */
 struct WorldObject
 {
-    char name[24];
+    char name[48];
     float at[3], nose[3], up[3];
     float scale;
     float phase;   // >= 0: looping cycle offset 0..1; < 0: one-shot progress -(1 + t), t in 0..1
+    /* A track's own (props.txt): its mesh is in metres and its axes are nose, up and across as they are; drawn as
+     * far as `far` metres, in its own light, and faded into the haze by `fogMost` at most. */
+    bool own = false;
+    float across[3] = {};
+    float far = 0.0f, fogMost = 1.0f;
+    float light[3] = { 1.0f, 1.0f, 1.0f };
 };
 void worldObjects(const WorldObject* objects, int count, double seconds);
 

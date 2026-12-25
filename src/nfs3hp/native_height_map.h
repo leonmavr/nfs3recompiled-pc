@@ -36,7 +36,7 @@ struct Style
     float smooth = 1.6f;              // pixels, the land's
     float darkest = 0.20f, brightest = 0.92f;   // the tint of the lowest and the highest ground
     float roadWidth = 3.0f;           // pixels, and a white edge round it
-    std::uint32_t paper = 0xfff0f1f4, roadColour = 0xffff5a1f;   // 0xAARRGGBB
+    std::uint32_t paper = 0xfff0f1f4, roadColour = 0xffff5a1f;   // 0xAARRGGBB; paper 0: clear where there is no land
 };
 
 struct Label

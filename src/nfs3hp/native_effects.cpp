@@ -148,7 +148,11 @@ void wallForget()
     s_wallCar = 0;
 }
 
-/* sub_4304b0 (eax: the car), its top: noted, and the game's test runs. */
+bool groundHold(win32::WinApplication* app, x86::reg32 car, float corner[3], float normal[3], x86::reg32& kind);   // native_ground.cpp
+
+/* sub_4304b0 (eax: the car), its top: noted, and the game's test runs -- or, on a track
+ * whose walls are its driven ground's edges, the car's deepest corner is the hit
+ * (groundHold): what sub_4304b0 does with a corner it finds, done with that one. */
 bool wallTest(win32::WinApplication* app, x86::CPU& cpu)
 {
     s_wallCar = 0;
@@ -161,7 +165,50 @@ bool wallTest(win32::WinApplication* app, x86::CPU& cpu)
         s_spinBefore[k] = app->getMemory<float>(cpu.eax + kCarSpin + 4 * k);
         s_ownSpinBefore[k] = app->getMemory<float>(cpu.eax + kCarOwnSpin + 4 * k);
     }
-    return false;
+    const x86::reg32 car = cpu.eax;
+    float corner[3], normal[3];
+    x86::reg32 kind = 0;
+    if (!groundHold(app, car, corner, normal, kind))
+        return false;
+    const x86::reg32 saved[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi, cpu.ebp, cpu.esp };
+    const x86::reg32 scratch = (cpu.esp - 0x400) & ~0xfu;   // below the stack, free while this runs
+    for (x86::reg32 k = 0; k < 3; ++k)
+    {
+        app->getMemory<float>(scratch + 4 * k) = corner[k];
+        app->getMemory<float>(scratch + 12 + 4 * k) = normal[k];
+        app->getMemory<float>(scratch + 24 + 4 * k) = corner[k];   // the point on the wall: wallContact's
+    }
+    cpu.edx = scratch;
+    cpu.ebx = scratch + 12;
+    cpu.ecx = scratch + 24;
+    cpu.esp = scratch - 0x40;
+    bool ran = guest::call(app, cpu, 0x42ee10);
+    if (ran && cpu.eax)
+    {
+        app->getMemory<x86::reg32>(car + 0x170) = kind;
+        if (app->getMemory<x86::reg8>(car + 0x200) & 2)
+        {
+            cpu.eax = car;
+            cpu.edx = scratch + 12;
+            ran = guest::call(app, cpu, 0x406160);
+        }
+        if (ran && (app->getMemory<x86::reg8>(car + 0x200) & 4))
+        {
+            cpu.eax = car;
+            ran = guest::call(app, cpu, 0x4aa4f4);
+        }
+    }
+    if (!ran)
+        return true;   // the game stopped in it
+    cpu.eax = saved[0];
+    cpu.ebx = saved[1];
+    cpu.ecx = saved[2];
+    cpu.edx = saved[3];
+    cpu.esi = saved[4];
+    cpu.edi = saved[5];
+    cpu.ebp = saved[6];
+    cpu.esp = saved[7] + 4;   // ret
+    return true;
 }
 
 /* The road's slices meeting -- a wall that seems to stand across the road.
@@ -889,6 +936,7 @@ void smoothFrameDone(win32::WinApplication* app)
 }
 
 void lakeCamera(win32::WinApplication* app, x86::reg32 camera);   // native_ground.cpp
+void pitCamera(win32::WinApplication* app, x86::reg32 camera, x86::reg32 car, const float moved[3]);   // native_ground.cpp
 
 bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
 {
@@ -922,6 +970,37 @@ bool cameraToView(win32::WinApplication* app, x86::CPU& cpu)
     const x86::reg32 car = word(0x5efa48);
     if (!car)
         return false;
+    {
+        float moved[3];
+        smoothCarMoved(car, moved);
+        pitCamera(app, camera, car, moved);   // over a jump's canyon
+    }
+    /* NFS_VIEW_FROM="x y z tx ty tz": the main view from that place towards the other, for a
+     * picture of the track (tools/make_loading_screen.py). */
+    static const char* from = SDL_getenv("NFS_VIEW_FROM");
+    float eye[3], to[3];
+    if (from && SDL_sscanf(from, "%f %f %f %f %f %f", eye, eye + 1, eye + 2, to, to + 1, to + 2) == 6)
+    {
+        float look[3] = { to[0] - eye[0], to[1] - eye[1], to[2] - eye[2] };
+        const float length = SDL_max(SDL_sqrtf(look[0] * look[0] + look[1] * look[1] + look[2] * look[2]), 0.1f);
+        for (float& v : look)
+            v /= length;
+        const float flat = SDL_max(SDL_sqrtf(look[0] * look[0] + look[2] * look[2]), 1e-3f);
+        const float right[3] = { look[2] / flat, 0.0f, -look[0] / flat };
+        const float up[3] = { look[1] * right[2] - look[2] * right[1], look[2] * right[0] - look[0] * right[2],
+                              look[0] * right[1] - look[1] * right[0] };
+        for (x86::reg32 k = 0; k < 3; ++k)
+        {
+            app->getMemory<float>(camera + 4 * k) = eye[k];
+            app->getMemory<float>(camera + 0xc + 4 * k) = right[k];
+            app->getMemory<float>(camera + 0x18 + 4 * k) = up[k];
+            app->getMemory<float>(camera + 0x24 + 4 * k) = look[k];
+        }
+        static const bool put = SDL_getenv("NFS_GROUND_TEST") != nullptr;   // which puts the player's car near: it has to run
+        for (x86::reg32 k = 0; !put && k < smooth::kSlots; ++k)     // and no cars on it (carDetailNative)
+            app->getMemory<x86::reg8>(smooth::kCars + k * smooth::kCarSize + 0x89) = 0;
+        return false;
+    }
     static float s_pull = 0.0f;
     static x86::sreg32 s_tick = 0;
     const x86::sreg32 tick = x86::sreg32(word(0x7d3684));

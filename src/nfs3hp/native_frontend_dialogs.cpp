@@ -1,3 +1,5 @@
+#include "car_arrays.h"
+#include "native_career.h"
 #include "native_frontend.h"
 #include <algorithm>
 #include <iterator>
@@ -57,6 +59,10 @@ constexpr x86::reg32 kButtonHelp = 0x558b38;        // char*[kButtonCount], or 0
 constexpr x86::reg32 kFocus = 0x558b3c;             // the button highlighted, -1 for none
 constexpr x86::reg32 kButtonsX = 0x558b40;          // a row's left, a column's middle
 constexpr std::int32_t kMaxButtons = 10;
+// One Player's question, "Select race type": its callback, and its buttons with Cancel the last.
+constexpr x86::reg32 kRaceTypeAnswer = 0x452ac0;
+constexpr std::int32_t kRaceTypes = 5;
+constexpr x86::reg32 kPlayersKind = 0x6fd3b0;       // 0 one player, 1 split screen: which button asked
 // A message's.
 constexpr x86::reg32 kMessageOpened = 0x558b44;     // the tick it came up at
 constexpr x86::reg32 kMessageTime = 0x558b48;       // the ticks it stays up, 0 for as long as it takes
@@ -817,6 +823,27 @@ void followPointer(Guest& guest)
  * A question
  * ------------------------------------------------------------------------- */
 
+/* The race types with Career put in before Cancel: the buttons (and their
+ * help) copied to the port's own guest memory (car_arrays.h). */
+x86::reg32 careerRaceTypes(Guest& guest, x86::reg32 buttons, x86::reg32& help, std::int32_t& count)
+{
+    const x86::reg32 own = kCareerButtons, ownHelp = own + 4 * x86::reg32(kMaxButtons), text = ownHelp + 4 * x86::reg32(kMaxButtons);
+    const char kText[] = "Career";
+    for (x86::reg32 k = 0; k < sizeof kText; ++k)
+        guest.setByte(text + k, std::uint8_t(kText[k]));
+    for (std::int32_t k = 0; k <= count; ++k)
+    {
+        const std::int32_t from = k < count - 1 ? k : k - 1;   // -1's place is Career's
+        const x86::reg32 at = 4 * x86::reg32(k);
+        guest.setDword(own + at, k == count - 1 ? text : guest.dword(buttons + 4 * x86::reg32(from)));
+        guest.setDword(ownHelp + at, k == count - 1 || help == 0 ? 0 : guest.dword(help + 4 * x86::reg32(from)));
+    }
+    if (help != 0)
+        help = ownHelp;
+    ++count;
+    return own;
+}
+
 /* sub_4446d0: a question opened: its lines over its buttons, the buttons in
  * a row or, with `column`, one above the other; the box round both, the
  * pointer on the button highlighted.  Nothing without lines or buttons, or
@@ -829,6 +856,9 @@ x86::reg32 openQuestion(Guest& guest, x86::reg32 lineCount, x86::reg32 lines, st
     guest.setDword(kButtonHelp, 0);
     if (lineCount == 0 || lines == 0 || buttonCount == 0 || buttons == 0 || buttonCount >= kMaxButtons)
         return guest.eax();
+    // Port: Career among One Player's race types (native_career_menu.cpp), before Cancel.
+    if (callback == kRaceTypeAnswer && buttonCount == kRaceTypes && guest.dword(kPlayersKind) == 0 && career::careerOn())
+        buttons = careerRaceTypes(guest, buttons, buttonHelp, buttonCount);
     guest.setDword(kLineCount, lineCount);
     guest.setDword(kLines, lines);
     guest.setDword(kKind, kQuestion);
@@ -1399,6 +1429,18 @@ x86::reg32 handOn(Guest& guest, x86::reg32 answer, x86::reg32 keepUp)
     x86::reg32 result = 0;
     if (answer == 0)
         return result;
+    if (guest.dword(kCallback) == kRaceTypeAnswer && sdword(guest, kButtonCount) == kRaceTypes + 1)
+    {
+        const std::int32_t chosen = sdword(guest, kFocus);
+        if (answer == fe::kDialogEnter && chosen == kRaceTypes - 1)
+        {
+            guest.call(kClose);
+            openCareerMenu(guest);
+            return fe::kDialogHandled;
+        }
+        if (chosen == kRaceTypes)
+            guest.setDword(kFocus, x86::reg32(kRaceTypes - 1));   // Cancel, where the game has it
+    }
     if (guest.dword(kCallback) != 0)
         result = guest.call(guest.dword(kCallback), fe::args({ answer, keepUp }));
     if (guest.byte(keepUp) != 0)

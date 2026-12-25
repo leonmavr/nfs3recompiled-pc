@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Mustang Mach-2 (mac2): an added car of our own, on the Eleanor's (gt5e) proportions.
 
-    python3 tools/make_mac2.py OUT
+    python3 tools/make_mac2.py OUT [--badge emblem.png]
 
 OUT gets car.fce, car00.tga (512, what the game reads), car00-hd.png (2048) and exhausts.json.
 The body is the Eleanor's, 1.12 times as wide, 1.05 as long and 0.92 as high: its sections were
@@ -315,6 +315,22 @@ def rear():
     for x in skin.PIPES:
         c = (x, skin.PIPE_Y, -2.30); r = skin.PIPE_R; L += tube(c, r, .10, -.125, 12, skin.chrome_uv('dark')); L += disc((x, skin.PIPE_Y, -2.425), r, 12, S('steel'), (0, 0, -1), r0=r * .86); L += tube(c, r * .86, -.125, -.05, 12, S('deep'), inside=True); L += disc((x, skin.PIPE_Y, -2.35), r * .86, 12, S('deep'), (0, 0, -1))
     return L, P
+BADGE_LIFT = (.0055, .0085); BADGE_SPAN = .93            # m the snake and the word stand off the cap; the picture's circle as a share of the cap
+def badge(path):
+    """the emblem on the tail's cap, standing off it in metal: rounded faces, polished sides; seen from behind, x to the right"""
+    k = skin.CAP[2] * BADGE_SPAN / (skin.BADGE / 2); z0 = float(tail_at(0, skin.CAP[1])[2]) - .022; at = lambda q, h: np.array([(q[0] - skin.BADGE / 2) * k, skin.CAP[1] - (q[1] - skin.BADGE / 2) * k, z0 - h]); L = []
+    for g, h, uv, steep in [(skin.badge_snake(path), BADGE_LIFT[0], skin.snake_uv, .75)] + [(Polygon(w), BADGE_LIFT[1], skin.word_uv, .35) for w in skin.WORD]:
+        g = shapely.geometry.polygon.orient(g, -1); c = [np.array(q) for q in list(g.exterior.coords)[:-1]]; n = len(c); O = []
+        for i in range(n):                               # which way is out, at each corner
+            o = np.zeros(2)
+            for a, b in ((c[i - 1], c[i]), (c[i], c[(i + 1) % n])): e = np.array([b[1] - a[1], a[0] - b[0]]); m_ = (a + b) / 2; e = e / max(np.linalg.norm(e), 1e-9); o += e if not g.contains(Point(m_ + e * .3)) else -e
+            O.append(o / max(np.linalg.norm(o), 1e-9))
+        no = {tuple(np.round(q, 4)): unit(np.array([o[0] * steep, -o[1] * steep, -1.])) for q, o in zip(c, O)}
+        for t in shapely.constrained_delaunay_triangles(g).geoms: v = list(t.exterior.coords)[:3]; L.append(T([at(q, h) for q in v], [no[tuple(np.round(q, 4))] for q in v], [uv(*q) for q in v], PAINT))
+        for i in range(n):
+            a, b = c[i], c[(i + 1) % n]; e = np.array([b[1] - a[1], a[0] - b[0]]); e = e if not g.contains(Point((a + b) / 2 + e / max(np.linalg.norm(e), 1e-9) * .3)) else -e; w = unit(np.array([e[0], -e[1], 0.])); q = [at(a, -.001), at(b, -.001), at(b, h), at(a, h)]
+            L += [T([q[x] for x in t], [w] * 3, [S('chrome')] * 3, PAINT) for t in ((0, 1, 2), (0, 2, 3))]
+    return L
 def wing():
     L = []; up = skin.WING_Y; prof = [(-2.035, .000), (-2.10, .017), (-2.24, .026), (-2.37, .040), (-2.372, .035), (-2.24, .008), (-2.10, -.010)]; X = (0, .5, .915)
     L += grid([[(x, up + y, z) for z, y in prof] for x in X], lambda i, j: S('carbon'), MATTE, close=True, ref='out')
@@ -393,9 +409,9 @@ def wheel(half):
     back = f - .055; ringed(back, .075, back, .186, lambda y, z: skin.brake_uv(z / .186, y / .186), (1, 0), 16); ringed(f, .213, back - .03, .220, S('rim'), (0, -1), 12); L += turned(disc((0, 0, 0), .232, 12, S('deep'), (1, 0, 0), BOTH), lambda p: p + [back - .03, 0, 0])
     return L
 
-def build():
+def build(emblem=None):
     A, B, C = flank(), upper(), cabin(); U = under(); F = front(); R, cap = rear(); skins = A + B + C; print('a half: flank %d, hood and deck %d, cabin %d, nose %d, tail %d; engine %d, wing %d, small %d, a wheel %d; floor %d' % (*map(len, (A, B, C, F, R, engine(), wing(), small()[0])), len(wheel(.15)), len(U))); smooth(skins + F + R); L = both(skins + F + R + U); s, a = small()
-    L += cap + both(wing() + s) + a + engine(); G = np.array([0, GROUND, MID]); wheels = []
+    L += cap + (badge(emblem) if emblem else []) + both(wing() + s) + a + engine(); G = np.array([0, GROUND, MID]); wheels = []
     for name, sg, ax in ((':HLFW', -1, 'front'), (':HRFW', 1, 'front'), (':HLRW', -1, 'rear'), (':HRRW', 1, 'rear')):
         c = np.array([sg * TRACK[ax][0], TYRE_R, AXLE[ax]]) - G; w = wheel(TRACK[ax][1]); w = w if sg > 0 else mirror(w); w = [T([p + c for p in t.P], t.N, t.U, t.f) for t in w]; orient(w, -1); wheels.append((name, c, w))
     for t in L: t.P = [p - G for p in t.P]
@@ -439,8 +455,8 @@ def pack(B, W):
     b += bytes(max(0, len(Ts) * 0x84 - (len(b) - m.HEADER_SIZE)))         # the game wants 0x84 bytes a triangle behind the header; what is added nothing reads
     print('the file holds:', len(Ts) * 0x84 <= len(b) - m.HEADER_SIZE); return bytes(b)
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('out'); a = ap.parse_args(); out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    B, W = build();  (out / 'car.fce').write_bytes(pack(B, W)); hd = skin.make(contact(B, W)); hd.save(out / 'car00-hd.png'); (out / 'car00.tga').write_bytes(skin.small_tga(hd))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); ap.add_argument('out'); ap.add_argument('--badge', help="the picture for the tail's cap: the emblem in its circle, square"); a = ap.parse_args(); out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    B, W = build(a.badge);  (out / 'car.fce').write_bytes(pack(B, W)); hd = skin.make(contact(B, W), a.badge); hd.save(out / 'car00-hd.png'); (out / 'car00.tga').write_bytes(skin.small_tga(hd))
     ex = [{'x': round(sg * x, 4), 'y': round(skin.PIPE_Y - GROUND, 4), 'z': round(-2.425 - MID, 4), 'radius': skin.PIPE_R} for sg in (-1, 1) for x in skin.PIPES]; ex += [{'x': x, 'y': round(1.040 - GROUND, 4), 'z': round(1.440 + ENGINE_BACK - MID, 4), 'radius': .0395, 'aim': [0, .62, .78]} for x in (-.083, 0, .083)]; (out / 'exhausts.json').write_text(json.dumps({'about': "exhaust positions in the car model's own space (car.fce), metres: x right, y up, z forward; \"aim\" the way a pipe blows, straight back where it is left out: the last three are the blower's intakes. Written by tools/make_mac2.py.", 'exhausts': ex, 'flame': '#f87200'}, indent=2) + '\n')
     P = np.array([p for t in B for p in t.P]); print('%d triangles in the body, %d with the wheels; %s .. %s' % (len(B), len(B) + sum(len(w[2]) for w in W), P.min(0).round(3), P.max(0).round(3)))
 if __name__ == '__main__': main()

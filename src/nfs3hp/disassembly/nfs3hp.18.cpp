@@ -3,12 +3,13 @@
 
 namespace nfs3hp
 {
-// Port (tools/apply_native_ai.py): defined in native_ai.cpp.
-bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_race_grid.py): defined in native_ai.cpp.
+void gridOpponents(win32::WinApplication* app);
 void gridTraffic(win32::WinApplication* app);
 void pursuitGrid(win32::WinApplication* app);
 void copModel(win32::WinApplication* app, x86::reg32 record);
+// Port (tools/apply_native_ai.py): defined in native_ai.cpp.
+bool opponentCarDrawn(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_native_render.py): defined in native_render.cpp.
 bool detailSettings(win32::WinApplication* app, x86::CPU& cpu);
 // Port (tools/apply_first_settings.py): defined in nfs3hp_main.cpp.
@@ -17447,6 +17448,7 @@ L_0x00473dd6:
     app->getMemory<x86::reg32>(x86::reg32(7329056) /* 0x6fd520 */) = cpu.eax;
 L_0x00473ddb:
     // 00473ddb  31c9                   -xor ecx, ecx
+    gridOpponents(app); /* port: a career race's opponents (tools/apply_race_grid.py) */
     cpu.ecx ^= x86::reg32(x86::sreg32(cpu.ecx));
 L_0x00473ddd:
     if (app->contextWanted()) app->yieldContext(cpu); /* safepoint */

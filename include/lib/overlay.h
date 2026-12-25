@@ -34,6 +34,8 @@ enum OverlayLayer
     OverlayBackup = 7,        // the player-cop's backup units beside the EMP's charger (src/nfs3hp/native_backup_gauge.cpp)
     OverlayFps = 8,           // NFS_FPS_METER: the frame rate, over all the rest (src/nfs3hp/native_fps_meter.cpp)
     OverlayVinylMenu = 9,     // NFS_VINYLS: the vinyl editor's decal pictures; drawn within the menu's frame (glide2x::overlayInFrame)
+    OverlayCareer = 10,       // the career: its screens, within the menu's frame, and its races' HUD (native_career_menu.cpp, native_career_race.cpp)
+    OverlayCountdown = 11,    // the start's 3, 2, 1, GO on its panel of lamps (src/nfs3hp/native_countdown.cpp)
     OverlayLayerCount
 };
 

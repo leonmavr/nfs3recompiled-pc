@@ -73,3 +73,6 @@ build-bench/
 /tmp_cars/
 /tmp_vinyls/
 /autorace.result.json
+
+# Frames dumped by a test run.
+/framedump/

@@ -28,6 +28,9 @@ graphics, HUD, gameplay and modding work on top — every switch is in
 - **Gameplay**: nitro, slipstreaming, near misses, cops with EMP and backup,
   smarter and tunable opponents (each with a character), a full grid with
   traffic, car sub-classes (AAA…C), crashes you feel.
+- **Career** (One Player… > Career): four chapters, 34 events chosen from
+  tiles, tests and four bosses, a story in comic pages, cars to unlock, buy,
+  sell and tune, and a police side to it ([CAREER.md](CAREER.md)).
 - **Cars and tracks**: add-on cars past the original fifty, live performance
   stats on the car and tuning screens, High Stakes tracks ported, add-on
   tracks, and custom tracks built from a JSON spec.
@@ -115,6 +118,8 @@ it; TECHNICAL.md has the details.
 | `detail_dcdy.py` | The same for the Charger Daytona |
 | `detail_dvgr.py` | The same for the Viper GTS-R Concept |
 | `detail_lrgt.py` | The Murcielago R-GT: new paint and wheels, its own body |
+| `detail_scig.py` | The Scighera: side vents cut open and new wheels, its own body |
+| `detail_lgt1.py` | The Elise GT1: a new body from a reference model, fitted to the game's car |
 | `make_mac2.py` | Makes the Mustang Mach-2, an added car of our own, from code |
 | `car_report.py` | Report sheets (PNG + CSV) comparing every car |
 
@@ -125,6 +130,10 @@ it; TECHNICAL.md has the details.
 | `build_track.py` | Build a custom track from a JSON spec (`tools/tracks/alpine_circuit.json`) into a track slot |
 | `build_canyon_track.py` | Build a snowy canyon track (Raceway #2, `tools/tracks/raceway_2.json`) from a drawn route, its visible blocks worked out from what the road really sees |
 | `make_canyon_textures.py` | Raceway #2's rock, ice, snow borders, snowy road, lakes and boards, from CC0 photographs (run by `build_canyon_track.py`) |
+| `build_desert_track.py` | Build the desert track (Raceway #3, `tools/tracks/raceway_3.json`): two jumps over a canyon, split tunnels, an arched bridge, streams over the road |
+| `make_desert_textures.py` | Raceway #3's rock, sand, sanded road and signs, from CC0 photographs (run by `build_desert_track.py`) |
+| `desert_backdrop.py`, `desert_props.py`, `track_model.py` | Raceway #3's far valleys and tall rock, and its rock arch, ghost town, ruins, torches and skulls (run by `build_desert_track.py`; `track_model.py` writes their models) |
+| `make_pines.py`, `make_arch_bridge.py` | Raceway #3's three pines and its bridge's span, models and cards (`model_mesh.py` writes them) |
 | `make_snow_lodges.py` | Glacier Village's houses: CC0 timber-frame houses put under snow with their windows lit (Blender) |
 | `height_map.cpp` | A track's sculpted height map with iso-height lines, from its files (`src/nfs3hp/native_height_map.cpp`, a draft) |
 | `edit_track.py` | A live 3D track editor in the browser for those specs |

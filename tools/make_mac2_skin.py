@@ -41,7 +41,7 @@ BEZELS = [rrect(c - .054, .501, c + .054, .700, .024) for c in (.814, .698, .582
 PLATE = [(0, .410), (.170, .410), (.182, .398), (.174, .302), (0, .302)]; TUNNEL = [(.425, .19), (.437, .268), (.470, .290), (.668, .290), (.700, .268), (.712, .19)]
 REVERSE = (.80, .336, .042); CAP = (0, .600, .086); PIPES = (.500, .638); PIPE_Y = .222; PIPE_R = .057; WING_Y = 1.055
 # ---- the pictures' places, px
-WHEEL = (1840, 1080, 190); BRAKE = (1760, 1390, 95); FOGP = (100, 1545, 66); PULLEY = (260, 1545, 66); CAPP = (430, 1550, 84); VENTP = (600, 1545, 66); FLAP = (745, 1545, 58); HUBP = (875, 1545, 46)
+WHEEL = (1840, 1080, 190); BRAKE = (1760, 1390, 95); FOGP = (725, 1965, 64); PULLEY = (865, 1965, 64); CAPP = (530, 1632, 80); VENTP = (1005, 1965, 64); FLAP = (1138, 1965, 58); HUBP = (1240, 1965, 38)
 LENS = (950, 1465, 1110, 1700); AMBER = (1130, 1470, 1240, 1510); TREAD = (1270, 1470, 1610, 1690); WALL = (1270, 1710, 1630, 1830)
 UNDER = (1650, 1470, 1880, 1860)      # the floor from below: |x| across, z up
 CHROME = {'bright': (20, 1720, 420, 1890), 'dark': (440, 1720, 640, 1890)}; CASE = (660, 1720, 1060, 1890); FACE = (1080, 1720, 1240, 1870); BELT = (20, 1920, 420, 1980); CARB = (440, 1915, 640, 2020)
@@ -56,7 +56,25 @@ def chrome_uv(k): return lambda a, s: _in(CHROME[k], np.clip(s, 0, 1), a)
 case_uv = lambda k, s: _in(CASE, s, k); belt_uv = lambda a, s: _in(BELT, a, s); tread_uv = lambda a, s: _in(TREAD, a, s); wall_uv = lambda a, s: _in(WALL, a, s)
 carb_uv = lambda x, y: _in(CARB, np.clip(x / .156 + .5, 0, 1), np.clip((.990 - y) / .044, 0, 1))
 
-def make(shade=None):
+# ---- the badge on the tail's cap, from the picture given: px of that picture, 554 wide, its circle 277 in radius
+BADGE = 554.; BADGE_SNAKE = (118, 40, 402, 502); BADGE_WORD = (50, 246, 502, 314); SNAKEP = (20, 1463, 427, 1713); WORDP = (440, 1465, 935, 1539)      # what is cut out of it, and where it lies (the snake on its side)
+BADGE_NECK = [(196, 243), (300, 243), (314, 317), (242, 317)]            # the body behind the word
+_word = lambda p: [(40 + x / 3, 230 + y / 3) for x, y in p]
+WORD = [_word(p) for p in ([(62, 58), (232, 58), (248, 72), (248, 122), (188, 122), (188, 108), (107, 108), (107, 125), (232, 125), (248, 139), (248, 224), (234, 239), (60, 239), (43, 224), (43, 170), (103, 170), (103, 190), (188, 190), (188, 167), (60, 167), (43, 153), (43, 74)],
+    [(262, 58), (331, 58), (331, 120), (423, 120), (423, 58), (491, 58), (491, 239), (423, 239), (423, 180), (331, 180), (331, 239), (262, 239)], [(503, 58), (707, 58), (707, 112), (564, 112), (564, 122), (697, 122), (697, 176), (564, 176), (564, 188), (705, 188), (705, 239), (503, 239)],
+    [(720, 58), (790, 58), (790, 185), (904, 185), (904, 239), (720, 239)], [(907, 56), (1108, 56), (1126, 72), (1126, 132), (1113, 146), (1129, 162), (1129, 226), (1112, 241), (907, 241)], [(1131, 58), (1198, 58), (1248, 122), (1300, 58), (1376, 58), (1283, 176), (1283, 239), (1213, 239), (1213, 176)])]
+def badge_picture(path): i = np.array(Image.open(path).convert('RGB')); return cv2.resize(i, (int(BADGE), int(BADGE)), interpolation=cv2.INTER_AREA) if i.shape[0] != int(BADGE) else i
+def badge_snake(path):
+    """the snake's outline, without the word over it"""
+    import shapely
+    g = cv2.cvtColor(badge_picture(path), cv2.COLOR_RGB2GRAY); y, x = np.mgrid[:len(g), :len(g)]; k = ((g > 70) & ((x - 277) ** 2 + (y - 277) ** 2 < 248 ** 2)).astype('u1'); k[246:315] = 0; cv2.fillPoly(k, [np.array(BADGE_NECK)], 1); k = cv2.morphologyEx(k, cv2.MORPH_CLOSE, np.ones((5, 5), 'u1'))
+    c = max(cv2.findContours(k, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea)[:, 0]; return shapely.Polygon(c).buffer(.6).simplify(1.5)
+def snake_uv(x, y): a, b, c, d = BADGE_SNAKE; e, f, g, h = SNAKEP; return UV(e + (g - e) * (y - b) / (d - b), h - (h - f) * (x - a) / (c - a))
+def word_uv(x, y): a, b, c, d = BADGE_WORD; e, f, g, h = WORDP; return UV(e + (g - e) * (x - a) / (c - a), f + (h - f) * (y - b) / (d - b))
+def polished(i):
+    """the picture's own metal, more like polished steel: paler lights, a little of its warm and blue left"""
+    i = i.astype('f4'); l = i @ np.array([.30, .59, .11], 'f4'); t = np.clip((l - 30) / 175, 0, 1); v = 12 + 243 * t * t * (3 - 2 * t); return np.clip(v[..., None] * (.62 + .38 * i / np.maximum(l, 24)[..., None]), 0, 255)
+def make(shade=None, badge=None):
     rgb = np.full((SIDE, SIDE, 3), float(PAINT_GREY), 'f4'); al = np.full((SIDE, SIDE), float(PAINT), 'f4')
     def sheet(kind, fn):
         s = cairo.ImageSurface(cairo.FORMAT_ARGB32, SIDE, SIDE); c = cairo.Context(s); c.set_antialias(cairo.ANTIALIAS_BEST); fn(c); s.flush()
@@ -184,9 +202,9 @@ def make(shade=None):
         for r_, v in ((1, 170), (.86, 60), (.80, 196), (.40, 90), (.34, 214), (.16, 50)): oval(c, x, y, q * r_, q * r_); grey(c, v); c.fill()
         for k in range(48): a = 2 * math.pi * k / 48; c.move_to(x + q * .9 * math.cos(a), y + q * .9 * math.sin(a)); c.line_to(x + q * math.cos(a), y + q * math.sin(a)); c.set_line_width(2.4); grey(c, 40); c.stroke()
         for k in range(6): a = 2 * math.pi * k / 6; oval(c, x + q * .58 * math.cos(a), y + q * .58 * math.sin(a), q * .11, q * .11); grey(c, 34); c.fill()
-        x, y, q = CAPP; oval(c, x, y, q + 4, q + 4); grey(c, 14); c.fill()
-        for r_, v in ((1, 22), (.95, 82), (.88, 26), (.80, 44), (.76, 18), (.70, 34)): oval(c, x, y, q * r_, q * r_); grey(c, v); c.fill()
-        g = cairo.LinearGradient(x - q * .5, y - q * .6, x + q * .5, y + q * .6); ramp(c, g, ((0, 78), (.45, 34), (1, 20))); oval(c, x, y, q * .62, q * .62); c.fill()
+        x, y, q = CAPP; oval(c, x, y, q + 4, q + 4); grey(c, 14); c.fill()      # the cap: black, a polished ring in its edge
+        for r_, v in ((1, 26), (.965, 206), (.915, 120), (.90, 9)): oval(c, x, y, q * r_, q * r_); grey(c, v); c.fill()
+        g = cairo.LinearGradient(x - q * .5, y - q * .6, x + q * .5, y + q * .6); ramp(c, g, ((0, 34), (.45, 13), (1, 9))); oval(c, x, y, q * .88, q * .88); c.fill()
         x, y, q = VENTP; oval(c, x, y, q + 4, q + 4); grey(c, 20); c.fill()
         for r_, v in ((1, 36), (.95, 110), (.86, 24)): oval(c, x, y, q * r_, q * r_); grey(c, v); c.fill()
         c.save(); oval(c, x, y, q * .80, q * .80); c.clip()
@@ -220,7 +238,13 @@ def make(shade=None):
         for v in (.29, .5, .71): c.rectangle(b[0] - 4, b[1] + (b[3] - b[1]) * (v - .016), b[2] - b[0] + 8, (b[3] - b[1]) * .032); grey(c, 6); c.fill()
         b = WALL; rect(c, b, 4); grey(c, 27); c.fill()
         for v, q, w in ((.06, 15, 5), (.12, 46, 2), (.30, 40, 2), (.34, 16, 2), (.72, 42, 2), (.88, 14, 3), (.95, 52, 3)): c.rectangle(b[0] - 4, b[1] + (b[3] - b[1]) * v, b[2] - b[0] + 8, w); grey(c, q); c.fill()
-    sheet(DETAIL, tyre); rgb[:] += np.random.default_rng(7).normal(0, .5, rgb.shape[:2])[..., None]
+    sheet(DETAIL, tyre)
+    if badge:                                            # the badge's own picture: the snake, the word taken out of it; and the word
+        i = badge_picture(badge); hole = np.zeros(i.shape[:2], 'u1'); [cv2.fillPoly(hole, [np.array(w).round().astype(int)], 1) for w in WORD]; bare = cv2.inpaint(i, cv2.dilate(hole, np.ones((5, 5), 'u1')), 4, cv2.INPAINT_TELEA)
+        a, b, c_, d = BADGE_SNAKE; e, f, g, h = SNAKEP; rgb[f:h, e:g] = cv2.resize(cv2.rotate(polished(bare)[b:d, a:c_], cv2.ROTATE_90_COUNTERCLOCKWISE), (g - e, h - f), interpolation=cv2.INTER_AREA).clip(0, 255); al[f:h, e:g] = DETAIL
+        a, b, c_, d = BADGE_WORD; e, f, g, h = WORDP; rgb[f:h, e:g] = (cv2.dilate(cv2.resize(polished(i)[b:d, a:c_], (g - e, h - f), interpolation=cv2.INTER_CUBIC), np.ones((2, 2), 'u1')) * 1.25).clip(0, 255)      # its thin rim a little bolder, to read from the chase camera
+        al[f:h, e:g] = DETAIL
+    rgb[:] += np.random.default_rng(7).normal(0, .5, rgb.shape[:2])[..., None]
     return Image.fromarray(np.dstack([np.clip(rgb, 0, 255), al]).round().astype('u1'), 'RGBA')
 def small_tga(hd):
     """the 512 picture the game reads, as a car00.tga: 32 bits, top row last"""

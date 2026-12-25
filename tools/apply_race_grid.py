@@ -1,11 +1,13 @@
 """A full grid with traffic, and Hot Pursuit's grid; never patch input EXEs.
 
-src/nfs3hp/native_ai.cpp (gridTraffic, pursuitGrid) has the why.  The game
+src/nfs3hp/native_ai.cpp (gridOpponents, gridTraffic, pursuitGrid) has the why.  The game
 counts a race's cars in sub_473bf0 (a single race) and sub_474640 (Hot
 Pursuit), then makes them one after the other from the counts; each native
 function is called where its count is settled and before the cars it counts
 are made:
 
+- sub_473bf0, 0x473ddb: the opponents counted, before they are made (the
+  career's events have their own number).
 - sub_473bf0, 0x473e3e: the traffic counted (eight cars in all, none with a
   full grid), reached only with traffic on; the traffic made just after.
 - sub_474640, 0x474b15: where every branch that picks the opponents, cops and
@@ -17,13 +19,16 @@ from pathlib import Path
 
 HEADER = "// Port (tools/apply_race_grid.py): defined in native_ai.cpp.\n"
 
-DECLARATION = ("void gridTraffic(win32::WinApplication* app);\nvoid pursuitGrid(win32::WinApplication* app);\n"
+DECLARATION = ("void gridOpponents(win32::WinApplication* app);\n"
+               "void gridTraffic(win32::WinApplication* app);\nvoid pursuitGrid(win32::WinApplication* app);\n"
                "void copModel(win32::WinApplication* app, x86::reg32 record);\n")
 
 XOR_ECX = "    cpu.ecx ^= x86::reg32(x86::sreg32(cpu.ecx));"
 
 # (generated file, address and bytes of the instruction, original code, patched code)
 SITES = [
+    ("nfs3hp.18.cpp", "00473ddb  31c9", XOR_ECX,
+     "    gridOpponents(app); /* port: a career race's opponents (tools/apply_race_grid.py) */\n" + XOR_ECX),
     ("nfs3hp.18.cpp", "00473e3e  31c9", XOR_ECX,
      "    gridTraffic(app); /* port: a full grid's traffic (tools/apply_race_grid.py) */\n" + XOR_ECX),
     ("nfs3hp.18.cpp", "00473903  c7431c01000000",

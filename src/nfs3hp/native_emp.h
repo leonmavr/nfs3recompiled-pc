@@ -79,6 +79,18 @@ float empFiring();
 /* Whether the player's last shot failed a moment ago: the HUD says FAILED. */
 bool empFailed();
 
+/* The career's EMP shield: one bought (native_career_race.cpp's careerShields),
+ * used up at a press of its key, takes an EMP off the player's own car and
+ * keeps every other off for empShieldLength() seconds (NFS_EMP_SHIELD_SECONDS).
+ * What is left of it now, s; how many shots it has stopped (its edge, for the
+ * HUD); and the key, NFS_EMP_SHIELD_KEY, E by default as the EMP's own is: a
+ * player has the one or the other. */
+float empShieldLeft();
+float empShieldLength();
+unsigned empShieldStops();
+x86::reg32 empShieldKey();
+void setEmpShieldKey(x86::reg32 code);
+
 /* The key that picks its target and so arms it (it fires by itself, charged
  * and locked), in the game's own shape for a binding: a character, a scan
  * code and the device (4 is the keyboard).  E by default. */

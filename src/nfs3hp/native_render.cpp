@@ -16533,8 +16533,15 @@ bool lightning(win32::WinApplication* app, x86::CPU& cpu)
     return true;
 }
 
+bool ledCountdown(win32::WinApplication* app);   // native_countdown.cpp
+
 bool countdown(win32::WinApplication* app, x86::CPU& cpu)
 {
+    if (ledCountdown(app))
+    {
+        cpu.esp += 4;   // its ret: the port's panel of lamps instead, every register as it was
+        return true;
+    }
     if (nativeOriginalRunning() || !singlePrecision(cpu) || cpu.flags.df || !renderNativeOn(0x482620))
         return false;
     if (nativeChecking())

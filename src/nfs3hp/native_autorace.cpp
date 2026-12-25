@@ -36,6 +36,7 @@
  *   NFS_AUTORACE_LAPS     ([0x6fd4b4])
  *   NFS_AUTORACE_WEATHER  wet or dry ([0x6fd4cc]; the track says rain or snow)
  *   NFS_AUTORACE_TIME     day or night ([0x6fd4c8])
+ *   NFS_AUTORACE_BACKWARD, NFS_AUTORACE_MIRROR  1 or 0 ([0x6fd4c0], [0x6fd4c4])
  *   NFS_AUTORACE_CLASS    AAA, AA, A, BB, B, CC, C, A-all, B-all, C-all, or the
  *                         setting's own number ([0x6fd4d4])
  *   NFS_AUTORACE_SKILL    beginner or expert ([0x6fd4f0])
@@ -470,6 +471,10 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
         put(auto_::kLaps, x86::reg32(SDL_clamp(SDL_atoi(laps), int(auto_::kLapsLeast), int(auto_::kLapsMostSet))));
     if (const char* weather = setting("NFS_AUTORACE_WEATHER"))
         put(auto_::kWeather, SDL_strcasecmp(weather, "wet") == 0 || SDL_strcmp(weather, "1") == 0 ? 1 : 0);
+    if (const char* backward = setting("NFS_AUTORACE_BACKWARD"))
+        put(0x6fd4c0, SDL_atoi(backward) != 0);
+    if (const char* mirror = setting("NFS_AUTORACE_MIRROR"))
+        put(0x6fd4c4, SDL_atoi(mirror) != 0);
     if (const char* time = setting("NFS_AUTORACE_TIME"))
     {
         int hour = -1;
@@ -515,8 +520,15 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
  * car is given nothing -- or full throttle once the race is on, with
  * NFS_AUTORACE_THROTTLE -- and the race ends once the opponents are done or
  * the time limit runs out. */
-void autoRaceStep(win32::WinApplication* app, x86::CPU&)
+void careerRaceStep(win32::WinApplication* app, x86::CPU& cpu);   // native_career_race.cpp
+void carLampNames(win32::WinApplication* app);                    // native_vertices.cpp
+
+void autoRaceStep(win32::WinApplication* app, x86::CPU& cpu)
 {
+    carLampNames(app);
+    careerRaceStep(app, cpu);
+    if (cpu.terminate)
+        return;
     AutoRace& a = autoRace();
     if (!a.on || word(app, auto_::kGameReplay) > 1)
         return;

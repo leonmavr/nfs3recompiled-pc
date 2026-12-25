@@ -6818,6 +6818,34 @@ static float taillightTrails()
     return setting;
 }
 
+/* Port: a car's lamps are named points of its model ([car+0x8a4], the names 64
+ * bytes each at +0xa04).  The game asks a name's first letter alone -- H, a
+ * head lamp; T, a tail lamp -- and gives a head lamp its white by the second,
+ * F.  High Stakes names more: the Eclipse's front side markers, HOYN1 and
+ * HOYN2, came out in the tail lamps' red, seen through the rear window.  An H
+ * with no F after it loses its name, and is not drawn. */
+void carLampNames(win32::WinApplication* app)
+{
+    constexpr x86::reg32 kCars = 0x5e1120, kCarSize = 0x9ac, kModel = 0x8a4, kNames = 0xa04, kNameSize = 64;
+    constexpr int kMostCars = 16, kMostLamps = 16;
+    static x86::reg32 s_seen[kMostCars] = {};
+    for (int k = 0; k < kMostCars; ++k)
+    {
+        const x86::reg32 model = app->getMemory<x86::reg32>(kCars + x86::reg32(k) * kCarSize + kModel);
+        if (model == s_seen[k])
+            continue;
+        s_seen[k] = model;
+        if (model < 0x400000 || model >= 0x11000000)
+            continue;
+        for (int lamp = 0; lamp < kMostLamps; ++lamp)
+        {
+            const x86::reg32 name = model + kNames + x86::reg32(lamp) * kNameSize;
+            if (app->getMemory<x86::reg8>(name) == 'H' && app->getMemory<x86::reg8>(name + 1) != 'F')
+                app->getMemory<x86::reg8>(name) = 0;
+        }
+    }
+}
+
 /* Port: a tail light's trail.  After a car's red light is drawn (sub_492370,
  * from a car's lights, sub_4b8740: the car is the one within 3.5 m), the same glow again at points behind it along the way
  * the car goes ([car+0xa4]), each as bright and a little smaller: where the light

@@ -1,17 +1,19 @@
 #include "native_frontend.h"
 #include "native_nitro.h"
 #include "native_emp.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 
 /* The Controls screen's list of the keys a player drives with (a widget of
  * the type "controls", 0x14: control1.mnu and the race's pause screen
- * pscntl1.mnu), decompiled to take three rows more than the game's thirteen --
+ * pscntl1.mnu), decompiled to take four rows more than the game's thirteen --
  * Next Song (native_now_playing.cpp, NFS_NEXT_SONG_KEY), Nitro
  * (native_nitro.cpp, NFS_NITRO_KEY) and EMP (native_emp.cpp, NFS_EMP_KEY,
- * E by default: a cop's) -- and to scroll, the list already filling
- * the screen:
+ * E by default: a cop's) and the career's EMP shield (NFS_EMP_SHIELD_KEY, E
+ * too: a driver's; not listed in a race that is not the career's) -- and to
+ * scroll, the list already filling the screen:
  *
  *   sub_43c900   drawn: the heading, each row's bar, its key and its name, the
  *                row being bound blinking, the prompt while a key is waited for;
@@ -23,7 +25,7 @@
  * at a time as up or down goes past its ends, and a yellow triangle of the
  * menus' own (mmnu.qfs: yup1, ydn1) just right of the first or last row
  * says there is more that way.  The game's thirteen are each player's control
- * set (sub_4904d0); the port's three are kept by their own modules.  With two players (split
+ * set (sub_4904d0); the port's four are kept by their own modules.  With two players (split
  * screen, [0x6fd3b0] 1) the list has two columns and both stay the game's own:
  * the generated functions run. */
 namespace nfs3hp
@@ -31,6 +33,7 @@ namespace nfs3hp
 
 x86::reg32 nextSongKey();                    // native_now_playing.cpp
 void setNextSongKey(x86::reg32 code);
+namespace career { bool careerOn(); bool racing(); }   // native_career_menu.cpp, native_career_race.cpp
 
 namespace
 {
@@ -99,16 +102,18 @@ constexpr PortRow kPortRows[] = {
     { "Next song", nextSongKey, setNextSongKey },
     { "Nitro", nitroKey, setNitroKey },
     { "EMP", empKey, setEmpKey },
+    { "EMP shield (career)", empShieldKey, setEmpShieldKey },   // the last: only with the career (rowCount)
 };
 constexpr int kPortRowCount = int(std::size(kPortRows));
-constexpr int kRows = kGameRows + kPortRowCount;
 constexpr int kShown = kGameRows;          // as many as fill the screen
 // The triangles: the menus' own, at the right of the first and last rows shown.
 constexpr const char* kUpImage = "yup1";
 constexpr const char* kDownImage = "ydn1";
+constexpr char kMoreText[] = "more";       // in their place in a race
 constexpr int kTriangleSize = 12;
 constexpr int kTriangleGap = 2;            // the triangle's left past the list's right edge (the pointer sits inside it)
 
+int s_rows = kGameRows + kPortRowCount;   // listed now (rowCount)
 int s_scroll = 0;            // the first row shown
 x86::reg32 s_list = 0;       // the list it is of
 int s_waitingPort = -1;      // the port row whose key is waited for: shown as none
@@ -128,8 +133,17 @@ bool single(const Guest& guest)
     return guest.dword(kSplitScreen) != 1;
 }
 
-void rememberList(x86::reg32 item)
+/* The career's row is there in the menus and in the career's own races. */
+int rowCount(const Guest& guest)
 {
+    const bool shield = career::careerOn() && (guest.dword(kInRace) == 0 || career::racing());
+    return kGameRows + kPortRowCount - (shield ? 0 : 1);
+}
+
+void rememberList(const Guest& guest, x86::reg32 item)
+{
+    s_rows = rowCount(guest);
+    s_scroll = std::min(s_scroll, s_rows - kShown);
     if (item != s_list)
     {
         s_list = item;
@@ -179,7 +193,7 @@ x86::reg32 draw(Guest& guest, x86::reg32 item, x86::reg32 focused)
         guest.leaveEdx(0);
         return 0;
     }
-    rememberList(item);
+    rememberList(guest, item);
     const bool inRace = guest.dword(kInRace) != 0;
     const std::int32_t height = signedDword(guest, kRowHeight);
     const std::int32_t left = signedWord(guest, item + kItemX), top = signedWord(guest, item + kItemY);
@@ -191,7 +205,7 @@ x86::reg32 draw(Guest& guest, x86::reg32 item, x86::reg32 focused)
             const std::uint32_t key = guest.dword(kLastKey);
             if (key == kKeyUp || key == kKeyLeft)
             {
-                s_scroll = kRows - kShown;
+                s_scroll = s_rows - kShown;
                 pointAt(guest, item, kShown - 1);
             }
             if (key == kKeyDown || key == kKeyRight)
@@ -276,16 +290,28 @@ x86::reg32 draw(Guest& guest, x86::reg32 item, x86::reg32 focused)
         guest.call(kDrawText, fe::args({ name, x86::reg32(x), x86::reg32(y), kFont }, { 0, kTextColour }));
     }
 
-    // More above, more below.
+    /* More above, more below.  In a race the menus' art is not there -- looking
+     * an image up in it ended the game -- and a word says it. */
+    auto more = [&](std::int32_t at) {
+        const x86::reg32 text = guest.frame();
+        for (std::size_t k = 0; k < sizeof kMoreText; ++k)
+            guest.setByte(text + x86::reg32(k), std::uint8_t(kMoreText[k]));
+        guest.call(kDrawText, fe::args({ text, x86::reg32(left + signedWord(guest, item + kItemWidth) + kTriangleGap), x86::reg32(at), kFont },
+                                       { 0, kPromptColour }));
+    };
     const std::int32_t triangleX = left + signedWord(guest, item + kItemWidth) + kTriangleGap;
     const std::int32_t inset = (height - kTriangleSize) / 2;
-    if (s_scroll > 0)
+    if (s_scroll > 0 && inRace)
+        more(top);
+    else if (s_scroll > 0)
     {
         const std::int32_t up = image(guest, kUpImage);
         if (up >= 0)
             guest.call(kDrawImage, fe::args({ x86::reg32(up), x86::reg32(triangleX), x86::reg32(top + inset) }));
     }
-    if (s_scroll + kShown < kRows)
+    if (s_scroll + kShown < s_rows && inRace)
+        more(top + height * (kShown - 1));
+    else if (s_scroll + kShown < s_rows)
     {
         const std::int32_t down = image(guest, kDownImage);
         if (down >= 0)
@@ -303,7 +329,7 @@ x86::reg32 key(Guest& guest, x86::reg32 item, std::uint16_t key)
     x86::reg32 result = guest.edx();
     if (guest.call(kItemIs, fe::args({ item, kControlsType })) == 0)
         return 0;
-    rememberList(item);
+    rememberList(guest, item);
     const std::int32_t waitingRow = signedWord(guest, item + kBinding);
     if (waitingRow == -1)
     {
@@ -319,7 +345,7 @@ x86::reg32 key(Guest& guest, x86::reg32 item, std::uint16_t key)
                 result = 2;
                 pointAt(guest, item, shown);
             }
-            else if (shown == kShown - 1 && s_scroll + kShown < kRows)
+            else if (shown == kShown - 1 && s_scroll + kShown < s_rows)
             {
                 ++s_scroll;   // the next row up into view, the pointer where it is
                 result = 2;
@@ -346,7 +372,7 @@ x86::reg32 key(Guest& guest, x86::reg32 item, std::uint16_t key)
         {
             result = 2;
             const int row = shown + s_scroll;
-            if (shown >= 0 && shown < kShown && row < kRows)
+            if (shown >= 0 && shown < kShown && row < s_rows)
             {
                 guest.call(kSnapshotPads);
                 guest.setDword(kKeptBinding, bindingOf(guest, sets, row));

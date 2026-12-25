@@ -128,3 +128,7 @@
 64_eb8be264.png lodge_hall.mesh lodge_hall.png row t1 1.0 17.26 11.20 15.68 set   # Raceway #2's lodge_hall (make_snow_lodges.py)
 64_7f794791.png lodge_inn.mesh lodge_inn.png row t1 1.0 18.14 13.40 18.76 set   # Raceway #2's lodge_inn (make_snow_lodges.py)
 64_724663eb.png lodge_tower.mesh lodge_tower.png row t1 1.0 11.87 13.34 18.68 set   # Raceway #2's lodge_tower (make_snow_lodges.py)
+128_188b1461.png pine_umbrella.mesh pine_umbrella.png   # Raceway #3's pine umbrella (make_pines.py)
+128_e20e9400.png pine_aleppo.mesh pine_aleppo.png   # Raceway #3's pine aleppo (make_pines.py)
+128_fd26bc36.png pine_young.mesh pine_young.png   # Raceway #3's pine young (make_pines.py)
+128_9863d43f.png arch_bridge.mesh arch_bridge.png row t1 1.0 47.855 48.00 67.20 set   # Raceway #3's arched bridge, a span (make_arch_bridge.py)

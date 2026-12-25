@@ -55,13 +55,18 @@ float smoothStep(float a, float b, float x)
     return t * t * (3.0f - 2.0f * t);
 }
 
+/* `over`, opaque, laid that much over `under`, which may be clear paper (Style::paper's alpha). */
 std::uint32_t blend(std::uint32_t under, std::uint32_t over, float much)
 {
-    std::uint32_t out = 0xff000000u;
+    much = std::clamp(much, 0.0f, 1.0f);
+    const float there = float(under >> 24) / 255.0f, whole = much + there * (1.0f - much);
+    if (whole <= 0.0f)
+        return under;
+    std::uint32_t out = std::uint32_t(std::lround(whole * 255.0f)) << 24;
     for (int shift : { 0, 8, 16 })
     {
         const float a = float((under >> shift) & 0xff), b = float((over >> shift) & 0xff);
-        out |= std::uint32_t(std::lround(a + (b - a) * std::clamp(much, 0.0f, 1.0f))) << shift;
+        out |= std::uint32_t(std::lround(a + (b - a) * much / whole)) << shift;
     }
     return out;
 }

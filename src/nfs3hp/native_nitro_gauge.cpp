@@ -53,6 +53,7 @@ namespace nfs3hp
 {
 
 bool raceIsRunning();   // nfs3hp_main.cpp
+bool careerNitro();     // native_career_race.cpp: whether the car has a bottle
 bool hudEditorUp();     // and whether the HUD editor is on the screen
 
 namespace
@@ -365,7 +366,7 @@ void draw(const Art& a, float charge, bool night)
  * editor -- as the slipstream's icon and the song's panel keep out of it too. */
 void nitroGaugeTick(win32::WinApplication* app)
 {
-    if (!enabled() || !raceIsRunning() || app->getMemory<x86::reg32>(kSplitScreen) == 1)
+    if (!enabled() || !careerNitro() || !raceIsRunning() || app->getMemory<x86::reg32>(kSplitScreen) == 1)
     {
         s_lastClock = -1;
         s_clockMovedNs = 0;
@@ -396,23 +397,59 @@ void nitroGaugeTick(win32::WinApplication* app)
     draw(*a, level(), app->getMemory<x86::reg32>(gauge::kNight) != 0);
 }
 
+/* The bottle full, by day, at half the atlas's size, premultiplied: the
+ * career's garage sells it (native_career_menu.cpp). */
+bool nitroBottleIcon(std::vector<std::uint8_t>& rgba, int& w, int& h)
+{
+    using namespace gauge;
+    const Art* a = art();
+    if (!a)
+        return false;
+    w = kTileW / 2;
+    h = kTileH / 2;
+    rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+    const std::vector<std::uint8_t>& from = a->pictures->icon;
+    for (int y = 0; y < h; ++y)
+    {
+        const float up = SDL_clamp((kInsideBottom - (float(y) + 0.5f) / float(h)) / (kInsideBottom - kInsideTop), 0.0f, 1.0f);
+        const bool liquid = (float(y) + 0.5f) / float(h) > kInsideTop;
+        for (int x = 0; x < w; ++x)
+            for (int c = 0; c < 4; ++c)
+            {
+                float sum = 0.0f;
+                for (int k = 0; k < 4; ++k)
+                {
+                    const int row = kGutter + y * 2 + k / 2, column = kGutter + x * 2 + k % 2;
+                    const auto texel = [&](int tile, int channel) {
+                        return float(from[std::size_t((row * kAtlasW + column + tile * (kTileW + kGutter)) * 4 + channel)]);
+                    };
+                    const float tint = c == 3 ? 1.0f : kLow[c] + (kHigh[c] - kLow[c]) * up;
+                    const float under = liquid ? texel(0, 3) * tint * kFillAlpha : 0.0f;
+                    sum += texel(1, c) + under * (1.0f - texel(1, 3) / 255.0f);
+                }
+                rgba[std::size_t((y * w + x) * 4 + c)] = std::uint8_t(SDL_clamp(sum * 0.25f + 0.5f, 0.0f, 255.0f));
+            }
+    }
+    return true;
+}
+
 /* Where the bottle stands, HUD units from the picture's left edge: for the
  * action slot to keep clear of it (native_slipstream.cpp); < 0 with it off. */
 float nitroGaugeLeft()
 {
-    return enabled() ? s_left : -1.0f;
+    return enabled() && careerNitro() ? s_left : -1.0f;
 }
 
 /* Where its right edge and its bottom are, HUD units: for the EMP's charger to
  * stand beside it (native_emp_gauge.cpp); < 0 with it off. */
 float nitroGaugeRight()
 {
-    return enabled() ? s_left + gauge::kHeight * float(gauge::kTileW) / float(gauge::kTileH) : -1.0f;
+    return enabled() && careerNitro() ? s_left + gauge::kHeight * float(gauge::kTileW) / float(gauge::kTileH) : -1.0f;
 }
 
 float nitroGaugeBottom()
 {
-    return enabled() ? s_bottom : -1.0f;
+    return enabled() && careerNitro() ? s_bottom : -1.0f;
 }
 
 }  // namespace nfs3hp

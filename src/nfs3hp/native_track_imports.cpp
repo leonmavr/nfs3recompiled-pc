@@ -1,3 +1,4 @@
+#include "native_career.h"
 #include "native_track_imports.h"
 #include "native_frontend.h"
 #include "native_settings.h"
@@ -175,7 +176,7 @@ void makeRecords(const Imported& track)
 /* The file to open in place of `path` in a race on an imported track: its
  * base's track files from its own folder (a file the add-on does not have is
  * missing, as it was with the add-on installed over the base), the loading
- * screen's slide when it brought one, and its own records. */
+ * screen's slide when it has one (tools/make_loading_screen.py), and its own records. */
 std::string substitute(const std::string& path, bool writing)
 {
     if (s_racing < 0)
@@ -196,11 +197,21 @@ std::string substitute(const std::string& path, bool writing)
     if (endsAt(folder, kSlidesFolder) != std::string::npos && file.rfind(slide, 0) == 0
         && exists(folderPath(track) + file))
         return folderPath(track) + file;
+    /* The game shows the picture of the player's car (NN_NN.qfs) and the track's only
+     * for a car that has none; an added track's own is shown whatever the car. */
+    unsigned car = 0, picture = 0;
+    char left = 0;
+    if (endsAt(folder, kSlidesFolder) != std::string::npos
+        && SDL_sscanf(file.c_str(), "%2u_%2u.qf%c", &car, &picture, &left) == 3 && left == 's')
+        if (const std::string own = folderPath(track) + slide + "00.qfs"; exists(own))
+            return own;
     return std::string();
 }
 
 std::string writeSubstitute(const std::string& path)
 {
+    if (std::string own = careerFile(path, true); !own.empty())
+        return own;   // the career's records (native_career_race.cpp)
     return substitute(path, true);
 }
 
@@ -405,6 +416,11 @@ const char* chosenName()
     return s_chosen >= 0 ? s_tracks[size_t(s_chosen)].name.c_str() : nullptr;
 }
 
+bool raceIsImported(x86::reg32 track)
+{
+    return s_racing >= 0 && s_tracks[size_t(s_racing)].base == track;
+}
+
 std::string raceFolder(x86::reg32 track)
 {
     if (s_racing >= 0 && s_tracks[size_t(s_racing)].base == track)
@@ -461,4 +477,11 @@ std::string chosenLabel()
 }
 
 }  // namespace tracks
+/* The race's track as sub_47a4c0 asks it for Lost Canyons' long tunnel, its nodes 906 to 1064,
+ * where it draws no sky: an imported track in that one's place has its tunnels elsewhere. */
+x86::reg32 skylessTrack(x86::reg32 track)
+{
+    return tracks::raceIsImported(track) ? 0xffffffffu : track;
+}
+
 }  // namespace nfs3hp

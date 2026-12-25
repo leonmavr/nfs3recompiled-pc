@@ -1,0 +1,96 @@
+# The career's cars, by tools/career_data.py: folder | name | class | price | use | acceleration, top speed, handling (0 to 1) | 400 m, s
+# use: shop (sold once its class is open), prize (won only), police (won; Hot Pursuit's), none (not in the career)
+312p | Ferrari 312P Boxer | AAA | 400000 | shop | 1.000 0.899 0.945 | 7.6
+32ac | Maserati 3200GT Assetto Corsa | BB | 63500 | shop | 0.427 0.772 0.402 | 14.1
+35z1 | Nissan 350Z | B | 44500 | shop | 0.304 0.651 0.470 | 13.1
+456g | Ferrari 456M GT | BB | 54500 | shop | 0.371 0.736 0.325 | 13.2
+63im | Chevrolet Impala '63 | CC | 32000 | none | 0.586 1.000 0.496 | 11.4
+68bu | Volkswagen Beetle 1500 | C | 19000 | shop | 0.136 0.420 0.397 | 17.1
+69gx | Plymouth GTX 426 Hemi | B | 39500 | shop | 0.338 0.585 0.225 | 12.7
+70ss | Chevrolet Chevelle SS454 | CC | 23500 | shop | 0.266 0.528 0.312 | 13.2
+79ok | Opel Kadett GT/E | C | 20000 | shop | 0.158 0.467 0.363 | 16.5
+850t | Volvo 850 Turbo | B | 42500 | shop | 0.210 0.587 0.621 | 15.0
+911t | Porsche 911 Turbo 3.6 | BB | 70000 | shop | 0.434 0.713 0.603 | 11.9
+95gs | Mitsubishi Eclipse GS | C | 24000 | shop | 0.233 0.553 0.390 | 14.2
+a110 | Alpine A110 | C | 21000 | shop | 0.220 0.516 0.269 | 15.0
+a166 | Alfa Romeo 166 | C | 20500 | shop | 0.210 0.590 0.191 | 15.4
+adb9 | Aston Martin DB9 | BB | 66500 | shop | 0.414 0.737 0.535 | 13.1
+ae86 | Toyota Sprinter Trueno AE86 | C | 16000 | shop | 0.173 0.467 0.094 | 16.0
+al8c | Alfa Romeo 8C Competizione | A | 102000 | shop | 0.468 0.787 0.378 | 11.6
+amd7 | Aston Martin DB7 | CC | 26500 | shop | 0.305 0.652 0.226 | 13.6
+amvq | Aston Martin V12 Vanquish | A | 86000 | shop | 0.355 0.759 0.267 | 12.8
+attc | Audi TT Coupe | CC | 22000 | shop | 0.252 0.597 0.191 | 14.4
+av6l | Alpine V6 Turbo Le Mans | CC | 27000 | shop | 0.247 0.590 0.438 | 14.8
+b164 | Bugatti Veyron 16.4 | AAA | 337000 | shop | 0.885 1.000 0.738 | 9.3
+bcsl | BMW 3.0 CSL | C | 19500 | shop | 0.219 0.540 0.154 | 15.1
+cadi | Cadillac Evoq | A | 80000 | shop | 0.304 0.614 0.376 | 13.2
+cama | Chevrolet Camaro SS396 | B | 39500 | shop | 0.314 0.570 0.286 | 13.1
+chev | Chevrolet Corvette C5R | AA | 171500 | shop | 0.684 0.774 0.919 | 10.0
+cl63 | Mercedes CLS 63 AMG | A | 97000 | shop | 0.419 0.737 0.411 | 11.8
+clkg | Mercedes CLK-GTR | AAA | 326500 | shop | 0.986 0.840 0.642 | 8.4
+corv | Chevrolet Corvette | BB | 55000 | shop | 0.366 0.692 0.398 | 12.7
+coug | Mercury Cougar Eliminator | B | 35000 | shop | 0.277 0.528 0.198 | 13.4
+cout | Lamborghini Countach | BB | 58500 | shop | 0.483 0.733 0.210 | 12.2
+czr1 | Chevrolet Corvette ZR-1 (C4) | BB | 65500 | shop | 0.407 0.713 0.549 | 12.1
+dats | Datsun 240Z | C | 21500 | shop | 0.171 0.491 0.422 | 15.9
+dcdy | Dodge Charger Daytona | B | 41500 | shop | 0.339 0.626 0.290 | 12.9
+diab | Lamborghini Diablo SV | A | 111500 | prize | 0.496 0.823 0.508 | 11.7
+dvgr | Dodge Viper GTS-R Concept | A | 119500 | shop | 0.530 0.791 0.657 | 11.1
+elni | El Nino | AA | 177500 | shop | 0.767 0.874 0.729 | 9.9
+esv8 | Lotus Esprit V8 | BB | 66000 | shop | 0.408 0.693 0.579 | 12.5
+etyp | Jaguar E-Type Coupe | CC | 28000 | shop | 0.256 0.590 0.458 | 14.3
+evo3 | Mitsubishi Lancer Evolution III | B | 40000 | shop | 0.320 0.590 0.292 | 13.3
+f355 | Ferrari 355 F1 Spider | BB | 65000 | shop | 0.382 0.724 0.579 | 12.6
+fer2 | Ferrari 250 GTO | BB | 65500 | shop | 0.362 0.663 0.690 | 12.9
+fer3 | Ferrari Enzo | AA | 166500 | shop | 0.671 0.872 0.787 | 10.5
+ferr | Ferrari GTO Evoluzione | AAA | 236500 | shop | 0.815 0.909 0.438 | 9.9
+ff50 | Ferrari F50 | A | 115500 | shop | 0.508 0.798 0.601 | 12.4
+fm50 | Ferrari 550 Maranello | A | 102000 | shop | 0.468 0.787 0.378 | 11.8
+fogt | Ford GT | A | 99500 | shop | 0.511 0.767 0.256 | 10.0
+ftes | Ferrari Testarossa | BB | 67500 | shop | 0.412 0.771 0.534 | 12.2
+gt5e | Shelby GT500 Eleanor | AA | 110000 | shop | 0.553 0.749 0.437 | 10.8
+gt90 | Ford GT90 | AAA | 267500 | shop | 0.833 0.886 0.588 | 5.3
+hell | Dodge Challenger Hellcat | AA | 121000 | shop | 0.570 0.803 0.483 | 10.8
+hngt | Honda NSX GT500 | AA | 180000 | shop | 0.715 0.786 0.951 | 10.0
+hum3 | AM General Hummer H2 | C | 14000 | shop | 0.134 0.430 0.087 | 17.2
+j220 | Jaguar XJ220 | A | 113000 | shop | 0.517 0.858 0.464 | 10.3
+jxjr | Jaguar XJR-15 | AA | 114500 | shop | 0.579 0.751 0.438 | 11.1
+jxk8 | Jaguar XK8 | CC | 23500 | shop | 0.264 0.617 0.206 | 14.6
+jxkr | Jaguar XKR | CC | 29500 | shop | 0.322 0.614 0.380 | 13.3
+l037 | Lancia 037 Rally Evoluzione II | A | 85500 | shop | 0.389 0.590 0.362 | 12.2
+lcop | Police Diablo SV | AA | 124000 | police | 0.558 0.841 0.508 | 12.2
+lexu | Lexus IS200 | C | 23000 | shop | 0.218 0.565 0.355 | 15.3
+lgal | Lamborghini Gallardo | A | 120000 | shop | 0.438 0.759 0.886 | 9.3
+lgt1 | Lotus Elise GT1 | AA | 114500 | shop | 0.579 0.751 0.438 | 11.9
+lrgt | Lamborghini Murcielago R-GT | AAA | 222000 | shop | 0.870 0.840 0.321 | 9.0
+lst2 | Lister Storm | A | 109000 | shop | 0.502 0.823 0.440 | 11.8
+mac2 | Mustang Mach-2 | AAA | 284000 | prize | 0.899 0.934 0.497 | 10.3
+mcob | Ford Mustang SVT Cobra | CC | 22500 | shop | 0.288 0.597 0.143 | 13.7
+mer2 | Mercury Custom | B | 35000 | shop | 0.281 0.540 0.168 | 13.4
+nazc | Italdesign Nazca C2 | AA | 119500 | shop | 0.638 0.767 0.369 | 12.2
+opsp | Opel Speedster | CC | 27500 | none | 0.251 0.533 0.507 | 14.1
+p911 | Porsche 911 Carrera Cabriolet | BB | 69500 | shop | 0.404 0.737 0.626 | 12.3
+p959 | Porsche 959 | AA | 148000 | shop | 0.624 0.833 0.687 | 11.3
+paga | Pagani Zonda F | AAA | 322000 | shop | 1.000 0.848 0.581 | 10.4
+pcgt | Porsche Carrera GT | AA | 147500 | shop | 0.604 0.823 0.731 | 10.2
+peln | Police El Nino | AAA | 261500 | police | 0.805 0.892 0.607 | 10.7
+peug | Peugeot 206 WRC | BB | 57000 | shop | 0.407 0.553 0.502 | 11.8
+plem | Pontiac Le Mans | C | 18500 | none | 0.147 0.516 0.268 | 16.4
+pmf1 | Police McLaren F1 GTR | AAA | 372000 | police | 1.000 0.932 0.762 | 8.9
+r34g | Nissan Skyline GT-R (R34) | B | 50000 | shop | 0.353 0.651 0.635 | 13.2
+rx7a | Mazda RX-7 A-Spec (FD) | B | 36500 | shop | 0.318 0.614 0.094 | 13.4
+rx7r | Mazda RX-7 Bathurst R | BB | 45000 | shop | 0.371 0.626 0.209 | 12.9
+scig | Italdesign Scighera | AAA | 220000 | shop | 0.803 0.781 0.502 | 11.4
+sl60 | Mercedes SL600 | CC | 27500 | shop | 0.286 0.639 0.335 | 14.4
+slr3 | Mercedes 300 SLR Uhlenhaut | B | 42000 | shop | 0.322 0.708 0.264 | 14.1
+sr42 | Spectre R42 | CC | 32000 | shop | 0.351 0.693 0.355 | 12.9
+suba | Subaru Impreza 22B STI | B | 40500 | shop | 0.331 0.575 0.292 | 13.0
+supr | Toyota Supra RZ | B | 47500 | shop | 0.352 0.688 0.492 | 12.6
+tf40 | Ferrari F40 | AAA | 254500 | shop | 0.776 0.884 0.633 | 7.9
+tv12 | TVR Cerbera Speed 12 | AA | 145500 | shop | 0.717 0.929 0.372 | 9.0
+txyr | Toyota XYR Concept Car | C | 22500 | shop | 0.224 0.553 0.304 | 14.9
+vcop | Police Corvette | BB | 63500 | police | 0.463 0.708 0.398 | 11.8
+vol2 | Volkswagen Golf GTI 1.8T | C | 18500 | shop | 0.193 0.531 0.141 | 15.7
+walm | Corvette Indy 500 Pace Car | B | 46000 | shop | 0.361 0.683 0.398 | 12.7
+yenk | Chevrolet Yenko Camaro | B | 36500 | shop | 0.318 0.553 0.155 | 13.3
+zonf | Pagani Zonda R | AAA | 362000 | prize | 0.897 0.872 0.975 | 9.0

@@ -27,7 +27,11 @@
  *   - and shakes it a little (up and down, and a hair of yaw),
  * by the share of the four wheels on it, none below 15 km/h and all of it
  * from 32 km/h.  NFS_SURFACE_GRIP: 1, a number up to 3 for stronger, 0 or off
- * for none. */
+ * for none.
+ *
+ * A stream over the road (native_ground.cpp, Raceway #3's) is the slipperiest of all,
+ * whatever NFS_SURFACE_GRIP: what the tyres and the engine did to the car's way and its
+ * turning is let through only by kStreamGrip, and the grip comes back over kDrySeconds. */
 namespace nfs3hp
 {
 
@@ -120,9 +124,13 @@ float random11()
 }  // namespace
 
 /* For native_particles.cpp: what a car's wheel (0 to 3) stands on, as a kind
- * of ground -- 0 paved, 1 grass, 2 sand/dirt/gravel, 3 snow, 4 mud, 5 other. */
+ * of ground -- 0 paved, 1 grass, 2 sand/dirt/gravel, 3 snow, 4 mud, 5 other, 6 water. */
+bool streamUnder(win32::WinApplication* app, x86::reg32 car);   // native_ground.cpp
+
 int groundUnder(win32::WinApplication* app, x86::reg32 car, int wheel)
 {
+    if (streamUnder(app, car))
+        return 6;
     const x86::reg32 surface = wheelSurface(app, car, wheel);
     if (word(app, 0x553090 + (surface & 0xf) * 0x24) == 1)
         return 0;
@@ -134,6 +142,45 @@ int groundUnder(win32::WinApplication* app, x86::reg32 car, int wheel)
     case 5: return 4;
     default: return 5;
     }
+}
+
+constexpr float kStreamGrip = 0.10f;          // of the player's grip, in the water
+constexpr float kStreamGripOthers = 0.45f;    // the others', whose driving does not know of it
+constexpr float kDrySeconds = 0.8f;           // for the wheels to be dry again
+constexpr float kStreamDrag = 0.10f;          // of the speed lost a second
+constexpr float kStreamTurn = 0.7f;           // of a turn's rate gained a second: it goes on round
+
+/* A car's tick or ticks with its wheels wet: its velocity and its turning since the last time, held back. */
+static void streamSlide(win32::WinApplication* app, x86::reg32 car, int ticks)
+{
+    struct Was { float v[3], yaw, wet; bool known; };
+    static Was before[16] = {};
+    Was& was = before[(car - 0x5e1120) / 0x9ac];
+    const float dt = float(ticks) / 64.0f;
+    const bool in = app->getMemory<uint16_t>(car + 0x164) == 0 && streamUnder(app, car);
+    was.wet = in ? 1.0f : SDL_max(0.0f, was.wet - dt / kDrySeconds);
+    float v[3] = { value(app, car + 0xa4), value(app, car + 0xa8), value(app, car + 0xac) }, yaw = value(app, car + 0xe8);
+    const float change = std::hypot(v[0] - was.v[0], v[2] - was.v[2]);
+    if (was.known && was.wet > 0.0f && change < 5.0f && app->getMemory<uint16_t>(car + 0x164) == 0)   // (more is a hit, or a reset)
+    {
+        const float grip = 1.0f - was.wet * (1.0f - (car == word(app, 0x5efa48) ? kStreamGrip : kStreamGripOthers));
+        const float drag = in ? 1.0f - kStreamDrag * dt : 1.0f;
+        for (int k = 0; k < 3; k += 2)
+        {
+            v[k] = (was.v[k] + (v[k] - was.v[k]) * grip) * drag;
+            put(app, car + 0xa4 + 4 * x86::reg32(k), v[k]);
+        }
+        float now = was.yaw + (yaw - was.yaw) * grip;
+        if (std::fabs(now) < 0.9f)
+            now *= 1.0f + kStreamTurn * was.wet * dt;
+        put(app, car + 0xe8, now);
+        put(app, car + 0x4fc, value(app, car + 0x4fc) + now - yaw);
+        yaw = now;
+    }
+    for (int k = 0; k < 3; ++k)
+        was.v[k] = v[k];
+    was.yaw = yaw;
+    was.known = true;
 }
 
 /* The other cars too (NFS_GRIP_ON_OPPONENTS, 1 by default; 0 or off for the
@@ -262,7 +309,9 @@ static float airRollSetting()
  * the car had when it left the ground is put back on its velocity: its sideways
  * and forward parts scaled up, its fall left to gravity.  Nothing is put back
  * when the loss is sudden -- a wall in the air is a hit, and a hit is meant --
- * and nothing at all once it is on its wheels. */
+ * and nothing at all once it is on its wheels, or in a lake, which takes its
+ * speed (lakeHolds: a car sinking is off its wheels too). */
+bool lakeHolds(x86::reg32 car);   // native_ground.cpp
 static bool slipInRace(win32::WinApplication* app, x86::reg32 car);
 
 /* The cars the air's help is for -- the speed kept in the air (airSpeed), the
@@ -308,9 +357,9 @@ static void airSpeed(win32::WinApplication* app, int ticks)
     {
         const x86::reg32 car = cars[k];
         float& was = held[(car - 0x5e1120) / 0x9ac];
-        if (setting <= 0.0f || app->getMemory<uint16_t>(car + 0x164) == 0)
+        if (setting <= 0.0f || app->getMemory<uint16_t>(car + 0x164) == 0 || lakeHolds(car))
         {
-            was = 0.0f;   // on its wheels: nothing held
+            was = 0.0f;   // on its wheels, or in the water: nothing held
             continue;
         }
         const float v[3] = { value(app, car + 0xa4), value(app, car + 0xa8), value(app, car + 0xac) };
@@ -831,6 +880,12 @@ void surfaceFrame(win32::WinApplication* app)
         nitroFrame(app, ticks);
         empFrame(app, ticks);
         gyroscope(app, ticks);
+    }
+    if (player && ticks > 0)
+    {
+        x86::reg32 cars[16];
+        for (int k = airCars(app, cars) - 1; k >= 0; --k)
+            streamSlide(app, cars[k], ticks);
     }
     if (!player || ticks <= 0 || setting() <= 0.0f || app->getMemory<x86::reg32>(0x6fd3b0) == 1)
         return;
