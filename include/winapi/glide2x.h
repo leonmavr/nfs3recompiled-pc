@@ -72,6 +72,10 @@ bool overlayFrame(int layer, std::shared_ptr<const Overlay> overlay);
 /* The same within the frame being drawn: over what the game has drawn so far
  * and under what it draws next, so a menu's text and pointer stay on top. */
 bool overlayInFrame(int layer, std::shared_ptr<const Overlay> overlay);
+/* The last frame shown once more, with this overlay over it on the window, for
+ * a game that draws no frame meanwhile; right after a swap, on its thread.
+ * False when there is no renderer to do it. */
+bool presentHeld(int layer, std::shared_ptr<const Overlay> overlay);
 void colourGrade(float red, float green, float blue, float saturation, float contrast);
 /* The player's headlights in the view (origin, direction, the car's up) and the
  * projection's scale and centre, for lighting what stands beside the road. */

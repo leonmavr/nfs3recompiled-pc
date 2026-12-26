@@ -76,3 +76,6 @@ build-bench/
 
 # Frames dumped by a test run.
 /framedump/
+
+# Scratch pictures set aside to be deleted.
+/_to_delete/

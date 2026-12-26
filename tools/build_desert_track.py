@@ -176,6 +176,7 @@ class Road:
         self.wall = np.where(near > 0, Own.tube, self.wall + (Own.tube - self.wall) * t)
         self.half = np.minimum(self.half, self.wall - 3.2)
         self.in_tunnel = near > 0
+        self.slant = np.ones(n)                              # how much wider the second road is over a slice than square across it
         self.lips = [x for a, z, _ in self.gaps for x in (a, z)]
         self.gap = np.zeros(n, bool)                          # between the lips
         for a, z, _ in self.gaps:
@@ -310,7 +311,7 @@ class DesertLand(Land):
             for i in range(n):
                 d = np.arange(4.0, want[i] + 4, 2.0)
                 q = rd.pos[i, [0, 2]] + sign * F[i] * (rd.out[side][i] + d)[:, None]
-                away = np.linalg.norm(q[:, None] - P[None], axis=2)
+                away = np.linalg.norm(q[:, None] - P[None], axis=2) + self.elsewhere(i, of)
                 j = away.argmin(1)
                 over = away[np.arange(len(d)), j] < (rd.wall[i] + d) * .985 - .4
                 if over.any():
@@ -322,6 +323,10 @@ class DesertLand(Land):
             self.reach.append(np.minimum(low, np.maximum(blur(low, 1.5), 5)))
             self.other.append(blur(np.maximum.reduce([np.roll(other, k) for k in (-2, -1, 0, 1, 2)]), 2))
             self.shared.append(blur(shared, 2))
+
+    def elsewhere(self, i, of):
+        """Added to how far each slice of the road is from slice i's land: a leg that is no neighbour of it, far over or under it."""
+        return 0.0
 
     def shape(self):
         rd = self.road
@@ -801,6 +806,8 @@ class Desert(Canyon):
             return q, float(np.clip(self.road_sun[s] * (.95 if up == 1 else .7), .1, 1))
         return at
 
+    line_lift = 0.0                  # the painted lines over the asphalt, metres
+
     def strips(self):
         rd, land = self.road, self.land
         n = rd.n
@@ -850,6 +857,7 @@ class Desert(Canyon):
                     deep = [5, 5]                                 # the paint gone with the asphalt
                 lines = []
                 hs, he, os_, oe = rd.half[s], rd.half[e], rd.off[s], rd.off[e]
+                fs, fe = hs * rd.slant[s], he * rd.slant[e]           # the second road's, over a slice it goes across at a slant
                 sg = 1 if rd.split_side[s] else -1
                 two = rd.split[b]
                 if deep[0] == 0 and not (two and sg < 0):
@@ -860,14 +868,14 @@ class Desert(Canyon):
                     lines.append((-.25, -.25, base.LANE_MIDDLE))
                 if two:
                     far = lambda o, h: sg * (o + h) - (.5 if sg > 0 else 0)
-                    lines.append((far(os_, hs), far(oe, he), base.LANE_EDGE))
+                    lines.append((far(os_, fs), far(oe, fe), base.LANE_EDGE))
                     if min(os_, oe) > 2 * max(hs, he) + 1:            # the two roads apart: each its own lines
                         lines.append((sg * os_ - .25, sg * oe - .25, base.LANE_MIDDLE))
-                        for o0, o1, w in ((hs, he, -1), (os_ - hs, oe - he, 1)):
+                        for o0, o1, w in ((hs, he, -1), (os_ - fs, oe - fe, 1)):
                             lines.append((sg * o0 - (.5 if w * sg < 0 else 0), sg * o1 - (.5 if w * sg < 0 else 0), base.LANE_EDGE))
                 for a0, a1, tb in lines:
-                    i = [add(q, g) for q in (rd.pos[s] + rd.right[s] * a0, rd.pos[s] + rd.right[s] * (a0 + .5),
-                                             rd.pos[e] + rd.right[e] * a1, rd.pos[e] + rd.right[e] * (a1 + .5))]
+                    i = [add(q + rd.normal[s if k < 2 else e] * self.line_lift, g) for k, q in enumerate((rd.pos[s] + rd.right[s] * a0, rd.pos[s] + rd.right[s] * (a0 + .5),
+                                             rd.pos[e] + rd.right[e] * a1, rd.pos[e] + rd.right[e] * (a1 + .5)))]
                     lanes += polygon((i[2], i[3], i[1], i[0]), blocks.raw(tb))
                 if tunnel or s == 0:
                     continue
@@ -1284,16 +1292,10 @@ class Desert(Canyon):
                 put(lip if way > 0 else lip - 1, t)
 
     def covers(self, put):
-        rd, blocks = self.road, self.texblocks
+        """The tunnels' mouths; their lamps are desert_props.py's (tunnel_lamps)."""
         for b in range(self.count):
             if self.cover(b) != 1:
                 continue
-            for r in range(1, 8, 3):
-                s = b * PER_BLOCK + r
-                for m in (rd.pos[s], rd.second(s)) if rd.split[b] else (rd.pos[s],):
-                    t = Thing(m + UP * (Own.tube_high - .5))
-                    t.box(t.at, rd.flat[s], unit(np.array([rd.fwd[s][0], 0, rd.fwd[s][2]])), .9, .22, .5, blocks(LAMP, WHOLE), 1.0)
-                    put(s, t)
             if self.cover(b - 1) != 1:
                 self.portal(put, b * PER_BLOCK, 1)
             if self.cover(b + 1) != 1:
@@ -1367,6 +1369,10 @@ class Desert(Canyon):
                      left_wall=float(rd.out[0][s] + self.land.edge[0][s]), right_wall=float(rd.out[1][s] + self.land.edge[1][s]), road_half=float(rd.half[s]),
                      curvature=float(rd.curve[s]), spacing=float(rd.step)) for s in range(rd.n)]
 
+    def islands_stop(self, b):
+        """Whether what stands between the two roads of the split at block b stops a car."""
+        return True
+
     def split_masks(self, data):
         """A split's nodes: which sixteenths of the way over, left to right, can be driven on."""
         rd = self.road
@@ -1397,11 +1403,11 @@ class Desert(Canyon):
         col.write_bytes(self.split_masks(col.read_bytes()))
         for tail, way in (("f", 1), ("r", -1)):               # the opponents' speeds: fast enough at each jump, whichever way
             speeds = bytearray((out / f"speeds{tail}.bin").read_bytes())
-            for a, z, _ in rd.gaps:
+            for a, z, g in rd.gaps:
                 lip = a if way > 0 else z
                 for k in range(-4, 30):
                     i = ((lip - way * k) % rd.n) // 2
-                    speeds[i] = max(speeds[i], math.ceil(Own.clears * 1.12))
+                    speeds[i] = max(speeds[i], math.ceil(g.get("clears", Own.clears) * 1.12))
             (out / f"speeds{tail}.bin").write_bytes(speeds)
         for kind, haze in Own.haze.items():                   # the far land in haze (the nights are the game's own)
             hrz = out / f"3tr{self.spec['base']:02d}{kind}.hrz"
@@ -1409,6 +1415,8 @@ class Desert(Canyon):
         flat = lambda pts: " ".join(f"{v:.1f}" for p in pts for v in (p[0], p[2]))
         lines = [(out / "ground.txt").read_text().rstrip("\n")]
         for b, m, side in rd.splits:                          # the rock between two roads
+            if not self.islands_stop(b):
+                continue
             sg = 1 if side else -1
             near, far = [], []
             for s in range(b * PER_BLOCK, (b + m) * PER_BLOCK + 1):
@@ -1418,7 +1426,7 @@ class Desert(Canyon):
                     far.append(rd.pos[s] + rd.flat[s] * sg * b2)
             lines.append("island " + flat(near + far[::-1]))
         for a, z, g in rd.gaps:
-            lines.append(f"pit {min(rd.pos[a, 1], rd.pos[z, 1]):.2f} {a} {z} {rd.wall[a] + 30:.1f} {g['deep']} {Own.clears}")
+            lines.append(f"pit {min(rd.pos[a, 1], rd.pos[z, 1]):.2f} {a} {z} {rd.wall[a] + 30:.1f} {g['deep']} {g.get('clears', Own.clears)}")
         for level, ring in self.wet:
             lines.append(f"stream {level:.2f} " + flat(ring))
         lines += ["box " + " ".join(f"{v:.3f}" for v in box) for box in self.beyond(out)]

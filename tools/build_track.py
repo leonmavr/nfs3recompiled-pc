@@ -2452,6 +2452,30 @@ def collect_house_pads(objects_spec: list[dict], slices: list[dict]) -> list[dic
     return pads
 
 
+def write_buildings(objects_spec: list[dict], slices: list[dict], folder: Path) -> int:
+    """buildings.txt: the houses, stands and tunnels the track's 3D map in the menu shows (native_track_map.cpp)."""
+    lines = ["# made by tools/build_track.py: what the track's 3D map in the menu shows beside the road"]
+    houses = [{**o, "auto_pad": True} for o in objects_spec]
+    for pad in collect_house_pads(houses, slices):
+        r = pad["oright"]
+        lines.append(f"building {pad['ox']:.2f} {pad['oy']:.2f} {pad['oz']:.2f} {r[0]:.4f} {r[2]:.4f} "
+                     f"{pad['hx'] - 3.2:.2f} {pad['hz'] - 3.2:.2f} 10.00")
+    for obj in objects_spec:
+        kind = str(obj.get("type", "")).lower()
+        at = int(obj.get("slice", 0)) % len(slices)
+        if kind == "tunnel_section":
+            lines.append(f"covered {at} {min(at + int(obj.get('span_slices', SLICES_PER_BLOCK)), len(slices) - 1)}")
+        elif kind == "grandstand":
+            sl, across = slices[at], float(obj.get("across", 0.0))
+            p, r, f = sl["pos"], sl["right"], sl["forward"]
+            deep = max(3, int(obj.get("tiers", 6))) * 1.25 + 1.2
+            across += math.copysign(deep / 2, across)
+            lines.append(f"building {p[0] + across * r[0]:.2f} {p[1]:.2f} {p[2] + across * r[2]:.2f} {f[0]:.4f} {f[2]:.4f} "
+                         f"{float(obj.get('length', 60.0)) / 2:.2f} {deep / 2:.2f} 8.00")
+    (folder / "buildings.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(lines) - 1
+
+
 def lift_terrain_point(
     pt: tuple[float, float, float],
     side: int,
@@ -3266,6 +3290,7 @@ def build_track_from_spec(
         (target_dir / f"tr{bn}.frd").write_bytes(frd_bytes)
         (target_dir / f"tr{bn}.col").write_bytes(col_bytes)
         (target_dir / "simhts.dat").write_bytes(simhts_bytes)
+        write_buildings(objects_spec, slices, target_dir)
         (target_dir / "speedsf.bin").write_bytes(speedsf_bytes)
         (target_dir / "speedsr.bin").write_bytes(speedsr_bytes)
         for suffix in ("0.qfs", "1.qfs", "0_8.qfs", "1_8.qfs"):

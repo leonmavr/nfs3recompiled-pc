@@ -5,6 +5,9 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_added_track_map.py): defined in native_track_imports.cpp.
+x86::reg32 trackMapNumber(x86::reg32 track);
+x86::reg32 loadingTrackMap(x86::reg32 track);
 
 /* align: skip 0x8d 0x40 0x00 */
 void Application::sub_4652f0(WinApplication* __restrict app, x86::CPU& cpu_)
@@ -10898,7 +10901,7 @@ L_0x00467cc7:
     // 00467ce2  89c2                   -mov edx, eax
     cpu.edx = cpu.eax;
     // 00467ce4  66a1acd46f00           -mov ax, word ptr [0x6fd4ac]
-    cpu.ax = app->getMemory<x86::reg16>(x86::reg32(7328940) /* 0x6fd4ac */);
+    cpu.ax = x86::reg16(loadingTrackMap(app->getMemory<x86::reg32>(x86::reg32(7328940) /* 0x6fd4ac */))); /* port: an added track's own map */
     // 00467cea  e939010000             -jmp 0x467e28
     goto L_0x00467e28;
 L_0x00467cef:
@@ -13486,7 +13489,7 @@ start:
     // 00468717  8b829c000000           -mov eax, dword ptr [edx + 0x9c]
     cpu.eax = app->getMemory<x86::reg32>(cpu.edx + x86::reg32(156) /* 0x9c */);
     // 0046871d  8b35acd46f00           -mov esi, dword ptr [0x6fd4ac]
-    cpu.esi = app->getMemory<x86::reg32>(x86::reg32(7328940) /* 0x6fd4ac */);
+    cpu.esi = trackMapNumber(app->getMemory<x86::reg32>(x86::reg32(7328940) /* 0x6fd4ac */)); /* port: an added track's own map */
     // 00468723  c1f810                 -sar eax, 0x10
     cpu.eax = x86::reg32(x86::sreg32(cpu.eax) >> (16 /*0x10*/ % 32));
     // 00468726  39f0                   +cmp eax, esi

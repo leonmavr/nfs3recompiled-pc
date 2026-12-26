@@ -66,6 +66,7 @@ int s_racing = -1;             // the imported track the race now is on
 int s_wanted = -1;             // the one remembered from the last run, until it is shown
 x86::reg32 s_choice = 0;       // the list's choice: 0..8 the game's, 9 on the imported
 x86::reg32 s_lines = 0, s_shown = 0;
+std::string s_mapArchive;      // the map being loaded, or shown: its archive (loadingTrackMap)
 std::uint32_t s_lastChoice = ~0u, s_lastTrack = ~0u;
 
 std::string lower(std::string text)
@@ -470,6 +471,11 @@ void chooseGameTrack(win32::WinApplication* app, x86::reg32 track)
     s_lastTrack = track;
 }
 
+const std::string& mapArchive()
+{
+    return s_mapArchive;
+}
+
 std::string chosenLabel()
 {
     return s_chosen >= 0 ? s_tracks[size_t(s_chosen)].name + " (" + s_tracks[size_t(s_chosen)].folder + ")"
@@ -477,6 +483,32 @@ std::string chosenLabel()
 }
 
 }  // namespace tracks
+
+/* The menus' 3D map (sub_468670, sub_467c40; tools/apply_added_track_map.py).
+ * They load another when the number of the one shown is not the track's: an
+ * imported track's is its own, past the game's, so that two raced as the same
+ * track each have their map. */
+x86::reg32 trackMapNumber(x86::reg32 track)
+{
+    constexpr x86::reg32 kImportedMaps = 0x100;
+    return tracks::s_chosen >= 0 && tracks::s_tracks[size_t(tracks::s_chosen)].base == track
+        ? kImportedMaps + x86::reg32(tracks::s_chosen) : track;
+}
+
+/* ... and the same as a map's loading begins: the archive all of it is read
+ * from is settled here, whatever is chosen while it loads. */
+x86::reg32 loadingTrackMap(x86::reg32 track)
+{
+    const x86::reg32 number = trackMapNumber(track);
+    tracks::s_mapArchive.clear();
+    if (number != track)
+    {
+        const tracks::Imported& chosen = tracks::s_tracks[size_t(tracks::s_chosen)];
+        tracks::s_mapArchive = tracks::makeTrackMap(tracks::folderPath(chosen), chosen.folder, chosen.base, tracks::cacheFolder());
+    }
+    return number;
+}
+
 /* The race's track as sub_47a4c0 asks it for Lost Canyons' long tunnel, its nodes 906 to 1064,
  * where it draws no sky: an imported track in that one's place has its tunnels elsewhere. */
 x86::reg32 skylessTrack(x86::reg32 track)

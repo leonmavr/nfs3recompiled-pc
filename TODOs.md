@@ -423,6 +423,7 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
     opponents could draw theirs as their paint is drawn.
 
 ## Tracks and track tools
+- [ ] Raceway #5: models of people on the pavements outside the shops (the figures in the windows are good; asked for later, 2026-12-26).
 - [ ] High Stakes-only tracks (Park, UK, GT1-3): the road loads now, the race
   then faults in the collision code because the `.col` is another place's.
   Found and fixed on 2026-11-18, in this order, with `tools/port_track.py` and a

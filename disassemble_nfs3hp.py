@@ -955,3 +955,8 @@ if __name__ == '__main__':
     # 0..49 test), traffic's records left out.
     from tools.apply_car_paint import apply as apply_car_paint
     apply_car_paint(Path(__file__).resolve().parent)
+
+    # An added track's own 3D map in the menus, not its base's:
+    # native_track_imports.cpp (trackMapNumber, loadingTrackMap).
+    from tools.apply_added_track_map import apply as apply_added_track_map
+    apply_added_track_map(Path(__file__).resolve().parent)

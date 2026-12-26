@@ -79,6 +79,7 @@ namespace nfs3hp
 
 void wallForget();   // native_effects.cpp: a hit not the walls'
 void groundBoxes(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& walls);   // native_ground.cpp
+void groundCases(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& feet);
 int groundSmash(win32::WinApplication* app, x86::reg32 global);
 bool groundKeeps(win32::WinApplication* app, float x, float z);
 void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board);   // native_particles.cpp
@@ -777,6 +778,25 @@ SceneBlock& sceneryOf(win32::WinApplication* app, x86::reg32 number)
         piece.z = (wall[0][2] + wall[1][2]) * 0.5f;
         piece.radius = std::hypot(wall[0][0] - piece.x, wall[0][2] - piece.z);
         scene.pieces.push_back(piece);
+    }
+    // And of those the ones in the road's own way: the opponents steer round them.
+    std::vector<std::array<std::array<float, 3>, 4>> cases;
+    groundCases(app, number * 8, number * 8 + 7, cases);
+    for (const auto& foot : cases)
+    {
+        SceneThing thing;
+        for (const auto& c : foot)
+        {
+            thing.x += c[0] * 0.25f;
+            thing.z += c[2] * 0.25f;
+        }
+        for (const auto& c : foot)
+        {
+            thing.outline.push_back(c[0] - thing.x);
+            thing.outline.push_back(c[2] - thing.z);
+            thing.radius = SDL_max(thing.radius, std::hypot(c[0] - thing.x, c[2] - thing.z));
+        }
+        scene.things.push_back(std::move(thing));
     }
     if (shapesTraced())
         SDL_Log("[OBJECT] block %u: %zu scenery walls in the road, %zu things to steer round", unsigned(number),

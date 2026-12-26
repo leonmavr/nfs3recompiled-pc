@@ -83,6 +83,23 @@ Settings live in `build/game/nfs3hp.ini`, written on the first run with every
 switch and its default — uncomment a line to change it.
 `tools/game_assets.sh check` tells what is missing if the game will not start.
 
+### Notes while you drive (debug builds)
+
+To add notes on a track from inside a race, build with the debug tools (still
+fully optimised; a `Debug` build always has them, a plain `Release` never):
+
+```bash
+cmake -B build -DNFS_DEBUG_TOOLS=ON
+cmake --build build -j"$(nproc)"
+```
+
+Press the backtick (`` ` ``) while driving: the race stops with no pause menu
+and a bar opens at the bottom to type in. Press it again to save and drive on.
+The track, the nearest node, the car's position and orientation (against the
+track's direction, its slope and lean) and the text are added to
+`/tmp/nfs3_feedback.log`; `NFS_FEEDBACK_LOG=/path/to/file` picks another file.
+`-DNFS_DEBUG_TOOLS=OFF` takes the tools out again.
+
 ### Packing the game data
 
 After adding or tuning cars, adding tracks or rebuilding the texture pack,
@@ -131,6 +148,7 @@ it; TECHNICAL.md has the details.
 | `build_canyon_track.py` | Build a snowy canyon track (Raceway #2, `tools/tracks/raceway_2.json`) from a drawn route, its visible blocks worked out from what the road really sees |
 | `make_canyon_textures.py` | Raceway #2's rock, ice, snow borders, snowy road, lakes and boards, from CC0 photographs (run by `build_canyon_track.py`) |
 | `build_desert_track.py` | Build the desert track (Raceway #3, `tools/tracks/raceway_3.json`): two jumps over a canyon, split tunnels, an arched bridge, streams over the road |
+| `build_mexican_track.py` | Build the red desert track (Raceway #4, `tools/tracks/raceway_4.json`): a spiral with bridges, a lake, a village, two jumps |
 | `make_desert_textures.py` | Raceway #3's rock, sand, sanded road and signs, from CC0 photographs (run by `build_desert_track.py`) |
 | `desert_backdrop.py`, `desert_props.py`, `track_model.py` | Raceway #3's far valleys and tall rock, and its rock arch, ghost town, ruins, torches and skulls (run by `build_desert_track.py`; `track_model.py` writes their models) |
 | `make_pines.py`, `make_arch_bridge.py` | Raceway #3's three pines and its bridge's span, models and cards (`model_mesh.py` writes them) |

@@ -12,10 +12,12 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from scipy import ndimage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_canyon_track as base  # noqa: E402
 import make_desert_textures as art  # noqa: E402
+import rock_art  # noqa: E402
 from build_canyon_track import noise, unit  # noqa: E402
 from make_canyon_textures import FONT, LUMA, blur, mix, photo, step  # noqa: E402
 from make_canyon_textures import noise as grain  # noqa: E402
@@ -1029,6 +1031,206 @@ def facing(rd, side, s, away=False):
     return math.degrees(math.atan2(-z[0], z[2]))
 
 
+LAMPLIGHT = np.array([255, 206, 138]) / 255
+LAMP_HIGH = 7.45                                # a lamp's rim over the road
+ART_BEND = .528                                 # of the art's height, from the top: where a wall's two quads meet
+LAMP_LIFT, LAMP_POWER = .05, .62
+
+
+LAMP_AROUND = 18
+# A lamp from its rim up: how far out, how high over the rim, and its place in the picture (0 the black shell, 1 the bright inside).
+SHELL = ((.36, .02, .02), (.42, -.01, .06), (.44, .05, .10), (.43, .12, .20), (.38, .26, .36), (.29, .38, .50), (.20, .45, .58), (.17, .47, .60), (.17, .60, .72),
+         (.19, .66, .80), (.10, .68, .84), (.05, .69, .86))
+LENS = ((.36, .02), (.33, -.05), (.24, -.11), (.12, -.145), (0, -.155))
+
+
+def lamp_sheet():
+    """Left the shell's black paint from the rim up, right the glass over its silver reflector (unlit)."""
+    y, x = np.mgrid[0:256, 0:256] / 256
+    im = np.empty((256, 512, 3), np.float32)
+    black = 30 + 26 * np.exp(-((x - .3) / .09) ** 2) + 12 * np.exp(-((x - .75) / .12) ** 2)      # it shines a little on two sides
+    black += 20 * np.exp(-((y - .07) / .02) ** 2) - 12 * (np.abs(((y - .60) * 60) % 1 - .5) < .2) * ((y > .6) & (y < .73))   # the rim, the neck's grooves
+    im[:, :256] = black[..., None] * np.array([1.0, 1.0, 1.04])
+    d = np.hypot(x - .5, y - .5) * 2
+    turn = np.arctan2(y - .5, x - .5)
+    glass = 128 + 46 * np.cos(turn * 2 - .6) * d - 60 * np.exp(-(d / .16) ** 2) + 12 * np.cos(d * 19) * (d > .2) - 60 * np.clip((d - .9) / .1, 0, 1)
+    im[:, 256:] = glass[..., None] * np.array([.96, .98, 1.0])
+    im = np.concatenate([im, im])
+    return Image.fromarray(np.clip(im, 0, 255).astype(np.uint8))
+
+
+def lamp_shape(at, x, z, top):
+    """A round black projector lamp looking down from a tunnel's roof, on a stem from a plate: its triangles (points, uv, light), and its glass's."""
+    turn = np.linspace(0, 2 * math.pi, LAMP_AROUND + 1)
+    out = [x * math.cos(a) + z * math.sin(a) for a in turn]
+    shell, glass = [], []
+
+    def round_(rows, into, how):
+        for (r0, y0, v0), (r1, y1, v1) in zip(rows, rows[1:]):
+            for k in range(LAMP_AROUND):
+                q = [at + out[k + e] * r + UP * y for e, r, y in ((0, r0, y0), (1, r0, y0), (1, r1, y1), (0, r1, y1))]
+                uv = [how(k + e, r, v) for e, r, v in ((0, r0, v0), (1, r0, v0), (1, r1, v1), (0, r1, v1))]
+                for t in ((0, 1, 2), (0, 2, 3)):
+                    if not (r0 < 1e-6 and t == (0, 1, 2)) and not (r1 < 1e-6 and t == (0, 2, 3)):
+                        into.append(([q[i] for i in t], [uv[i] for i in t]))
+    paint = lambda k, r, v: (.01 + .48 * k / LAMP_AROUND, .005 + .49 * v)
+    round_(SHELL, shell, paint)
+    up = top - at[1]
+    round_(((.045, .66, .3), (.045, up - .05, .3)), shell, paint)
+    round_(((.02, up - .07, .3), (.17, up - .06, .3), (.20, up - .02, .3), (.20, up + .12, .3)), shell, paint)
+    round_([(r, y, 0) for r, y in LENS], glass, lambda k, r, v: (.75 + .245 * r / .36 * math.cos(turn[k]), .25 + .245 * r / .36 * math.sin(turn[k])))
+    return shell, glass
+
+
+ART_EVERY, ART_FIRST = 12, (4, 10)              # slices from one panel of rock art to the next on a wall, and the first on each
+ART_WALLS = {2: 0, 3: 0, 8: 1, 9: 1}             # a tunnel's columns the art is on: its walls from the road to 5.7 m, left and right
+ART_LIFT, ART_SHADE = .03, 1.0
+
+
+def art_sheets(track, folder, climate, uv):
+    """A climate's rock with art, for each wall two panels one over the other: the figures alone (cut out along their edges),
+    and the whole of it in the lamps' light.  uv: the rock's picture up each wall, (from the top, where the two quads meet, to the foot)."""
+    rock = np.asarray(art.picture(art.rock(climate, 2048)).convert("RGB"), np.float32)
+    for side, (top, bend, foot) in enumerate(uv):
+        t = (np.arange(1024) + .5) / 1024
+        v = np.where(t < ART_BEND, top + (bend - top) * t / ART_BEND, bend + (foot - bend) * (t - ART_BEND) / (1 - ART_BEND))
+        wall = rock[(v % 1 * 2048).astype(int) % 2048]
+        wall = wall[:, ::-1] if side else wall                # the right wall runs the other way for who looks at it
+        cut = [rock_art.cut(2 * n + side, wall) for n in (0, 1)]
+        full, where = (np.concatenate([c[k] for c in cut]) for k in (0, 1))
+        figures = np.dstack([full, where * 255.0])
+        near = ndimage.binary_dilation(where, iterations=12)
+        figures[~near] = 0
+        Image.fromarray(figures.astype(np.uint8)).save(folder / f"art_{climate}_{side}.png", compress_level=6)
+        Image.fromarray(np.clip(full * LAMPLIGHT, 0, 255).astype(np.uint8)).resize((1024, 1024), Image.Resampling.LANCZOS).save(folder / f"art_lit_{climate}_{side}.png", compress_level=6)
+
+
+def art_panel(track, b, s, tube, side):
+    """Which panel is on this slice of a tunnel's wall and which half of it: (0 or 1, 0 or 1), or None."""
+    first, last = track.run_of(b)
+    n, r = divmod(s - first - ART_FIRST[side], ART_EVERY)
+    return ((n + tube) % 2, r) if n >= 0 and r < 2 and s - r + 2 <= last - 2 else None
+
+
+def tunnel_lamps(track, folder):
+    """The tunnels' lamps, black and round, hung from their roofs, and the rock art on their walls.  At night the lamps are lit, and light the rock and the road round them: light alone (props.txt's "glow"),
+    on the tunnel's own corners, each picture the surface's own in the lamps' colour."""
+    rd = track.road
+    def lit(picture, gain, file):                             # twice over, one under the other: v runs past 1; square, as the game reads them
+        im = np.asarray(art.picture(picture).convert("RGB"), np.float32) * LAMPLIGHT * gain
+        Image.fromarray(np.clip(np.concatenate([im, im]), 0, 255).astype(np.uint8)).resize((1024, 1024), Image.Resampling.LANCZOS).save(folder / file, compress_level=6)
+    climates = {track.climate(b * 8) for b in range(track.count) if track.cover(b) == 1}
+    for c in climates:
+        lit(art.rock(c, 512), 1.0, f"lamp_rock_{c}.png")
+    lit(art.asphalt(512, art.ROAD), 1.7, "lamp_road.png")
+    lamp_sheet().save(folder / "lamp.png", compress_level=6)
+    y, x = np.mgrid[0:128, 0:128] / 64 - 1                    # the glass lit: white in the middle, warm to its edge
+    d = np.clip(np.hypot(x, y), 0, 1)[..., None]
+    Image.fromarray(np.clip(np.array([255, 246, 222]) * (1 - d ** 2) + np.array([255, 190, 104]) * d ** 2, 0, 255).astype(np.uint8)).save(folder / "lamp_lit.png")
+
+    seen = {}                                                 # the rock's picture up each wall, a climate
+    runs, lines, count = [], [], 0
+    for b in range(track.count):
+        if track.cover(b) == 1:
+            c = track.climate(b * 8)
+            if c not in seen:
+                v = {q: make(b * 8, 1)[1] for q, make in track.section(b)[1][:12]}
+                seen[c] = ((v[2][1], v[2][5], v[3][5]), (v[9][5], v[9][1], v[8][1]))
+            if runs and runs[-1][-1] == b - 1 and len(runs[-1]) < 3 and track.climate(b * 8) == track.climate(runs[-1][0] * 8):
+                runs[-1].append(b)
+            else:
+                runs.append([b])
+    for c, uv in seen.items():
+        art_sheets(track, folder, c, uv)
+    for run in runs:
+        foot = np.round(rd.pos[run[0] * 8 + 4 * len(run)] + UP * 4)
+        meshes = {k: ([], []) for k in ("rock", "road", "lit", "body", "art_0", "art_1", "shine_0", "shine_1")}
+
+        def triangle(kind, points, uv, strong):
+            v, t = meshes[kind]
+            t.append((len(v), len(v) + 1, len(v) + 2))
+            v.extend((*(p - foot), u, w / 2, l) for p, (u, w), l in zip(points, uv, strong))
+
+        for b in run:
+            cols, quads = track.section(b)
+            tubes = len(cols) // 13
+            for i in range(tubes):
+                ring = cols[13 * i:13 * i + 13]
+                first, last = track.run_of(b)
+                lamps = [(ring[6](s % rd.n)[0] + UP * LAMP_HIGH, s) for s in range(b * 8 - 8, b * 8 + 16) if s % 8 in (1, 4, 7) and first <= s < last]
+                at = np.array([q for q, _ in lamps])
+                rows, dim = ([np.array([c(s % rd.n)[j] for c in ring]) for s in range(b * 8, b * 8 + 9)] for j in (0, 1))
+
+                def light(p, normal):
+                    d = p[None] - at
+                    far = np.linalg.norm(d, axis=1)
+                    d = d / far[:, None]
+                    leaves = .14 + .86 * np.clip(-d[:, 1], 0, 1)
+                    meets = .25 + .75 * np.clip(-(d @ normal), 0, 1)
+                    return float(1 - math.exp(-LAMP_POWER * (LAMP_HIGH ** 2 / np.maximum(far, 2.5) ** 2 * leaves * meets).sum()))
+
+                mouths = [ring[6](m % rd.n)[0] for m in (first, last)]
+                fade = lambda q: float(np.clip((min(np.linalg.norm(q - m) for m in mouths) - 1) / 15, 0, 1))
+                for r in range(8):
+                    s = b * 8 + r
+                    axis = (rows[r][6] + rows[r + 1][6]) / 2 + UP * 4
+                    for column, make in quads[12 * i:12 * i + 12]:
+                        k = column - 13 * i
+                        _, tc, _ = make(s, 1)
+                        floor = 4 <= k <= 7
+                        p = np.array([rows[r][k], rows[r + 1][k], rows[r + 1][k + 1], rows[r][k + 1]])
+                        uv = np.array(tc, float).reshape(4, 2)
+                        uv[:, 1] -= math.floor(uv[:, 1].min())
+                        lift = np.array([UP if floor else unit(rows[x][6] + UP * 4 - q) for q, x in zip(p, (r, r + 1, r + 1, r))]) * LAMP_LIFT
+                        kind = "road" if floor else "rock"
+                        panel = art_panel(track, b, s, i, ART_WALLS[k]) if k in ART_WALLS else None
+                        if panel:                             # a wall with art: its own picture, and its figures on the rock
+                            side, (n, half) = ART_WALLS[k], panel
+                            kind = f"shine_{side}"
+                            up = {2: (0, ART_BEND), 3: (ART_BEND, 1), 8: (1, ART_BEND), 9: (ART_BEND, 0)}[k]
+                            uv = np.array([((half + e) / 2, (n + .001 + .998 * up[c]) / 2) for e, c in ((0, 0), (1, 0), (1, 1), (0, 1))])
+                            if side:
+                                uv[:, 0] = 1 - uv[:, 0]
+                            uv[:, 0] = .001 + .998 * uv[:, 0]
+                            glim = np.array([dim[r][k], dim[r + 1][k], dim[r + 1][k + 1], dim[r][k + 1]])
+                            for tri in ((0, 1, 3), (1, 2, 3)):
+                                triangle(f"art_{side}", [p[j] + lift[j] / LAMP_LIFT * ART_LIFT for j in tri], [(uv[j][0], 2 * uv[j][1]) for j in tri], [ART_SHADE * (.536 + .414 * glim[j]) for j in tri])
+                            uv[:, 1] *= 2
+                        for tri in ((0, 1, 3), (1, 2, 3)):    # as the game cuts them, each in four, a finger's breadth nearer
+                            P, T = p[list(tri)], uv[list(tri)]
+                            n = np.cross(P[1] - P[0], P[2] - P[0])
+                            if np.linalg.norm(n) < 1e-6:
+                                continue
+                            n = unit(n)
+                            n = n if n @ (axis - P.mean(0)) > 0 else -n
+                            P = P + lift[list(tri)]
+                            P, T = (np.concatenate([m, [(m[0] + m[1]) / 2, (m[1] + m[2]) / 2, (m[2] + m[0]) / 2]]) for m in (P, T))
+                            L = [light(q, n) for q in P]
+                            if floor:                         # it goes out softly at the mouths, on the road that runs on
+                                L = [l * fade(q) for q, l in zip(P, L)]
+                            for f in ((0, 3, 5), (3, 1, 4), (5, 4, 2), (3, 4, 5)):
+                                triangle(kind, P[list(f)], T[list(f)], [L[j] for j in f])
+                for q, s in lamps:
+                    if not b * 8 <= s < b * 8 + 8:
+                        continue
+                    x, z = unit(rd.flat[s] * [1, 0, 1]), unit(rd.fwd[s] * [1, 0, 1])
+                    shell, glass = lamp_shape(q, x, z, float(ring[0](s % rd.n)[0][1]))
+                    for points, uv in shell + glass:
+                        triangle("body", points, [(u, 2 * w) for u, w in uv], [.9] * 3)
+                    for points, uv in glass:
+                        triangle("lit", [p - UP * .015 for p in points], [((u - .5) * 2, w * 4) for u, w in uv], [1.0] * 3)
+        for kind, (v, t) in meshes.items():
+            if not t:
+                continue
+            climate, solid = track.climate(run[0] * 8), kind[:3] in ("bod", "art")
+            picture = {"rock": f"lamp_rock_{climate}.png", "body": "lamp.png", "art": f"art_{climate}_{kind[-1]}.png", "shine": f"art_lit_{climate}_{kind[-1]}.png"}.get(kind.split("_")[0], f"lamp_{kind}.png")
+            file = f"lamps_{run[0]}_{kind}"
+            write_model(folder / f"{file}.nfm", v, t, (picture,), land=0 if solid else 2)
+            lines.append(f"{'object' if solid else 'glow'} {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 520 .6")
+            count += len(t)
+    return lines, count
+
+
 def build(track, folder, say=print):
     rd, land = track.road, track.land
     name = folder.name
@@ -1091,6 +1293,11 @@ def build(track, folder, say=print):
             for i, (ds, d, along) in enumerate(spots):
                 place(House, file, side, s0 + ds, d, float(np.random.default_rng(900 + 31 * k + i).uniform(-14, 14)) + (0 if what is not barrel else 40 * i), along=along, half=half, high=high,
                       keep=.96, make=what if i == 0 else None, seed=90 + k, soft=True)
+
+    # The tunnels' lamps, lit at night.
+    lit, n = tunnel_lamps(track, folder)
+    lines += lit
+    count += n
 
     # The temple's ruins and the torches.
     R = track.spec["props"].get("ruins")

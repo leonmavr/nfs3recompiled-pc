@@ -239,6 +239,9 @@ std::string menuData(const std::string& path)
     // Port: a race on an imported track reads its own folder (native_track_imports.cpp).
     if (std::string track = tracks::importedTrackFile(path); !track.empty())
         return track;
+    // Port: an imported track's own 3D map (native_track_map.cpp).
+    if (!tracks::mapArchive().empty() && endsWith(path, "/fedata/art/track/trkgo.viv"))
+        return tracks::mapArchive();
     if (endsWith(path, "/fedata/menus/mainsplt.mnu"))
         return portMenu(path, "MAINSPLT.MNU", fixSplitMenu, split);
     if (endsWith(path, "/fedata/menus/setup.mnu"))
@@ -246,6 +249,11 @@ std::string menuData(const std::string& path)
     return std::string();
 }
 
+}
+
+std::string tracks::cacheFolder()
+{
+    return cacheDirectory();
 }
 
 void installMenuData()

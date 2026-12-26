@@ -401,6 +401,12 @@ x86::reg32 autoSteer(win32::WinApplication* app, AutoRace& a)
 
 }  // namespace
 
+/* The track being raced, by name; an imported one's with its folder. */
+std::string raceTrackName(win32::WinApplication* app)
+{
+    return trackName(word(app, auto_::kTrack));
+}
+
 bool playerCollisionsOn()
 {
     static const bool on = switchOn("NFS_PLAYER_COLLISIONS", true);

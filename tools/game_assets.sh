@@ -141,13 +141,20 @@ missing_assets() {
                 echo "car $car, named in $list"
         done < <(tr -d '\r' < "$list" | awk '!/^#/ && NF {print $1}')
     done
+    for list in assets/objects/*/models.txt; do   # a track's models and their size, as its builder wrote them
+        [ -f "$list" ] || continue
+        while read -r model size; do
+            [ "$(stat -c %s "$(dirname "$list")/$model" 2>/dev/null)" = "$size" ] ||
+                echo "$(dirname "$list")/$model, as $list has it"
+        done < <(awk '!/^#/ && NF == 2 && $1 ~ /\.nfm$/' "$list")
+    done
     for t in gamedata/tracks/trk*/; do
         [ $((10#$(basename "$t" | tr -dc 0-9))) -lt $STOCK_TRACK_SLOTS ] && continue
         compgen -G "${t}t?_00.qfs" >/dev/null || echo "${t%/}'s loading screen (tools/make_loading_screen.py)"
         [ -f "${t}props.txt" ] || continue   # a track's own things: their models are in git
         while read -r model; do
             [ -f "assets/objects/$model.nfm" ] || echo "assets/objects/$model.nfm, named in ${t}props.txt"
-        done < <(awk '$1 == "object" {print $2} $1 == "break" {print $2; print $2 "_fall"}' "${t}props.txt" | sort -u)
+        done < <(awk '$1 == "object" || $1 == "glow" {print $2} $1 == "break" {print $2; print $2 "_fall"}' "${t}props.txt" | sort -u)
     done
 }
 

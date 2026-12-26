@@ -71,6 +71,7 @@ extern PFNGLGENRENDERBUFFERSPROC        glGenRenderbuffers;
 extern PFNGLDELETERENDERBUFFERSPROC     glDeleteRenderbuffers;
 extern PFNGLBINDRENDERBUFFERPROC        glBindRenderbuffer;
 extern PFNGLRENDERBUFFERSTORAGEPROC     glRenderbufferStorage;
+extern PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC glRenderbufferStorageMultisample;
 extern PFNGLCHECKFRAMEBUFFERSTATUSPROC  glCheckFramebufferStatus;
 extern PFNGLFENCESYNCPROC              glFenceSync;
 extern PFNGLCLIENTWAITSYNCPROC         glClientWaitSync;

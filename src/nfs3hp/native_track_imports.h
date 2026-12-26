@@ -87,6 +87,15 @@ void chooseGameTrack(win32::WinApplication* app, x86::reg32 track);
 /* The chosen imported track's name for a log line, or "". */
 std::string chosenLabel();
 
+/* The chosen imported track's 3D map in the menus (native_track_map.cpp): made
+ * from the files in `folder`, raced as `base`, into an archive in `cache` named
+ * by `key`; its path, or "" for none.  Kept until the files change. */
+std::string makeTrackMap(const std::string& folder, const std::string& key, unsigned base, const std::string& cache);
+/* The archive the menus' map is read from in place of trkgo.viv: "" for the game's. */
+const std::string& mapArchive();
+/* The port's folder for what it makes (menu_data.cpp). */
+std::string cacheFolder();
+
 }  // namespace tracks
 }  // namespace nfs3hp
 

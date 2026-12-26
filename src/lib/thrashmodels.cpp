@@ -118,6 +118,8 @@ struct ModelMesh
     double period = 0.0;
     /* A track's own (readModelFile): its corners are in metres.  A land's picture is its rock; its ground is the other. */
     bool land = false;
+    bool glow = false;     // light only: its corners' shade how strong
+    bool flow = false;     // falling water: its picture runs down it, once in `period` seconds; drawn over the world as light is
     double radius = 0.0, tall = 0.0;
     int secondSide = 0;
     std::shared_ptr<const std::vector<std::vector<unsigned char>>> secondLevels;
@@ -167,6 +169,7 @@ struct ThrashRenderer::ModelSet
     bool pending = false;                        // a view begun whose known patches and objects are not drawn yet
     std::unordered_map<std::string, int> byName; // the world's objects' models (objects.txt)
     std::vector<WorldObject> objects;            // this frame's (setWorldObjects)
+    std::vector<int> objectModel;                // each one's model, -1 not known (yet)
     /* A track's own models, read away from the game's thread once they are asked for by name (readTrackModels). */
     std::unordered_set<std::string> asked;
     std::future<std::vector<std::pair<std::string, ModelMesh>>> reading;
@@ -401,7 +404,7 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPicture(const std::
 
 namespace
 {
-/* A track's own model, tools/build_desert_track.py's (assets/objects/<name>.nfm): "NFM2", whether it is a land, its
+/* A track's own model, tools/build_desert_track.py's (assets/objects/<name>.nfm): "NFM2", 1 a land, 2 light alone, 3 falling water, its
  * corners, triangles and frames, seconds an animation lasts, its reach from its foot and its height, two pictures' names
  * (48 bytes each, beside it), then the corners (x y z u v shade), the triangles, each one's lod, the frames' corners. */
 bool readModelFile(const std::string& path, ModelMesh& model)
@@ -422,7 +425,9 @@ bool readModelFile(const std::string& path, ModelMesh& model)
     if (corners > 2000000 || triangles > 2000000 || frames > 64
         || length != kHead + corners * 24 + triangles * 13 + frames * corners * 12)
         return false;
-    model.land = head[0] != 0;
+    model.land = head[0] == 1;
+    model.flow = head[0] == 3;
+    model.glow = head[0] == 2 || model.flow;
     model.period = double(size[0]);
     model.radius = double(size[1]);
     model.tall = double(size[2]);
@@ -476,8 +481,8 @@ void ThrashRenderer::readTrackModels()
         }
     }
     std::vector<std::string> names;
-    for (const WorldObject& o : set.objects)
-        if (o.own)
+    for (std::size_t i = 0; i < set.objects.size(); ++i)
+        if (const WorldObject& o = set.objects[i]; o.own && set.objectModel[i] < 0)
         {
             std::string name(o.name, strnlen(o.name, sizeof o.name));
             if (set.asked.insert(name).second)
@@ -488,8 +493,10 @@ void ThrashRenderer::readTrackModels()
     const char* base = SDL_GetBasePath();
     set.reading = std::async(std::launch::async, [names, folder = std::string(base ? base : "") + "assets/objects/"]() {
         const Uint64 began = SDL_GetTicks();
-        std::vector<std::pair<std::string, ModelMesh>> out;
-        std::map<std::string, std::pair<std::shared_ptr<const std::vector<std::vector<unsigned char>>>, int>> pictures;
+        using Picture = std::pair<std::shared_ptr<const std::vector<std::vector<unsigned char>>>, int>;
+        std::vector<std::pair<std::string, ModelMesh>> found, out;
+        std::map<std::string, std::future<Picture>> asked;      /* each picture once, all of them at the same time */
+        std::map<std::string, Picture> pictures;
         std::size_t triangles = 0;
         for (const std::string& name : names)
         {
@@ -505,13 +512,19 @@ void ThrashRenderer::readTrackModels()
                 if (picture.empty())
                     continue;
                 picture = beside + picture;
-                if (!pictures.count(picture))
-                {
-                    int side = 0;
-                    auto levels = readPicture(picture, side);
-                    pictures[picture] = { levels, side };
-                }
+                if (!asked.count(picture))
+                    asked[picture] = std::async(std::launch::async, [picture]() {
+                        int side = 0;
+                        auto levels = readPicture(picture, side);
+                        return Picture(levels, side);
+                    });
             }
+            found.emplace_back(name, std::move(model));
+        }
+        for (auto& [picture, read] : asked)
+            pictures[picture] = read.get();
+        for (auto& [name, model] : found)
+        {
             std::tie(model.levels, model.side) = pictures[model.pictures[0]];
             if (model.land)
                 std::tie(model.secondLevels, model.secondSide) = pictures[model.pictures[1]];
@@ -1150,6 +1163,15 @@ void ThrashRenderer::setWorldObjects(const WorldObject* objects, int count, doub
     if (!m_models)
         modelFor(std::string());   // objects.txt is read with the models
     ModelSet& set = *m_models;
+    /* A city has thousands, the same ones from frame to frame: each one's model is looked up by its name only when the
+     * name at its place is new, or was not known. */
+    set.objectModel.resize(std::size_t(std::max(0, count)), -1);
+    for (std::size_t i = 0; i < set.objectModel.size(); ++i)
+        if (set.objectModel[i] < 0 || i >= set.objects.size() || std::memcmp(set.objects[i].name, objects[i].name, sizeof objects[i].name) != 0)
+        {
+            const auto found = set.byName.find(std::string(objects[i].name, strnlen(objects[i].name, sizeof objects[i].name)));
+            set.objectModel[i] = found == set.byName.end() ? -1 : found->second;
+        }
     set.objects.assign(objects, objects + std::max(0, count));
     if (set.on)
         readTrackModels();
@@ -1202,12 +1224,13 @@ void ThrashRenderer::drawWorldExtras()
         }
         ++it;
     }
-    for (const WorldObject& o : set.objects)
+    for (std::size_t i = 0; i < set.objects.size(); ++i)
     {
-        const auto found = set.byName.find(std::string(o.name, strnlen(o.name, sizeof o.name)));
-        if (found == set.byName.end())
+        const WorldObject& o = set.objects[i];
+        const int model = set.objectModel[i];
+        if (model < 0)
             continue;
-        const ModelSet::Model& m = set.models[std::size_t(found->second)];
+        const ModelSet::Model& m = set.models[std::size_t(model)];
         const double at[3] = { o.at[0], o.at[1], o.at[2] }, nose[3] = { o.nose[0], o.nose[1], o.nose[2] },
                      upW[3] = { o.up[0], o.up[1], o.up[2] };
         if (set.view > 1 && !set.mirror && !m.land && !(o.own && o.far > 480.0f))
@@ -1241,7 +1264,7 @@ void ThrashRenderer::drawWorldExtras()
             x86::reg32 light = 0;
             for (int k = 0; k < 3; ++k)
                 light |= x86::reg32(std::clamp(o.light[k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k);
-            drawModelBasis(found->second, foot, axes[0], axes[1], axes[2], m.tall * double(o.scale), light, positions, o.fogMost);
+            drawModelBasis(model, foot, axes[0], axes[1], axes[2], m.tall * double(o.scale), light, positions, o.fogMost);
             continue;
         }
         if (foot[2] < -10.0 || foot[2] > kObjectFar)
@@ -1288,7 +1311,7 @@ void ThrashRenderer::drawWorldExtras()
             }
         }
         // The mesh is made in metres (x, z over its reach, y over its height): 1.5 and 1.6 at scale 1 (objects.txt).
-        drawModel(found->second, foot, up, right, 1.5 * o.scale, 1.6 * o.scale, 0xffffffu, positions);
+        drawModel(model, foot, up, right, 1.5 * o.scale, 1.6 * o.scale, 0xffffffu, positions);
     }
 }
 
@@ -1463,6 +1486,8 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         inst.texture = own.index;
         inst.second = second;
         inst.land = m.land;
+        inst.glow = m.glow;
+        inst.flow = m.flow ? float(std::fmod(std::max(0.0, set.seconds) / std::max(0.05, m.period), 1.0)) : -1.0f;
         inst.near = near && m.hasNearLod;
         inst.gpu.foot[0] = float(foot[0]);
         inst.gpu.foot[1] = float(foot[1]);
@@ -1489,6 +1514,8 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         return;
     }
 
+    if (m.glow)
+        return;
     // Its own state, the game's put back after.
     flush();
     flushModels();

@@ -228,6 +228,9 @@ public:
         std::shared_ptr<const Overlay> overlay;
     };
     void drawOverlayInFrame(std::shared_ptr<const Overlay> overlay, int layer);
+    /* Port: the frame of the last swap shown again, the overlay over it on the
+     * window (glide2x::presentHeld). */
+    void presentHeld(std::shared_ptr<const Overlay> overlay, int layer);
     /* The camera's motion over the last tick (glide2x::cameraMotion): R, T and
      * whether they are known, for the motion blur. */
     void setCameraMotion(bool known, const float R[9], const float T[3])
@@ -415,6 +418,7 @@ private:
         bool detail;            // the ground's grain over it (initGl)
         bool surface;           // the rest of the world: its own, fainter grain (initGl)
         bool sharpen;           // drawn in the world: magnified bicubic (initGl)
+        bool flat = false;      // a menu's flat picture or lettering, drawn larger than it is (markFlat)
         bool carShine;          // a car's reflection pass, shaped by its facing (initGl)
         bool headlit;           // lit by the player's headlights in the shader (initGl)
         bool car;               // a car's or an effect's: casts no object shadow (postProcess's shadows)
@@ -508,6 +512,8 @@ private:
         x86::reg32          texture;
         x86::reg32          second = 0;   // a land's other picture (its ground)
         bool                land = false;
+        bool                glow = false; // light, added over the world once it is drawn (runGlows)
+        float               flow = -1.0f; // falling water, drawn then too: how far its picture has run, 0 to 1
         bool                near;
         GpuModelInstance    gpu;
     };
@@ -591,7 +597,7 @@ private:
         int layerColor[3], layerNormal[3], emissive[3];
     } m_backdropLoc{};
     void drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
-                        float sx, float sy, float headlight, float haze);
+                        float sx, float sy, float headlight, float haze, bool glow = false);
     void drawWorldExtras();   // a view's known field patches and world objects (thrashmodels.cpp)
     bool modelsPending();     // a view's extras not drawn yet (and now they will be)
     void emitModelTriangle(const ModelCorner (&corners)[3]);
@@ -628,7 +634,7 @@ private:
     {
         int frameSize, viewProj, fogW, fogTable, fogColor, fogged, alphaRef, gamma, screen, texture,
             detailTexture, surface, sky, haze, headlight, headOrigin, headDir, headUp, projScale,
-            projCentre, level, heightFog, nightLift, land, ground, mistCount, mists, mistTurns, eye, axes[3];
+            projCentre, level, heightFog, nightLift, land, glow, flow, ground, mistCount, mists, mistTurns, eye, axes[3];
     } m_modelLocations{};
     std::vector<GpuModelMesh>        m_glModelMeshes;
     std::vector<QueuedModelInstance> m_glModelSortScratch;
@@ -639,7 +645,7 @@ private:
     {
         int position, color, texCoord, combine;
         int transform, fogW, fogTable, fogColor, alphaRef, depthCut, chromaKey, chromaKeyColor, gamma, wrap, levels, texture,
-            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterKind, waterEye, waterAxes[3], mistCount, mists, mistTurns, wakeCount, wakeBox, wakes, waterBed, waterFlow, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
+            format, detail, detailTexture, detailScale, wet, reflection, screen, surface, sharpen, flat, carShine, haze, sky, headlight, headOrigin, headDir, headUp, retro, glass, water, waterKind, waterFloor, waterEye, waterAxes[3], mistCount, mists, mistTurns, wakeCount, wakeBox, wakes, waterBed, waterFlow, waterTime, waterSun, mirrored, projection, projCentre, nightLift, level, heightFog, paint, paintPass, leafMask, leafMaskOn,
             carPos, vinyl, vinylSymmetry, vinylColor, paintMask,
             vinylAtlas, vinylLayerCount, vinylData;
     } m_locations;
@@ -687,6 +693,7 @@ private:
     bool                    m_sceneDrawn = false;       // this frame has drawn some of the world
     bool                    m_roadDrawn = false;        // and some of its road (batch.detail)
     std::string             m_traceKinds;               // NFS_WET_TRACE: this frame's draws after the scene
+    std::vector<std::shared_ptr<ThrashDraw>> m_glowsLeft;   // this frame's parts already drawn whose lights are not yet (runGlows)
     int                     m_traceDraws = 0;           // and how many drawPending calls it took
     bool                    m_traceWet = false;         // and whether any of them drew the road wet
     float                   m_traceWetness = 0.0f;      // and how wet the game thread said it was
@@ -775,6 +782,16 @@ private:
     void adaptScale();
     unsigned int            m_sceneFramebuffer = 0, m_sceneColor = 0, m_sceneDepth = 0;   // the scaled world's target
     int                     m_sceneW = 0, m_sceneH = 0;   // its size
+    /* The menus at the window's size (NFS_MENU_SMOOTH): their target, with
+     * samples, and the texture it is resolved into at the swap. */
+    bool menuFor(int width, int height);
+    void markFlat(x86::reg32 first, x86::reg32 end);
+    unsigned int            m_menuFramebuffer = 0, m_menuColor = 0, m_menuDepth = 0;
+    unsigned int            m_menuResolve = 0, m_menuTexture = 0;
+    int                     m_menuW = 0, m_menuH = 0;
+    int                     m_menuLines = 0;        // at most so many lines; 0 for the game's own size
+    bool                    m_menuBroken = false;   // it could not be made
+    bool                    m_menuPicture = false;  // the picture shown is in it: from a menu's draw to a race's
     bool                    m_sceneScaled = false;  // this frame's world is drawn into it (from drawPending to swap)
     float                   m_heightFog = 0.0f;     // NFS_HEIGHT_FOG: how much
     float                   m_heightFogScale = 50.0f;   // NFS_HEIGHT_FOG_SCALE: metres the fog thins by e over

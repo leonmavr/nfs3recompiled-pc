@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Raceway #3's own pictures: canyon rock and ground of its two climates, sand over the road, concrete, signs.
+"""Raceway #3's own pictures (and #4's, the red ones): canyon rock and ground of its two climates, sand over the road, concrete, signs.
 
     python3 tools/make_desert_textures.py /tmp/look      # write them as PNGs, to look at
 
@@ -24,14 +24,15 @@ from make_canyon_textures import (  # noqa: E402
 
 TILE = 12.0                      # metres a rock or ground picture is, each way: two slices of road
 FRINGE = (12.0, 2.6)             # sand run up against a rock's foot: along, high
+CREEP = (24.0, 5.0)              # sand run out over the asphalt: along, across
 ROAD = (6.5, 12.0)               # half the road, two slices
 SHOULDER = (4.5, 12.0)
-CLIMATES = ("dry", "med")        # right of the canyon, and left of it
+CLIMATES = ("dry", "med", "red")   # Raceway #3 right of the canyon, and left of it; Raceway #4
 
-ROCK_PHOTO = {"dry": "cliff_side", "med": "marble_cliff_03"}
-ROCK_COLOUR = {"dry": (158, 104, 66), "med": (166, 140, 108)}
-ROCK_HUE = {"dry": .80, "med": .85}          # how much of the photograph's own colour is kept
-GROUND_COLOUR = {"dry": (176, 122, 80), "med": (158, 130, 94)}
+ROCK_PHOTO = {"dry": "cliff_side", "med": "marble_cliff_03", "red": "cliff_side"}
+ROCK_COLOUR = {"dry": (158, 104, 66), "med": (166, 140, 108), "red": (160, 90, 62)}
+ROCK_HUE = {"dry": .80, "med": .85, "red": .70}          # how much of the photograph's own colour is kept
+GROUND_COLOUR = {"dry": (176, 122, 80), "med": (158, 130, 94), "red": (172, 108, 78)}
 ASPHALT_COLOUR = np.array([72, 68, 65], np.float32)          # old and bleached
 CONCRETE_COLOUR = np.array([176, 168, 154], np.float32)
 # How far sand lies in from the road's outer edge at each depth, metres (4: all but the wheels' ruts; 5: all).
@@ -40,7 +41,8 @@ DEPTHS = 6
 RUTS = (1.75, 3.65)
 PEBBLES = 6                      # steps from bare asphalt to a bed of pebbles, one a picture
 PEBBLE_COLOUR = {"dry": ((168, 122, 92), (146, 104, 82), (184, 156, 128), (128, 112, 102), (198, 178, 156), (150, 88, 66)),
-                 "med": ((160, 150, 134), (134, 126, 114), (184, 174, 156), (120, 116, 112), (204, 198, 184), (152, 122, 94))}
+                 "med": ((160, 150, 134), (134, 126, 114), (184, 174, 156), (120, 116, 112), (204, 198, 184), (152, 122, 94)),
+                 "red": ((168, 104, 78), (146, 88, 66), (184, 134, 108), (128, 98, 88), (196, 160, 138), (150, 74, 52))}
 
 
 def repeated(name, side, metres, tile):
@@ -97,6 +99,18 @@ def fringe(climate):
         a = step(.50 + n * step(y, 0, .25) - y + .9 * step(-y, -.06, 0), -.05, .05) * step(1 - y, .01, .03)
         rim = np.clip(blur(1 - a, (side / 26, side / 120)) * 1.3, 0, 1)
         return picture(ground(climate, side, FRINGE, 63) * (1 - .16 * rim[..., None]), a)
+    return make
+
+
+def creep(climate):
+    """Sand run out over the asphalt from its edge (the picture's foot): tongues of it, thinner and thinner, the last of it grains."""
+    def make(side):
+        y = 1 - (np.arange(side) + .5)[:, None] / side
+        tongues = noise(side, CREEP, (4.5, 2.4), 161) * .17 + noise(side, CREEP, (1.1, .7), 162) * .075
+        grains = noise(side, CREEP, .09, 163, .7) * .085
+        thick = .60 + (tongues + grains) * step(y, .02, .30) - y + .8 * step(-y, -.05, 0)
+        a = step(thick, -.10, .13) * step(1 - y, .02, .10)
+        return picture(ground(climate, side, CREEP, 63) * (1 - .10 * step(-thick, -.35, .05))[..., None], a)
     return make
 
 
@@ -279,6 +293,7 @@ def all_pictures():
         out[f"rock_{c}"] = (lambda s, c=c: picture(rock(c, s)), 2048, 128)
         out[f"ground_{c}"] = (lambda s, c=c: picture(ground(c, s, (TILE,) * 2)), 2048, 128)
         out[f"fringe_{c}"] = (fringe(c), 1024, 128)
+        out[f"creep_{c}"] = (creep(c), 2048, 128)
         for a, b in ((0, 0), (1, 1), (0, 1), (1, 0)):
             out[f"shoulder_{c}_{a}{b}"] = (shoulder_sand(c, a, b), 1024, 64)
         for a in range(DEPTHS):

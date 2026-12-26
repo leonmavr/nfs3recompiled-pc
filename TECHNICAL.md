@@ -258,6 +258,19 @@ Five effects on a race's picture, each on by default and off with its
 variable set to `0` (or `off`): `NFS_HAZE`, `NFS_BLOOM`, `NFS_GRADE`,
 `NFS_AA`, `NFS_EXPOSURE`. The menus are never touched.
 
+**The menus' edges** (`NFS_MENU_SMOOTH`, on; 2026-12-26). The game draws its menus, their
+turning car and track map too, as a picture of 640x480, which was stretched over the window: at
+3072x1728 each pixel a block of 3.6, and stairs on every slanted edge. Now they are drawn into a
+target of their own (`menuFor`, `thrashrenderer.cpp`), up to the size of the window's picture and
+at most 1200 lines, with four samples a pixel, and that is what the present shows
+(`Renderer::m_shownTexture`). SMAA is not used there: it smears the lettering. A number is
+another most (`960` is cheaper, `4320` the window's own size on any screen); `0`/`off` is the
+640x480 picture. On an Intel UHD the car screen took 8 ms of the GPU before, 12 at 1600x1200, 23
+at 2304x1728. The flat pictures are bilinear with each texel weighing by its alpha (`u_flat`),
+as what is cut out of them is black and left a dark line along the cuts; and a piece reads
+nothing outside itself (`markFlat` puts its corners into `carPos`), or a letter's neighbours in
+its sheet showed as slivers beside it.
+
 **Haze.** The fog was worked out at each corner and mixed into one flat
 colour. Now, for fogged draws blended over the picture, it is worked out at
 each pixel from that pixel's own 1/w (linear across the screen, so exact), and
@@ -742,6 +755,12 @@ rather than the first found: the car is set back until no corner is more than
 `sub_42ee10`. Seven slides at 0 to 90 degrees turned: 2 cm at most, 2.13 m
 before. Test: `NFS_GROUND_TEST`'s sixth number turns the car's nose from its way;
 `NFS_WALL_TRACE=1` logs each corner of the player's box past the wall.
+
+Where the edge steps in or out between two slices, the step's line run on past its end can
+cross the road. On Raceway #2 the left edge goes from 66 to 39 m at node 1532 (the lake's
+shore ends), and a car in the middle of the road there hit a wall nobody saw. A place whose
+nearest point of the edge is a corner is as near to both its pieces: `groundEdge` now takes the
+one that faces it more squarely (`kSameCorner`), not the first (2026-12-26).
 
 ### Sparks off walls
 
@@ -5092,6 +5111,22 @@ cmake --build build -j"$(nproc)"    # every time after
 
 - `cmake -B` again only when `CMakeLists.txt` changes or a source file is
   added; Ninja recompiles just what changed.
+- **Notes typed in a race** (`native_feedback.cpp`), in an optimised build:
+
+  ```bash
+  cmake -B build -DNFS_DEBUG_TOOLS=ON
+  cmake --build build -j"$(nproc)"
+  ```
+
+  CMake keeps the option in `build/` until `-DNFS_DEBUG_TOOLS=OFF`. A Debug
+  build has the notes anyway, any other none of it. The backtick (the key left
+  of 1) stops the race with no menu and opens a bar at the bottom to type in;
+  the same key, or Escape, saves and closes it, and Return starts a new line.
+  The track, the nearest node and the car's place from it (as
+  `assets/objects/placements.txt` counts), which way it faces against the
+  track's direction (the way the nodes count), its slope and lean, and what was
+  typed are added to
+  `/tmp/nfs3_feedback.log`, or the file `NFS_FEEDBACK_LOG` names.
 - Do not run `disassemble_nfs3hp.py` or the `tools/apply_*.py` scripts unless
   `disasm/` or the patch itself changed: they rewrite every file of
   `src/nfs3hp/disassembly` and `nfs3hp.h`, which nearly every source includes
@@ -5759,13 +5794,42 @@ remembered as `NFS_IMPORTED_TRACK` (its folder) in `nfs3hp.ini`, and chosen
 again when `[0x6fd4ac]` is its base. Track Info shows the base's picture but no
 map places and no spoken description for an imported track. What else is the
 base's: the track's name in the race and its results, the difficulty label, the
-3D map on Location, the leaves/dust and colour grade, the weather's kind
+the leaves/dust and colour grade, the weather's kind
 (from the imported `3trNNw.hrz`). A saved replay of a race on one plays on
 whatever the list holds when it is loaded.
 
 `NFS_AUTORACE_TRACK` takes an imported track's name or folder (`"Mystic
 Peaks"`, `trk011`, `11`). `port_track.py --reset` leaves folders with a
 `track.ini` alone and `port_track.py` will not write into one.
+
+**The added tracks' maps.** The 3D map on Location is a model, `go0N.fce` with
+its picture `go0N00.tga` in `fedata/art/track/trkgo.viv`: a ribbon of road over
+a floor whose picture has the ribbon's shadow painted in. The game loads it by
+the track's number (`sub_468670` sees that another is wanted, `sub_467c40`
+begins the loading), so an added track showed its base's. It now has a number
+of its own there (`trackMapNumber`, `loadingTrackMap` in
+`native_track_imports.cpp`; `tools/apply_added_track_map.py`) and a map made
+from its files as it is loaded (`native_track_map.cpp`): the road from the
+`.col`'s nodes (block 15; a map is the world turned half round), 24 to 640
+pieces, smoothed, heights 1.5 times the ground's scale but at most 0.55 of the
+model; yellow where the road passes over itself or over a `bridge` object of
+`props.txt`; an orange arch where the ceiling is lower than 9 m (`simhts.dat`, a
+tunnel) or `buildings.txt` says `covered`; light blue blocks for buildings; a
+chequered banner over the finish line. Buildings are the boxes of `ground.txt`
+and the things of `props.txt` that break, when of a house's size, and the
+`building` lines of `buildings.txt`; drawn larger than they are, moved off the
+road, and where there is no room for all, some of them. `buildings.txt` is for
+tracks whose other files do not say: `tools/build_track.py` writes Raceway #1's,
+`tools/map_buildings.py` an imported track's (run it after importing one; its
+`WALLS` lists each track's pictures of walls). The
+floor's picture is the game's, freed of the old shadows (each pixel the second
+lightest of six maps laid out alike), with the new road's shadow. The result is
+`trackmap-trk0NN.viv` in the port's cache folder, read in place of `trkgo.viv`,
+and made again in every run and when the `.col`, `simhts.dat` or one of these
+text files changes: nothing to do after a track's rebuild. The second road of a split is
+not on it (it is not in the nodes). `[MAP]` lines in the log say what was made;
+without the files it needs, the base's map is shown. The game's nine tracks
+read `trkgo.viv` as before.
 
 ### Making a track
 
@@ -5884,6 +5948,7 @@ it, by hand it is one line a thing). A track without one is as it was.
 | `node <n> <x>` | The n-th node's x as made: a mirrored race has it negated. |
 | `lake <level> <x> <z> ...` | Open water: its height and its shore. |
 | `box <x y z> <ax az> <bx bz> <half a> <half b> <high>` | Stops a car as a box: a house, a tower's foot. |
+| `case <the same ten numbers>` | A box in the road's own way (Raceway #5's warehouse): it stops a car too, and the opponents steer round it. |
 | `smash <object> board` (or `sign`) | The sign with this global number breaks to pieces. |
 | `island <x> <z> ...` | The rock between two roads of a split: a closed line, its walls. |
 | `pit <level> <a> <b> <half> <deep> <speed>` | A canyon jumped from node a to node b, either way: the lips' height, how far to each side, how deep, and the speed an opponent is given for it, m/s. |
@@ -6017,6 +6082,13 @@ tree has the eight corners the port knows a tree by and a REFXOBJ record of kind
 down at speed), a chevron, a sign or a name board kind 2, which break. No tree stands within
 1.8 m of the edge, to catch a car sliding along it. The game keeps 512 such things.
 
+**Fences** (`fences` in the JSON: a side, from slice to slice). By the lake at slices 1479 to 1499
+the driven snow ends at a bank 0.7 to 1.3 m high that looks as if it could be climbed. Lost
+Canyons' wooden fence, two rails on posts (`RANCH_FENCE`, 1.3 m, `edge_fences`), stands 0.12 m
+before that edge and follows it, steps and all; its feet are on the ground's own mesh. Its picture
+comes after the track's own and has no shape in `cutouts.txt`, so it stops nothing: the wall is
+as it was.
+
 **The lakes** (`Lake`). A basin is pressed into the land by a place's distance to the shore
 alone, so the land of two legs of the road agrees there. The water is quads on one 16 m grid
 at one height that go on under the shore: the land cuts the shoreline. Shore ice is a ring of
@@ -6077,6 +6149,82 @@ the west. What is new in it:
 - **Texture blocks** are what runs out first: a quad's share of a rock's picture is one of eight
   sizes and holds along the road as long as it can (`SPANS`, `faces`).
 
+### Raceway #4: a red desert and a spiral
+
+`tools/build_mexican_track.py` builds it from `tools/tracks/raceway_4.json` into `trk015`, as Lost Canyons
+(base 5). It is Raceway #3's builder with its own road, land and scenery: 10.9 km, 201 blocks, 19 to 545 m
+high. `python3 tools/build_mexican_track.py tools/tracks/raceway_4.json --slot trk015`, then
+`tools/make_loading_screen.py trk015`. What is new in it:
+
+- **The spiral** goes over the road twice, on bridges (`overpasses`), 105 and 312 m over it. `steady` makes
+  the climb even, 12.4 %, and never lets it fall. A leg of the road 38 m or more over or under another
+  is no neighbour of it when the land is laid out (`Land.elsewhere`).
+- **The mountain** past the strip of land by the road is the renderer's (`tools/mexican_land.py`): one height
+  for every place, on a 5 m grid near the road and a 34 m one to the horizon.
+- **The models** are `tools/mexican_props.py`'s: adobe houses (solid by a `box` in ground.txt), cacti and
+  shrubs, the bridges, and the road itself a little under the game's, for where the game no longer draws it.
+  A house on ground that falls more than 2.6 m under it is left out; the build says which.
+- **The first jump** (`brows`) is a blind crest: the road climbs straight to it and falls straight from it, so a
+  car hops 0.4 m at 50 m/s and 1.4 m at 75, into a gentle bend.
+- **Water** has two pictures of its own, the river's with a bit changed (`WATERS`; `kWaterPictures` knows their
+  hashes): `SandStream`, a bed of red sand laid by its place in the world, and `ClearStream`, blended over what is
+  there, so the asphalt goes on under it. The shader has them as a stream with `u_waterFloor` 1 and 2.
+- **The village** is open ground: the land between a split's two roads is no island where `between` is `houses`
+  (`islands_stop`), and each house is a box. `creep` runs sand out over the asphalt from every edge there.
+- **The first lake** (between the two roads of the short cut, `pools`) is no island either: its sand slopes from both
+  roads' edges down to a bed 1 m under them, the water 0.45 m under (`shore`), and `creep` with `between` runs the sand
+  over the asphalt from that side alone. `shallows` in ground.txt is where a car is in it: held back, with less than
+  half its grip. One rock stands at its near corner (`rocks`).
+- **Lit windows** (`lit_windows`): of each two neighbouring houses one, some of its windows, as five models of light
+  alone (`glow` in props.txt, 3,300 triangles): the panes, a glow on the wall, a pool on the ground's own corners.
+  The renderer adds them once the world is drawn (`runGlows`), at night and at 06:00.
+- **The ground of a lower loop** is in the mountain too past 50 m (`games`): the game leaves out blocks that are near
+  but not in its list.
+- **The canyon jump** (slices 1152 to 1157) has a rock past it, 2.5 times as long down the road
+  as it was (`long`, some 16 m): 25 m/s at the lip falls in, 43 hits the rock, about 50 flies over it (worked out,
+  not driven). The opponents are given 52 at least (`clears`), and know of the rock by the nodes' masks.
+- **The lake** lies clear of the road and open to it after the short cut's right angle (`lake`, its `shift` in
+  metres east and north), and is a `lake` in ground.txt as Raceway #3's. The painted lines lie 4 cm over the
+  asphalt (`line_lift`), which twists where the road splits.
+
+### Raceway #5: a port city
+
+`python3 tools/build_port_city_track.py tools/tracks/raceway_5.json --slot trk016` (base 2), then
+`python3 tools/make_loading_screen.py trk016`. 12.7 km, 240 blocks, 5 to 309 m, 437 m of climbing.
+`tools/port_city_land.py` is its coast, `tools/port_city_props.py` everything that stands in it,
+`tools/make_port_city_textures.py` its pictures. `tools/port_city_details.py` has the fences, the barriers, the edges
+between two roads, the warehouse's cases, the yards, the fountain's square and the villas.
+
+- **Numbers to tune**, at the top of `port_city_details.py`: the barriers' length, height and gaps (`BLOCK...`), the
+  arrow boards (`BOARD`, `BLINK`), the warehouse's rows and the ways through them (`ROWS_EVERY`, `WAYS`). In
+  `build_port_city_track.py`: the pavements' height (`KERB`), how wide a separator must be to stop a car (`NOSE`).
+- **raceway_5.json**: a split's `edge` is what stands on its two edges (`fence`, `wall` or `blocks`), a jump's `steep`
+  the slope of its ramps, `open` the slices where the ground round a roundabout is driven on; `aprons` are strips
+  beside the road to cut a corner over.
+- **What is not level with the first road** is told to the game with its own slope (`Itself`,
+  `City.as_road`). With the first road's, a car sank into the dock's ramps by 0.5 m and hopped down the roundabout's
+  hill by 0.9 m.
+- **The land under the roads** (`Coast.under`) is pulled below all that is driven on. The grid is 8 m wide, and on
+  banked bends it came up through the shoulder.
+- **A jump on a split's second road**: `pitStep` takes the climb from the car itself, as the nodes are the first
+  road's. Both jumps are cleared from about 90 km/h to 250 km/h, in both directions.
+- **The opponents in the warehouse** (`native_ai_brain.cpp`): with no lane free of all that is ahead, they steer by what
+  is nearest; between two things passed on different sides they slow to what the swerve allows (pass 8). Only on a track with `case` lines. They go
+  through at 55 to 65 km/h. The second road over the dock is not theirs (`City.split_masks`).
+- **One model over four squares**: `one_model` once kept only the first of a model's parts, so the lamps had no arm.
+- **The houses** are the faces in `assets/textures/port_city_facades`, 1024 each, four to a 2048 sheet per
+  kind; `PAINTED` makes more kinds from the same faces. About half the windows light up at night (`*_lit.png`).
+- **ground.txt** has two things more: `sea <level>`, open deep water at that height outside the land, and a
+  `pit` line's 7th number, `aside`, for a pit beside the middle of the road.
+- **Falling water** (the fountain): a model of kind 3 in an `.nfm` (`land=3` in `write_model`), whose picture
+  runs down it once in `seconds`, seen through, drawn with the glows (`u_flow`).
+- **Glows of an earlier part.** The renderer may send a view's world in several parts; the glows of the parts
+  before the last are kept (`m_glowsLeft`) and drawn before the HUD. Without it all lights went out for some frames.
+- **Loading**: a track's pictures are each decoded in a thread of its own (`readTrackModels`), and an object's
+  model is looked up by its name only when the name changes (`ModelSet::objectModel`).
+- **Speed** (Intel UHD, 2026-12-26): the GPU takes about 40 ms a frame, half of it the effects. Leaving out all
+  houses and trees saves about 1 ms; `NFS_RENDER_SCALE=0.7` gives about a quarter more frames.
+
 ### Things of a track's own: props.txt
 
 A line each in an added track's `props.txt` (`native_world_objects.cpp` reads it as the race loads), its
@@ -6089,6 +6237,17 @@ mirrored race turns them over.
 - `object <name> <x> <y> <z> <yaw> <scale> <far> <fog>`: drawn out to `far`, its haze never over `fog`.
 - `break <name> ... <half x> <half z> <high> <keep>`: a box; a car that hits it plays `<name>_fall.nfm`
   and keeps `keep` of its speed. It stands again after 40 s, with the player 260 m away.
+- `glow <name> <x> <y> <z> <yaw> <scale> <far> <fog>`: a model of light alone, from dusk to dawn.
+- `glow <name> ... <far> <fog>`: light alone (a model of kind 2), added over the drawn world at night and at 06:00.
+  Raceway #3's tunnels (`tunnel_lamps` in `tools/desert_props.py`): the lamps (`lamp_shape`, round black
+  projectors on a stem from the rock, an `object`) with their glass lit, and the tunnel's own corners
+  again 5 cm nearer, with the rock's and the road's own pictures in the lamps' colour, as strong as the lamps make them.
+  Cut each quad along the diagonal the game cuts it (`polygon`'s first to third corner): along the other one the light
+  goes behind the rock in the middle of a quad and leaves a dark patch. A model's picture must be square.
+- Rock art on Raceway #3's tunnel walls: `tools/rock_art.py` draws the figures and cuts them into the rock's own picture (the
+  shadows of the cut are in it); `art_sheets` and `art_panel` in `desert_props.py` put a 12 m panel on a wall every 72 m, as an
+  `object` 3 cm off the rock with only the figures opaque, and a `glow` of the same picture for the lamps' light. It costs no
+  texture blocks of the track. `python3 tools/rock_art.py DIR` writes the panels to look at.
 - `torch <x> <y> <z> <size>`: a flame.
 - `mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>`: fog on a valley's floor, four at most. On a
   track with any, the haze stops at `FAR_FOG` (`NFS_MIST_GLSL`), or no valley would show through it.
@@ -7167,6 +7326,7 @@ the next time the game starts.
 | `NFS_PAINT` | `gloss` | The cars' paint, every car's: `gloss` (the game's lacquer, shaped by `NFS_CAR_SHINE`), `chrome`, `matte`, `iridescent`, `candy` or `pearl` (The cars' paint). |
 | `NFS_IMPORTED_TRACK` | (none) | The imported track last chosen on the Location list, by its folder (`trk011`); written by the menus (Tracks past the nine: imported add-on tracks). |
 | `NFS_CAR_SHINE` | `1` | How much the cars' reflection is shaped by how the body faces the view -- sharper highlights, stronger towards the edges -- 0 to 1; `0` the game's own (The cars' paint). |
+| `NFS_MENU_SMOOTH` | on | The menus, their car and track map drawn at the window's size with smoothed edges, at most 1200 lines; a number (480 or more) for another most, `0`/`off` for the game's 640x480 stretched (The menus' edges). |
 | `NFS_TEXTURE_SHARP` | on | `0`: textures seen larger than they are drawn bilinear, as the GPU does, instead of Catmull-Rom. |
 | `NFS_HEADLIGHT_REACH`, `NFS_HEADLIGHT_WIDTH` | `2`, `1.4` | How far the headlights' patch on the road reaches and how wide it is, against the original's (0.25 to 4; `1` and `1` are the original). |
 | `NFS_SOFT_EFFECTS` | on | `0`: the headlights' pool, the wet road's light streaks and the cars' shadows as the game draws them, hard-edged. |

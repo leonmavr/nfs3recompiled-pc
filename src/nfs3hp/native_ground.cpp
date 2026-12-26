@@ -19,11 +19,13 @@
  *     node <n> <x>              the n-th node of the road, unmirrored: which way round the world lies
  *     lake <level> <x> <z> ...  open water: its height and its shore, a closed line
  *     box <x y z> <ax az> <bx bz> <half a> <half b> <high>     what stops a car as a box: a house, a tower
+ *     case <the same>           a box in the road's own way, which the opponents steer round (groundCases)
  *     smash <object> board|sign     a sign (by its global number) that breaks to pieces
  *     island <x> <z> ...        what stands between two roads of a split: a closed line, its walls
  *     pit <level> <a> <b> <half> <deep> <speed>     a canyon jumped from node a to node b (either way): the
  *                               lips' height, how far to each side, how deep, and the speed that clears it, m/s
  *     stream <level> <x> <z> ...    shallow water over the road: slippery
+ *     shallows <level> <x> <z> ...  water to drive through beside it: it holds a car back more, but the wheels keep some grip
  *
  * Walls (groundWall, at sub_430350's top).  The game has a car's corner in a wall
  * when the polygon under it is scenery (its surface 14, or 0) -- or when any
@@ -104,12 +106,14 @@ struct Lake
     float level = 0.0f;
     std::vector<float> shore;   // x, z, x, z ...
     float low[2] = {}, high[2] = {};
+    bool shallows = false;
 };
 
 struct Pit
 {
     float level, half, deep, speed;
     x86::reg32 from, to;   // the lips' nodes
+    float aside = 0.0f;    // m: on a split's second road, how far that is to the right of the nodes'
 };
 
 /* A car that has fallen into one. */
@@ -125,7 +129,8 @@ struct Flight
 {
     const Pit* pit = nullptr;
     float v[3] = {}, spin[3] = {};
-    bool off = false;   // over the lip
+    float from[2] = {};   // where its velocity was first taken: how far along, how high
+    bool off = false;     // over the lip
 };
 
 constexpr float kFlightEdge = 4.0f;       // m before the first lip to after the other: the flight is the port's
@@ -146,6 +151,8 @@ struct Bath
 
 std::string s_folder;
 std::vector<Lake> s_lakes, s_streams, s_islands;   // (an island has no level)
+bool s_sea = false;
+float s_seaLevel = 0.0f;
 std::vector<Pit> s_pits;
 Fall s_falls[16];
 Flight s_flights[16];
@@ -163,6 +170,7 @@ Wake s_wakes[8];
 struct Box
 {
     float at[3], a[2], b[2], halfA, halfB, high;
+    bool known;   // to the opponents ("case")
 };
 std::vector<Box> s_boxes;
 std::unordered_map<x86::reg32, bool> s_smash;   // by global number: a board, or a road sign
@@ -194,7 +202,7 @@ void read(const std::string& folder)
     std::fill(std::begin(s_flights), std::end(s_flights), Flight{});
     s_boxes.clear();
     s_smash.clear();
-    s_surfaceWalls = false;
+    s_surfaceWalls = s_sea = false;
     s_nodeX = 0.0f;
     std::fill(std::begin(s_baths), std::end(s_baths), Bath{});
     const std::string path = win32::File::dataDirectory() + folder + "/ground.txt";
@@ -234,13 +242,18 @@ void read(const std::string& folder)
         }
         else if (what == "smash" && !n.empty())
             s_smash[x86::reg32(n[0])] = line.find("board") != std::string::npos;
-        else if (what == "box" && n.size() >= 10)
-            s_boxes.push_back({ { n[0], n[1], n[2] }, { n[3], n[4] }, { n[5], n[6] }, n[7], n[8], n[9] });
+        else if ((what == "box" || what == "case") && n.size() >= 10)
+            s_boxes.push_back({ { n[0], n[1], n[2] }, { n[3], n[4] }, { n[5], n[6] }, n[7], n[8], n[9], what == "case" });
         else if (what == "pit" && n.size() >= 6)
-            s_pits.push_back({ n[0], n[3], n[4], n[5], x86::reg32(n[1]), x86::reg32(n[2]) });
+            s_pits.push_back({ n[0], n[3], n[4], n[5], x86::reg32(n[1]), x86::reg32(n[2]), n.size() > 6 ? n[6] : 0.0f });
+        else if (what == "sea" && !n.empty())
+        {
+            s_sea = true;
+            s_seaLevel = n[0];
+        }
         if (what == "island")
             n.insert(n.begin(), 0.0f);
-        if ((what != "lake" && what != "stream" && what != "island") || n.size() < 7 || n.size() % 2 == 0)
+        if ((what != "lake" && what != "stream" && what != "shallows" && what != "island") || n.size() < 7 || n.size() % 2 == 0)
             continue;
         Lake lake;
         lake.level = n[0];
@@ -254,7 +267,8 @@ void read(const std::string& folder)
                 lake.high[k] = SDL_max(lake.high[k], lake.shore[i]);
             }
         }
-        (what == "lake" ? s_lakes : what == "stream" ? s_streams : s_islands).push_back(std::move(lake));
+        lake.shallows = what == "shallows";
+        (what == "lake" ? s_lakes : what == "island" ? s_islands : s_streams).push_back(std::move(lake));
     }
     SDL_Log("[GROUND] %s: %zu lakes, %zu boxes, %zu signs that break, %zu islands, %zu jumps, %zu streams%s", path.c_str(), s_lakes.size(), s_boxes.size(), s_smash.size(),
             s_islands.size(), s_pits.size(), s_streams.size(),
@@ -321,7 +335,7 @@ Leap leapOf(win32::WinApplication* app, const Pit& pit, float x, float z)
     leap.way[0] = dx / leap.length;
     leap.way[1] = dz / leap.length;
     leap.along = (x - ax) * leap.way[0] + (z - az) * leap.way[1];
-    leap.across = (z - az) * leap.way[0] - (x - ax) * leap.way[1];
+    leap.across = (z - az) * leap.way[0] - (x - ax) * leap.way[1] + (s_flipped ? -pit.aside : pit.aside);
     return leap;
 }
 
@@ -348,6 +362,11 @@ bool pitStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sre
         const bool there = std::fabs(leap.across) < pit.half && !fall.pit;
         if (there && gone > -kFlightEdge - kFlightNote && gone < -kFlightEdge && std::fabs(speed) > kFlightLeast)
         {
+            if (flight.pit != &pit || flight.off)
+            {
+                flight.from[0] = gone;
+                flight.from[1] = value(kCarCentre + 4);
+            }
             flight.pit = &pit;
             flight.off = false;
             for (x86::reg32 k = 0; k < 3; ++k)
@@ -367,7 +386,9 @@ bool pitStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sre
                     const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes);
                     const auto high = [&](x86::reg32 node) { return float(x86::sreg32(app->getMemory<x86::reg32>(nodes + (node + count) % count * kNodeSize + 4))) / 65536.0f; };
                     const float step = leap.length / float(SDL_max(1, x86::sreg32(pit.to) - x86::sreg32(pit.from)));
-                    const float rise = (speed > 0.0f ? high(pit.from) - high(pit.from - 1) : high(pit.to) - high(pit.to + 1)) / step;
+                    // A split's second road is not the nodes': there it is how steeply the car itself came up.
+                    const float rise = pit.aside != 0.0f ? (value(kCarCentre + 4) - flight.from[1]) / SDL_max(gone - flight.from[0], 1.0f)
+                                                         : (speed > 0.0f ? high(pit.from) - high(pit.from - 1) : high(pit.to) - high(pit.to + 1)) / step;
                     flight.v[1] = SDL_max(flight.v[1], SDL_clamp(rise, 0.0f, 0.3f) * std::fabs(speed));
                 }
                 static const bool traced = SDL_getenv("NFS_JUMP_TRACE") != nullptr;
@@ -580,6 +601,13 @@ bool streamUnder(win32::WinApplication* app, x86::reg32 car)
     return streamOf(app, car) != nullptr;
 }
 
+/* ... and whether that is water it drives through, not a stream over the road. */
+bool shallowsUnder(win32::WinApplication* app, x86::reg32 car)
+{
+    const Lake* stream = streamOf(app, car);
+    return stream && stream->shallows;
+}
+
 /* The speed an opponent at `node` must have for a jump ahead of it, or 0 (native_ai_brain.cpp). */
 float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node)
 {
@@ -588,6 +616,8 @@ float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node)
     const bool backwards = app->getMemory<x86::reg32>(0x6fd4c0) != 0;
     for (const Pit& pit : s_pits)
     {
+        if (pit.aside != 0.0f)   // a short cut's: the opponents' road goes round it
+            continue;
         const x86::sreg32 left = ((backwards ? node - x86::sreg32(pit.to) : x86::sreg32(pit.from) - node) % count + count) % count;
         if (left <= 28 || left >= count - 8)
             return pit.speed * 1.12f;
@@ -640,7 +670,14 @@ bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
  * wall's way out is then from the corner to the car's middle: against its way.  A car
  * sliding along was stopped and turned round by it.
  * `at`: the corner; `out`: the way back to the road, level; `deep`: how far past the
- * line it is, under 0 inside it.  False on a track without them. */
+ * line it is, under 0 inside it.  False on a track without them.
+ *
+ * Where the nearest place of the edge is a corner of it, two pieces are as near, and only the
+ * one that faces the place more squarely says which side of the wall it is on: the other's line,
+ * run on past its end, can cross the road.  Raceway #2's edge steps 27 m in at node 1532 (the
+ * lake's shore ends), and that step's line was a wall nobody saw across the road (2026-12-26). */
+constexpr float kSameCorner = 1e-3f;   // of the square of the distance: two pieces this alike meet at the place's nearest corner
+
 bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], float out[2], float& deep)
 {
     if (!s_surfaceWalls)
@@ -670,9 +707,9 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
             continue;
         const float t = SDL_clamp(((at[0] - ax) * dx + (at[2] - az) * dz) / length2, 0.0f, 1.0f);
         const float ox = at[0] - ax - dx * t, oz = at[2] - az - dz * t, off = ox * ox + oz * oz;
-        if (off >= best)
+        const float alike = kSameCorner * (1.0f + off);
+        if (off >= best + alike)
             continue;
-        best = off;
         float nx = -dz, nz = dx;
         if (nx * (a.x - ax) + nz * (a.z - az) < 0.0f)
         {
@@ -680,9 +717,15 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
             nz = -nz;
         }
         const float length = std::sqrt(length2);
-        out[0] = nx / length;
-        out[1] = nz / length;
-        deep = -((at[0] - ax) * out[0] + (at[2] - az) * out[1]);
+        nx /= length;
+        nz /= length;
+        const float past = -((at[0] - ax) * nx + (at[2] - az) * nz);
+        if (off > best - alike && std::fabs(past) <= std::fabs(deep))
+            continue;   // the same corner, seen more from its side
+        best = SDL_min(best, off);
+        out[0] = nx;
+        out[1] = nz;
+        deep = past;
     }
     // The rock between two roads, where that is nearer: out of it, whichever side of it the corner is.
     const float x = s_flipped ? -at[0] : at[0], z = at[2];
@@ -789,38 +832,70 @@ bool groundHold(win32::WinApplication* app, x86::reg32 car, float corner_[3], fl
     return true;
 }
 
+/* The node a box is nearest to. */
+x86::reg32 boxNode(win32::WinApplication* app, const Box& box)
+{
+    const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes), count = app->getMemory<x86::reg32>(kNodeCount);
+    const float x = (s_flipped ? -1.0f : 1.0f) * box.at[0];
+    x86::reg32 nearest = 0;
+    float best = 1e18f;
+    for (x86::reg32 k = 0; k < count; ++k)
+    {
+        const float dx = float(x86::sreg32(app->getMemory<x86::reg32>(nodes + k * kNodeSize))) / 65536.0f - x;
+        const float dz = float(x86::sreg32(app->getMemory<x86::reg32>(nodes + k * kNodeSize + 8))) / 65536.0f - box.at[2];
+        if (dx * dx + dz * dz < best)
+        {
+            best = dx * dx + dz * dz;
+            nearest = k;
+        }
+    }
+    return nearest;
+}
+
+/* A box's corner (i, j: -1 or 1 along its two ways), `up` over its foot. */
+std::array<float, 3> boxCorner(const Box& box, float i, float j, float up)
+{
+    const float way = s_flipped ? -1.0f : 1.0f;
+    return { way * (box.at[0] + box.a[0] * box.halfA * i + box.b[0] * box.halfB * j), box.at[1] + up,
+             box.at[2] + box.a[1] * box.halfA * i + box.b[1] * box.halfB * j };
+}
+
+constexpr float kRound[5][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
+
 /* The boxes nearest to node numbers first to last: each one's four walls, their corners. */
 void groundBoxes(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& walls)
 {
     known(app);
-    const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes), count = app->getMemory<x86::reg32>(kNodeCount);
-    const float way = s_flipped ? -1.0f : 1.0f;
     for (const Box& box : s_boxes)
     {
-        const float x = way * box.at[0];
-        x86::reg32 nearest = 0;
-        float best = 1e18f;
-        for (x86::reg32 k = 0; k < count; ++k)
-        {
-            const float dx = float(x86::sreg32(app->getMemory<x86::reg32>(nodes + k * kNodeSize))) / 65536.0f - x;
-            const float dz = float(x86::sreg32(app->getMemory<x86::reg32>(nodes + k * kNodeSize + 8))) / 65536.0f - box.at[2];
-            if (dx * dx + dz * dz < best)
-            {
-                best = dx * dx + dz * dz;
-                nearest = k;
-            }
-        }
+        const x86::reg32 nearest = boxNode(app, box);
         if (nearest < first || nearest > last)
             continue;
-        const auto corner = [&](float i, float j, float up) {
-            return std::array<float, 3>{ x + way * (box.a[0] * box.halfA * i + box.b[0] * box.halfB * j), box.at[1] + up,
-                                         box.at[2] + box.a[1] * box.halfA * i + box.b[1] * box.halfB * j };
-        };
-        const float round[5][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 } };
         for (int k = 0; k < 4; ++k)
-            walls.push_back({ corner(round[k][0], round[k][1], -1.0f), corner(round[k + 1][0], round[k + 1][1], -1.0f),
-                              corner(round[k + 1][0], round[k + 1][1], box.high), corner(round[k][0], round[k][1], box.high) });
+            walls.push_back({ boxCorner(box, kRound[k][0], kRound[k][1], -1.0f), boxCorner(box, kRound[k + 1][0], kRound[k + 1][1], -1.0f),
+                              boxCorner(box, kRound[k + 1][0], kRound[k + 1][1], box.high), boxCorner(box, kRound[k][0], kRound[k][1], box.high) });
     }
+}
+
+/* Of those the ones the opponents are to steer round: each one's foot, its four corners. */
+void groundCases(win32::WinApplication* app, x86::reg32 first, x86::reg32 last, std::vector<std::array<std::array<float, 3>, 4>>& feet)
+{
+    known(app);
+    for (const Box& box : s_boxes)
+    {
+        if (!box.known)
+            continue;
+        const x86::reg32 nearest = boxNode(app, box);
+        if (nearest >= first && nearest <= last)
+            feet.push_back({ boxCorner(box, -1, -1, 0.0f), boxCorner(box, 1, -1, 0.0f), boxCorner(box, 1, 1, 0.0f), boxCorner(box, -1, 1, 0.0f) });
+    }
+}
+
+/* Whether the race's track has any of those. */
+bool groundCased(win32::WinApplication* app)
+{
+    known(app);
+    return std::any_of(s_boxes.begin(), s_boxes.end(), [](const Box& box) { return box.known; });
 }
 
 /* Whether what stands at a place is this file's own to stop a car: a jump's canyon (pitStep), a split's rock
@@ -835,6 +910,14 @@ bool groundKeeps(win32::WinApplication* app, float x, float z)
             return true;
     }
     return insideOf(s_islands, x, z) != nullptr;
+}
+
+/* Whether the race's track stands in the open sea, and at what height that is (ground.txt's "sea"). */
+bool trackSea(win32::WinApplication* app, float& level)
+{
+    known(app);
+    level = s_seaLevel;
+    return s_sea;
 }
 
 /* Whether the race's world is mirrored: x the other way round from the track as made (props.txt's places). */

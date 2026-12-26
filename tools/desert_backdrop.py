@@ -70,6 +70,10 @@ def inside(x, z, ring):
 
 
 class Backdrop:
+    far, drawn = 1250, "1500 .52"   # how far an eye looks for it; props.txt's: how far it is drawn, the most the haze takes of it
+
+    games = 415                      # metres: nearer than this the game draws its own land
+
     def __init__(self, track, spec):
         self.track, self.spec = track, spec
         self.cell = c = spec.get("cell", 4.0)
@@ -199,7 +203,7 @@ class Backdrop:
         top = np.where(self.known, np.maximum(self.game, self.h), self.h)
         nz, nx = top.shape
         ang = np.radians(np.arange(0, 360, .45))
-        dist = np.arange(c, 1250, c * .9)
+        dist = np.arange(c, self.far, c * .9)
         seen = np.zeros(top.shape, bool)
         s = np.arange(0, rd.n, 4)
         eyes = [(rd.pos[k], EYE) for k in s if not rd.in_tunnel[k]] + [(rd.pos[k] + sg * rd.flat[k] * (rd.out[i][k] + self.track.land.strip[i][k] - 2), 2.6)
@@ -215,7 +219,7 @@ class Backdrop:
             rise = (y - p[1] - up) / dist
             most = np.maximum.accumulate(rise, 1)
             hit = ok & (rise >= most - 2.5 / dist)
-            hit &= ~self.known[np.clip(j, 0, nz - 1), np.clip(i, 0, nx - 1)] | (dist > 415)[None]
+            hit &= ~self.known[np.clip(j, 0, nz - 1), np.clip(i, 0, nx - 1)] | (dist > self.games)[None]
             seen[j[hit], i[hit]] = True
         return ndimage.binary_dilation(seen, iterations=3)
 
@@ -267,7 +271,7 @@ class Backdrop:
                 v = np.concatenate([p - foot, nn.reshape(-1, 3)[used][:, [0, 2]], shade.reshape(-1, 1)[used]], 1)
                 file = f"{name}_{len(lines)}"
                 write_model(folder / f"{file}.nfm", v, t.reshape(-1, 3), pictures, land=True)
-                lines.append(f"object {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 1500 .52")
+                lines.append(f"object {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 {self.drawn}")
                 total += len(t.reshape(-1, 3))
         say(f"[LAND] {name}: {len(lines)} models, {total} triangles; heights {self.h.min():.0f} to {self.h.max():.0f} m")
         return lines

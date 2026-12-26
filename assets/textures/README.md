@@ -17,6 +17,7 @@ Poly Haven (polyhaven.com), CC0 -- public domain, no attribution required:
 - concrete_wall_008_diff_2k.jpg -- https://polyhaven.com/a/concrete_wall_008 (Raceway #3's arched bridge)
 - pine_tree_01_twig_diff, _twig_alpha, _bark_diff (2k) -- https://polyhaven.com/a/pine_tree_01 (the needles and bark of Raceway #3's pines, tools/make_pines.py)
 - wood_planks_diff_2k.jpg -- https://polyhaven.com/a/wood_planks (the grain of Hometown's tunnel planks)
+- clay_roof_tiles_02 -- https://polyhaven.com/a/clay_roof_tiles_02, white_rough_plaster -- https://polyhaven.com/a/white_rough_plaster, cobblestone_square -- https://polyhaven.com/a/cobblestone_square, rusty_metal_04 -- https://polyhaven.com/a/rusty_metal_04 (diff, 2k: Raceway #5's villas, the fountain's square and the bridge's old paint, tools/make_port_city_textures.py)
 
 `pine_*_card.png` and `arch_bridge_card.png` are pictures of the port's own models (tools/make_pines.py,
 tools/make_arch_bridge.py): what the game's own card shows where the model is too far off.

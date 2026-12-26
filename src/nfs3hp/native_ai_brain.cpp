@@ -27,6 +27,7 @@ struct HardObject
     int points;
 };
 int hardObjects(win32::WinApplication* app, x86::reg32 block, HardObject* out, int max);
+bool groundCased(win32::WinApplication* app);   // native_ground.cpp: whether cases stand in the road (Raceway #5)
 
 /* Defined in native_ai.cpp */
 float aiNitroBurn(x86::reg32 car);
@@ -297,7 +298,9 @@ struct TrackNode
     float optCurv;          // multi-scale curvature (1/m) along the optimized line
     float rawCurv;          // raw centerline curvature (1/m)
     float crest;            // vertical crest severity (0..1)
+    float swerve = 1e9f;    // m/s: the most from which the line can still change sides between two things in the road
     bool hasSplit;
+    bool hasObject = false; // something stands in the road here
     std::vector<Interval> staticBlocks;  // blocked lateral intervals (obstacles + road gaps)
     std::vector<Interval> freeGaps;      // drivable free gaps inside [-safeLeft, +safeRight]
 };
@@ -309,6 +312,7 @@ struct TrackMap
     x86::sreg32 nodeCount = 0;
     x86::reg32 trackId = 0;
     bool backward = false;
+    bool cased = false;             // cases stand in the road (ground.txt): the opponents weave through them
     int dir = 1;                    // +1 forward, -1 backward
     float rightSign = 1.0f;         // sign relating (-tz, tx) to +lateral (car+0x7b8)
     bool rightSignVerified = false;
@@ -489,6 +493,7 @@ void buildTrackMap(win32::WinApplication* app, x86::reg32 sampleCar)
     s_track.trackId = trackId;
     s_track.backward = backward;
     s_track.dir = backward ? -1 : 1;
+    s_track.cased = groundCased(app);
     // Determine initial handedness from sampleCar if available:
     // In XZ, car forward = (fx, fz), car right = (rx, rz).
     // If right == (-fz, fx), cross = fx*rz - fz*rx = +1; if right == (fz, -fx), cross = -1.
@@ -714,6 +719,7 @@ void buildTrackMap(win32::WinApplication* app, x86::reg32 sampleCar)
                     if (ivHi < -tn.safeLeft - 0.5f || ivLo > tn.safeRight + 0.5f)
                         continue;
                     tn.staticBlocks.push_back({ ivLo, ivHi });
+                    tn.hasObject = true;
                     ++totalObstaclesProjected;
                 }
             }
@@ -843,9 +849,57 @@ void buildTrackMap(win32::WinApplication* app, x86::reg32 sampleCar)
     for (int i = 0; i < n; ++i)
         s_track.nodes[size_t(i)].optCurv = smoothCurv[size_t(i)];
 
+    // Pass 8: one thing in the road passed on one side and the next on the other (the cases in Raceway #5's warehouse): how
+    // fast that can be done.  The line's curvature is taken over too long a stretch to say so.
+    constexpr float kSwerveGrip = 8.0f, kSwerveLeast = 0.5f, kSwerveCar = 5.0f;   // m/s2 across; m the lane moves at least; a car's length
+    auto laneAt = [&](const TrackNode& tn) {
+        Interval lane{ tn.optLat, tn.optLat };
+        float nearest = 1e18f;
+        for (const Interval& g : tn.freeGaps)
+        {
+            const float off = SDL_max(0.0f, SDL_max(g.lo - tn.optLat, tn.optLat - g.hi));
+            if (off >= nearest || g.hi - g.lo < 1.8f)
+                continue;
+            nearest = off;
+            const float middle = 0.5f * (g.lo + g.hi), play = SDL_max(0.0f, 0.5f * (g.hi - g.lo) - kCarPad);
+            lane = { middle - play, middle + play };
+        }
+        return lane;
+    };
+    for (int i = 0; i < n; ++i)
+    {
+        if (!s_track.cased || !s_track.nodes[size_t(i)].hasObject)
+            continue;
+        const Interval from = laneAt(s_track.nodes[size_t(i)]);
+        float along = s_track.nodes[size_t(i)].segLen;
+        for (int k = 1; k <= 10; ++k)
+        {
+            const int j = s_track.step(i, k);
+            const TrackNode& next = s_track.nodes[size_t(j)];
+            if (next.hasObject)
+            {
+                const Interval to = laneAt(next);
+                const float across = SDL_max(to.lo - from.hi, from.lo - to.hi);
+                if (across > kSwerveLeast)
+                {
+                    const float most = SDL_max(along - kSwerveCar, 4.0f) / (2.0f * std::sqrt(across / kSwerveGrip));
+                    for (int q = -1; q < k; ++q)
+                    {
+                        float& swerve = s_track.nodes[size_t(s_track.step(i, q))].swerve;
+                        swerve = SDL_min(swerve, most);
+                    }
+                }
+            }
+            along += next.segLen;
+        }
+    }
+
     s_track.valid = true;
-    SDL_Log("[BRAIN] built track map for track %u%s: %d nodes, %d obstacle projections",
-            unsigned(trackId), backward ? " (backward)" : "", n, totalObstaclesProjected);
+    int swerves = 0;
+    for (const TrackNode& tn : s_track.nodes)
+        swerves += tn.swerve < 1e8f;
+    SDL_Log("[BRAIN] built track map for track %u%s: %d nodes, %d obstacle projections, %d nodes of swerves",
+            unsigned(trackId), backward ? " (backward)" : "", n, totalObstaclesProjected, swerves);
 }
 
 /* ---------------------------------------------------------------------------
@@ -1185,12 +1239,12 @@ AvoidResult planCorridorLane(win32::WinApplication* app, x86::reg32 car, int sel
         return res;
     }
 
-    auto findBestLane = [&](bool includeCars, float& outLane) -> bool {
+    auto findBestLane = [&](bool includeCars, float& outLane, float within = 1e9f) -> bool {
         std::vector<Interval> bList;
         bList.reserve(size_t(blockCount));
         for (int b = 0; b < blockCount; ++b)
         {
-            if (!includeCars && blocks[b].isCar)
+            if ((!includeCars && blocks[b].isCar) || blocks[b].along > within)
                 continue;
             bList.push_back({ blocks[b].lo, blocks[b].hi });
         }
@@ -1231,6 +1285,11 @@ AvoidResult planCorridorLane(win32::WinApplication* app, x86::reg32 car, int sel
         {
             res.trafficSpeedCap = SDL_min(res.trafficSpeedCap, SDL_min(imminentCap, blockedCap));
             ok = findBestLane(false, chosen);
+            // No lane is free of everything ahead: the way round one thing lies where the next one stands (Raceway #5's
+            // warehouse).  Then of what is nearest, as far on as there still is one; the line through the gaps is `desired`.
+            for (float share : { 0.65f, 0.45f, 0.3f, 0.2f, 0.12f })
+                if (!ok && s_track.cased)
+                    ok = findBestLane(false, chosen, SDL_max(lookDist * share, 9.0f));
             if (!ok)
             {
                 // Last resort: squeeze into the single widest gap of static blocks
@@ -1323,6 +1382,8 @@ float computeTargetSpeed(win32::WinApplication* app, x86::reg32 car, int node, f
             if (vEntry < vBest)
                 vBest = vEntry;
         }
+        if (tn.swerve < vBest)
+            vBest = SDL_min(vBest, std::sqrt(tn.swerve * tn.swerve + 2.0f * brakePlan * SDL_max(0.0f, dist - reactDist)));
         dist += tn.segLen;
     }
 

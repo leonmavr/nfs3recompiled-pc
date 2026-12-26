@@ -19,3 +19,8 @@ src/nfs3hp/native_world_objects.cpp).
   torches and cow skulls, written by tools/build_desert_track.py
   (tools/desert_backdrop.py, tools/desert_props.py) from the photographs in
   assets/textures (Poly Haven, CC0). Built with the track: do not edit by hand.
+
+- raceway_4/: Raceway #4's mountain, bridges, adobe houses, chapel, well, cacti and
+  shrubs, written by tools/build_mexican_track.py (tools/mexican_land.py,
+  tools/mexican_props.py); pictures from the photographs in assets/textures (Poly
+  Haven, CC0) or drawn. Built with the track: do not edit by hand.

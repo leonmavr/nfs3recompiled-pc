@@ -115,6 +115,10 @@ class Tuning:
     drive_turn = 1.5         # its edge moves out or in by this from slice to slice at most: a wall to slide along, not a step
     lake_turn = 2.8          # ... beside a lake
     trunk = 0.9              # a tree's trunk to a car, metres round
+    rail_high = 1.15         # a guard rail's top over the ground, and its foot under it
+    rail_deep = 0.15
+    fence_high = 1.3         # a wooden fence's (the spec's "fences")
+    fence_before = 0.12      # it stands this far before the driven ground's edge
     solid_most = 500         # things that can be hit, the game's table holds 512
 
 
@@ -123,6 +127,7 @@ ROAD_L, ROAD_R, SHOULDER, SHOULDER_BARE = 82, 81, 52, 11
 START_ROAD, START_EDGE = 8, 9
 SNOW, SNOW_SOFT, SNOW_GREY, BANK_BROWN = 128, 129, 130, 131
 RAIL, BRIDGE_RAIL = 78, 58
+RANCH_FENCE = (5, 149)        # another track's: Lost Canyons' two rails on posts, a model by its hash (assets/trees/models.txt)
 CONCRETE, TUNNEL_WALL, TUNNEL_CEIL = 175, 184, 185
 GALLERY_WALL, GALLERY_CEIL = 182, 183
 LAMP = 179
@@ -626,6 +631,12 @@ class Pictures:
         self.entries.append((name, small, small, raw))
         return len(self.entries) - 1
 
+    def borrow(self, track, i):
+        """A picture of another of the game's tracks, texel for texel: the 3D models know it by its hash."""
+        entry = Pictures(track).entries[i]
+        self.entries.append(entry)
+        return len(self.entries) - 1
+
     def rgba(self, i):
         _, w, h, raw = self.entries[i]
         a = np.frombuffer(raw, "<u2").reshape(h, w)
@@ -792,6 +803,7 @@ class Canyon:
         self.own = {}
         for i, (name, (make, side, small)) in enumerate(art.all_pictures().items()):
             self.own[name] = self.pictures.add(f"R2{i:02d}", make, side, small)
+        self.fence = self.pictures.borrow(*RANCH_FENCE) if spec.get("fences") else None
         self.count = spec["blocks"]
 
     def light(self):
@@ -1049,14 +1061,48 @@ class Canyon:
                     if self.cover(b) == 2:
                         continue
                     q = [rd.pos[x] + sign * rd.right[x] * (rd.wall[x] + .25) for x in (s, e)]
-                    i = [add(q[0] + UP * 1.15, .9), add(q[1] + UP * 1.15, .9), add(q[1] - UP * .15, .6), add(q[0] - UP * .15, .6)]
-                    rails += polygon(i, blocks(RAIL, WHOLE, 4), True)
+                    rails += self.rail(*q, add)
+                for q in self.edge_fences(s):
+                    rails += self.rail(*q, add, self.fence, T.fence_high)
             edges = self.dress(b, add)
             if extra_v:
                 v = np.vstack([v, np.array(extra_v)])
                 colour = np.vstack([colour, np.array(extra_c)])
             self.parts.append(dict(v=v, c=colour, levels=levels, meta=meta, lanes=bytes(lanes), rails=bytes(rails), edges=bytes(edges),
                                    width=width, main=9 * width))
+
+    def rail(self, a, z, add, picture=RAIL, high=Tuning.rail_high):
+        """A guard rail or a fence from a to z, two places on the ground."""
+        deep = Tuning.rail_deep
+        i = [add(a + UP * high, .9), add(z + UP * high, .9), add(z - UP * deep, .6), add(a - UP * deep, .6)]
+        return polygon(i, self.texblocks(picture, WHOLE, 4), True)
+
+    def edge_fences(self, s):
+        """The spec's "fences" from slice s to the next: along the edge of the ground a car can drive on (quad_picture's
+        SCENERY starts there), where the land past it looks as if it could be driven on too.  Pairs of places on the ground."""
+        land, n = self.land, self.road.n
+        out = []
+        for spec in self.spec.get("fences", ()):
+            first, last = spec["slices"]
+            if not first <= s < last:
+                continue
+            side = ("left", "right").index(spec["side"])
+            driven, nodes = land.driven[side], land.nodes[side]
+
+            def foot(x, k):                          # on the ground's own mesh: between two of its corners in a slice
+                x %= n
+                back = nodes[x][k - 1] - nodes[x][k]
+                return nodes[x][k] + back * min(1.0, Tuning.fence_before / np.hypot(back[0], back[2]))
+
+            k = min(driven[s], driven[(s + 1) % n])
+            if s > first:                            # the edge steps in or out at a slice: along the slice
+                was = min(driven[(s - 1) % n], driven[s])
+                if was != k:
+                    out.append((foot(s, was), foot(s, k)))
+            a, z = foot(s, k), foot(s + 1, k)
+            parts = max(1, round(float(np.linalg.norm(z - a)) / self.road.step))
+            out += [(a + (z - a) * i / parts, a + (z - a) * (i + 1) / parts) for i in range(parts)]
+        return out
 
     def cover(self, b):
         return self.road.cover[b % self.count]

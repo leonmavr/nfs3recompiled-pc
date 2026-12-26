@@ -6,7 +6,8 @@ import numpy as np
 
 
 def write_model(path, corners, triangles, pictures, land=False, near=None, frames=(), seconds=0.0):
-    """corners: x y z u v shade each (a land's u v: its normal's x and z); near: 1 for a triangle only drawn near by."""
+    """corners: x y z u v shade each (a land's u v: its normal's x and z); near: 1 for a triangle only drawn near by.
+    land: 1 (True) a land, 2 light alone, added over the world (props.txt's "glow"): its shade is how strong."""
     v = np.asarray(corners, "<f4").reshape(-1, 6)
     t = np.asarray(triangles, "<u4").reshape(-1, 3)
     near = np.zeros(len(t), np.uint8) if near is None else np.asarray(near, np.uint8)

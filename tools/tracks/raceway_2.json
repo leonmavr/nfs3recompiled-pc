@@ -42,6 +42,10 @@
   ],
   "_village": "sign: slices before (under 0) and after the start line a name board stands at",
   "village": {"signs": [-34, 10]},
+  "_fences": "wooden fences along the edge of what can be driven on, where a car is stopped by a bank that looks as if it could be climbed: from slice, to slice",
+  "fences": [
+    {"side":"left","slices":[1479,1499]}
+  ],
   "_stretches": "from, to: the doodle point each starts and ends nearest to; left/right: cliff, grey, slope, bank, ledge, meadow, lake, village, verge; a later stretch goes over an earlier one, a side at a time; cover: tunnel, gallery; reach: how far a side runs out, rise: how much higher its ridge, metres",
   "stretches": [
     {"from":[480,440],"to":[355,411],"left":"village","right":"village","low":true},

@@ -1,4 +1,5 @@
 #include <nfs3hp.h>
+#include "native_time_of_day.h"
 #include "native_track_imports.h"
 #include <lib/file.h>
 #include <lib/forcefeedback.h>
@@ -48,6 +49,8 @@
  *     break <name> <x> <y> <z> <yaw> <scale> <half x> <half z> <high> <keep>
  *                                                             a thing of wood: a car that drives into its box goes on with
  *                                                             `keep` of its speed, and it falls to pieces (<name>_fall)
+ *     glow <name> <x> <y> <z> <yaw> <scale> <far> <fog>       light alone (windows lit, what they throw about them), from
+ *                                                             dusk to dawn; the hour does not dim it
  *     torch <x> <y> <z> <size>                                a flame (native_particles.cpp)
  *     mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>     a valley's mist (ThrashRenderer::setMists)
  */
@@ -185,6 +188,8 @@ struct Prop
     bool breaks;
     float halfX, halfZ, high, keep;
     double hitAt;   // seconds; under 0: it stands
+    bool glow = false;
+    float c = 1.0f, s = 0.0f;   // its yaw's
 };
 std::string s_propFolder;
 std::vector<Prop> s_props;
@@ -220,6 +225,8 @@ void readProps(const std::string& folder)
         const char* const rest = line.c_str() + line.find(kind) + kind.size();
         if (kind == "object" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0 });
+        else if (kind == "glow" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
+            s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0, true });
         else if (kind == "break"
                  && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8]) == 10)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], 480.0f, 1.0f, true, n[5], n[6], n[7], n[8], -1.0 });
@@ -230,6 +237,11 @@ void readProps(const std::string& folder)
             s_mists.push_back({ n[0], n[1], n[2], n[3], n[4] * 3.14159265f / 180.0f, n[5], n[6], n[7] });
         else if (kind == "made" && SDL_sscanf(rest, "%f %f %f", &n[0], &n[1], &n[2]) == 3)
             std::copy(n, n + 3, s_made);
+    }
+    for (Prop& p : s_props)
+    {
+        p.c = std::cos(p.yaw * 3.14159265f / 180.0f);
+        p.s = std::sin(p.yaw * 3.14159265f / 180.0f);
     }
     SDL_Log("[OBJECTS] %s/props.txt: %zu things, %zu torches, %zu mists", folder.c_str(), s_props.size(), s_torches.size(), s_mists.size());
 }
@@ -344,14 +356,19 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
         return;
     float light[3];
     hourLight(app, light);
+    const int hour = activeRaceHour(app);
+    const float lamps = isNightHour(hour) ? 1.0f : hour == 6 ? 1.0f : 0.0f;   // 06:00 is a day to the game, and dark blue
     if (newTick && SDL_getenv("NFS_KNOCK_TRACE") && std::fmod(seconds, 10.0) < 0.016)
         SDL_Log("[OBJECTS] the hour's light %.2f %.2f %.2f", double(light[0]), double(light[1]), double(light[2]));
     const x86::reg32 player = app->getMemory<x86::reg32>(kPlayerCar);
+    out.reserve(s_props.size() + 64);
     for (Prop& p : s_props)
     {
+        if (p.glow && lamps <= 0.0f)
+            continue;
         const float at[3] = { p.at[0] * way, p.at[1], p.at[2] };
         // Its own x and z in the world: turned from x towards z by its yaw, and the world's x the other way round if it is.
-        const float c = std::cos(p.yaw * 3.14159265f / 180.0f), s = std::sin(p.yaw * 3.14159265f / 180.0f);
+        const float c = p.c, s = p.s;
         const float px[2] = { c * way, s }, pz[2] = { -s * way, c };
         if (p.breaks && newTick)
         {
@@ -391,7 +408,7 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
         {
             o.at[k] = at[k];
             o.up[k] = k == 1 ? 1.0f : 0.0f;
-            o.light[k] = light[k];
+            o.light[k] = p.glow ? lamps : light[k];
         }
         o.nose[0] = px[0], o.nose[2] = px[1];
         o.across[0] = pz[0], o.across[2] = pz[1];

@@ -84,10 +84,13 @@ template <std::size_t N> void addFeet(const Foot (&feet)[N], win32::glide2x::Sea
 
 }  // namespace
 
+bool trackSea(win32::WinApplication* app, float& level);        // native_ground.cpp
+
 bool seaTrack(win32::WinApplication* app)
 {
+    float level = 0.0f;
     if (!app || tracks::importedChosen())
-        return false;
+        return app && trackSea(app, level);
     const x86::reg32 track = app->getMemory<x86::reg32>(kTrack);
     return track == kAtlantica || track == kAquatica;
 }
@@ -111,13 +114,16 @@ void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
     win32::glide2x::waterWakes(streamWakes(app, wakes), wakes);
     if (!seaTrack(app))
         return;
-    const bool atlantica = app->getMemory<x86::reg32>(kTrack) == kAtlantica;
-    if (!atlantica && pass.eye[1] < kTunnel)
+    float own = 0.0f;
+    const bool added = tracks::importedChosen() && trackSea(app, own);
+    const bool atlantica = !added && app->getMemory<x86::reg32>(kTrack) == kAtlantica;
+    if (!added && !atlantica && pass.eye[1] < kTunnel)
         return;
     for (int k = 0; k < 4; ++k)
         pass.proj[k] = app->getMemory<float>(kProjection + x86::reg32(k) * 4);
-    pass.height = atlantica ? waterline(kAtlanticaShores, pass.eye[0], pass.eye[2])
-                            : waterline(kAquaticaShores, pass.eye[0], pass.eye[2]);
+    pass.height = added ? own
+                : atlantica ? waterline(kAtlanticaShores, pass.eye[0], pass.eye[2])
+                : waterline(kAquaticaShores, pass.eye[0], pass.eye[2]);
     pass.height = std::min(pass.height, pass.eye[1] - kLeastOver);
     const SeaLight light = seaLight(app);
     auto copy = [](const float (&from)[3], float (&to)[3]) { std::copy(from, from + 3, to); };
@@ -130,7 +136,8 @@ void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
     copy(light.horizonSun, pass.horizonSun);
     copy(light.horizonSide, pass.horizonSide);
     copy(light.horizonOpp, pass.horizonOpp);
-    addFeet(kSharedFeet, pass);
+    if (!added)
+        addFeet(kSharedFeet, pass);
     if (atlantica)
         addFeet(kAtlanticaFeet, pass);
     win32::glide2x::drawSea(pass);

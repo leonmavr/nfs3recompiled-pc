@@ -62,6 +62,7 @@ each one does.
 # NFS_TIME_OF_DAY = 12
 # NFS_BACKDROPS = on
 # NFS_AA = smaa
+# NFS_MENU_SMOOTH = on
 # NFS_SHARPEN = 0.5
 # NFS_RENDER_SCALE = 0.85
 # NFS_RENDER_SCALE_AUTO = off

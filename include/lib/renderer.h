@@ -133,6 +133,9 @@ private:
      * the bottom, w, h), before the next swap; once (ThrashRenderer's career
      * layer: a menu's picture is 640 x 480, and lettering in it blurs). */
     std::function<void(int, int, int, int)> m_overWindow;
+    /* The picture to show at the next present in place of m_texture, once; 0
+     * for none (ThrashRenderer's menus, drawn at the window's size). */
+    unsigned int    m_shownTexture = 0;
     float           m_sharpen = 0.0f;
     int             m_blitSharpenUniform = -1;
     unsigned int    m_blitVertexArray;

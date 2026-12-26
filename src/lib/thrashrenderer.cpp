@@ -136,6 +136,7 @@ static const char g_fragmentShader[] =
 "uniform vec2 u_screen;"
 "uniform float u_surface;"
 "uniform bool u_sharpen;"
+"uniform bool u_flat;"        /* a menu's flat picture, larger than it is (markFlat) */
 "uniform float u_carShine;"
 "uniform int u_paint;"        /* NFS_PAINT: 0 the game's gloss, 1 chrome, 2 matte, 3 iridescent, 4 candy, 5 pearl */
 "uniform int u_paintPass;"    /* 1 a car's body, 2 its reflection, 0 anything else */
@@ -153,6 +154,7 @@ static const char g_fragmentShader[] =
 "uniform float u_glass;"      /* a window's glass (the texture pack's glass.txt): how much it shines, 0 none */
 "uniform float u_water;"      /* open water (water.txt and kWaterPictures): how much of it is the port's, 0 the game's picture */
 "uniform int u_waterKind;"    /* water::Kind */
+"uniform int u_waterFloor;"   /* what a stream runs over: 0 stones, 1 desert sand, 2 nothing drawn, what is there shows through */
 "uniform vec3 u_waterEye;"    /* where the eye is in the world, and its axes in the view */
 "uniform vec3 u_waterAxes[3];"
 NFS_MIST_GLSL
@@ -472,6 +474,22 @@ NFS_MIST_GLSL
 "        textureColor = (t00 * wgt.x + t10 * wgt.y + t01 * wgt.z + t11 * wgt.w) / wsum;"
 "    } else if (u_sharpen && v_combine.q > 0.5) {"
 "        textureColor = sharpTexture(uv, gx, gy);"
+"    } else if (u_flat && max(length(gx), length(gy)) * float(textureSize(u_texture, 0).x) < 1.0) {"
+/* A menu's picture or letter larger than it is: bilinear, each texel weighing
+ * by its alpha -- what is cut out is black, and a dark line ran along each cut
+ * -- and none from outside the piece drawn (its corners in v_carPos): the
+ * letters' neighbours in their sheet showed as slivers beside them. */
+"        float size = float(textureSize(u_texture, 0).x);"
+"        vec4 box = floor(v_carPos / (1.25 * v_texCoord.p) * vec4(1.0, 1.0, 1.0, 1.25) * size + 0.5);"
+"        vec2 p = clamp(uv * size - 0.5, box.xy, max(box.zw - 1.0, box.xy));"
+"        vec2 base = floor(p), w = p - base;"
+"        vec2 next = min(base + 1.0, max(box.zw - 1.0, box.xy));"
+"        vec4 t00 = texelFetch(u_texture, ivec2(base), 0), t10 = texelFetch(u_texture, ivec2(next.x, base.y), 0);"
+"        vec4 t01 = texelFetch(u_texture, ivec2(base.x, next.y), 0), t11 = texelFetch(u_texture, ivec2(next), 0);"
+"        vec4 wgt = vec4((1.0 - w.x) * (1.0 - w.y), w.x * (1.0 - w.y), (1.0 - w.x) * w.y, w.x * w.y)"
+"                   * vec4(t00.a, t10.a, t01.a, t11.a);"
+"        float a = wgt.x + wgt.y + wgt.z + wgt.w;"
+"        textureColor = vec4((t00.rgb * wgt.x + t10.rgb * wgt.y + t01.rgb * wgt.z + t11.rgb * wgt.w) / max(a, 1e-4), a);"
 "    } else {"
 "        textureColor = texture(u_texture, uv);"
 "    }"
@@ -707,6 +725,7 @@ NFS_MIST_GLSL
 "            vec3 deep = textureLod(u_texture, uv, 12.0).rgb;"
 "            deep *= mix(1.0, 0.45, smoothstep(0.30, 0.65, dot(deep, vec3(0.299, 0.587, 0.114)))) * v_color.rgb;"   /* a picture pale with foam */
 "            vec3 body = deep * (0.80 + 0.5 * bend.y);"
+"            float seeThrough = 0.0;"
 "            if (u_waterKind == 2) {"
 "                const float kShallows = 0.35, kPools = 1.25;"                 /* metres deep */
 "                const vec3 kTaken = vec3(0.34, 0.13, 0.12);"                 /* by a metre of water: red goes first */
@@ -717,15 +736,28 @@ NFS_MIST_GLSL
 "                vec3 to = bent * (deepness / steepness);"
 "                vec2 onBed = uv + vec2(dot(to, along) / dot(along, along), dot(to, across) / dot(across, across));"
 "                vec2 tiles = vec2(dot(along, along) > 81.0 ? 2.0 : 1.0, dot(across, across) > 81.0 ? 2.0 : 1.0);"
+"                if (u_waterFloor == 1)"      /* by its place in the world: the quads' pictures do not join at half their size */
+"                    deepness = 0.55 + 1.1 * mix(kShallows, kPools, smoothstep(0.25, 0.75, texture(u_waterFlow, inWorld.xz / 64.0).b));"
+"                else if (u_waterFloor == 2) deepness = kShallows;"
 "                vec3 stones = textureGrad(u_waterBed, onBed * tiles, gx * tiles, gy * tiles).rgb;"
-"                float net = min(textureGrad(u_waterBed, onBed * tiles + u_waterTime * vec2(0.031, 0.022), gx * tiles, gy * tiles).a,"
-"                                textureGrad(u_waterBed, onBed * tiles * vec2(1.0, -1.0) + u_waterTime * vec2(-0.027, 0.035) + 0.31, gx * tiles, gy * tiles).a);"
+"                vec2 bedAt = onBed * tiles;"
+"                if (u_waterFloor == 1) bedAt = inWorld.xz / 9.0 + (onBed - uv);"
+"                if (u_waterFloor == 1)"      /* Raceway #4's red sand, in soft patches */
+"                    stones = vec3(0.60, 0.39, 0.27) * (0.72 + 0.22 * texture(u_waterFlow, inWorld.xz / 37.0 + (onBed - uv)).b + 0.20 * texture(u_waterFlow, inWorld.zx / 11.3 + (onBed - uv)).b"
+"                             + 0.20 * texture(u_detailTexture, inWorld.xz / 5.0 + (onBed - uv)).r);"
+"                float net = min(textureGrad(u_waterBed, bedAt + u_waterTime * vec2(0.031, 0.022), gx * tiles, gy * tiles).a,"
+"                                textureGrad(u_waterBed, bedAt * vec2(1.0, -1.0) + u_waterTime * vec2(-0.027, 0.035) + 0.31, gx * tiles, gy * tiles).a);"
 "                stones *= 1.15 + net * (u_waterSun.w > 0.0 ? 1.2 : 0.3) * (1.0 - 0.4 * deepness);"
 "                vec3 left = exp(-kTaken * deepness * (1.0 + 1.0 / steepness));"
 "                body = (stones * left + kOwn * (1.0 - left)) * v_color.rgb;"
 "                body *= 1.0 - 0.45 * cut;"
 "                body = mix(body, kOwn * 1.2 * v_color.rgb, clamp(calm * 0.8, 0.0, 0.6));"
 "                fresnel *= 0.85 * (1.0 - 0.7 * cut);"
+"                if (u_waterFloor == 2) {"      /* the road itself under it: wet, so darker, and the light's net on it */
+"                    const float kWet = 0.30;"
+"                    body = (kOwn * 0.55 + vec3(0.30, 0.34, 0.32) * net * (u_waterSun.w > 0.0 ? 0.9 : 0.2)) * v_color.rgb;"
+"                    seeThrough = (1.0 - fresnel) * (1.0 - kWet - 0.12 * net) * (1.0 - 0.6 * calm);"
+"                }"
 "            }"
 "            vec3 water = mix(body, mirror * vec3(0.90, 0.95, 0.98), fresnel);"
 "            float glint = pow(max(dot(ray, u_waterSun.xyz), 0.0), 220.0) * u_waterSun.w;"
@@ -734,6 +766,13 @@ NFS_MIST_GLSL
 "            if (froth > 0.01) {"
 "                float bubbles = 0.5 * texture(u_waterFlow, inWorld.xz / 3.1).g + 0.5 * texture(u_waterFlow, inWorld.xz / 1.3 + 0.3).g;"
 "                water = mix(water, vec3(0.90, 0.95, 0.97) * v_color.rgb, 0.72 * smoothstep(0.02, 0.55, froth) * smoothstep(0.50 - 0.42 * froth, 0.90 - 0.42 * froth, bubbles + 0.12));"
+"            }"
+"            if (seeThrough > 0.0) {"
+"                vec3 over = body * max(1.0 - fresnel - seeThrough, 0.0) + mirror * vec3(0.90, 0.95, 0.98) * fresnel;"
+"                float foam = clamp(max(crest * 1.3, froth) + glint, 0.0, 1.0);"
+"                float solid = max(mix(1.0 - seeThrough, 1.0, foam), 0.01);"
+"                water = mix(over / max(1.0 - seeThrough, 0.01), water, foam);"
+"                color.a = mix(color.a, solid * v_color.a, min(u_water, 1.0));"
 "            }"
 "            color.rgb = mix(color.rgb, water, min(u_water, 1.0));"
 "        }"
@@ -1101,6 +1140,7 @@ static const char g_modelVertexShader[] =
 "    return u_fogTable[lo] + (u_fogTable[lo + 1] - u_fogTable[lo]) * t;"
 "}"
 "uniform bool u_land;"
+"uniform float u_flow;"
 "void main()"
 "{"
 "    vec3 P = a_footDepth.xyz + a_pos.x * a_axisXDepth.xyz + a_pos.y * a_axisY + a_pos.z * a_axisZ.xyz;"
@@ -1115,7 +1155,7 @@ static const char g_modelVertexShader[] =
 "    float clipY = (2.0 / u_frameSize.y) * (u_viewProj.y * P.y + u_viewProj.w * z) - z;"
 "    float clipZ = ((2.0 / 65536.0) * dSum - 1.0) * z - (2.0 / 65536.0) * d1;"
 "    gl_Position = vec4(clipX, clipY, clipZ, z);"
-"    v_uv = a_uv;"
+"    v_uv = a_uv - vec2(0.0, max(u_flow, 0.0));"
 "    v_lamp = step(1.5, a_shade);"
 "    v_color = vec4(min(a_instColor.rgb * mix(a_shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
 /* A track's land has the baked light of the road beside it: from the desert's violet shade to its warm sun
@@ -1134,6 +1174,7 @@ static const char g_modelFragmentShader[] =
 "uniform vec3 u_eye;"
 "uniform vec3 u_axes[3];"
 "uniform bool u_land;"
+"uniform bool u_glow;"
 "uniform sampler2D u_ground;"
 NFS_MIST_GLSL
 "in float v_lamp;"
@@ -1202,6 +1243,11 @@ NFS_MIST_GLSL
 "        textureColor = vec4(mix(ground, rock, steep) * (1.0 + broad * 0.8), 1.0);"
 "    } else"
 "        textureColor = texture(u_texture, v_uv);"
+/* Light on what is there (a lit window, and what it throws on its wall and the ground): added, the haze only takes of it. */
+"    if (u_glow) {"
+"        o_color = vec4(textureColor.rgb, textureColor.a * v_color.r * (1.0 - clamp(min(v_fog, v_fogMost), 0.0, 1.0)));"
+"        return;"
+"    }"
 "    vec4 color = vec4(mix(v_color.rgb, vec3(1.0), v_lamp) * textureColor.rgb, textureColor.a);"
 "    if (color.a <= u_alphaRef) discard;"
 "    float oow = gl_FragCoord.w;"
@@ -1498,7 +1544,8 @@ static const char g_backdropFragmentShader[] =
 /* Open water (g_fragmentShader's u_water). */
 namespace water
 {
-enum Kind : int { None = 0, Lake = 1, Stream = 2, Fall = 3, TallFall = 4, Submerged = 5, WholeFall = 6 };
+enum Kind : int { None = 0, Lake = 1, Stream = 2, Fall = 3, TallFall = 4, Submerged = 5, WholeFall = 6,
+                  SandStream = 7, ClearStream = 8 };   // streams, over sand and over what is there: u_waterFloor
 constexpr int kBedUnit = 11, kFlowUnit = 12;    // texture units
 constexpr int kKeepFrames = 30;             // the last frame is kept this long after water was last drawn
 constexpr Uint64 kClockWrap = 600;          // seconds
@@ -1756,6 +1803,14 @@ ThrashRenderer::~ThrashRenderer()
         for (unsigned int texture : { m_mirrorCopy, m_mirrorDepth, m_soft.texture, m_mirrorSoft.texture, m_sky, m_postCopy, m_bright, m_postDepth, m_snowAtlas, m_leafAtlas, m_leafMask, m_shadowMask, m_blurHalf, m_postSmall, m_aoBlurred, m_lensMap, m_lightPost })
             if (texture)
                 glDeleteTextures(1, &texture);
+        for (unsigned int framebuffer : { m_menuFramebuffer, m_menuResolve })
+            if (framebuffer)
+                glDeleteFramebuffers(1, &framebuffer);
+        for (unsigned int buffer : { m_menuColor, m_menuDepth })
+            if (buffer)
+                glDeleteRenderbuffers(1, &buffer);
+        if (m_menuTexture)
+            glDeleteTextures(1, &m_menuTexture);
         for (unsigned int texture : { m_smaaArea, m_smaaSearch, m_smaaEdges, m_smaaWeights, m_smaaResult })
             if (texture)
                 glDeleteTextures(1, &texture);
@@ -1992,6 +2047,14 @@ void ThrashRenderer::initGl()
             m_paint = 5;
     }
     m_paintWanted = m_paint;
+    /* The menus at the window's size, but at most so many lines (NFS_MENU_SMOOTH:
+     * on is 1200, or a number; 0 or off for the game's 480).  On an Intel UHD the
+     * car screen's frame took 12 ms at 1600 x 1200 and 23 at 2304 x 1728, of the
+     * 25 there are at 40 frames a second (2026-12-26). */
+    const char* menus = SDL_getenv("NFS_MENU_SMOOTH");
+    const int menuLines = menus && *menus ? SDL_atoi(menus) : 1;
+    const bool menusOff = menus && (SDL_strcasecmp(menus, "off") == 0 || SDL_strcmp(menus, "0") == 0);
+    m_menuLines = menusOff ? 0 : menuLines >= 480 ? menuLines : 1200;
     const char* sharp = SDL_getenv("NFS_TEXTURE_SHARP");
     m_sharpen = !(sharp && SDL_strcmp(sharp, "0") == 0);
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -2019,6 +2082,7 @@ void ThrashRenderer::initGl()
     glUniform1f(m_locations.glass, 0.0f);
     glUniform1f(m_locations.water, 0.0f);
     glUniform1i(m_locations.waterKind, water::None);
+    glUniform1i(m_locations.waterFloor, 0);
     glUniform1i(m_locations.waterBed, water::kBedUnit);
     glUniform1i(m_locations.waterFlow, water::kFlowUnit);
     glUniform1f(m_locations.detailScale, 8.0f);
@@ -2153,6 +2217,7 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.screen = glGetUniformLocation(m_program, "u_screen");
     m_locations.surface = glGetUniformLocation(m_program, "u_surface");
     m_locations.sharpen = glGetUniformLocation(m_program, "u_sharpen");
+    m_locations.flat = glGetUniformLocation(m_program, "u_flat");
     m_locations.carShine = glGetUniformLocation(m_program, "u_carShine");
     m_locations.paint = glGetUniformLocation(m_program, "u_paint");
     m_locations.paintPass = glGetUniformLocation(m_program, "u_paintPass");
@@ -2178,6 +2243,7 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     m_locations.glass = glGetUniformLocation(m_program, "u_glass");
     m_locations.water = glGetUniformLocation(m_program, "u_water");
     m_locations.waterKind = glGetUniformLocation(m_program, "u_waterKind");
+    m_locations.waterFloor = glGetUniformLocation(m_program, "u_waterFloor");
     m_locations.waterEye = glGetUniformLocation(m_program, "u_waterEye");
     m_locations.mistCount = glGetUniformLocation(m_program, "u_mistCount");
     m_locations.mists = glGetUniformLocation(m_program, "u_mists");
@@ -2638,6 +2704,8 @@ void ThrashRenderer::compileModelShaders()
     m_modelLocations.heightFog = glGetUniformLocation(m_modelProgram, "u_heightFog");
     m_modelLocations.nightLift = glGetUniformLocation(m_modelProgram, "u_nightLift");
     m_modelLocations.land = glGetUniformLocation(m_modelProgram, "u_land");
+    m_modelLocations.glow = glGetUniformLocation(m_modelProgram, "u_glow");
+    m_modelLocations.flow = glGetUniformLocation(m_modelProgram, "u_flow");
     m_modelLocations.ground = glGetUniformLocation(m_modelProgram, "u_ground");
     m_modelLocations.mistCount = glGetUniformLocation(m_modelProgram, "u_mistCount");
     m_modelLocations.mists = glGetUniformLocation(m_modelProgram, "u_mists");
@@ -2696,6 +2764,20 @@ void ThrashRenderer::clearFrame(x86::reg32 color, x86::reg32 clipMinX, x86::reg3
         {
             const float sx = float(m_sceneW) / float(SDL_max(m_renderer->m_width, 1));
             const float sy = float(m_sceneH) / float(SDL_max(m_renderer->m_height, 1));
+            const int x0 = int(std::floor(float(clipMinX) * sx)), y0 = int(std::floor(float(clipMinY) * sy));
+            const int x1 = int(std::ceil(float(clipMaxX) * sx)), y1 = int(std::ceil(float(clipMaxY) * sy));
+            glScissor(x0, y0, x1 - x0, y1 - y0);
+        }
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    }
+    // The menus' own target likewise, while their picture is in it.
+    if (m_menuPicture)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_menuFramebuffer);
+        if (clipMaxX > clipMinX && clipMaxY > clipMinY)
+        {
+            const float sx = float(m_menuW) / float(SDL_max(m_renderer->m_width, 1));
+            const float sy = float(m_menuH) / float(SDL_max(m_renderer->m_height, 1));
             const int x0 = int(std::floor(float(clipMinX) * sx)), y0 = int(std::floor(float(clipMinY) * sy));
             const int x1 = int(std::ceil(float(clipMaxX) * sx)), y1 = int(std::ceil(float(clipMaxY) * sy));
             glScissor(x0, y0, x1 - x0, y1 - y0);
@@ -2895,6 +2977,10 @@ void ThrashRenderer::flush()
      * grain over it came out as a white noise lying on the road at night. */
     batch.surface = !batch.detail && !m_carSurface && m_zTest && !m_chromaKey && m_alphaBlend;
     batch.sharpen = m_zTest && !m_chromaKey;
+    batch.flat = !m_raceView && m_menuLines > 0 && !m_carSurface && m_depthAlways && !m_zBuffer && m_alphaBlend
+                 && !m_chromaKey && !m_wrapS && !m_wrapT;
+    if (batch.flat)
+        markFlat(m_batches.empty() ? 0 : m_batches.back().end, batch.end);
     // The car's reflection: the pass added (alphaBlend off) over its body.
     batch.carShine = m_carSurface && !m_alphaBlend;
     // The player's headlights on the world: the road and its walls (most of
@@ -2907,7 +2993,7 @@ void ThrashRenderer::flush()
     // (The walls under the sea are cards added to it, black where they end: drawPending lays them over it instead.)
     batch.water = !m_carSurface && m_zTest && (m_alphaBlend || m_textureWater == water::Submerged) && m_waterStrength > 0.0f
                       ? m_textureWater : water::None;
-    if (batch.water == water::Lake || batch.water == water::Stream)
+    if (batch.water == water::Lake || batch.water == water::Stream || batch.water >= water::SandStream)
         m_waterDrawn = water::kKeepFrames;
     // A road picture with leaves: its leaves' depth over the lines drawn after it.
     batch.leaves = m_textureLeaves && !m_carSurface && m_zTest && m_zBuffer && m_leafLift > 0.0f;
@@ -3204,6 +3290,10 @@ void ThrashRenderer::renderPending()
     glthread::post(m_renderer, [this, draw]() {
         const Uint64 start = SDL_GetTicksNS();
         drawPending(*draw);
+        /* The world drawn in parts (a picture changed half way): this part's windows are lit with
+         * the last one's, once the HUD begins (runGlows). */
+        if (!m_hudBegun && std::any_of(draw->modelInstances.begin(), draw->modelInstances.end(), [](const QueuedModelInstance& i) { return i.glow; }))
+            m_glowsLeft.push_back(draw);
         giveVertices(draw->vertices);
         glthread::noteSlow("drawPending", SDL_GetTicksNS() - start, draw->batches.size(), draw->vertexCount);
     });
@@ -6408,6 +6498,114 @@ bool ThrashRenderer::ensureLeafMask(int width, int height, unsigned int depthBuf
     return true;
 }
 
+/* The menus drawn at the window's own size, or near it (NFS_MENU_SMOOTH).  The game draws
+ * them, their turning car and track map too, as a picture of 640 x 480, which
+ * was stretched over the window: on 3072 x 1728 each of its pixels a block of
+ * 3.6, every slanted edge a stair.  Its vertices are places on that picture
+ * with their fractions, so they are drawn as they are into a target up to the size
+ * of the window's picture, four samples a pixel (an edge's own smoothing: the
+ * lettering is not touched, as SMAA smeared it).  False: not made, the menus as
+ * the game draws them from then on. */
+bool ThrashRenderer::menuFor(int width, int height)
+{
+    // The window's size as it was last shown; until then the game's own way.
+    const int windowW = m_renderer->m_lastWindowW, windowH = m_renderer->m_lastWindowH;
+    if (windowW <= 0 || windowH <= 0)
+        return false;
+    const float fits = SDL_min(float(windowW) / float(SDL_max(width, 1)), float(windowH) / float(SDL_max(height, 1)));
+    const float scale = SDL_max(1.0f, SDL_min(fits, float(m_menuLines) / float(SDL_max(height, 1))));
+    const int w = int(std::lround(float(width) * scale)), h = int(std::lround(float(height) * scale));
+    if (m_menuFramebuffer && m_menuW == w && m_menuH == h)
+        return true;
+    if (!m_menuFramebuffer)
+    {
+        glGenFramebuffers(1, &m_menuFramebuffer);
+        glGenFramebuffers(1, &m_menuResolve);
+        glGenRenderbuffers(1, &m_menuColor);
+        glGenRenderbuffers(1, &m_menuDepth);
+    }
+    if (m_menuTexture)
+        glDeleteTextures(1, &m_menuTexture);
+    glGenTextures(1, &m_menuTexture);
+    glBindTexture(GL_TEXTURE_2D, m_menuTexture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &most);
+    const GLsizei samples = GLsizei(SDL_min(most, 4));
+    glBindRenderbuffer(GL_RENDERBUFFER, m_menuColor);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, w, h);
+    glBindRenderbuffer(GL_RENDERBUFFER, m_menuDepth);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT16, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_menuResolve);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_menuTexture, 0);
+    const GLenum resolve = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_menuFramebuffer);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, m_menuColor);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, m_menuDepth);
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE || resolve != GL_FRAMEBUFFER_COMPLETE)
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] the menus' target %dx%d is not complete (0x%x, 0x%x): drawn at %dx%d",
+                     w, h, unsigned(status), unsigned(resolve), width, height);
+        m_menuBroken = true;
+        return false;
+    }
+    // Cleared as it is made: the frame's clear came before it was there.
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    m_menuW = w;
+    m_menuH = h;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[GFX] the menus drawn at %dx%d, %d samples", w, h, int(samples));
+    return true;
+}
+
+/* A menu's flat pieces, two triangles each or a fan of more where one is cut
+ * off by the screen's edge: the piece of its picture each shows, into its
+ * corners' carPos (nothing flat has a place on a car), for u_flat. */
+void ThrashRenderer::markFlat(x86::reg32 first, x86::reg32 end)
+{
+    auto same = [](const ThrashVertex& a, const ThrashVertex& b) {
+        return a.x == b.x && a.y == b.y && a.u == b.u && a.v == b.v;
+    };
+    for (x86::reg32 from = first; from + 3 <= end;)
+    {
+        x86::reg32 to = from + 3;
+        for (; to + 3 <= end; to += 3)
+        {
+            // The next triangle is of the same piece while it shares two corners with the one before.
+            int shared = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    shared += same(m_vertices[to + i], m_vertices[to - 3 + j]);
+            if (shared < 2)
+                break;
+        }
+        float box[4] = { 1e9f, 1e9f, -1e9f, -1e9f };
+        for (x86::reg32 i = from; i < to; ++i)
+        {
+            const ThrashVertex& v = m_vertices[i];
+            const float w = v.oow > 0.0f ? 1.0f / (v.oow * 256.0f) : 0.0f;
+            box[0] = SDL_min(box[0], v.u * w);
+            box[1] = SDL_min(box[1], v.v * w);
+            box[2] = SDL_max(box[2], v.u * w);
+            box[3] = SDL_max(box[3], v.v * w);
+        }
+        std::int16_t packed[4];
+        for (int i = 0; i < 4; ++i)
+            packed[i] = std::int16_t(std::lround(std::clamp(box[i], 0.0f, 1.0f) * 32767.0f));
+        for (x86::reg32 i = from; i < to; ++i)
+            std::memcpy(m_vertices[i].carPos, packed, sizeof packed);
+        from = to;
+    }
+}
+
 /* A frame whose world went into the scaled target and never reached its
  * whole-picture pass (which scales it up): blitted up to the frame as it is,
  * so it is never left out. */
@@ -7149,10 +7347,14 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         m_sceneScaled = sceneFor(SDL_max(1, int(std::lround(float(draw.width) * draw.renderScale))),
                                  SDL_max(1, int(std::lround(float(draw.height) * draw.renderScale))));
     bool scaled = m_sceneScaled && !m_postDone;
-    int targetW = scaled ? m_sceneW : int(draw.width), targetH = scaled ? m_sceneH : int(draw.height);
+    m_menuPicture = !draw.race && m_menuLines > 0 && !m_menuBroken && menuFor(int(draw.width), int(draw.height));
+    int targetW = m_menuPicture ? m_menuW : scaled ? m_sceneW : int(draw.width);
+    int targetH = m_menuPicture ? m_menuH : scaled ? m_sceneH : int(draw.height);
     float sx = float(targetW) / float(SDL_max(int(draw.width), 1)), sy = float(targetH) / float(SDL_max(int(draw.height), 1));
     auto bindTarget = [&]() {
-        if (scaled)
+        if (m_menuPicture)
+            glBindFramebuffer(GL_FRAMEBUFFER, m_menuFramebuffer);
+        else if (scaled)
             glBindFramebuffer(GL_FRAMEBUFFER, m_sceneFramebuffer);
         else
         {
@@ -7472,6 +7674,37 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             scissor = false;
         }
     };
+    /* The windows' light (props.txt's "glow"), over the world the groups before it stand in. */
+    auto runGlows = [&]() {
+        const auto lit = [](const QueuedModelInstance& i) { return i.glow; };
+        bool any = false;
+        const auto run = [&](const ThrashDraw& part, std::size_t groups) {
+            for (std::size_t k = 0; k < groups; ++k)
+            {
+                const ModelDrawGroup& group = part.modelGroups[k];
+                const auto from = part.modelInstances.begin() + std::ptrdiff_t(group.instanceOffset);
+                if (std::none_of(from, from + std::ptrdiff_t(group.instanceCount), lit))
+                    continue;
+                drawModelGroup(part, group, targetW, targetH, sx, sy, 0.0f, haze, true);
+                any = true;
+            }
+        };
+        for (const std::shared_ptr<ThrashDraw>& part : m_glowsLeft)
+            run(*part, part->modelGroups.size());
+        run(draw, nextModelGroup);
+        if (!any)
+            return;
+        previous = nullptr;
+        scissor = false;
+        fogTable = -1;
+        leafMaskSet = false;
+        hazeSet = -1.0f;
+        liftSet = 0.0f;
+        vinylAtlasBound = false;
+        vinylLayerCountSet = -1;
+        vinylLayerSetBound = -1;
+        maskBound = 0;
+    };
     auto runModelGroups = [&](x86::reg32 atBatch) {
         while (nextModelGroup < draw.modelGroups.size() && draw.modelGroups[nextModelGroup].afterBatch == atBatch)
         {
@@ -7498,7 +7731,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> one;
             one[std::size_t(here.layer)] = here.overlay;
             glDisable(GL_SCISSOR_TEST);
-            drawOverlays(one, int(draw.width), int(draw.height));
+            drawOverlays(one, m_menuPicture ? m_menuW : int(draw.width), m_menuPicture ? m_menuH : int(draw.height));
             bindTarget();
             previous = nullptr;   // every state set again by the next batch
             scissor = false;
@@ -7620,6 +7853,7 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
                 // not lit by the lamps of this one.
                 if (!m_hudBegun)
                 {
+                    runGlows();
                     m_hudBegun = true;
                     headlight = 0.0f;
                     glUniform1f(m_locations.headlight, 0.0f);
@@ -7701,7 +7935,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             // The mirror's view is another one: it keeps the pictures.
             const bool shown = batch.water && m_waterProjected && (batch.water == water::Lake || !m_hudBegun);
             glUniform1f(m_locations.water, shown ? m_waterStrength : 0.0f);
-            glUniform1i(m_locations.waterKind, batch.water);
+            glUniform1i(m_locations.waterKind, batch.water >= water::SandStream ? int(water::Stream) : batch.water);
+            glUniform1i(m_locations.waterFloor, batch.water == water::SandStream ? 1 : batch.water == water::ClearStream ? 2 : 0);
         }
         if (!previous || batch.carShine != previous->carShine)
             glUniform1f(m_locations.carShine, batch.carShine ? m_carShine : 0.0f);
@@ -7929,6 +8164,8 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
             || batch.decal != previous->decal || batch.car != previous->car || lit != litBefore)
             glUniform1f(m_locations.depthCut, batch.zBuffer && !batch.decal && !lit
                                                   ? (batch.car ? kDepthCutCar : kDepthCutWorld) : 0.0f);
+        if (!previous || batch.flat != previous->flat)
+            glUniform1i(m_locations.flat, batch.flat && m_menuPicture ? 1 : 0);
         if (!previous || batch.chromaKey != previous->chromaKey)
             glUniform1i(m_locations.chromaKey, batch.chromaKey ? 1 : 0);
         if (!previous || batch.chromaKeyColor != previous->chromaKeyColor)
@@ -8060,9 +8297,16 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
 }
 
 void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup& group, int targetW, int targetH,
-                                    float sx, float sy, float headlight, float haze)
+                                    float sx, float sy, float headlight, float haze, bool glow)
 {
     if (!m_modelProgram || group.instanceCount == 0)
+        return;
+    // Its lights are left for when the world is drawn, and drawn alone then.
+    m_glModelSortScratch.clear();
+    for (std::size_t k = 0; k < std::size_t(group.instanceCount); ++k)
+        if (const QueuedModelInstance& inst = draw.modelInstances[std::size_t(group.instanceOffset) + k]; inst.glow == glow)
+            m_glModelSortScratch.push_back(inst);
+    if (m_glModelSortScratch.empty())
         return;
     // Capture sky for haze if a 3D model is the very first world geometry drawn in this frame.
     if (!m_sceneDrawn && !m_skyTaken && haze > 0.0f && group.fogged)
@@ -8130,7 +8374,9 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
             glUniform3f(m_modelLocations.axes[k], draw.waterView[3 + 3 * k], draw.waterView[4 + 3 * k], draw.waterView[5 + 3 * k]);
     }
     glUniform1i(m_modelLocations.land, 0);
-    bool lastLand = false;
+    glUniform1i(m_modelLocations.glow, glow ? 1 : 0);
+    glUniform1f(m_modelLocations.flow, -1.0f);
+    bool lastLand = false, lastFlow = false;
     glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift * draw.nightLiftScale : 0.0f);
 
     glEnable(GL_DEPTH_TEST);
@@ -8139,6 +8385,13 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+    if (glow)
+    {
+        glDepthMask(GL_FALSE);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-1.0f, -4.0f);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindSampler(0, m_samplers[0]);
     if (group.clipMaxX > group.clipMinX && group.clipMaxY > group.clipMinY)
@@ -8153,10 +8406,7 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
         glDisable(GL_SCISSOR_TEST);
     }
 
-    const std::size_t off = std::size_t(group.instanceOffset);
-    const std::size_t cnt = std::size_t(group.instanceCount);
-    m_glModelSortScratch.assign(draw.modelInstances.begin() + std::ptrdiff_t(off),
-                                draw.modelInstances.begin() + std::ptrdiff_t(off + cnt));
+    const std::size_t cnt = m_glModelSortScratch.size();
     std::sort(m_glModelSortScratch.begin(), m_glModelSortScratch.end(),
               [](const QueuedModelInstance& a, const QueuedModelInstance& b) {
                   // A track's land last and the nearest first: it is behind the rest, and dear to shade.
@@ -8208,6 +8458,16 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                     glUniform1i(m_modelLocations.land, lastLand ? 1 : 0);
                     glBindSampler(0, m_samplers[lastLand ? 3 : 0]);   // a land's pictures run on
                 }
+                // Falling water (a track's fountain): seen through, not added, and its picture runs on.
+                if (const bool flow = first.flow >= 0.0f; flow || lastFlow)
+                {
+                    lastFlow = flow;
+                    glUniform1i(m_modelLocations.glow, flow ? 0 : 1);
+                    glUniform1f(m_modelLocations.flow, first.flow);
+                    glUniform1f(m_modelLocations.alphaRef, flow ? 0.02f : 0.5f);
+                    glBindSampler(0, m_samplers[flow ? 3 : 0]);
+                    glBlendFuncSeparate(GL_SRC_ALPHA, flow ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ZERO, GL_ONE);
+                }
                 if (first.land)
                 {
                     glActiveTexture(GL_TEXTURE2);
@@ -8245,8 +8505,13 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
         glBindTexture(GL_TEXTURE_2D, m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH ? m_reflection : 0);
         glActiveTexture(GL_TEXTURE0);
     }
-    if (lastLand)
+    if (lastLand || lastFlow)
         glBindSampler(0, m_samplers[0]);
+    if (glow)
+    {
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0.0f, 0.0f);
+    }
 
     glBindVertexArray(m_vertexArray);
     glUseProgram(m_program);
@@ -8442,8 +8707,9 @@ void ThrashRenderer::drawOverlays(const std::array<std::shared_ptr<const Overlay
     }
     else
     {
-        glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_menuPicture ? m_menuFramebuffer : m_framebuffer);
+        if (!m_menuPicture)
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_renderer->m_texture, 0);
         glViewport(0, 0, width, height);
     }
     glDisable(GL_DEPTH_TEST);
@@ -8763,8 +9029,17 @@ void ThrashRenderer::swap()
         // Over the HUD, after the reflection was taken of the frame without it.
         gputimer::mark("HUD");
         if (m_sceneDrawn || overlays[OverlayMenu])
-            drawOverlays(overlays, frameW, frameH);
+            drawOverlays(overlays, m_menuPicture ? m_menuW : frameW, m_menuPicture ? m_menuH : frameH);
         gputimer::mark("overlays");
+        if (m_menuPicture)
+        {
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, m_menuFramebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_menuResolve);
+            glBlitFramebuffer(0, 0, m_menuW, m_menuH, 0, 0, m_menuW, m_menuH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            m_renderer->m_shownTexture = m_menuTexture;
+            gputimer::mark("menu");
+        }
         m_gpuFrameBegun = false;
         /* NFS_FRAME_DUMP: NFS_FRAME_DUMP_COUNT race frames in a row (90, three
          * seconds) from the NFS_FRAME_DUMP_AT'th (600: past the countdown, the
@@ -8796,6 +9071,7 @@ void ThrashRenderer::swap()
         m_roadDrawn = false;
         s_gpu.frameStart = 0;   // NFS_PERF_TRACE: a frame with no pass times nothing
         m_traceKinds.clear();
+        m_glowsLeft.clear();
         m_traceDraws = 0;
         m_sceneDrawn = false;
         m_skyTaken = false;
@@ -8813,6 +9089,26 @@ void ThrashRenderer::swap()
     });
     m_renderer->present();
     m_vertexCount = 0;
+}
+
+/* The picture is still whole in the renderer's texture until the next frame is
+ * drawn; the overlay goes on the window alone, so none of it stays there. */
+void ThrashRenderer::presentHeld(std::shared_ptr<const Overlay> overlay, int layer)
+{
+    if (layer < 0 || layer >= OverlayLayerCount)
+        return;
+    glthread::post(m_renderer, [this, overlay, layer]() {
+        glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        m_renderer->m_sharpen = m_sharpenAmount;   // as a race's frame has it (swap)
+        m_renderer->m_overWindow = [this, overlay, layer](int x, int y, int w, int h) {
+            std::array<std::shared_ptr<const Overlay>, OverlayLayerCount> one;
+            one[std::size_t(layer)] = overlay;
+            const int window[2] = { x, y };
+            drawOverlays(one, w, h, window);
+        };
+    });
+    m_renderer->present();
 }
 
 /* No atlas to run out of: GL memory is the only limit. */
@@ -9506,6 +9802,8 @@ constexpr WaterPicture kWaterPictures[] = {
     { "32_f623cb0a.png", water::Stream }, { "32_5dda32ad.png", water::Stream }, { "32_121edd81.png", water::Stream },
     { "32_519297b7.png", water::Stream }, { "64_dead20a9.png", water::Stream }, { "64_2a8b4ccd.png", water::Stream },
     { "64_ce75e4bd.png", water::Stream }, { "64_f5e1298e.png", water::Stream },
+    // Raceway #4's, a river's picture with a bit changed (tools/build_mexican_track.py's WATERS): over sand, over the road
+    { "64_4bd14100.png", water::SandStream }, { "64_c79f0417.png", water::ClearStream },
     // Atlantica's and Aquatica's waterfalls, six pictures each
     { "64_444a903b.png", water::Fall }, { "64_28b35e57.png", water::Fall }, { "64_c76b3b08.png", water::Fall },
     { "64_d89ae75d.png", water::Fall }, { "64_847e9c06.png", water::Fall }, { "64_9c3992b7.png", water::Fall },

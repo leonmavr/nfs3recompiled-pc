@@ -20,6 +20,7 @@ option(WITH_WIDE_FPU "Experiment: x87 values as long double, never single precis
 option(WITH_MMX "Enable MMX support" ON)
 option(NFS_TRACE_MSG "Trace the win32 message pump to the log" OFF)
 option(NFS_RELEASE "A release build: nothing written to the log" OFF)
+option(NFS_DEBUG_TOOLS "The in-game tools for working on the port, in an optimised build too (a Debug build always has them)" OFF)
 option(NFS2_ASSERT_TRAP "Make NFS2_ASSERT a hard trap (debugger break) instead of logging and continuing" OFF)
 
 # add compile definitions based on options
@@ -247,6 +248,21 @@ function(add_game_exe name)
 endfunction()
 
 add_game_exe(nfs3hp)
+
+# The tools for working on the port: the notes typed over a race
+# (src/nfs3hp/native_feedback.cpp).  In a Debug build, or with
+# -DNFS_DEBUG_TOOLS=ON at any optimisation; no other build has them.  Said in a
+# header of the build's own, not as a definition on the command line: only the
+# files that include it are compiled again when it is switched, and each always
+# as the header says -- a file built while the option changed kept the old
+# definition, and the key did nothing (2026-12-26).
+set(NFS_DEBUG_TOOLS_DIR "${CMAKE_CURRENT_BINARY_DIR}/debug_tools/$<CONFIG>")
+file(GENERATE OUTPUT "${NFS_DEBUG_TOOLS_DIR}/nfs_debug_tools.h" CONTENT
+"/* Made by CMakeLists.txt: whether this build has the tools for working on the port. */
+#define NFS_FEEDBACK $<IF:$<OR:$<CONFIG:Debug>,$<BOOL:${NFS_DEBUG_TOOLS}>>,1,0>
+")
+target_include_directories(nfs3hp PRIVATE "${NFS_DEBUG_TOOLS_DIR}")
+
 if(NOT ANDROID)
     set(SNOWFLAKE_ATLAS "${NFS_ROOT_DIR}/assets/snowflakes/snowflake-atlas.png")
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${SNOWFLAKE_ATLAS}")
@@ -322,6 +338,9 @@ if(NOT ANDROID)
                  "${NFS_ROOT_DIR}/assets/objects/placements.txt")
     if (EXISTS "${NFS_ROOT_DIR}/assets/objects/raceway_3/models.txt")   # tools/desert_props.py writes it last
         set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/objects/raceway_3/models.txt")
+    endif()
+    if (EXISTS "${NFS_ROOT_DIR}/assets/objects/raceway_4/models.txt")   # tools/mexican_props.py writes it last
+        set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/objects/raceway_4/models.txt")
     endif()
     add_custom_command(TARGET nfs3hp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

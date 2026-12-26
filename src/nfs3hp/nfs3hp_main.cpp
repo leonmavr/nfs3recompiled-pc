@@ -6,6 +6,7 @@
 #include <lib/timer.h>
 #include <nfs3hp.h>
 #include <winapi/glide2x.h>
+#include "native_feedback.h"
 #include <winapi/version.h>
 #include <lib/gliderenderer.h>
 #include "native_thrash.h"
@@ -2870,6 +2871,21 @@ void onSwap(win32::WinApplication* app)
         traceInput(app);
 }
 
+/* Right after onSwap, where the guest's own code may be called or let run. */
+void onSwapGuest(win32::WinApplication* app, x86::CPU& cpu)
+{
+    nfs3hp::nowPlayingSwap(app, cpu);
+    nfs3hp::feedbackSwap(app, cpu);
+}
+
+/* Whether a note may stop the race (native_feedback.cpp): the player drives it,
+ * and no one else is in it over a network, as backgroundWatch asks. */
+bool feedbackMayOpen(win32::WinApplication* app)
+{
+    return playerDriving(app) && !nfs3hp::loadingScreenUp() && !nfs3hp::autoRaceRunning()
+        && app->getMemory<x86::reg32>(0x6fd3b0) < 2;
+}
+
 /* The app to the background and back, on the thread that pumps the events.
  *
  * The game's time stands still in the background (win32::suspendTime): before,
@@ -2915,6 +2931,9 @@ bool SDLCALL backgroundWatch(void* userdata, SDL_Event* event)
     win32::WinApplication* app = static_cast<win32::WinApplication*>(userdata);
     // An automatic race or a hidden window (native_autorace.cpp) has no focus to lose: it runs on.
     if (nfs3hp::autoRaceRunning() || nfs3hp::autoRaceHeadless())
+        return true;
+    // A note being typed holds the game's time, and lets it go itself (native_feedback.cpp).
+    if (nfs3hp::feedbackOpen())
         return true;
 #ifndef __ANDROID__
     /* A desktop has no background, only focus: another window in front is the
@@ -3875,7 +3894,8 @@ int main(int argc, char* argv[])
         loadTouchScript();
 #endif
         win32::glide2x::setSwapObserver(onSwap);
-        win32::glide2x::setSwapGuestObserver(nfs3hp::nowPlayingSwap);
+        win32::glide2x::setSwapGuestObserver(onSwapGuest);
+        nfs3hp::feedbackInstall(&app, feedbackMayOpen);
         SDL_AddEventWatch(backgroundWatch, static_cast<win32::WinApplication*>(&app));
 #ifndef __ANDROID__
         SDL_AddEventWatch(movieKeyWatch, nullptr);

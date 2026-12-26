@@ -675,7 +675,8 @@ void Renderer::presentFrame(x86::reg32 width, x86::reg32 height)
         glUniform1f(m_blitSharpenUniform, m_sharpen);
     m_sharpen = 0.0f;   // each frame its own: a menu's or a movie's never set it
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_texture);
+    glBindTexture(GL_TEXTURE_2D, m_shownTexture ? m_shownTexture : m_texture);
+    m_shownTexture = 0;
     glBindVertexArray(m_blitVertexArray);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
