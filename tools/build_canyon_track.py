@@ -1773,7 +1773,8 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
                 nrm = -nrm if nrm[1] < 0 else nrm
                 if self.as_road(s, surf, nrm):
                     nrm = rd.normal[s]
-                key = tuple(bt.clamp_i16(x) for x in (*nrm, *rd.fwd[s]))
+                fwd = unit(rd.fwd[s] - nrm * (rd.fwd[s] @ nrm)) if col < 0 else rd.fwd[s]      # (a lane's own: port_city_lanes.py)
+                key = tuple(bt.clamp_i16(x) for x in (*nrm, *fwd))
                 if key not in index:
                     index[key] = len(vectors)
                     vectors.append(key)

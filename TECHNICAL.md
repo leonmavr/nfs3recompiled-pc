@@ -3838,6 +3838,28 @@ game it is a layer over what is there:
 - **Undrawn frames**: `NFS_DRAW_EVERY` (ms), for tests with no GPU, lets the
   frames between go undrawn, as a loading race's are.
 
+#### The career's pictures: `tools/comic_style.py`
+
+The story's pictures come from Gemini; this gives them all one look, noir ink.
+No AI: the same picture and settings always give the same result. Put the
+pictures in a folder such as `raw/` (they are never changed), then:
+
+```
+python3 tools/comic_style.py raw/ assets/career/art/ --compare
+```
+
+- Name each picture after its page ([the list](assets/career/art/README.md)).
+  It gives `name.png` (night, blue) and `name_lit.png` (the same lines under a
+  sodium lamp, orange). The game shows only the first so far; the second is
+  for a lamp that moves over a page of several panels, not built yet.
+- `--compare` also saves before | night | lit, side by side, in `raw/compare/`.
+- `--outline 5` for thicker lines (4), `--dark 0.4` for more shadow (0.3),
+  `--size keep` for the picture's own shape (1200x720). `--help` has the rest.
+- Other settings for one picture: `raw/comic_style.ini`, a `[name]` section
+  with lines such as `dark = 0.2`.
+- Ask Gemini for clear ink lines, simple shapes, strong light and dark.
+  Colour is ignored, so no orange light. It needs numpy and Pillow.
+
 ### Decompiled menus
 
 The menus are being decompiled too, a screen at a time — not for speed, but to
@@ -5743,9 +5765,9 @@ puts each one in a folder of its own instead, and the game's nine are not
 touched:
 
     python3 tools/import_track.py                 # every .zip in import/tracks
-    python3 tools/import_track.py X.zip --name "Mystic Peaks" [--base 7]
+    python3 tools/import_track.py X.zip --name "Some Track" [--base 7]
     python3 tools/import_track.py --list
-    python3 tools/import_track.py --remove trk011
+    python3 tools/import_track.py --remove trk009
 
 The folders are `trk009` on (at most 32), each with a `track.ini` (`name`,
 `base` -- the slot the add-on was made for, from its `trNN.frd` -- `source`, and
@@ -5755,10 +5777,10 @@ nothing is borrowed from the base, so a file the add-on lacks is missing for the
 game as it was with the readme's install (no `speedsf.bin`: the opponents aim
 for 64 m/s; no `trNN.ccm`: `sub_41e180` goes on without it). The road is read
 the way the loader reads it and checked against the track arena
-(`port_track.py`'s `loader_reads` and `arena`) before anything is written. The
-first three: Proving Grounds (`trk009`, base Country Woods), Autumn Valley
-Speedway (`trk010`, Hometown), Mystic Peaks (`trk011`, The Summit; its loading
-slide `t7_00.qfs` comes with it).
+(`port_track.py`'s `loader_reads` and `arena`) before anything is written. No
+add-on track is in the game now: the first three were removed on 2026-12-27, so
+`trk009` to `trk011` are free, and the added tracks are Raceway #1 to #5
+(`trk012` to `trk016`). A gap in the numbers does no harm.
 
 **Raced as its base** (`native_track_imports.cpp`). `[0x6fd4ac]` indexes
 nine-entry tables all over the game -- art, places, the cops' regions, music,
@@ -5798,8 +5820,8 @@ the leaves/dust and colour grade, the weather's kind
 (from the imported `3trNNw.hrz`). A saved replay of a race on one plays on
 whatever the list holds when it is loaded.
 
-`NFS_AUTORACE_TRACK` takes an imported track's name or folder (`"Mystic
-Peaks"`, `trk011`, `11`). `port_track.py --reset` leaves folders with a
+`NFS_AUTORACE_TRACK` takes an imported track's name or folder
+(`"Raceway #2"`, `trk013`, `13`). `port_track.py --reset` leaves folders with a
 `track.ini` alone and `port_track.py` will not write into one.
 
 **The added tracks' maps.** The 3D map on Location is a model, `go0N.fce` with
@@ -5925,13 +5947,12 @@ screens, with the name from `track.ini`. 640 x 480, 16 bits, as theirs.
   kept before its HUD (`NFS_WORLD_DUMP=<folder>`, half size, `drawPending`). So the game must be built;
   `--game` and `--gamedir` choose another build than `build/`.
 - *Where from*: 14 m behind node 0, in the middle, 2.2 m up. `--back`, `--side`, `--up` try another
-  place; one to keep goes in the tool's `VIEWS`, by the track's name (Proving Grounds' node 0 is not
-  in the road's middle, Autumn Valley's line is before its node 0).
+  place; one to keep goes in the tool's `VIEWS`, by the track's name (for a track whose node 0 is
+  not in the road's middle, or whose line is elsewhere).
 - *Its look*: tinted blue and darker towards its edges (`BLUE`, `HUE`, `VIGNETTE`); the map over it is not.
 - *The map* is `tools/height_map.cpp --clear`, the land's edges faded (`FADE`), the road whole.
 - `--preview DIR` keeps a `.png`; `--out DIR` leaves the tracks alone. A screen that an imported
-  track brought is kept unless `--force`; those made here end in a mark. Mystic Peaks' own said
-  "Winter Drive 45", so it has one made here.
+  track brought is kept unless `--force`; those made here end in a mark.
 
 The game shows the *car's* picture while it loads (`fedata/art/slides/NN_NN.qfs`), and the track's only
 for a car that has none. On an added track with a screen in its folder that screen is shown whatever
@@ -6200,7 +6221,39 @@ between two roads, the warehouse's cases, the yards, the fountain's square and t
   `build_port_city_track.py`: the pavements' height (`KERB`), how wide a separator must be to stop a car (`NOSE`).
 - **raceway_5.json**: a split's `edge` is what stands on its two edges (`fence`, `wall` or `blocks`), a jump's `steep`
   the slope of its ramps, `open` the slices where the ground round a roundabout is driven on; `aprons` are strips
-  beside the road to cut a corner over.
+  beside the road to cut a corner over. `climbs` raises the road over something, gradually steeper up to a level top
+  (`power`), `narrow` puts a fence at the asphalt's edge, with the pavement behind it out of reach. A split's
+  `straight` is the slice from which its second road goes straight on and then gently into the first (`straight_on`).
+- **Lanes** (`tools/port_city_lanes.py`, needs `shapely`; `raceway_5.json`, `lanes`): short cuts of concrete, .8 as wide as
+  the road, that do not go beside it, so no split can hold them. A lane is a line in the world; it is cut into quads of its
+  own, each given to one slice of the road (`nodes`: which, along the lane). The game looks for the ground in the slices
+  round the nearest node and does not find those. `ground.txt` names each (`cell`), and `groundLane` (native_ground.cpp, at
+  sub_41f330's top) finds it by its place and runs the game's own search from there. That search takes no hint of a
+  slice's **last** quad, so each slice with a lane has its last one twice. Quads overlap what they meet by 12 cm (`LAP`):
+  a seam of a centimetre was a wall for one tick. Their forward vector is made square to their normal, else a car's height
+  is wrong by up to a metre where the lane goes another way than the road.
+- **A lane's walls**: where it leaves the road the road's wall is off (`open`), the nodes' own walls are put 130 m out in the
+  .col (the game keeps a car within them), and `island`s stop a car. The opponents get the road's real edge from
+  `width` (`groundRoadWall`); they do not use the lanes.
+- **`led_round`** leads the road another way between two slices with the same number of slices, so nothing else moves; the
+  slices there are up to 10 m long. **`widths`** makes the road narrower by slices, its pavements and houses with it.
+- **The houses are kept** in `tools/tracks/raceway_5_houses.json`. The plan is random, so any change moved them all; now only
+  what stands by `fresh`'s slices, or in the way of something new, is planned again.
+- **Districts** (`DISTRICTS`, port_city_props.py): five, each with one family of five wall colours and one lamp colour. The
+  colour is in a corner's shade (`tinted`: under 0, 5 bits each of red, green, blue, then half the shade), read by the
+  models' vertex shader, so it costs no picture and no draw call. Glass keeps its own colour. 45 % of the houses
+  have another style's ground floor.
+- **Landmarks** (`tools/port_city_landmarks.py`): the casino, its square, small fountain and turning sign; the church; the
+  lighthouse on its headland (`landmarks` in raceway_5.json). The models in `assets/objects/` stay as exported. The casino's
+  picture is halved to 2048 and lifted, its windows' light is made from its curtains' triangles. The sign's model reads
+  mirrored in the game, so its x is turned.
+- **The pier's bridge** (`pier_bridge`, slices 45 to 55): 4.8 m over the pier, 9.8 m over the sea. The land under it is cut
+  away (`channels`), so boats pass between its pillars. A car at 200 km/h leaves the ground by about 0.2 m at its ends.
+- **The quay's cranes turn** (`CRANE_TURNS`, `crane_clip`): 30 degrees right and the jib 10 down, a stop, 15 left and 5 up,
+  a stop, back, a stop; 24 s. Only four small `.move` files: a crane is five models (foot, turret, jib, cables, hook) and
+  the renderer places them, so there is no work per vertex. The hook hangs straight down at every angle.
+- **Signs that looked rusty**: the renderer lays its fine grain over what is solid (alpha over 0.99). `neon.png` stays at
+  250 of 255, which leaves it clean.
 - **What is not level with the first road** is told to the game with its own slope (`Itself`,
   `City.as_road`). With the first road's, a car sank into the dock's ramps by 0.5 m and hopped down the roundabout's
   hill by 0.9 m.
@@ -6238,6 +6291,9 @@ mirrored race turns them over.
 - `break <name> ... <half x> <half z> <high> <keep>`: a box; a car that hits it plays `<name>_fall.nfm`
   and keeps `keep` of its speed. It stands again after 40 s, with the player 260 m away.
 - `glow <name> <x> <y> <z> <yaw> <scale> <far> <fog>`: a model of light alone, from dusk to dawn.
+- `object` and `glow` may end with `<clip> <start>`: the thing moves as `assets/objects/<clip>.move` says, over and over, from
+  `start` (0 to 1) on. The file: `seconds <n>`, then a line per keyframe, 12 numbers: where its x, y and z axes go, how
+  far it is moved. What stops a car does not move with it.
 - `glow <name> ... <far> <fog>`: light alone (a model of kind 2), added over the drawn world at night and at 06:00.
   Raceway #3's tunnels (`tunnel_lamps` in `tools/desert_props.py`): the lamps (`lamp_shape`, round black
   projectors on a stem from the rock, an `object`) with their glass lit, and the tunnel's own corners
@@ -7324,7 +7380,7 @@ the next time the game starts.
 | `NFS_AA` | `smaa` (`fxaa` on Android) | Anti-aliasing over the race's picture: `smaa` (three passes, sharper), `fxaa` (one, cheaper), or `0`/`off` for none. |
 | `NFS_EXPOSURE` | on (`0.7`) | `0`/`off`: no auto-exposure. A number up to 1: how much of the difference from the track's usual brightness is made up (Haze, glow, colour grade and anti-aliasing). `NFS_EXPOSURE_TRACE=1` prints it once a second. |
 | `NFS_PAINT` | `gloss` | The cars' paint, every car's: `gloss` (the game's lacquer, shaped by `NFS_CAR_SHINE`), `chrome`, `matte`, `iridescent`, `candy` or `pearl` (The cars' paint). |
-| `NFS_IMPORTED_TRACK` | (none) | The imported track last chosen on the Location list, by its folder (`trk011`); written by the menus (Tracks past the nine: imported add-on tracks). |
+| `NFS_IMPORTED_TRACK` | (none) | The imported track last chosen on the Location list, by its folder (`trk013`); written by the menus (Tracks past the nine: imported add-on tracks). |
 | `NFS_CAR_SHINE` | `1` | How much the cars' reflection is shaped by how the body faces the view -- sharper highlights, stronger towards the edges -- 0 to 1; `0` the game's own (The cars' paint). |
 | `NFS_MENU_SMOOTH` | on | The menus, their car and track map drawn at the window's size with smoothed edges, at most 1200 lines; a number (480 or more) for another most, `0`/`off` for the game's 640x480 stretched (The menus' edges). |
 | `NFS_TEXTURE_SHARP` | on | `0`: textures seen larger than they are drawn bilinear, as the GPU does, instead of Catmull-Rom. |

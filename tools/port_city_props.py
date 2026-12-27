@@ -6,6 +6,7 @@ as many middles as it is high, and a top, on every side; its windows' light at n
 (make_port_city_textures.py).  plan() puts the houses beside the street and over the rest of the city, before anything is built:
 the street's light has their shadows, and what they hide the game does not list.
 """
+import json
 import math
 
 import numpy as np
@@ -120,12 +121,21 @@ def plan(track):
             if rd.off[s] > 3:
                 pts.append(rd.second(s) * (1 - t) + rd.second(e) * t)
                 half.append(rd.wall[s] * rd.slant[s] + (rd.W[rd.split_side[s]][s]))
+    for x, y, z, w in rd.lanes.points():
+        pts.append(np.array([x, y, z]))
+        half.append(w)
     pts, half = np.array(pts), np.array(half)
     tree = cKDTree(pts[:, [0, 2]])
     gap_of = track.gap_of = lambda q: (lambda d, i: (d - half[i]).min(1))(*tree.query(np.atleast_2d(q), k=8))
     for ring in coast.trenches():
         ras.take([ring[0], ring[1], ring[2], ring[3]])
     keep_clear(track, ras)
+    for q in rd.lanes.cells:                                  # and the rounded corners where a lane meets a road
+        if q[2] == "flare":
+            for u, v in ((i / 4, j / 4) for i in range(5) for j in range(5 - i)):
+                m = np.array(q[3][0]) * (1 - u - v) + np.array(q[3][1]) * u + np.array(q[3][2]) * v
+                ras.taken[int((m[1] - ras.z0) / RASTER + .5), int((m[0] - ras.x0) / RASTER + .5)] = True
+    landmarks.keep_clear(track, ras)
 
     def fits(at, u, wide, deep, clear, dry=6.0):
         o = np.array([u[1], -u[0]])
@@ -134,7 +144,14 @@ def plan(track):
         if (gap_of(q) < clear).any() or (coast.dry(q[:, 0], q[:, 1]) < dry).any():
             return None
         h = House(at, u, wide, deep, 0, 0, 3, "dock_loft", 0)
-        return q if ras.free(h.corners(-.7)) else None
+        if not ras.free(h.corners(-.7)):
+            return None
+        return None if fresh and any(apart(h, o) for o in houses if abs(o.at[0] - at[0]) + abs(o.at[1] - at[1]) < 70) else q
+
+    def apart(h, o):
+        """Whether two houses are in each other (a hand's breadth is let pass)."""
+        a, b = np.array(h.corners(-.12)), np.array(o.corners(-.12))
+        return all(min((a @ d).max(), (b @ d).max()) > max((a @ d).min(), (b @ d).min()) for d in (h.u, h.o, o.u, o.o))
 
     def build(at, u, wide, deep, front=None, storeys=None, style=None, margin=None, bar=False):
         q = coast.ground(*np.array(House(at, u, wide, deep, 0, 0, 1, "", 0).corners()).T)
@@ -151,10 +168,35 @@ def plan(track):
         ras.take(h.corners(), y + h.tall)
         return h
 
+    # Those it has already (raceway_5_houses.json), so that a change here does not move them all: all but what stands by the
+    # stretches that are new, or in the way of them.
+    fresh, track.fronts = rd.spec.get("fresh", {}), []
+    new = np.zeros(n, bool)
+    for a, z in fresh.get("slices", []):
+        new[a:z + 1] = True
+    file = base.ROOT / "tools" / "tracks" / fresh["houses"] if fresh else None
+    known = json.loads(file.read_text()) if file else []
+    for x, z, ux, uz, wide, deep, y, storeys, style, seed, bar_, kind, s in known:
+        at, u = np.array([x, z]), np.array([ux, uz])
+        ring = House(at, u, wide, deep, 0, 0, 1, "", 0).corners()
+        if s >= 0 and new[s] or (gap_of(np.array(ring + [(ring[i] + ring[i - 1]) / 2 for i in range(4)] + [at])) < .6).any() or not ras.free(House(at, u, wide, deep, 0, 0, 1, "", 0).corners(-.9)):
+            continue
+        q = coast.ground(*np.array(ring).T)
+        h = House(at, u, wide, deep, y if s >= 0 else max(y, float(q.max()) + .05), min(y, float(q.min())) - 1.0, storeys, style, seed)
+        if bar_ >= 0:
+            h.bar = bar_
+        if kind >= 0:
+            h.kind = kind
+        if s >= 0:
+            track.fronts.append((h, s))
+        houses.append(h)
+        ras.take(h.corners(), h.y + h.tall)
+    if known:
+        rng = np.random.default_rng(rd.spec["seed"] + 100)
     # Along the streets: each side's line, how far back the houses stand from it, and what they are.
     lines = []
     for k, sg in ((0, -1), (1, 1)):
-        lines.append(([land.nodes[k][s][1] for s in range(n)], [int(land.kind[k][s]) if not rd.gap[s] else DECK for s in range(n)], sg, [rd.flat[s] * sg for s in range(n)]))
+        lines.append(([land.nodes[k][s][1] for s in range(n)], [int(land.kind[k][s]) if not rd.gap[s] and not rd.lanes.mouth[k][s] and (new[s] or not known) else DECK for s in range(n)], sg, [rd.flat[s] * sg for s in range(n)]))
     for b, m, side in rd.splits:
         if rd.style[b]["between"] != "houses":
             continue
@@ -165,10 +207,19 @@ def plan(track):
             for s in range(a, z + 1):
                 _, a2, b2 = rd.across(s)[:3]
                 pts2[s] = rd.pos[s] + rd.flat[s] * sg * (b2 - 3.4 if far else a2 + 3.4)
-                kinds[s] = STREET if b2 - a2 > 22 else DECK
+                kinds[s] = STREET if b2 - a2 > 22 and (new[s] or not known) else DECK
             lines.append((pts2, kinds, -sg if far else sg, [rd.flat[s] * sg * (-1 if far else 1) for s in range(n)]))
+    for ln in rd.lanes.lanes:                                 # both sides of a lane, where it is one
+        for j, sg in ((0, -1), (6, 1)):
+            pts2, kinds, outs = [np.zeros(3)] * n, [DECK] * n, [np.array([1.0, 0, 0])] * n
+            for i in range(len(ln.mid)):
+                q, r = ln.grid(i, j), ln.r[i] * sg
+                pts2[i], outs[i] = np.array([q[0], ln.y[i] + .15, q[1]]), np.array([r[0], 0, r[1]])
+                kinds[i] = STREET if rd.lanes.edge_free(q + r * .3) else DECK
+            lines.append((pts2, kinds, sg, outs))
+            lines[-1][0][len(ln.mid)] = pts2[len(ln.mid) - 1]
+    # (track.fronts: each house by a street, the slice it stands at)
     back = {STREET: 1.1, AVENUE: 7.0, BARS: 6.5}
-    track.fronts = []                                         # each house by a street, the slice it stands at
     for pts2, kinds, sg, outs in lines:
         P = np.array(pts2)
         step = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)
@@ -208,7 +259,8 @@ def plan(track):
                     if kind == BARS:
                         h.bar = int(rng.integers(4))
                     h.kind = kind
-                    track.fronts.append((h, (s + e) // 2 % n))
+                    if pts2 is lines[0][0] or pts2 is lines[1][0] or not known:
+                        track.fronts.append((h, (s + e) // 2 % n))
                     done = True
                     break
                 if done:
@@ -224,6 +276,8 @@ def plan(track):
             if max(float(inside(np.array([px]), np.array([py]), ring)[0]) for ring in city) < 5:
                 continue
             x, z = np.array(rd.place((px, py))) + rng.uniform(-3, 3, 2)
+            if known and not any(x0 < x < x1 and z0 < z < z1 for x0, z0, x1, z1 in fresh["ground"]):
+                continue
             wide, deep = rng.choice([24, 28, 32, 36]), rng.choice([20, 24, 28, 32])
             a = .06 * math.sin(px / 40)
             u = np.array([math.cos(a), math.sin(a)]) * (1 if rng.random() < .5 else -1)
@@ -403,6 +457,41 @@ PAINTED = {"glass_tower": ("glass_tower", (1.42, 1.40, 1.36)), "concrete_tower":
            "condo_coral": ("harbor_condo", (1.32, 1.04, .87)), "condo_sand": ("harbor_condo", (1.30, 1.17, .95)), "tower_sand": ("concrete_tower", (1.27, 1.13, .93))}
 
 
+# The city's districts: what is in each (by the drawing's x and y), its walls' colours, its lamps', its name.  The colours are one
+# family, five of it, laid over the same faces (tinted): a street is of a kind and no two houses need be alike.
+DISTRICTS = [
+    (lambda x, y: y > 566 and x < 560, [(.86, .98, 1.06), (.74, .90, .92), (1.02, 1.08, 1.06), (.82, .88, 1.00), (.94, .96, .90)], (186, 224, 255), "the port: grey blues, white-blue lamps"),
+    (lambda x, y: x < 470 and y > 235, [(.90, .76, .70), (.76, .62, .57), (1.08, .96, .88), (.98, .84, .74), (1.06, 1.00, .95)], (255, 158, 74), "the west side: brick, from dark brown to faded orange, orange lamps"),
+    (lambda x, y: y > 505 and x > 560, [(1.06, .98, .95), (1.04, .90, .86), (1.12, 1.10, 1.06), (1.02, .95, .86), (.96, .86, .86)], (255, 178, 158), "the seafront: terracotta and rose, rose lamps"),
+    (lambda x, y: x > 560 and 234 < y < 390, [(1.08, 1.03, .86), (1.00, .93, .76), (1.14, 1.11, 1.00), (.94, .88, .76), (1.06, .97, .80)], (255, 206, 140), "the upper town: ochre and sand, amber lamps"),
+    (lambda x, y: x > 540 and y > 234, [(1.02, 1.07, 1.10), (.86, .92, 1.00), (1.10, 1.12, 1.12), (.94, .97, .97), (.80, .87, .95)], (236, 240, 232), "the centre: limestone and slate, white lamps"),
+    (lambda x, y: True, [(1.0, 1.0, 1.0)], (255, 206, 140), "the hill"),
+]
+
+
+def district(px, py):
+    return next(i for i, d in enumerate(DISTRICTS) if d[0](px, py))
+
+
+def tinted(shade, tint):
+    """A corner's shade with its wall's colour in it, as thrashrenderer.cpp's model shader takes it: under 0, 5 bits each of red,
+    green and blue (.5 to 1.5), then half the shade."""
+    code = 0
+    for c in tint:
+        code = code * 32 + int(np.clip(round((c - .5) * 31), 0, 31))
+    return tuple(-(code + min(s, 1.45) / 2 * .999) for s in (shade if np.ndim(shade) else (shade,) * 4))
+
+
+class Tinted:
+    """A Bin whose quads are of one colour."""
+
+    def __init__(self, b, tint):
+        self.b, self.tint = b, tint
+
+    def quad(self, p, uv, shade, key=None):
+        self.b.quad(p, uv, tinted(shade, self.tint), key)
+
+
 def facade_sheets(folder):
     """Each kind's four faces on one picture (foot, middle; top, blind wall), a margin round each that goes on as it does."""
     def pad(im, wrap_y):
@@ -441,7 +530,7 @@ def rows_of(storeys, style):
     return [(name, a, b, (b - a) * each * one) for name, a, b in out]
 
 
-def face(day, glow, a, b, y, low, storeys, style, seed, blind=False):
+def face(day, glow, a, b, y, low, storeys, style, seed, blind=False, shop=None):
     """One side of a house, from a to b (x, z) seen from outside, left to right."""
     long = float(np.hypot(*(b - a)))
     d = (b - a) / long
@@ -464,7 +553,9 @@ def face(day, glow, a, b, y, low, storeys, style, seed, blind=False):
             deep = min(y - low, 15.9)
             day.quad([up3(p, y - deep), up3(q, y - deep), up3(q, y), up3(p, y)], [on(3, u0, 1 - deep / 16), on(3, u1, 1 - deep / 16), on(3, u1, 1), on(3, u0, 1)], light * .8, key)
     h = y
+    day_, glow_ = day, glow
     for i, (name, v0, v1, tall) in enumerate(rows_of(storeys, style)):
+        day, glow = shop if shop and name == "base" and not blind else (day_, glow_)      # another house's ground floor
         for x0, x1, u0, u1 in cols:
             p, q = a + d * x0, a + d * x1
             cell = 3 if blind else {"base": 0, "mid": 1, "top": 2}[name]
@@ -514,24 +605,25 @@ def spark(glow, c, r, tone, strong):
         glow.quad([c - a * r - b * r, c + a * r - b * r, c + a * r + b * r, c - a * r + b * r], ((u, v + h), (u + w, v + h), (u + w, v), (u, v)), strong)
 
 
-TONES = [(255, 206, 140), (255, 58, 150), (40, 226, 255), (255, 168, 36), (255, 40, 30), (70, 255, 130), (176, 84, 255), (255, 244, 224)]
+TONES = [(255, 206, 140), (255, 58, 150), (40, 226, 255), (255, 168, 36), (255, 40, 30), (70, 255, 130), (176, 84, 255), (255, 244, 224),
+         (255, 158, 74), (186, 224, 255), (255, 178, 158), (236, 240, 232)]      # (the last ones: the districts' lamps)
 
 
 def art_cell(tone):
     k = min(range(len(TONES)), key=lambda i: sum((a - b) ** 2 for a, b in zip(TONES[i], tone)))
-    return (k % 4) * .25 + .004, (k // 4) * .5 + .004, .242, .492
+    return (k % 4) * .25 + .004, (k // 4) * .25 + .004, .242, .242
 
 
 def lights_sheet():
-    """Soft round lights, one of each colour: four by two."""
+    """Soft round lights, one of each colour: four by four."""
     S = 256
     yy, xx = np.mgrid[0:S, 0:S] / (S / 2 - .5) - 1
     r = np.clip(1 - np.hypot(xx, yy) / .96, 0, 1)
     a = .55 * r * r * (3 - 2 * r) + .45 * r ** 4
-    out = np.zeros((2 * S, 4 * S, 4), np.float32)
+    out = np.zeros((4 * S, 4 * S, 4), np.float32)
     for k, tone in enumerate(TONES):
         out[k // 4 * S:(k // 4 + 1) * S, k % 4 * S:(k % 4 + 1) * S] = np.concatenate([np.ones((S, S, 1)) * np.array(tone), a[..., None] * 255], 2)
-    return Image.fromarray(out.astype(np.uint8)).resize((1024, 1024), Image.Resampling.BICUBIC)
+    return Image.fromarray(out.astype(np.uint8))
 
 
 def pool(glow, rd, s, x, r, tone, strong, along=1.0, lift=None):
@@ -640,7 +732,16 @@ def houses(track, folder, say):
         s = fronts.get(id(h))
         r = np.random.default_rng(h.seed)
         x, o = np.array([h.u[0], 0, h.u[1]]), np.array([h.o[0], 0, h.o[1]])
-        day, glow = B[h.style], B[PAINTED[h.style][0] + "_lit"]
+        d = DISTRICTS[district(*rd.pixel(*h.at))]
+        r2 = np.random.default_rng(h.seed + 17)                # (its own, so that nothing else of the house changes)
+        tint = np.array(d[1][int(r2.integers(len(d[1])))]) * r2.uniform(.95, 1.05)
+        day, glow = Tinted(B[h.style], tint), B[PAINTED[h.style][0] + "_lit"]
+        shop = None
+        if r2.random() < .45:
+            q = [k for k in PAINTED if per(k) == per(h.style) and k not in (h.style, "port_terminal", "glass_tower")]
+            if q and h.style != "port_terminal":
+                q = q[int(r2.integers(len(q)))]
+                shop = Tinted(B[q], np.array(d[1][int(r2.integers(len(d[1])))])), B[PAINTED[q][0] + "_lit"]
         y = h.y
         if h.bar is not None:
             y = bar(track, h, s, r)
@@ -655,7 +756,7 @@ def houses(track, folder, say):
             c = q.corners()
             for k in range(4):
                 blind = q is h and walled(track, c[k], c[(k + 1) % 4])
-                face(day, glow, c[k], c[(k + 1) % 4], y0, bottom, storeys, h.style, h.seed + k, blind)
+                face(day, glow, c[k], c[(k + 1) % 4], y0, bottom, storeys, h.style, h.seed + k, blind, shop if q is h else None)
             top = y0 + storeys * 16 / per(h.style)
             roof(day, q, top - .7)
         on_roof(B["paint"], B["lights"], parts[-1][0], top - .7, r)
@@ -808,12 +909,12 @@ def lamp(p, b, arms=(1,), high=8.6, reach=2.9):
             p.quad([c0 - [w0, 0, 0], c0 + [w0, 0, 0], c1 + [w1, 0, 0], c1 - [w1, 0, 0]], "lamp", shade=.95)
 
 
-def lamp_light(b, arms=(1,), high=8.6, reach=2.9):
+def lamp_light(b, arms=(1,), high=8.6, reach=2.9, tone=(255, 206, 140)):
     for sg in arms:
         c = np.array([0, high - .03, -sg * reach])
-        u, v, w, h = art_cell((255, 206, 140))
+        u, v, w, h = art_cell(tone)
         b.quad([c + (-.5, 0, -.95), c + (.5, 0, -.95), c + (.5, 0, .95), c + (-.5, 0, .95)], ((u, v), (u + w, v), (u + w, v + h), (u, v + h)), 1.3)
-        spark(b, c - UP * .04, .85, (255, 206, 140), .8)
+        spark(b, c - UP * .04, .85, tone, .8)
 
 
 def yaw_to(d):
@@ -824,15 +925,28 @@ def yaw_to(d):
 def lamps(track, folder, lines, say):
     rd, land, B = track.road, track.land, track.bins
     one_model(folder, "lamp", lambda p, b: lamp(p, b))
-    one_model(folder, "lamp_lit", lambda p, b: lamp_light(b), "lights.png", 2)
+    for i, (_, _, tone, _) in enumerate(DISTRICTS):
+        one_model(folder, f"lamp_lit_{i}", lambda p, b: lamp_light(b, tone=tone), "lights.png", 2)
     count = 0
 
     def put(at, d, s, x, lift=False, strong=.52):
         nonlocal count
         yaw = yaw_to(d)
+        i = district(*rd.pixel(at[0], at[2]))
         lines.append(f"object {folder.name}/lamp {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} 1 620 1")
-        lines.append(f"glow {folder.name}/lamp_lit {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} 1 1100 .7")
-        pool(B["pools"], rd, s, x, 10.5, (255, 206, 140), strong, 1.25, lift)
+        lines.append(f"glow {folder.name}/lamp_lit_{i} {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} 1 1100 .7")
+        tone = DISTRICTS[i][2]
+        if s is None:                                          # by a lane: a round patch on its own ground
+            u, v, w, h = art_cell(tone)
+            c, f = at + d * 2.6, np.array([-d[2], 0, d[0]])
+            y = lambda q: UP * (x(q) + .07)
+            g = np.linspace(-1, 1, 6)
+            P = [[(lambda q: q * [1, 0, 1] + y(q))(c + d * a * 7.5 + f * b * 10.5) for b in g] for a in g]
+            for m in range(5):
+                for k in range(5):
+                    B["pools"].quad([P[m][k], P[m][k + 1], P[m + 1][k + 1], P[m + 1][k]], [(u + w * (b + 1) / 2, v + h * (a + 1) / 2) for a, b in ((g[m], g[k]), (g[m], g[k + 1]), (g[m + 1], g[k + 1]), (g[m + 1], g[k]))], strong, c)
+        else:
+            pool(B["pools"], rd, s, x, 10.5, tone, strong, 1.25, lift)
         count += 1
     every = {HILL: 9, DECK: 7}
     last, side = -99, 0
@@ -848,10 +962,21 @@ def lamps(track, folder, lines, say):
         if second and rd.dock[s] and rd.off[s] > 20:
             side = 1 - side
             continue
+        if rd.lanes.on(*(p + sg * rd.flat[s] * .5)[[0, 2]], .8):
+            continue
         reach = rd.W[side][s] + .4 - 2.9
         x = sg * (rd.wall[s] + (rd.off[s] if second else 0) + reach - 1.0)
         put(p - UP * .1, -sg * rd.flat[s], s, x, second)
         last, side = s, 1 - side
+    for ln in rd.lanes.lanes:
+        side = 1
+        for t in np.arange(16.0, ln.at[-1] - 8, 27.0):
+            m, r = (np.array([np.interp(t, ln.at, a[:, k]) for k in (0, 1)]) for a in (ln.mid, ln.r))
+            q = m + r * side * (ln.cols[-1] - .5)
+            y = lambda q: float(np.interp(((np.asarray(q)[[0, 2]] - ln.mid) ** 2).sum(1).argmin() * ln.at[1], ln.at, ln.y))
+            if rd.lanes.edge_free(m + r * side * (ln.cols[-1] + .8)) and rd.lanes.on(*q):
+                put(np.array([q[0], y(np.array([q[0], 0, q[1]])) + .12, q[1]]), np.array([-r[0], 0, -r[1]]) * side, None, y)
+                side = -side
     say(f"[CITY] {count} lamps")
 
 
@@ -1004,9 +1129,11 @@ def stack(track, at, u, long, deep, rng, high=4, ground=None):
                 container(track.bins["containers"], c + x * rng.uniform(-.12, .12), x, z, int(rng.integers(8)), y + h * 2.6)
 
 
-def crane(track, at, u, y):
-    """A yellow shipyard tower/luffing crane matching the reference photo: u points toward the water."""
-    p, glow = track.bins["paint"], track.bins["lights"]
+def crane(parts, u):
+    """A yellow shipyard tower/luffing crane matching the reference photo: u points toward the water. Round the world's middle; its
+    parts, each a Paint or a Bin of lights: foot, turret, jib, cables, hook, turret_lit, jib_lit (cranes)."""
+    at, y = np.zeros(2), 0.0
+    p = parts["foot"]
     x, z = np.array([u[0], 0, u[1]]), np.array([-u[1], 0, u[0]])
     o = up3(at, y)
     P = lambda a, h, c: o + x * a + UP * h + z * c
@@ -1068,6 +1195,7 @@ def crane(track, at, u, y):
     # Slim internal ladder spine
     p.beam(P(0, h_bot, 0), P(0, h_top, 0), 0.18, stl)
 
+    p = parts["turret"]
     # -- 3. Slewing platform, guardrails & turret (h = 29.8..36.6 m) --
     p.box(P(0, 0, 0), x, z, (3.4, 3.2), stl, 29.8, 30.55, drk)
     for sa in (-1, 1):
@@ -1135,6 +1263,7 @@ def crane(track, at, u, y):
     p.box(P(0, 0, 0), x, z, (1.15, 1.15), stl, 49.35, 49.65, drk)
     p.box(P(0, 0, 0), x, z, (0.68, 0.72), ylw, 49.65, 50.35, drk)
 
+    p = parts["jib"]
     # -- 6. Upward-angled 3-chord triangular lattice jib (a = 1.6..43.0 m, h = 35.4..49.6 m) --
     ja0, ja1, jh0, jh1, jbays = 1.6, 43.0, 35.4, 49.4, 7
     def jib_bot(t, side):
@@ -1162,6 +1291,7 @@ def crane(track, at, u, y):
     p.box(P(43.55, 49.25, 0), x, z, (0.95, 0.92), ylw, 0.0, 1.8, stl)
     p.box(P(44.2, 49.55, 0), x, z, (0.42, 0.55), drk, 0.0, 0.95, blk)
 
+    p = parts["turret"]
     # -- 7. Counter-jib & concrete counterweight blocks (a = -1.6..-20.5 m) --
     for sc in (-1.15, 1.15):
         p.beam(P(-1.4, 35.4, sc), P(-20.4, 33.1, sc), 0.52, ylw, 1.10)
@@ -1182,15 +1312,17 @@ def crane(track, at, u, y):
     p.box(P(-18.1, 30.1, 0), x, z, (2.25, 1.45), stn, 0.0, 3.05, crm)
     p.box(P(-18.1, 33.15, 0), x, z, (1.85, 1.32), crm, 0.0, 1.35, ylw)
 
+    p = parts["cables"]
     # -- 8. Guy cables, hoist cables & hook block --
     for sc in (-1, 1):
         # Forward luffing bridle cable with mid-span sheave/tension block
         p.beam(P(0.45, 50.0, sc * 0.52), P(43.2, 50.85, sc * 0.72), 0.11, blk)
         p.box(P(25.2, 50.2, sc * 0.62), x, z, (0.55, 0.28), drk, 0.0, 0.55, blk)
         # Rear tie-back stay cable
-        p.beam(P(-0.45, 50.0, sc * 0.52), P(-19.8, 33.9, sc * 1.08), 0.11, blk)
+        parts["turret"].beam(P(-0.45, 50.0, sc * 0.52), P(-19.8, 33.9, sc * 1.08), 0.11, blk)
 
     # Deterministic slight hook height variation across the 4 quay cranes
+    p = parts["hook"]
     hook_y = 18.5 + (abs(int(round(at[0] * 7 + at[1] * 13))) % 4) * 2.1
     for sc in (-0.30, 0.30):
         p.beam(P(44.1, 49.5, sc), P(44.1, hook_y + 1.4, sc), 0.075, blk)
@@ -1207,10 +1339,37 @@ def crane(track, at, u, y):
     p.tube(hook_pts, [0.16, 0.16, 0.15, 0.13, 0.11, 0.07], drk, sides=5)
 
     # -- 9. Night aviation beacons & work floodlights --
-    for a, h in ((0.0, 50.9), (44.1, 51.3), (-20.4, 34.4)):
-        spark(glow, P(a, h, 0), 1.9, (255, 40, 30), 1.0)
-    for a, h in ((4.0, 31.3), (22.0, 42.1), (42.5, 48.6)):
-        spark(glow, P(a, h, 0), 1.6, (255, 244, 224), 0.9)
+    for part, a, h, r, tone, strong in (("turret", 0.0, 50.9, 1.9, (255, 40, 30), 1.0), ("jib", 44.1, 51.3, 1.9, (255, 40, 30), 1.0), ("turret", -20.4, 34.4, 1.9, (255, 40, 30), 1.0),
+                                        ("turret", 4.0, 31.3, 1.6, (255, 244, 224), .9), ("jib", 22.0, 42.1, 1.6, (255, 244, 224), .9), ("jib", 42.5, 48.6, 1.6, (255, 244, 224), .9)):
+        spark(parts[part + "_lit"], P(a, h, 0), r, tone, strong)
+
+
+def cranes(track, folder, lines, places):
+    """The quay's cranes, all from the same parts; over their feet they turn and lift (details.CRANE_TURNS), each from another
+    moment of it.  places: (x, z), its way (degrees), height."""
+    details.crane_clip(folder)
+    rng = np.random.default_rng(track.spec["seed"] + 71)
+    way = lambda a: np.array([math.cos(math.radians(a)), math.sin(math.radians(a))])
+    for a in sorted({a for _, a, _ in places}):               # (the light on them is by how they stand)
+        parts = {n: Paint(Bin("palette.png", 1e5)) for n in ("foot", "turret", "jib", "cables", "hook")}
+        parts |= {n + "_lit": Bin("lights.png", 1e5, 2) for n in ("turret", "jib")}
+        u = way(a)
+        crane(parts, u)
+        for n, part in parts.items():
+            b = part.b if isinstance(part, Paint) else part
+            v, t = [], []
+            for more, tris in b.parts.values():
+                t += [tuple(i + len(v) for i in q) for q in tris]
+                v += more
+            v = np.array(v)
+            v[:, 0], v[:, 2] = v[:, 0] * u[0] + v[:, 2] * u[1], v[:, 2] * u[0] - v[:, 0] * u[1]      # its own places: x out along the jib
+            write_model(folder / f"crane_{n}_{int(a)}.nfm", v, t, (b.picture,), land=b.land)
+    starts = (np.arange(len(places)) + rng.uniform(.1, .9, len(places))) / len(places)
+    for (at, a, y), start in zip(places, rng.permutation(starts)):
+        for n, clip in (("foot", None), ("turret", "turret"), ("jib", "jib"), ("cables", "cables"), ("hook", "hook"), ("turret_lit", "turret"), ("jib_lit", "jib")):
+            kind, far = ("glow", "2200 .5") if n.endswith("_lit") else ("object", "2600 .62")
+            moves = f" {folder.name}/crane_{clip} {start:.3f}" if clip else ""
+            lines.append(f"{kind} {folder.name}/crane_{n}_{int(a)} {at[0]:.2f} {y:.2f} {at[1]:.2f} {a:g} 1 {far}{moves}")
 
 
 def hull(p, o, x, z, half, wide, top, stations, tones, low=-.4):
@@ -1300,7 +1459,7 @@ def boat(track, at, u, kind, rng):
             p.beam(o + x * .8 + UP * 13.8, o + x * e + UP * 1.6, .025, "black")
 
 
-def port(track, say):
+def port(track, folder, lines, say):
     rd, coast, ras = track.road, track.coast, track.raster
     rng = np.random.default_rng(track.spec["seed"] + 21)
     B = track.bins
@@ -1308,9 +1467,11 @@ def port(track, say):
     way = lambda a: np.array([math.cos(math.radians(a)), math.sin(math.radians(a))])
     for x, y, a, tone, long in where["ships"]:
         container_ship(track, np.array(rd.place((x, y))), way(a), tone, rng, long)
+    stand = []
     for x, y, a in where["cranes"]:
         at = np.array(rd.place((x, y)))
-        crane(track, at, way(a), float(coast.ground(*at)[0]) + .02)
+        stand.append((at, a, float(coast.ground(*at)[0]) + .02))
+    cranes(track, folder, lines, stand)
     n = 0
     for x, y, a, long, deep, high in where["stacks"]:
         at = np.array(rd.place((x, y)))
@@ -1398,6 +1559,8 @@ def signals(track, say):
             continue
         r, f = rd.flat[s], unit(rd.fwd[s] * [1, 0, 1])
         g = land.nodes[1][s][1] + r * .4
+        if rd.lanes.on(g[0] + r[0], g[2] + r[2], 1.0):
+            continue
         top = g + UP * 6.3
         tip = top - r * (rd.W[1][s] + 5.0) + UP * .25
         p.turned(g, ((.2, 0), (.2, .3), (.11, .4)), "dark", 10)
@@ -1462,7 +1625,9 @@ def bridges(track, say):
     rd, coast, B = track.road, track.coast, track.bins
     p, dp, glow = details.dress(track, B["paint"]), details.dress(track, B["dark_paint"]), B["lights"]
     for name, a, z in rd.bridges:
-        if name == "harbour":
+        if name == "pier":
+            details.pier_bridge(track, a, z)
+        elif name == "harbour":
             deck(track, a, z, 1.5)
             for s in range(a + 2, z - 1, 5):
                 c = rd.pos[s]
@@ -1600,22 +1765,7 @@ def suspension(track, a, z):
 # ---------------------------------------------------------------------------
 # Places: the roundabouts, the hall, the sunken street, the villas
 # ---------------------------------------------------------------------------
-def island(track, c, r, y, lines, rng):
-    """A round island: its kerb, grass, palms."""
-    p, glow = track.bins["dark_paint"], track.bins["lights"]
-    p.turned(up3(c, y), ((r + .25, -.6), (r + .25, .20), (r, .24)), "stone", 48)
-    p.turned(up3(c, y), ((r, .24), (r - 1.6, .27)), "tile", 48)
-    p.turned(up3(c, y), ((r - 1.6, .27), (r * .3, .75), (0, .95)), "leaf", 48)
-    for i in range(7):
-        a = i * 2 * math.pi / 7 + .3
-        q = c + np.array([math.cos(a), math.sin(a)]) * r * .62
-        if i % 2 == 0:
-            lines.append(f"object raceway_5/palm {q[0]:.1f} {y + .3:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.6, .8):.2f} 900 1")
-        q = c + np.array([math.cos(a + .45), math.sin(a + .45)]) * r * .82
-        lines.append(f"object raceway_5/fan {q[0]:.1f} {y + .3:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.5, .7):.2f} 500 1")
-
-
-def fountain(track, folder, c, r, y, lines):
+def fountain(track, folder, c, r, y, lines, name="fountain"):
     """The great fountain: a low kerb, two round steps with water falling over them, a tall column of it; blue projectors round it."""
     p, glow, B = details.dress(track, track.bins["dark_paint"]), track.bins["lights"], track.bins
     o = up3(c, y)
@@ -1668,10 +1818,10 @@ def fountain(track, folder, c, r, y, lines):
         write_model(folder / f"{name}.nfm", v, t, (picture,), land=3, seconds=seconds)
     art.waterfall(floor=.34).save(folder / "waterfall.png", compress_level=6)
     art.waterfall(tone=(44, 126, 255), floor=.16).save(folder / "waterfall_blue.png", compress_level=6)
-    water("fountain", "waterfall.png", 1.0, 1.25)
-    water("fountain_lit", "waterfall_blue.png", 1.6, 1.25, .03)
-    lines.append(f"object {folder.name}/fountain {o[0]:.2f} {o[1]:.2f} {o[2]:.2f} 0 1 1200 .8")
-    lines.append(f"glow {folder.name}/fountain_lit {o[0]:.2f} {o[1]:.2f} {o[2]:.2f} 0 1 1200 .6")
+    water(name, "waterfall.png", 1.0, 1.25)
+    water(name + "_lit", "waterfall_blue.png", 1.6, 1.25, .03)
+    lines.append(f"object {folder.name}/{name} {o[0]:.2f} {o[1]:.2f} {o[2]:.2f} 0 1 1200 .8")
+    lines.append(f"glow {folder.name}/{name}_lit {o[0]:.2f} {o[1]:.2f} {o[2]:.2f} 0 1 1200 .6")
     # The projectors on the kerb: round, black, their glass towards the water; what they throw on it and on the street.
     blue, cyan = (58, 120, 255), (40, 226, 255)
     n = 12
@@ -1728,11 +1878,12 @@ def places(track, folder, lines, say):
                 fountain(track, folder, c[[0, 2]], r, float(c[1]) + .1, lines)
                 details.square(track, folder, lines, c[[0, 2]], r)
             else:
-                island(track, c[[0, 2]], r, float(c[1]), lines, rng)
+                details.island(track, b, c[[0, 2]], r, lines, rng, folder)
             say(f"[CITY] {sp['name']}: an island {2 * min(r, 17):.0f} m across at slice {s}")
     hall(track, folder, lines, say)
     trench(track, folder, lines)
     details.villas(track, folder, lines, say)
+    landmarks.build(track, folder, lines, say)
 
 
 def hall(track, folder, lines, say):
@@ -1829,12 +1980,13 @@ def trench(track, folder, lines):
 # ---------------------------------------------------------------------------
 # All of it
 # ---------------------------------------------------------------------------
-import port_city_details as details  # noqa: E402  (it is made of what is above)
+import port_city_details as details  # noqa: E402
+import port_city_landmarks as landmarks  # noqa: E402  (it is made of what is above)
 
 
 def build(track, folder, say=print):
     """props.txt's lines, and the boxes to hit."""
-    for old in folder.glob("*.png"):
+    for old in (*folder.glob("*.png"), *folder.glob("*.move")):
         old.unlink()
     lines = []
     makers = art.track_pictures()
@@ -1862,16 +2014,18 @@ def build(track, folder, say=print):
     B["neon_lit"], B["bars_lit"], B["villa_lit"] = Bin("neon_lit.png", 130, 2), Bin("bars_lit.png", 130, 2), Bin("villa_lit.png", 170, 2)
     B["stonework"], B["ironwork"], B["plaster"], B["plaza"] = (Bin(f"{q}.png", 170, 1) for q in ("cast", "iron", "plaster", "cobbles"))
     B["villa"], B["rooftile"], B["freight"], B["steel_case"] = Bin("villa.png", 170), Bin("rooftile.png", 170), Bin("freight_sign.png", 170), Bin("steel_crate.png", 150)
+    B["turf"] = Bin("ground_hill.png", 170, 1)
     B["fence_steel"], B["fence_wood"], B["arrows"] = Bin("fence_steel.png", 90), Bin("fence_wood.png", 90), Bin("blink.png", 90, 3, details.BLINK)
     B["lights"], B["pools"] = Bin("lights.png", 200, 2), Bin("lights.png", 110, 2)
     lines += track.coast.write(folder, {"hill": ("rock_hill.png", "ground_hill.png"), "city": ("concrete.png", "ground_city.png")}, None, say)
     quays(track, folder, lines, say)
     houses(track, folder, say)
     places(track, folder, lines, say)
-    port(track, say)
+    port(track, folder, lines, say)
     details.yards(track, say)
     bridges(track, say)
     details.dock_walls(track)
+    details.narrow_walks(track)
     details.edges(track, say)
     details.separators(track, folder, lines, say)
     details.chevrons(track, say)
@@ -1881,7 +2035,7 @@ def build(track, folder, say=print):
     lamps(track, folder, lines, say)
     trees(track, folder, lines, say)
     far = {"paint": (2600, .62), "dark_paint": (420, 1), "containers": (1800, .7), "shed": (1500, .8), "boards": (420, 1), "neon": (700, 1), "bars": (700, 1),
-           "neon_lit": (1100, .7), "bars_lit": (1000, .7), "villa_lit": (1400, .6), "stonework": (2200, .62), "plaza": (600, 1), "plaster": (1500, .8), "villa": (900, .9), "rooftile": (1500, .8),
+           "neon_lit": (1100, .7), "bars_lit": (1000, .7), "villa_lit": (1400, .6), "stonework": (2200, .62), "plaza": (600, 1), "turf": (900, .9), "plaster": (1500, .8), "villa": (900, .9), "rooftile": (1500, .8),
            "freight": (900, .9), "steel_case": (700, .9), "fence_steel": (330, 1), "fence_wood": (330, 1), "arrows": (600, .8),
            "lights": (2200, .5), "pools": (420, .9)}
     total = {}

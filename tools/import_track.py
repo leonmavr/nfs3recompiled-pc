@@ -2,9 +2,9 @@
 """Add an NFS3 add-on track to the game as a track of its own.
 
     python3 tools/import_track.py                       # every .zip in import/tracks
-    python3 tools/import_track.py PATH.zip [--name "Mystic Peaks"] [--base 7]
+    python3 tools/import_track.py PATH.zip [--name "Some Track"] [--base 7]
     python3 tools/import_track.py --list
-    python3 tools/import_track.py --remove trk010 | --remove "Mystic Peaks"
+    python3 tools/import_track.py --remove trk009 | --remove "Some Track"
     python3 tools/import_track.py --dry-run ...
 
 An add-on track for Need for Speed III is made to replace one of the game's
@@ -15,9 +15,9 @@ trk010, ... -- with a track.ini that names the track and the slot it was made
 for (its base):
 
     [track]
-    name=Mystic Peaks
+    name=Some Track
     base=7
-    source=nfsaddons.com__1616372339_1271104852-mystic-peaks.zip
+    source=nfsaddons.com__1616372339_some-track.zip
 
 The game's own nine tracks are not touched.  The port lists every such folder
 on the Location screen after the game's nine (src/nfs3hp/native_track_imports.cpp)
@@ -40,8 +40,7 @@ arena the game reads a track into (tools/port_track.py).
 
 The base is taken from the files' names (trNN.frd); --base says it when an
 archive has none.  The name is the archive's, made readable
-("nfsaddons.com__1615937684_autumn-valley-speedway.zip" is "Autumn Valley
-Speedway"); --name gives another.  An archive whose road is already imported
+("nfsaddons.com__1616372339_some-track.zip" is "Some Track"); --name gives another.  An archive whose road is already imported
 (the same trNN.frd, byte for byte) is skipped.
 """
 

@@ -30,8 +30,8 @@
  * full grid ([0x6fd4d0] 2), no traffic ([0x6fd4e8] 1), and what the run asks
  * for over them:
  *   NFS_AUTORACE_TRACK    a number from 0, or a track's name ([0x6fd4ac]); an
- *                         imported track's name or folder ("Mystic Peaks",
- *                         trk011, or 11), raced as its base
+ *                         imported track's name or folder ("Raceway #2",
+ *                         trk013, or 13), raced as its base
  *                         (native_track_imports.cpp)
  *   NFS_AUTORACE_LAPS     ([0x6fd4b4])
  *   NFS_AUTORACE_WEATHER  wet or dry ([0x6fd4cc]; the track says rain or snow)

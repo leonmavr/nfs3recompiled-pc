@@ -22,6 +22,11 @@
  *     case <the same>           a box in the road's own way, which the opponents steer round (groundCases)
  *     smash <object> board|sign     a sign (by its global number) that breaks to pieces
  *     island <x> <z> ...        what stands between two roads of a split: a closed line, its walls
+ *     open <a> <b> <side>       from node a to b the road's own wall on that side (0 left, 1 right) is off: a lane meets
+ *                               the road there (Raceway #5, tools/port_city_lanes.py), and islands say where a car may not go
+ *     width <node> <side> <m>   how far the road's edge is there: the nodes themselves have it far out, as what the game
+ *                               keeps a car within (groundRoadWall: the opponents' road goes on as it is)
+ *     cell <node> <n> <x z> x4  a lane's quad: the n-th polygon of that node's slice, its corners (groundLane)
  *     pit <level> <a> <b> <half> <deep> <speed>     a canyon jumped from node a to node b (either way): the
  *                               lips' height, how far to each side, how deep, and the speed that clears it, m/s
  *     stream <level> <x> <z> ...    shallow water over the road: slippery
@@ -86,6 +91,7 @@ constexpr x86::reg32 kCars = 0x5e1120, kCarSize = 0x9ac, kMostCars = 16;
 constexpr x86::reg32 kCarCentre = 0x98, kCarVelocity = 0xa4, kCarSpin = 0xe4;   // floats, three each
 constexpr x86::reg32 kCarHalfHigh = 0x118;       // float: half its box's height
 constexpr x86::reg32 kReset = 0x429100;          // eax the car
+constexpr x86::reg32 kGroundSearch = 0x41e990;   // eax a place, edx the search's state
 
 constexpr float kSeconds = 2.6f;      // from the splash to the reset
 constexpr float kUnder = 0.15f;       // m: the car's underside this far under the level is in
@@ -173,6 +179,19 @@ struct Box
     bool known;   // to the opponents ("case")
 };
 std::vector<Box> s_boxes;
+/* A lane's quads, which no search along the road finds: whose they are, which one of that slice's, where. */
+struct Cell
+{
+    x86::reg32 node, number;
+    float x[4], z[4], low[2], high[2];
+};
+std::vector<Cell> s_cells;
+constexpr float kCellGrid = 16.0f;
+std::unordered_map<std::int64_t, std::vector<std::uint32_t>> s_cellsAt;   // by the square of the ground they lie over
+struct Open { x86::sreg32 from, to; bool right; };
+std::vector<Open> s_open;
+std::unordered_map<x86::reg32, float> s_width;    // node * 2 + side
+std::int64_t cellKey(int i, int j) { return (std::int64_t(i) << 32) ^ std::int64_t(std::uint32_t(j)); }
 std::unordered_map<x86::reg32, bool> s_smash;   // by global number: a board, or a road sign
 bool s_surfaceWalls = false;
 x86::reg32 s_node = 0;                          // the node, and its x as made: a mirrored race has it negated
@@ -201,6 +220,10 @@ void read(const std::string& folder)
     std::fill(std::begin(s_falls), std::end(s_falls), Fall{});
     std::fill(std::begin(s_flights), std::end(s_flights), Flight{});
     s_boxes.clear();
+    s_cells.clear();
+    s_cellsAt.clear();
+    s_open.clear();
+    s_width.clear();
     s_smash.clear();
     s_surfaceWalls = s_sea = false;
     s_nodeX = 0.0f;
@@ -244,6 +267,25 @@ void read(const std::string& folder)
             s_smash[x86::reg32(n[0])] = line.find("board") != std::string::npos;
         else if ((what == "box" || what == "case") && n.size() >= 10)
             s_boxes.push_back({ { n[0], n[1], n[2] }, { n[3], n[4] }, { n[5], n[6] }, n[7], n[8], n[9], what == "case" });
+        else if (what == "open" && n.size() >= 3)
+            s_open.push_back({ x86::sreg32(n[0]), x86::sreg32(n[1]), n[2] != 0.0f });
+        else if (what == "width" && n.size() >= 3)
+            s_width[x86::reg32(n[0]) * 2 + (n[1] != 0.0f ? 1 : 0)] = n[2];
+        else if (what == "cell" && n.size() >= 10)
+        {
+            Cell cell{ x86::reg32(n[0]), x86::reg32(n[1]), {}, {}, { 1e9f, 1e9f }, { -1e9f, -1e9f } };
+            for (std::size_t k = 0; k < 4; ++k)
+            {
+                cell.x[k] = n[2 + 2 * k];
+                cell.z[k] = n[3 + 2 * k];
+                cell.low[0] = SDL_min(cell.low[0], cell.x[k]), cell.high[0] = SDL_max(cell.high[0], cell.x[k]);
+                cell.low[1] = SDL_min(cell.low[1], cell.z[k]), cell.high[1] = SDL_max(cell.high[1], cell.z[k]);
+            }
+            for (int i = int(std::floor(cell.low[0] / kCellGrid)); i <= int(std::floor(cell.high[0] / kCellGrid)); ++i)
+                for (int j = int(std::floor(cell.low[1] / kCellGrid)); j <= int(std::floor(cell.high[1] / kCellGrid)); ++j)
+                    s_cellsAt[cellKey(i, j)].push_back(std::uint32_t(s_cells.size()));
+            s_cells.push_back(cell);
+        }
         else if (what == "pit" && n.size() >= 6)
             s_pits.push_back({ n[0], n[3], n[4], n[5], x86::reg32(n[1]), x86::reg32(n[2]), n.size() > 6 ? n[6] : 0.0f });
         else if (what == "sea" && !n.empty())
@@ -662,6 +704,53 @@ bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
     return true;
 }
 
+/* sub_41f330's top (eax: a place, edx: the state of the search): the ground under a place no slice near by has.  The game
+ * looks in the slices about the nearest node; a lane's quads (tools/port_city_lanes.py) can be any slice's.  It is found by
+ * its place, and the game's own search is run again from the quad itself: that one looks at it first, and fills the state. */
+bool groundLane(win32::WinApplication* app, x86::CPU& cpu)
+{
+    if (s_cells.empty())
+        return false;
+    known(app);
+    const x86::reg32 at = cpu.eax, state = cpu.edx;
+    const float place = float(x86::sreg32(app->getMemory<x86::reg32>(at))) / 65536.0f, z = float(x86::sreg32(app->getMemory<x86::reg32>(at + 8))) / 65536.0f;
+    const float x = s_flipped ? -place : place;
+    const auto here = s_cellsAt.find(cellKey(int(std::floor(x / kCellGrid)), int(std::floor(z / kCellGrid))));
+    if (here == s_cellsAt.end())
+        return false;
+    for (const std::uint32_t i : here->second)
+    {
+        const Cell& cell = s_cells[i];
+        if (x < cell.low[0] || x > cell.high[0] || z < cell.low[1] || z > cell.high[1])
+            continue;
+        bool in = true;
+        for (int k = 0; k < 4 && in; ++k)
+        {
+            const int e = (k + 1) & 3;
+            in = (cell.x[e] - cell.x[k]) * (z - cell.z[k]) - (cell.z[e] - cell.z[k]) * (x - cell.x[k]) <= 0.002f;
+        }
+        if (!in)
+            continue;
+        const x86::reg32 kept[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi, cpu.ebp }, node = app->getMemory<x86::reg32>(state + 0x10);
+        app->getMemory<x86::reg32>(state + 0x10) = cell.node;
+        app->getMemory<x86::reg32>(state + 0x70) = cell.number;
+        app->getMemory<x86::reg32>(state + 0x6c) = 0;
+        if (!guest::call(app, cpu, kGroundSearch))
+            return false;
+        const bool found = cpu.eax != 0;
+        cpu.ebx = kept[1], cpu.ecx = kept[2], cpu.edx = kept[3], cpu.esi = kept[4], cpu.edi = kept[5], cpu.ebp = kept[6];
+        if (found)
+        {
+            cpu.eax = 1;
+            cpu.esp += 4;   // ret
+            return true;
+        }
+        cpu.eax = kept[0];
+        app->getMemory<x86::reg32>(state + 0x10) = node;
+    }
+    return false;
+}
+
 /* Where the walls are the driven ground's edges, that edge as the wall a corner is
  * past: the line through the nodes' wall distances, which the track has where its
  * driven ground ends.  The game takes the edge of the one polygon the car's middle is
@@ -699,6 +788,9 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
     float best = 1e9f;
     for (x86::sreg32 k = here - 2; k <= here + 2; ++k)
     {
+        const x86::sreg32 from = (k % count + count) % count;
+        if (std::any_of(s_open.begin(), s_open.end(), [&](const Open& o) { return o.right == (right != s_flipped) && from >= o.from && from < o.to; }))
+            continue;
         const Slice a = slice(k), b = slice(k + 1);
         const float wa = right ? a.right : -a.left, wb = right ? b.right : -b.left;
         const float ax = a.x + a.rx * wa, az = a.z + a.rz * wa, dx = b.x + b.rx * wb - ax, dz = b.z + b.rz * wb - az;
@@ -762,6 +854,18 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
         return true;
     }
     return best < 1e8f;
+}
+
+/* How far a node's wall is, for the opponents: the road's own edge where a lane goes off it. */
+float groundRoadWall(win32::WinApplication* app, x86::reg32 record, bool right)
+{
+    if (!s_width.empty())
+    {
+        const auto own = s_width.find((record - app->getMemory<x86::reg32>(kNodes)) / kNodeSize * 2 + (right != s_flipped ? 1 : 0));
+        if (own != s_width.end())
+            return own->second;
+    }
+    return float(x86::sreg32(app->getMemory<x86::reg32>(record + (right ? 0x20 : 0x1c)))) / 65536.0f;
 }
 
 /* Whether this track's walls are its driven ground's edges.  sub_4304b0 is then run every

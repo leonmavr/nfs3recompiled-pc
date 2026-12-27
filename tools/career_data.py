@@ -30,11 +30,11 @@ import car_perf
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets" / "career"
 
-# name -> folder.  Raceway #1, Proving Grounds and Autumn Valley are not used.
+# name -> folder.  Of the added tracks only Raceway #2 is used.
 TRACKS = {
     "Hometown": "trk000", "Redrock Ridge": "trk001", "Atlantica": "trk002", "Rocky Pass": "trk003",
     "Country Woods": "trk004", "Lost Canyons": "trk005", "Aquatica": "trk006", "The Summit": "trk007",
-    "Empire City": "trk008", "Mystic Peaks": "trk011", "Raceway #2": "trk013",
+    "Empire City": "trk008", "Raceway #2": "trk013",
 }
 
 # --- cars -------------------------------------------------------------------
@@ -250,7 +250,7 @@ RIVALS = {1: "CC", 2: "BB", 3: "AA", 4: "AAA"}
 SKILL = {1: 0.25, 2: 0.45, 3: 0.60, 4: 0.75}
 
 # id, chapter, type, title, track, the road ("full N" laps, "fast"/"mixed"/"technical" M m, "drag"),
-# hour, then any of: wet, backward, mirror, traffic, and key=value.
+# hour, then any of: wet, backward, mirror, traffic, and key=value (slack=N in place of LIMIT_SLACK).
 EVENTS = [
     ("c1_circuit", 1, "circuit", "Home Roads", "Hometown", "full 2", 16, ""),
     ("c1_sprint", 1, "sprint", "Woodland Run", "Country Woods", "mixed 3000", 18, ""),
@@ -274,7 +274,8 @@ EVENTS = [
 
     ("c3_circuit", 3, "circuit", "Cold Circuit", "Raceway #2", "full 1", 10, ""),
     ("c3_sprint", 3, "sprint", "Canyon Descent", "Lost Canyons", "fast 4200", 14, ""),
-    ("c3_check", 3, "checkpoint", "Thin Air", "Mystic Peaks", "technical 3000", 7, "wet"),
+    ("c3_check", 3, "checkpoint", "Thin Air", "Rocky Pass", "technical 3000", 7,
+     "wet slack=0.65"),     # AA opponents take 66 to 75 s here, 17 to 23 s to the first gate (2026-12-27)
     ("c3_drag", 3, "drag", "Harbour Lights", "Atlantica", "drag", 22, "backward wet"),
     ("c3_police", 3, "pursuit", "Mountain Hunt", "The Summit", "mixed 4200", 20, "police=4 opponents=3"),
     ("c3_test", 3, "look", "Eyes on Him", "The Summit", "full 1", 22, ""),
@@ -413,7 +414,7 @@ def write_events(rows):
         for flag in ("wet", "backward", "mirror", "traffic"):
             if flag in flags:
                 out.append(f"{flag} = 1")
-        slack = RECOVERY["slack"] if recovery else LIMIT_SLACK[chapter]
+        slack = float(keys.pop("slack", RECOVERY["slack"] if recovery else LIMIT_SLACK[chapter]))
         if kind in TIMED:
             limit = slow * laps * slack
             if kind == "cop":

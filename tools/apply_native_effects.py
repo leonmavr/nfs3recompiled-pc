@@ -30,6 +30,7 @@ SITES = [
     # Whether the ground under a corner is a wall: by its surface alone on a track that
     # says so (native_ground.cpp).
     ("nfs3hp", "sub_430350", "groundWall"),
+    ("nfs3hp", "sub_41f330", "groundLane"),
 ]
 
 

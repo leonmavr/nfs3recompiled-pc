@@ -1554,6 +1554,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
     for (std::size_t i = 0; i < count; ++i)
     {
         const float* v = &m.vertices[i * 6];
+        const float shade = v[5] < 0.0f ? (-v[5] - std::floor(-v[5])) * 2.0f : v[5];   // (under 0: a wall's colour is in it, thrashrenderer.cpp)
         const float* p = positions ? positions + i * 3 : v;   // an animation's frame, or the mesh at rest
         ModelCorner& c = corners[i];
         c.x = foot[0] + p[0] * X[0] + p[1] * Y[0] + p[2] * Z[0];
@@ -1563,7 +1564,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         c.t = double(v[4]) * kGlideSpan;
         x86::reg32 colour = 0xff000000u;
         for (int k = 0; k < 3; ++k)
-            colour |= x86::reg32(std::min(255.0f, float(rgb >> (8 * k) & 0xff) * v[5] + 0.5f)) << (8 * k);
+            colour |= x86::reg32(std::min(255.0f, float(rgb >> (8 * k) & 0xff) * shade + 0.5f)) << (8 * k);
         c.color = colour;
     }
     /* Each corner onto the screen once, as emitModelTriangle puts one; a

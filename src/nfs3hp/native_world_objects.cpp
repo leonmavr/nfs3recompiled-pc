@@ -51,6 +51,10 @@
  *                                                             `keep` of its speed, and it falls to pieces (<name>_fall)
  *     glow <name> <x> <y> <z> <yaw> <scale> <far> <fog>       light alone (windows lit, what they throw about them), from
  *                                                             dusk to dawn; the hour does not dim it
+ *                                                             Either may have two more: <clip> <start>, how it moves:
+ *                                                             assets/objects/<clip>.move, keyframes in its own places ("seconds
+ *                                                             <n>", then a line each: where its x, its y and its z go, and how far
+ *                                                             it is moved), over and over, from `start` (0 to 1) of it on
  *     torch <x> <y> <z> <size>                                a flame (native_particles.cpp)
  *     mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>     a valley's mist (ThrashRenderer::setMists)
  */
@@ -190,7 +194,17 @@ struct Prop
     double hitAt;   // seconds; under 0: it stands
     bool glow = false;
     float c = 1.0f, s = 0.0f;   // its yaw's
+    int clip = -1;              // how it moves (s_clips), and from where in it
+    float start = 0.0f;
 };
+/* A thing's way of moving, baked: each frame where its three axes go and how far it is moved, twelve numbers. */
+struct Clip
+{
+    std::string name;
+    double seconds = 1.0;
+    std::vector<std::array<float, 12>> frames;
+};
+std::vector<Clip> s_clips;
 std::string s_propFolder;
 std::vector<Prop> s_props;
 std::vector<std::array<float, 4>> s_torches;
@@ -198,6 +212,52 @@ std::vector<std::array<float, 8>> s_mists;
 float s_made[3] = {};
 double s_propSeconds = 0.0;
 constexpr float kFallSeconds = 2.6f, kStandsAfter = 40.0f, kStandsAway = 260.0f;   // a wreck is whole again once nobody is near
+
+/* A clip by its name, read once: its number, or -1. */
+int clipOf(const std::string& name)
+{
+    for (std::size_t i = 0; i < s_clips.size(); ++i)
+        if (s_clips[i].name == name)
+            return s_clips[i].frames.empty() ? -1 : int(i);
+    Clip clip;
+    clip.name = name;
+    const char* base = SDL_GetBasePath();
+    std::size_t length = 0;
+    if (char* text = static_cast<char*>(SDL_LoadFile((std::string(base ? base : "") + "assets/objects/" + name + ".move").c_str(), &length)))
+    {
+        const std::string all(text, length);
+        SDL_free(text);
+        for (std::size_t at = 0; at < all.size();)
+        {
+            const std::size_t end = std::min(all.find('\n', at), all.size());
+            const std::string line = all.substr(at, end - at);
+            at = end + 1;
+            float seconds = 0.0f;
+            std::array<float, 12> f{};
+            if (SDL_sscanf(line.c_str(), "seconds %f", &seconds) == 1 && seconds > 0.0f)
+                clip.seconds = double(seconds);
+            else if (SDL_sscanf(line.c_str(), "%f %f %f %f %f %f %f %f %f %f %f %f", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7],
+                                &f[8], &f[9], &f[10], &f[11]) == 12)
+                clip.frames.push_back(f);
+        }
+    }
+    if (clip.frames.empty())
+        SDL_Log("[OBJECTS] no way of moving in assets/objects/%s.move: it stands", name.c_str());
+    s_clips.push_back(std::move(clip));
+    return s_clips.back().frames.empty() ? -1 : int(s_clips.size()) - 1;
+}
+
+/* Where a clip has its thing, `seconds` into the race. */
+std::array<float, 12> clipAt(const Clip& clip, double seconds, float start)
+{
+    const double at = std::fmod(std::max(0.0, seconds) / clip.seconds + double(start), 1.0) * double(clip.frames.size());
+    const std::size_t a = std::size_t(at) % clip.frames.size(), b = (a + 1) % clip.frames.size();
+    const float t = float(at - std::floor(at));
+    std::array<float, 12> out;
+    for (std::size_t k = 0; k < out.size(); ++k)
+        out[k] = clip.frames[a][k] + (clip.frames[b][k] - clip.frames[a][k]) * t;
+    return out;
+}
 
 void readProps(const std::string& folder)
 {
@@ -223,6 +283,7 @@ void readProps(const std::string& folder)
             continue;
         const std::string kind = what;
         const char* const rest = line.c_str() + line.find(kind) + kind.size();
+        const std::size_t before = s_props.size();
         if (kind == "object" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0 });
         else if (kind == "glow" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
@@ -237,6 +298,13 @@ void readProps(const std::string& folder)
             s_mists.push_back({ n[0], n[1], n[2], n[3], n[4] * 3.14159265f / 180.0f, n[5], n[6], n[7] });
         else if (kind == "made" && SDL_sscanf(rest, "%f %f %f", &n[0], &n[1], &n[2]) == 3)
             std::copy(n, n + 3, s_made);
+        char clip[64] = {};
+        float start = 0.0f;
+        if (s_props.size() > before && kind != "break" && SDL_sscanf(rest, "%*s %*f %*f %*f %*f %*f %*f %*f %63s %f", clip, &start) == 2)
+        {
+            s_props.back().clip = clipOf(clip);
+            s_props.back().start = start;
+        }
     }
     for (Prop& p : s_props)
     {
@@ -412,6 +480,23 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
         }
         o.nose[0] = px[0], o.nose[2] = px[1];
         o.across[0] = pz[0], o.across[2] = pz[1];
+        if (p.clip >= 0)
+        {
+            // Its axes and its place as the clip has them, from its own places into the world's.
+            const std::array<float, 12> m = clipAt(s_clips[std::size_t(p.clip)], seconds, p.start);
+            const auto into = [&](const float* v, float out3[3]) {
+                out3[0] = px[0] * v[0] + pz[0] * v[2];
+                out3[1] = v[1];
+                out3[2] = px[1] * v[0] + pz[1] * v[2];
+            };
+            float moved[3];
+            into(&m[0], o.nose);
+            into(&m[3], o.up);
+            into(&m[6], o.across);
+            into(&m[9], moved);
+            for (int k = 0; k < 3; ++k)
+                o.at[k] += moved[k] * p.scale;
+        }
         o.own = true;
         o.scale = p.scale;
         o.far = p.far;

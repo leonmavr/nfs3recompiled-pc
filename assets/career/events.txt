@@ -37,10 +37,6 @@ length = 10335
 folder = trk008
 length = 7368
 
-[track Mystic Peaks]
-folder = trk011
-length = 7310
-
 [track Raceway #2]
 folder = trk013
 length = 9918
@@ -357,8 +353,8 @@ fee = 4320
 chapter = 3
 type = checkpoint
 title = Thin Air
-track = Mystic Peaks
-start = 900
+track = Rocky Pass
+start = 6960
 length = 3000
 laps = 0
 hour = 7
@@ -368,8 +364,8 @@ skill = 0.60
 prize = 32000
 fee = 3840
 wet = 1
-limit = 66
-splits = 14 14 13 11 13
+limit = 72
+splits = 20 11 16 11 15
 gates = 5
 
 [event c3_drag]

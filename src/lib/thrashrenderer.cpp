@@ -1120,6 +1120,7 @@ static const char g_modelVertexShader[] =
 "out vec3 v_view;"
 "out float v_fogMost;"
 "out float v_fog;"
+"out vec3 v_tint;"
 "out float v_lamp;"           /* a shade over 1.5 is no shade: the corner is a light, a house's lit window (tools/make_snow_lodges.py) */
 "uniform vec2 u_frameSize;"
 "uniform vec4 u_viewProj;"
@@ -1156,8 +1157,16 @@ static const char g_modelVertexShader[] =
 "    float clipZ = ((2.0 / 65536.0) * dSum - 1.0) * z - (2.0 / 65536.0) * d1;"
 "    gl_Position = vec4(clipX, clipY, clipZ, z);"
 "    v_uv = a_uv - vec2(0.0, max(u_flow, 0.0));"
-"    v_lamp = step(1.5, a_shade);"
-"    v_color = vec4(min(a_instColor.rgb * mix(a_shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
+/* A shade under 0 has a wall's colour in it (tools/port_city_props.py, tinted): 5 bits each of red, green, blue, .5 to 1.5, then half the shade. */
+"    float shade = a_shade;"
+"    v_tint = vec3(1.0);"
+"    if (a_shade < 0.0) {"
+"        float code = floor(-a_shade);"
+"        shade = (-a_shade - code) * 2.0;"
+"        v_tint = 0.5 + vec3(floor(code / 1024.0), floor(mod(code, 1024.0) / 32.0), mod(code, 32.0)) / 31.0;"
+"    }"
+"    v_lamp = step(1.5, shade);"
+"    v_color = vec4(min(a_instColor.rgb * mix(shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
 /* A track's land has the baked light of the road beside it: from the desert's violet shade to its warm sun
  * (tools/build_desert_track.py, SHADE and SUNLIT). */
 "    if (u_land) v_color.rgb = a_instColor.rgb * mix(vec3(0.541, 0.518, 0.549), vec3(1.0, 0.965, 0.886), a_shade);"
@@ -1177,6 +1186,7 @@ static const char g_modelFragmentShader[] =
 "uniform bool u_glow;"
 "uniform sampler2D u_ground;"
 NFS_MIST_GLSL
+"in vec3 v_tint;"
 "in float v_lamp;"
 "layout (location=0) out vec4 o_color;"
 "uniform sampler2D u_texture;"
@@ -1248,6 +1258,8 @@ NFS_MIST_GLSL
 "        o_color = vec4(textureColor.rgb, textureColor.a * v_color.r * (1.0 - clamp(min(v_fog, v_fogMost), 0.0, 1.0)));"
 "        return;"
 "    }"
+/* The walls are painted, the glass is not: what is bluer than red keeps its own colour. */
+"    textureColor.rgb *= mix(v_tint, vec3(dot(v_tint, vec3(0.3333))), clamp((textureColor.b - textureColor.r - 0.024) / 0.055, 0.0, 1.0));"
 "    vec4 color = vec4(mix(v_color.rgb, vec3(1.0), v_lamp) * textureColor.rgb, textureColor.a);"
 "    if (color.a <= u_alphaRef) discard;"
 "    float oow = gl_FragCoord.w;"

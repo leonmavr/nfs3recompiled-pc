@@ -16,6 +16,8 @@ namespace nfs3hp
 {
 
 float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node);   // native_ground.cpp
+float groundRoadWall(win32::WinApplication* app, x86::reg32 record, bool right);   // native_ground.cpp
+
 
 const char* careerArchetype();   // native_career_race.cpp
 
@@ -520,8 +522,8 @@ void buildTrackMap(win32::WinApplication* app, x86::reg32 sampleCar)
         tn.cx = readNodeFixed(app, base, i, 0);
         tn.cy = readNodeFixed(app, base, i, 4);
         tn.cz = readNodeFixed(app, base, i, 8);
-        tn.wallLeft = SDL_max(0.0f, readNodeFixed(app, base, i, 0x1c));
-        tn.wallRight = SDL_max(0.0f, readNodeFixed(app, base, i, 0x20));
+        tn.wallLeft = SDL_max(0.0f, groundRoadWall(app, base + x86::reg32(i) * 0x24, false));
+        tn.wallRight = SDL_max(0.0f, groundRoadWall(app, base + x86::reg32(i) * 0x24, true));
 
         const unsigned b13 = app->getMemory<x86::reg8>(rec + 0x13);
         const unsigned b17 = app->getMemory<x86::reg8>(rec + 0x17);

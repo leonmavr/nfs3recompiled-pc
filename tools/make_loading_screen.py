@@ -10,7 +10,7 @@ the game's own loading screens, with the track's name.
 Writes tB_00.qfs (B the track's base) into the track's folder, which the game shows in place of
 the base's (native_track_imports.cpp); --out DIR writes it there instead, --preview DIR a .png
 of it as well.  Run it again whenever the track is built again.  A screen that came with an
-imported track (Mystic Peaks) is left alone unless --force.
+imported track is left alone unless --force.
 
 The view is taken by the game itself: a race on the track with no window (NFS_AUTORACE,
 NFS_HEADLESS), the camera put behind the start line (NFS_VIEW_FROM) and one frame kept
@@ -45,8 +45,8 @@ FINE = 3                          # the map is drawn this many times larger, the
 FADE = 4                          # pixels, the land's edges'
 MARK = b"nfs3-loading"            # at the file's end: made here, so it may be made again
 BACK, SIDE, UP = 14.0, 0.0, 2.2   # metres from the start line's middle: behind it, right of it, over it
-# Tracks whose start line is elsewhere, or not in the road's middle.
-VIEWS = {"Proving Grounds": (12.0, 4.0, 2.2), "Autumn Valley Speedway": (30.0, 0.0, 2.2)}
+# Tracks whose start line is elsewhere, or not in the road's middle: {name: (back, side, up)}.
+VIEWS = {}
 BLUE, HUE, VIGNETTE = (0.55, 0.85, 1.45), 0.65, 0.85   # the view's tint, how much of it, how dark its corners
 AHEAD = 70.0                      # metres past the line: what is looked at
 

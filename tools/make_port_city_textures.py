@@ -152,6 +152,20 @@ def pavement(side):
     return picture(mix(a, a * .62, gum * .7))
 
 
+def lane(side):
+    """A concrete road, 12 m square: slabs 6 m long and half the road wide, tar in their joints, tyres' marks along it."""
+    m = (12.0, 12.0)
+    x, y = grid(side, m)
+    a = concrete(side, m, (150, 147, 140), 14, (6.0, 6.0), .030)
+    for r in (2.0, 3.9, 8.1, 10.0):                           # (its middle at 6 m)
+        a = a * (1 - .10 * np.exp(-((x - r) / .42) ** 2))[..., None]
+    broom = .5 + .5 * np.sin(y * 2 * math.pi / .10)            # brushed across
+    a = a * (1 + .025 * (broom - .5))[..., None]
+    a = mix(a, a * .45, cracks(side, m, 21) * .7)
+    stain = step(noise(side, m, 1.6, 171) + .5 * noise(side, m, .3, 172), 1.0, 2.4)
+    return picture(mix(a, a * .74, stain))
+
+
 def quay_wall(side, metres=(12.0, 12.0)):
     """Cast blocks, dark and green towards the water (the picture's height is by the metre: its own lies about the sea)."""
     a = concrete(side, metres, (150, 144, 134), 9, (4.0, 2.0), .05)
@@ -274,6 +288,7 @@ def track_pictures():
     out |= {"road_bare": (lambda s: picture(asphalt(s, ROAD, 7)), 1024, 64), "road_hill": (lambda s: picture(asphalt(s, ROAD, 9, (80, 78, 75))), 1024, 64),
             "shoulder_bare": (lambda s: picture(asphalt(s, (4.0, 12.0), 8)), 512, 64), "shoulder_hill": (shoulder_hill, 1024, 64), "pavement": (pavement, 1024, 64), "verge": (verge, 1024, 64),
             "paving": (lambda s: picture(concrete(s, (12.0, 12.0))), 1024, 64), "quay_wall": (lambda s: picture(quay_wall(s)), 1024, 64),
+            "lane": (lane, 1024, 64),
             "planks": (lambda s: picture(planks(s)), 1024, 64), "concrete": (lambda s: picture(concrete(s, (6.0, 6.0), (170, 165, 156), 4, (6.0, 3.0))), 1024, 64),
             "rock_hill": (lambda s: picture(cliff(s)), 2048, 128), "ground_hill": (lambda s: picture(grass(s)), 2048, 128), "fringe_hill": (fringe, 1024, 128),
             "rail": (rail, 512, 64), "void": (void, 32, 32), "hazard": (hazard, 256, 32), "jump": (jump_board, 512, 64), "start": (start_board, 1024, 64),
@@ -817,7 +832,9 @@ def neon():
     r = np.clip(1 - np.hypot(xx, yy), 0, 1)
     glow[1024:1536, 0:512] = (r * r * (3 - 2 * r))[..., None]
     glow[1024:1536, 512:1024] = (r ** 3)[..., None]
-    day.putalpha(shape)
+    # Not quite solid: the renderer lays its fine grain over what is (alpha > .99), and over a sheet this big the grain is
+    # blotches a hand wide, as if the signs were rusty.
+    day.putalpha(shape.point(lambda v: min(v, 250)))
     a = np.clip(glow.max(2), 0, 1)
     tone = np.clip(glow / np.maximum(glow.max(2, keepdims=True), 1e-3), 0, 1)
     return day, Image.fromarray((np.dstack([tone, a]) * 255).astype(np.uint8), "RGBA")

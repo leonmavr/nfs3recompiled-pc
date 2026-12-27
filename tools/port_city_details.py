@@ -117,6 +117,37 @@ def wall(track, a, b, high=WALL_HIGH):
     return c, half, lean
 
 
+def narrow(track, k, s):
+    """Whether the road has no pavement to drive on there (raceway_5.json's "narrow")."""
+    return any((nr["side"] == "right") == bool(k) and nr["from"] <= s <= nr["to"] for nr in track.spec.get("narrow", []))
+
+
+NARROW_WALK = 6.6                # m: how wide the pavement is behind the fence there
+
+
+def pavement_edge(track, k, s):
+    """The outer edge of the pavement at a slice, driven on or not."""
+    sg = 1 if k else -1
+    p = track.land.nodes[k][s][1]
+    return p + sg * track.road.flat[s] * NARROW_WALK if narrow(track, k, s) else p
+
+
+def narrow_walks(track):
+    """The pavement behind the fence, where the road is narrow: a slab with its kerb."""
+    rd, land = track.road, track.land
+    p = dress(track, track.bins["paint"])
+    for nr in track.spec.get("narrow", []):
+        k = 1 if nr["side"] == "right" else 0
+        sg = 1 if k else -1
+        for s in range(nr["from"], nr["to"]):
+            e = s + 1
+            a, b = (land.nodes[k][q][1] + sg * rd.flat[q] * .12 for q in (s, e))
+            c, d = (pavement_edge(track, k, q) for q in (e, s))
+            u = UP * .12
+            p.quad([a + u, b + u, c + u, d + u], "stone", n=UP, shade=.9)
+            p.quad([a - UP * .3, b - UP * .3, b + u, a + u], "stone", n=-sg * rd.flat[s])
+
+
 def runs(slices):
     """Lists of slices that follow one another."""
     out = []
@@ -172,11 +203,20 @@ def edges(track, say):
                 for h in (.40, .73):
                     p.beam(a + UP * h, b + UP * h, .035, "white")
             elif kind == YARD:
-                yards.append(s)
+                if narrow(track, k, s) and narrow(track, k, e):
+                    fence(track, a + UP * .1, b + UP * .1)
+                    many["steel"] += 1
+                else:
+                    yards.append(s)
             elif kind == HILL:
                 if not (track.railed(k, s) and track.railed(k, e)) and not shortcut(track, k, s):
                     fence(track, a, b, True)
                     many["wood"] += 1
+            elif rd.lanes.on(*((a + b) / 2 + o * .8)[[0, 2]], np.linalg.norm(b - a) / 2):      # a lane goes off here: what is left of it
+                for i in range(4):
+                    q0, q1 = a + (b - a) * i / 4, a + (b - a) * (i + 1) / 4
+                    if not any(rd.lanes.on(*(q + o * .8)[[0, 2]], .3) for q in (q0, q1)):
+                        fence(track, q0, q1)
             elif kind in (STREET, AVENUE, BARS):
                 if open_behind(track, k, s):
                     fence(track, a, b)
@@ -186,6 +226,12 @@ def edges(track, say):
                         p.turned(q, ((.12, 0), (.12, .72), (.15, .76), (.15, .84), (.06, .95), (0, .96)), "dark", 8)
         for run in runs(yards):
             many["blocks"] += chain(track, [land.nodes[k][q][1] + sg * rd.flat[q] * .46 for q in (*run, (run[-1] + 1) % rd.n)], rng)
+    ras = track.raster
+    for a, b, o in rd.lanes.borders():                         # a lane's: a fence where no house stands
+        q = (a + b) / 2
+        if not any(ras.top[int((q[2] + o[2] * d - ras.z0) / props.RASTER + .5), int((q[0] + o[0] * d - ras.x0) / props.RASTER + .5)] > -90 for d in (1.5, 4.0, 7.0)):
+            fence(track, a + o * .16, b + o * .16)
+            many["steel"] += 1
     say(f"[CITY] {many['steel']} bays of steel fence, {many['wood']} of wood, {many['blocks']} barriers")
 
 
@@ -254,7 +300,7 @@ def dock_walls(track):
     for a, z, sp in rd.jumps2:
         k = 1 if sp["side"] == "right" else 0
         sg = 1 if k else -1
-        sides = lambda s: (rd.second(s) - rd.flat[s] * sg * (rd.off[s] - rd.across(s)[2]), land.nodes[k][s][1])
+        sides = lambda s: (rd.second(s) - rd.flat[s] * sg * (rd.off[s] - rd.across(s)[2]), pavement_edge(track, k, s))
 
         def foot(q):
             return min(float(coast.ground(q[0], q[2])[0]) - .4, q[1] - .1) if coast.dry(q[0], q[2])[0] > 0 else -.6
@@ -306,6 +352,9 @@ def chevrons(track, say):
         look = -sg * rd.flat[s]
         x = np.cross(look, UP)                                   # its right hand, seen from the road
         g = land.nodes[k][s][1] + look * .62
+        if any(rd.lanes.on(*(g - look * 1.5 + x * e)[[0, 2]], 1.0) for e in (-4, 0, 4)):      # a lane goes off there
+            s += 1
+            continue
         row = 1 if c > 0 else 0
         A, D = g - x * w / 2 + UP * low, g + x * w / 2 + UP * low
         for e in (0, 1):                                       # two halves of four arrows
@@ -476,7 +525,7 @@ def yards(track, say):
                         break
     for k, sg in ((0, -1), (1, 1)):
         for s in range(0, rd.n, 2):
-            if land.kind[k][s] != YARD:
+            if land.kind[k][s] != YARD or narrow(track, k, s):
                 continue
             u = unit(rd.fwd[s] * [1, 0, 1])[[0, 2]]
             for d in (3.8, 10.5, 17.5, 25.0):
@@ -551,6 +600,119 @@ def square(track, folder, lines, c, r):
                 st.turned(q + up, ((1.25, 0), (1.25, .22), (1.05, .22)), "stone", 14)
                 p.turned(q + up, ((1.05, .18), (0, .20)), "earth", 14)
                 lines.append(f"object {folder.name}/oak_wide {q[0]:.1f} {q[1] + .2:.2f} {q[2]:.1f} {rng.integers(360)} {rng.uniform(.55, .7):.2f} 900 1")
+
+
+def ground_round(track, b):
+    """How high the ground is round a roundabout, by its place: level across each slice of the second road, and down with it."""
+    rd = track.road
+    m = next(m for b0, m, _ in rd.splits if b0 == b)
+    at = range(b * PER_BLOCK, (b + m) * PER_BLOCK)
+
+    def high(q):
+        best = None
+        for s in at:
+            f = rd.fwd[s][[0, 2]] / np.hypot(*rd.fwd[s][[0, 2]])
+            t = float((q - rd.pos[s][[0, 2]]) @ f) / rd.step
+            if -.02 <= t <= 1.02 and (best is None or abs(t - .5) < abs(best[1] - .5)):
+                best = s, min(max(t, 0), 1)
+        s, t = best
+        return float(rd.second(s)[1] * (1 - t) + rd.second(s + 1)[1] * t)
+    return high
+
+
+def island(track, b, c, r, lines, rng, folder):
+    """A roundabout's island on ground that is not level: a closed kerb of concrete, a ring of setts, a rise of grass, palms."""
+    p, B = dress(track, track.bins["dark_paint"]), track.bins
+    high = ground_round(track, b)
+    ring = np.linspace(0, 2 * math.pi, 49)
+    at = lambda a, d: np.asarray(c) + np.array([math.cos(a), math.sin(a)]) * d
+    foot = [high(at(a, r)) for a in ring[:-1]]
+    foot.append(foot[0])
+    middle = float(np.mean(foot[:-1]))
+    P = lambda i, d, up, level=0.0: up3(at(ring[i], d), foot[i] * (1 - level) + middle * level + up)
+    land_quad = lambda q, name, shade: (lambda n: B[name].quad(q, ((n[0], n[2]),) * 4, shade))(unit(np.cross(q[2] - q[0], q[1] - q[3])) * 1.0)
+    for i in range(48):
+        j, out = i + 1, np.array([math.cos(ring[i]), 0, math.sin(ring[i])])
+        p.quad([P(i, r + .25, -.6), P(j, r + .25, -.6), P(j, r + .25, .30), P(i, r + .25, .30)], "stone", n=out)
+        p.quad([P(i, r + .25, .30), P(j, r + .25, .30), P(j, r - .15, .33), P(i, r - .15, .33)], "stone", n=UP)
+        land_quad([P(i, r - .15, .33), P(j, r - .15, .33), P(j, r - 1.9, .38), P(i, r - 1.9, .38)], "plaza", .80)
+        rows = [(r - 1.9, .42, 0), (r * .66, .85, .35), (r * .34, 1.25, .8), (.02, 1.40, 1)]      # the grass
+        for (d0, h0, l0), (d1, h1, l1) in zip(rows, rows[1:]):
+            land_quad([P(i, d0, h0, l0), P(j, d0, h0, l0), P(j, d1, h1, l1), P(i, d1, h1, l1)], "turf", .82)
+    rise = lambda q: (lambda d: high(q) + float(np.interp(d, [.02, r * .34, r * .66, r - 1.9], [1.40, 1.25, .85, .42])))(float(np.hypot(*(q - c))))
+    for i in range(7):
+        a = i * 2 * math.pi / 7 + .3
+        if i % 2 == 0:
+            q = at(a, r * .62)
+            lines.append(f"object {folder.name}/palm {q[0]:.1f} {rise(q) - .25:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.6, .8):.2f} 900 1")
+        q = at(a + .45, r * .74)
+        lines.append(f"object {folder.name}/fan {q[0]:.1f} {rise(q) - .2:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.5, .7):.2f} 500 1")
+
+
+# ---------------------------------------------------------------------------
+# The pier's bridge
+# ---------------------------------------------------------------------------
+def pier_bridge(track, a, z):
+    """A flat bridge on round concrete pillars over the water, small lights that flash along its outer walls, a boat under it."""
+    rd, B = track.road, track.bins
+    props.deck(track, a, z, 1.4)
+    for s in range(a + 1, z, 3):
+        props.pier(track, s, 0.0, 1.4, 1.9)
+    for i, s in enumerate(range(a, z + 1)):
+        for q, sg in zip(props.deck_edges(track, s), (-1, 1)):
+            o, f = sg * rd.flat[s], unit(rd.fwd[s] * [1, 0, 1])
+            for at, x, n in ((q + o * .10 - UP * .30, f, o), (q + o * .16 + UP * 1.22, f, o), (q + o * .16 + UP * 1.22, o, f)):
+                h, w = .13, .13 if n is f or at[1] > q[1] else .30
+                B["arrows"].quad([at - x * w - UP * h, at + x * w - UP * h, at + x * w + UP * h, at - x * w + UP * h], ((.25 + .5 * (i % 2), .25),) * 4, 1.6)
+            props.spark(B["lights"], q + o * .2 + UP * 1.22, .55, (255, 40, 30), .55)
+    mid = (a + z) // 2
+    rng = np.random.default_rng(4)
+    for d, off, kind in ((-7, 1.5, "fishing"), (26, -7, "yacht"), (-30, 9, "sail")):      # (masts of 7.6 m pass under it)
+        q = rd.pos[mid] + rd.flat[mid] * d + unit(rd.fwd[mid]) * off
+        props.boat(track, q[[0, 2]], rd.flat[mid][[0, 2]] * (1 if d < 0 else -1), kind, rng)
+
+
+# ---------------------------------------------------------------------------
+# What moves: a port's crane
+# ---------------------------------------------------------------------------
+# Its turns, one after another: seconds, degrees to its right, degrees its jib goes up, both from where it starts; then around.
+CRANE_TURNS = ((5, 30, -10), (3, 30, -10), (7, -15, 5), (4, -15, 5), (3, 0, 0), (2, 0, 0))
+CRANE_FRAMES = 120
+JIB_FOOT, JIB_TIP, APEX = (1.6, 35.4), (44.1, 49.5), 50.4       # m out and up: what the jib turns about, where its rope hangs from
+
+
+def crane_clip(folder):
+    """The crane's turns as keyframes of its parts (native_world_objects.cpp, "move"): turret, jib, cables, hook."""
+    ends = np.cumsum([0] + [t for t, _, _ in CRANE_TURNS])
+    long = float(ends[-1])
+    soft = lambda t: t * t * (3 - 2 * t)                      # slowly off and slowly to a stop
+
+    def pose(t):
+        i = min(int(np.searchsorted(ends, t, "right")) - 1, len(CRANE_TURNS) - 1)
+        (_, y0, p0), (n, y1, p1) = CRANE_TURNS[i - 1], CRANE_TURNS[i]
+        u = soft((t - ends[i]) / n)
+        return math.radians(y0 + (y1 - y0) * u), math.radians(p0 + (p1 - p0) * u)
+    clips = {"turret": [], "jib": [], "cables": [], "hook": []}
+    for k in range(CRANE_FRAMES):
+        yaw, pitch = pose(k / CRANE_FRAMES * long)
+        c, s = math.cos(yaw), math.sin(yaw)
+        turn = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])      # x (out along the jib) towards -z, its right; columns: where x, y, z go
+        cp, sp = math.cos(pitch), math.sin(pitch)
+        lift = np.array([[cp, -sp, 0], [sp, cp, 0], [0, 0, 1]])
+        foot, tip = np.array([*JIB_FOOT, 0]), np.array([*JIB_TIP, 0])
+        moved = foot + lift @ (tip - foot)
+        clips["turret"].append((turn, np.zeros(3)))
+        clips["jib"].append((turn @ lift, turn @ (foot - lift @ foot)))
+        # The cables from the apex to the tip: their one end stays, the other goes with the jib, and all between in proportion.
+        top = np.array([0, APEX, 0])
+        d0, d1 = tip - top, moved - top
+        pull = np.eye(3)
+        pull[:, 0] += (d1 - d0) / d0[0]
+        clips["cables"].append((turn @ pull, turn @ (top - pull @ top)))
+        clips["hook"].append((turn, turn @ (moved - tip)))
+    for name, frames in clips.items():
+        rows = [" ".join(f"{v:.5f}" for v in (*m[:, 0], *m[:, 1], *m[:, 2], *t)) for m, t in frames]
+        (folder / f"crane_{name}.move").write_text(f"seconds {long}\n" + "\n".join(rows) + "\n")
 
 
 # ---------------------------------------------------------------------------

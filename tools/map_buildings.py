@@ -2,7 +2,7 @@
 """Where an imported track's buildings and tunnels are, for its 3D map on the Location screen.
 
     python3 tools/map_buildings.py                    # every imported track named in WALLS
-    python3 tools/map_buildings.py trk011 --plot DIR  # one, and a picture of it from above
+    python3 tools/map_buildings.py trk009 --plot DIR  # one, and a picture of it from above
 
 The game makes the added tracks' maps itself (src/nfs3hp/native_track_map.cpp).  Houses it finds
 in ground.txt and props.txt, which the desert and canyon builders write, and tunnels in simhts.dat.
@@ -28,12 +28,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 import port_track  # noqa: E402
 
 TRACKS = ROOT / "gamedata" / "tracks"
-# The pictures (numbers in the track's .qfs) that are a building's walls, by the track's name.
-WALLS = {
-    "Proving Grounds": {102, 104, 106, 108, 110, 111, 119, 120, 234, 241, 242, 252, 253, 254, 255, *range(186, 194)},
-    "Autumn Valley Speedway": {12, 13, 14, 15, 33, 34, 35, 36, 42, 43, 82, 83, 84, 85},   # its stands and pits too
-    "Mystic Peaks": {131, 132, 133, 134, 161, 169, 181, 182, 186, 187, *range(189, 203)},
-}
+# The pictures (numbers in the track's .qfs) that are a building's walls, by the track's name:
+# {name: {number, ...}}.  An imported track gets its line here.
+WALLS = {}
 APART = 1.5                       # metres: walls this near each other are one building's
 SMALL, LOW = 5.0, 2.5             # nothing narrower than this both ways, nor lower
 LONGEST = 60.0                    # a row along the road is cut in pieces of about this
@@ -178,7 +175,7 @@ def plot(path, road, houses, covered):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("tracks", nargs="*", help="folders (trk011); default: every imported track in WALLS")
+    parser.add_argument("tracks", nargs="*", help="folders (trk009); default: every imported track in WALLS")
     parser.add_argument("--plot", type=Path, metavar="DIR", help="a picture of each from above, too")
     args = parser.parse_args()
     for folder in [TRACKS / t for t in args.tracks] or sorted(TRACKS.glob("trk0*")):

@@ -148,7 +148,6 @@ int main(int argc, char** argv)
         CHECK(e.kind != Kind::Duel || (e.opponents == 1 && !e.rival.empty()), "%s is not one against one", e.id.c_str());
         CHECK(e.kind != Kind::Checkpoint || (e.limit > 0 && e.gates > 0), "%s", e.id.c_str());
         CHECK(e.police + e.opponents + 1 <= 13 && e.opponents <= 7, "%s: too many cars", e.id.c_str());
-        CHECK(e.track != "Proving Grounds" && e.track != "Autumn Valley Speedway", "%s", e.id.c_str());
         CHECK(e.laps == 0 || std::fabs(e.length - data.track(e.track)->length * float(e.laps)) < 30, "%s: laps and length", e.id.c_str());
     }
     { // Cars and their prices rise with the class, and one of CC can be bought at the start.

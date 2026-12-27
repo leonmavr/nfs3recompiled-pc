@@ -68,7 +68,7 @@ bool importedChosen();
 const char* chosenName();
 
 /* The folder a race on track `track` reads, from the game data's root
- * ("gamedata/tracks/trk010"): the imported track's in a race on one. */
+ * ("gamedata/tracks/trk013"): the imported track's in a race on one. */
 std::string raceFolder(x86::reg32 track);
 
 /* Whether the race on track `track` is on an imported one: what the game does at
@@ -79,8 +79,8 @@ bool raceIsImported(x86::reg32 track);
  * other or before the list is made. */
 x86::reg32 trackNameText(x86::reg32 id);
 
-/* NFS_AUTORACE_TRACK: an imported track by its name or folder ("Mystic Peaks",
- * trk011), chosen as the Location screen would; its base, or -1 for none. */
+/* NFS_AUTORACE_TRACK: an imported track by its name or folder ("Raceway #2",
+ * trk013), chosen as the Location screen would; its base, or -1 for none. */
 int chooseImportedByName(win32::WinApplication* app, const char* name);
 /* One of the game's nine chosen, as the Location screen would: no imported one. */
 void chooseGameTrack(win32::WinApplication* app, x86::reg32 track);

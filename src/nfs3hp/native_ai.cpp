@@ -25,6 +25,8 @@
 namespace nfs3hp
 {
 
+float groundRoadWall(win32::WinApplication* app, x86::reg32 record, bool right);   // native_ground.cpp
+
 struct HardObject { float x, z, radius; const float* outline; int points; };   // as in native_objects.cpp
 int hardObjects(win32::WinApplication* app, x86::reg32 block, HardObject* out, int max);
 
@@ -810,8 +812,8 @@ float racingLine(win32::WinApplication* app, x86::reg32 car, int self, x86::sreg
     if (carAhead(app, car, self, 35.0f))
         return lane;
     const x86::reg32 record = base + x86::reg32(node) * 0x24;
-    const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-    const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+    const float left = groundRoadWall(app, record, false);
+    const float right = groundRoadWall(app, record, true);
     const float half = app->getMemory<float>(car + 0x114);
     const float lowest = -left + half * kLineEdge, highest = right - half * kLineEdge;
     if (!(highest > lowest))
@@ -960,8 +962,8 @@ RoadAcross roadAcross(win32::WinApplication* app, x86::sreg32 node)
     RoadAcross road;
     const x86::reg32 record = app->getMemory<x86::reg32>(0x5dd948) + x86::reg32(node) * 0x24;
     road.mask = app->getMemory<x86::reg16>(record + 0xc);
-    road.left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-    road.right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+    road.left = groundRoadWall(app, record, false);
+    road.right = groundRoadWall(app, record, true);
     for (int k = 0; k < 16; ++k)
         if (road.mask >> k & 1u)
         {
@@ -1465,8 +1467,8 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                     if (s.along - reach > look)
                         continue;
                     const x86::reg32 record = base + x86::reg32(s.node) * kNodeSize;
-                    const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-                    const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+                    const float left = groundRoadWall(app, record, false);
+                    const float right = groundRoadWall(app, record, true);
                     if (across + reachHi < -left || across + reachLo > right)
                         continue;   // off the road
                     if (std::sqrt(nearest) > h.radius + SDL_max(left, right) + 4.0f)
@@ -1515,8 +1517,8 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
             auto driveable = [&](float at, const Block& b) {
                 const Step& s = steps[b.step];
                 const x86::reg32 record = base + x86::reg32(s.node) * kNodeSize;
-                const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-                const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+                const float left = groundRoadWall(app, record, false);
+                const float right = groundRoadWall(app, record, true);
                 if (at < -left + half * kDodgeEdge || at > right - half * kDodgeEdge)
                     return false;
                 const RoadAcross road = roadAcross(app, s.node);
@@ -1563,8 +1565,8 @@ void dodge(win32::WinApplication* app, x86::reg32 car, int i, x86::sreg32 node, 
                     return false;
                 const Step& s = steps[blocked[critical].step];
                 const x86::reg32 record = base + x86::reg32(s.node) * kNodeSize;
-                const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-                const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+                const float left = groundRoadWall(app, record, false);
+                const float right = groundRoadWall(app, record, true);
                 struct Wall { float lo, hi; };
                 Wall walls[48];
                 int w = 0;
@@ -1950,8 +1952,8 @@ void unstick(win32::WinApplication* app, x86::reg32 car, int i)
      * wide as [+0x114]. */
     const Surroundings near = around(app, car, i);
     const x86::reg32 record = app->getMemory<x86::reg32>(0x5dd948) + x86::reg32(node) * 0x24;
-    const float left = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x1c))) / 65536.0f;
-    const float right = float(x86::sreg32(app->getMemory<x86::reg32>(record + 0x20))) / 65536.0f;
+    const float left = groundRoadWall(app, record, false);
+    const float right = groundRoadWall(app, record, true);
     const float half = app->getMemory<float>(car + 0x114);
     const float lateral = app->getMemory<float>(car + 0x7b8);
     auto keepTo = [&](float target, const char* why) {

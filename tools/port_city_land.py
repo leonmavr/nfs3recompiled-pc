@@ -34,6 +34,12 @@ class Coast:
         spec = rd.spec["coast"]
         self.land = [[rd.place(p) for p in ring] for ring in spec["land"]]
         self.water = [[rd.place(p) for p in ring] for ring in spec["water"]]
+        # What is not of the drawing: a headland, and level ground for a landmark (places of the world, metres).
+        marks = rd.spec.get("landmarks", {})
+        self.head = [tuple(p) for p in marks.get("headland", [])]
+        if self.head:
+            self.land.append(self.head)
+        self.pads = marks.get("pads", [])
         # Every road where it lies on the ground: place, height, half its width with its pavements.
         rows = []
         for s in range(rd.n):
@@ -42,6 +48,7 @@ class Coast:
             if rd.off[s] > 4 and not rd.gap2[s] and not (rd.gap[s] and not rd.dock[s]):
                 p = rd.second(s)
                 rows.append((p[0], p[1] - rd.lift2[s], p[2], rd.wall[s] * rd.slant[s] + 4.0, 1.2 if rd.dock[s] and rd.off[s] > 40 else 7.5))
+        rows += [(x, y, z, w, 7.5) for x, y, z, w in rd.lanes.points()]
         self.on = np.array(rows)
         # ... between two slices as well, for a height that does not go in steps.
         self.tree = cKDTree(self.on[:, [0, 2]])
@@ -74,6 +81,10 @@ class Coast:
                     for u in np.arange(m + 1) / m:
                         q0, q1 = a0 + (a1 - a0) * u, b0 + (b1 - b0) * u
                         p += [q0 + (q1 - q0) * t for t in (0, .33, .67)]
+        for cell in rd.lanes.cells:
+            q = [np.array([a, y, b]) for a, b, y in cell[3]]
+            p += [q[0] * (1 - u - v) + q[1] * u + q[2] * v for u in (0, .33, .67, 1) for v in (0, .33, .67, 1) if u + v <= 1] if len(q) == 3 else \
+                 [(q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[3] * (1 - u) + q[2] * u) * v for u in (0, .33, .67, 1) for v in (0, .33, .67, 1)]
         p = np.array(p)
         i, j = (p[:, 0] - self.x0) / CELL, (p[:, 2] - self.z0) / CELL
         i0, j0 = i.astype(int), j.astype(int)
@@ -104,9 +115,18 @@ class Coast:
             f = np.minimum(f, -inside(x, z, ring))
         d, i = self.tree.query(np.stack([x, z], 1), k=1)
         f = np.maximum(f, self.on[i, 3] + self.on[i, 4] - d)           # a quay round every road
-        for ring in self.trenches():
+        for ring in self.trenches() + self.channels():
             f = np.minimum(f, -inside(x, z, ring))
         return f.reshape(X.shape)
+
+    def channels(self):
+        """The water a pier's bridge goes over, quay walls at both its ends: outlines along the road."""
+        rd, out = self.rd, []
+        for name, a, z in rd.bridges:
+            if name == "pier":
+                edge = lambda x: [(rd.pos[s] + rd.flat[s] * x)[[0, 2]] for s in range(a + 1, z)]
+                out.append(edge(-34) + edge(34)[::-1])
+        return out
 
     def trenches(self):
         """The sunken street a jump goes over: its outline."""
@@ -147,6 +167,11 @@ class Coast:
         low = QUAY + np.maximum(f - 9 + ledge, 0) * steep
         low = np.where(wild > .5, np.maximum(low - 2.5, 2.0), low)
         h = np.minimum(h, low + smooth((14 - past) / 14) * 400)
+        if self.head:                                         # a low rock, grass on it
+            into = inside(X.ravel(), Z.ravel(), self.head).reshape(X.shape)
+            h = np.where(into > 0, 1.9 + 6.4 * smooth(into / 24) + (.9 * at(19, 41) + .5 * at(9, 42)) * smooth(into / 8) * smooth((40 - into) / 22), h)
+        for x, z, y, r, soft in self.pads:
+            h = y + (h - y) * smooth((np.hypot(X - x, Z - z) - r) / soft)
         t = smooth((past + 1) / 15)
         h = own + (h - own) * t
         sunk = np.where(past < 7, .42, .42 - .30 * smooth((past - 7) / 10))
@@ -157,6 +182,9 @@ class Coast:
         out = np.ones(np.shape(px))
         for ring in self.rd.spec["coast"]["city"]:
             out = np.minimum(out, 1 - smooth((inside(px, py, ring) + 8) / 16))
+        if self.head:
+            ring = [self.rd.pixel(*p) for p in self.head]
+            out = np.where(inside(np.ravel(px), np.ravel(py), ring).reshape(np.shape(px)) > -1, 1.0, out)
         return out
 
     def ground(self, x, z):

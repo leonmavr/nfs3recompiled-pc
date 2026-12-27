@@ -54,8 +54,8 @@ constexpr const char* kChosenSetting = "NFS_IMPORTED_TRACK";
 
 struct Imported
 {
-    std::string folder;        // "trk010"
-    std::string name;          // "Autumn Valley Speedway"
+    std::string folder;        // "trk013"
+    std::string name;          // "Raceway #2"
     x86::reg32 base = 0;       // the game's track it was made to replace
     x86::reg32 nameAt = 0;     // its name in guest memory, once the list is made
 };
