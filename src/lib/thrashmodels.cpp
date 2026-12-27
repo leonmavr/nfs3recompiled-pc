@@ -4,6 +4,7 @@
 #include <lib/glfuncs.h>
 #include <lib/glthread.h>
 #include <lib/modelfin.h>
+#include "modelpicture.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -73,7 +74,7 @@ constexpr double kNearestZ = 1.0;         // m: nearer is clipped (1/w past 1 ha
 constexpr double kDepthSlack = 16.0;      // Glide's depth (of 65536): a card's corner off the formula by more
 constexpr unsigned kDepthTrial = 300;     // corners held to the formula before it is given up for the cards' own
 constexpr float kNearPixels = 110.0f;     // a tree this tall on the screen gets its near-only triangles
-constexpr float kAlphaRef = 0.5f;         // the leaves cut out where their alpha is below
+using modelpicture::kAlphaRef;            // the leaves cut out where their alpha is below
 constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
 constexpr double kTreeFar = 460.0;        // m: individual 3D tree cards farther than this fall back to 2D
 constexpr double kObjectFar = 460.0;      // m: world objects farther than this are skipped
@@ -324,12 +325,53 @@ bool readMesh(const std::string& path, ModelMesh& model)
     return count > 0 && !model.triangles.empty();
 }
 
-/* The picture and its smaller levels, each keeping as much of the leaves as
- * the whole one does at the alpha test's level (a plain average thins a
- * cut-out to nothing far off): its alpha scaled until the share above
- * kAlphaRef is the whole picture's. */
+/* The picture packed (modelpicture.h's .bc7 beside it), if the graphics card knows that and the file is this picture's. */
+std::shared_ptr<std::vector<std::vector<unsigned char>>> readPacked(const std::string& path, int& side)
+{
+    static const bool off = [] {
+        const char* text = SDL_getenv("NFS_TEXTURE_BC7");
+        return text && (SDL_strcmp(text, "0") == 0 || SDL_strcasecmp(text, "off") == 0);
+    }();
+    if (off || !s_packedLevel || path.size() < 4)
+        return nullptr;
+    struct File
+    {
+        void* data;
+        std::size_t size = 0;
+        explicit File(const std::string& name) : data(SDL_LoadFile(name.c_str(), &size)) {}
+        ~File() { SDL_free(data); }
+    };
+    const File packed(path.substr(0, path.size() - 4) + ".bc7");
+    if (!packed.data || packed.size < modelpicture::kHead || std::memcmp(packed.data, modelpicture::kMagic, 4) != 0)
+        return nullptr;
+    const unsigned char* bytes = static_cast<const unsigned char*>(packed.data);
+    std::uint32_t wide = 0;
+    std::uint64_t hash = 0;
+    std::memcpy(&wide, bytes + 4, 4);
+    std::memcpy(&hash, bytes + 8, 8);
+    const File own(path);
+    if (!own.data || modelpicture::fileHash(own.data, own.size) != hash || wide < 4 || wide > std::uint32_t(kMostSide) || (wide & (wide - 1)) != 0)
+        return nullptr;
+    auto levels = std::make_shared<std::vector<std::vector<unsigned char>>>();
+    std::size_t at = modelpicture::kHead;
+    for (int s = int(wide); s >= 1; s /= 2)
+    {
+        const std::size_t size = modelpicture::packedSize(s);
+        if (at + size > packed.size)
+            return nullptr;
+        levels->emplace_back(bytes + at, bytes + at + size);
+        at += size;
+    }
+    side = int(wide);
+    return levels;
+}
+
+/* The picture with its smaller levels (modelpicture.h): RGBA, or packed as it is on the graphics card -- a byte a pixel then,
+ * which is how modelTexture tells. */
 std::shared_ptr<std::vector<std::vector<unsigned char>>> readPicture(const std::string& path, int& side)
 {
+    if (auto packed = readPacked(path, side))
+        return packed;
     SDL_Surface* loaded = SDL_LoadPNG(path.c_str());
     if (!loaded)
         return nullptr;
@@ -343,61 +385,12 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPicture(const std::
         SDL_DestroySurface(rgba);
         return nullptr;
     }
-    auto levels = std::make_shared<std::vector<std::vector<unsigned char>>>();
     std::vector<unsigned char> whole(std::size_t(side) * side * 4);
     for (int y = 0; y < side; ++y)
         std::memcpy(&whole[std::size_t(y) * side * 4], static_cast<const unsigned char*>(rgba->pixels) + std::size_t(y) * rgba->pitch,
                     std::size_t(side) * 4);
     SDL_DestroySurface(rgba);
-    const unsigned char ref = (unsigned char)(kAlphaRef * 255.0f);
-    auto coverage = [ref](const std::vector<unsigned char>& texels, double scale) {
-        std::size_t above = 0, count = texels.size() / 4;
-        for (std::size_t i = 0; i < count; ++i)
-            above += double(texels[i * 4 + 3]) * scale > double(ref);
-        return count ? double(above) / double(count) : 0.0;
-    };
-    const double wanted = coverage(whole, 1.0);
-    levels->push_back(std::move(whole));
-    for (int at = side / 2; at >= 1; at /= 2)
-    {
-        const std::vector<unsigned char>& up = levels->back();
-        const int from = at * 2;
-        std::vector<unsigned char> next(std::size_t(at) * at * 4);
-        for (int y = 0; y < at; ++y)
-            for (int x = 0; x < at; ++x)
-            {
-                double sum[4] = {}, weight = 0;
-                for (int k = 0; k < 4; ++k)
-                {
-                    const unsigned char* p = &up[(std::size_t(y * 2 + k / 2) * from + std::size_t(x * 2 + k % 2)) * 4];
-                    const double a = p[3] / 255.0 + 1e-3;   // the see-through ones' colour counts a little
-                    for (int c = 0; c < 3; ++c)
-                        sum[c] += p[c] * a;
-                    sum[3] += p[3];
-                    weight += a;
-                }
-                unsigned char* q = &next[(std::size_t(y) * at + std::size_t(x)) * 4];
-                for (int c = 0; c < 3; ++c)
-                    q[c] = (unsigned char)std::lround(std::min(255.0, sum[c] / weight));
-                q[3] = (unsigned char)std::lround(sum[3] / 4.0);
-            }
-        // The scale whose share above the test is the whole picture's (by halves).
-        // Only for cut-out textures: an all-opaque picture (wanted == 1.0) would
-        // otherwise shrink alpha from 255 down to 128 on every smaller level.
-        if (wanted < 1.0)
-        {
-            double low = 0.5, high = 4.0;
-            for (int step = 0; step < 14; ++step)
-            {
-                const double mid = 0.5 * (low + high);
-                (coverage(next, mid) < wanted ? low : high) = mid;
-            }
-            for (std::size_t i = 0; i < next.size() / 4; ++i)
-                next[i * 4 + 3] = (unsigned char)std::min(255.0, std::round(next[i * 4 + 3] * high));
-        }
-        levels->push_back(std::move(next));
-    }
-    return levels;
+    return std::make_shared<std::vector<std::vector<unsigned char>>>(modelpicture::pictureLevels(std::move(whole), side));
 }
 
 }  // namespace
@@ -770,9 +763,15 @@ x86::reg32 ThrashRenderer::modelTexture(int model, bool second)
             glDeleteTextures(1, &name);
         glGenTextures(1, &name);
         glBindTexture(GL_TEXTURE_2D, name);
-        glTexStorage2D(GL_TEXTURE_2D, GLsizei(levels->size()), GL_RGBA8, side, side);
+        const bool packed = (*levels)[0].size() < std::size_t(side) * std::size_t(side) * 4;
+        glTexStorage2D(GL_TEXTURE_2D, GLsizei(levels->size()), packed ? kPackedFormat : GL_RGBA8, side, side);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         int at = side;
+        if (packed)
+            for (std::size_t level = 0; level < levels->size(); ++level, at = std::max(1, at / 2))
+                s_packedLevel(GL_TEXTURE_2D, GLint(level), 0, 0, at, at, kPackedFormat, GLsizei((*levels)[level].size()),
+                              (*levels)[level].data());
+        else
         for (std::size_t level = 0; level < levels->size(); ++level, at = std::max(1, at / 2))
             glTexSubImage2D(GL_TEXTURE_2D, GLint(level), 0, 0, at, at, GL_RGBA, GL_UNSIGNED_BYTE,
                             (*levels)[level].data());

@@ -88,6 +88,8 @@ class Lanes:
                         self.mouth[k][s] = True
         for a, z, side in rd.spec.get("open", []):
             self.open[("left", "right").index(side)][a:z + 1] = True
+        on = np.nonzero(self.open.any(0))[0]
+        self.zone = range(int(on[0]) - 3, int(on[-1]) + 4) if len(on) else range(0)      # where the road's own quads are cells too
         assert not (self.mouth & ~self.open).any(), ("a lane meets a wall that is on", [(k, int(s)) for k in (0, 1) for s in np.nonzero(self.mouth[k] & ~self.open[k])[0]])
 
     # -- what they are made of -------------------------------------------------

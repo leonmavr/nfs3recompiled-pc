@@ -163,6 +163,9 @@ void loadGlFunctions()
     load(glDrawElementsInstanced,   "glDrawElementsInstanced");
     load(glVertexAttribDivisor,     "glVertexAttribDivisor");
 
+    if (SDL_GL_ExtensionSupported("GL_ARB_texture_compression_bptc"))
+        s_packedLevel = reinterpret_cast<PackedLevel>(SDL_GL_GetProcAddress("glCompressedTexSubImage2D"));
+
     s_loaded = true;
 }
 
@@ -174,5 +177,7 @@ void loadGlFunctions()
 }
 
 #endif
+
+PackedLevel s_packedLevel = nullptr;
 
 }

@@ -55,6 +55,8 @@
  *                                                             assets/objects/<clip>.move, keyframes in its own places ("seconds
  *                                                             <n>", then a line each: where its x, its y and its z go, and how far
  *                                                             it is moved), over and over, from `start` (0 to 1) of it on
+ *     clock <name> <x> <y> <z> <yaw> <scale> <far> <fog>      a clock's hands, an object of twelve frames: each hour's, from 12
+ *                                                             on; the race's hour is shown (Raceway #5's tower)
  *     torch <x> <y> <z> <size>                                a flame (native_particles.cpp)
  *     mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>     a valley's mist (ThrashRenderer::setMists)
  */
@@ -193,6 +195,7 @@ struct Prop
     float halfX, halfZ, high, keep;
     double hitAt;   // seconds; under 0: it stands
     bool glow = false;
+    bool clock = false;   // a clock's hands: its frames are the hours
     float c = 1.0f, s = 0.0f;   // its yaw's
     int clip = -1;              // how it moves (s_clips), and from where in it
     float start = 0.0f;
@@ -284,8 +287,11 @@ void readProps(const std::string& folder)
         const std::string kind = what;
         const char* const rest = line.c_str() + line.find(kind) + kind.size();
         const std::size_t before = s_props.size();
-        if (kind == "object" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
+        if ((kind == "object" || kind == "clock") && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
+            {
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0 });
+            s_props.back().clock = kind == "clock";
+        }
         else if (kind == "glow" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0, true });
         else if (kind == "break"
@@ -502,6 +508,8 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
         o.far = p.far;
         o.fogMost = p.fogMost;
         o.phase = p.hitAt < 0.0 ? -1.0f : -(1.001f + 0.999f * SDL_clamp(float(seconds - p.hitAt) / kFallSeconds, 0.0f, 1.0f));
+        if (p.clock)   // frame h of twelve, still: 12 o'clock is the model as it stands (-1), 11 the last frame (-2)
+            o.phase = -(1.0f + float(((hour % 12) + 12) % 12) / 11.0f);
         out.push_back(o);
     }
 }

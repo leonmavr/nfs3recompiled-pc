@@ -6278,6 +6278,25 @@ between two roads, the warehouse's cases, the yards, the fountain's square and t
 - **Speed** (Intel UHD, 2026-12-26): the GPU takes about 40 ms a frame, half of it the effects. Leaving out all
   houses and trees saves about 1 ms; `NFS_RENDER_SCALE=0.7` gives about a quarter more frames.
 
+**Small places** (`tools/port_city_extras.py`, "extras" in the JSON). `parks`: a piece of grass with a kerb, a little over
+the pavement, from an outline; its plants, rocks (`stone_*`, grey; the hill's are `boulder_*`), lanterns, benches, and a `pond` of its own
+shape, with a bank of rocks or a rim of stone and a jet. `views`: ground no house may stand on; `groves`: woods there instead. `yacht`: a
+closed way over the water at an even speed, one model and one `.move`. `searchlights`: two beams, two `.move`s that mirror each other.
+`road_signs`: a lattice over the road with a sign each way (`assets/textures/port_city_signs`); `city` says on which side the city lies.
+`tower`: the clock tower on its square. Its models, and the Portvale sign's, are turned over in x as they are copied (`other_way`): the
+game's x goes the other way than the exporters'.
+
+**A block of the grid beside a bend** ("block"): between two slices no houses are lined up along the street on that side; in `rect` stand
+the ones listed, in `low` the grid's are cut down. **Neon signs and bars** only between two slices ("neon"), by the water: elsewhere a bar is a
+house. **Aprons** have a width for each slice (`at`, `wide`); on the inside of a bend the road's wall and the apron together must stay well under the
+bend's radius, or the slices run into each other. **Steep ground in the city** is drawn as the hill's rock (`Coast.write`).
+
+**Where lanes go off the road, the road's own quads are cells too** (2026-12-27). The game looks for the ground under each of a car's corners from
+slice to slice. From a lane's quad, which is some other slice's, it did not get to the road's beside it; and a corner with no ground found is in a
+wall. So there were walls nobody saw at every mouth, there one way and not the other, and the camera was pulled in to the car's roof. Now
+`ground.txt` names every driven quad of those slices by its place, and `groundWall` takes no failed search for a wall on such a track: the edges
+(`groundEdge`: islands, nodes' walls) stop a car, and a fence stands on all of them.
+
 ### Things of a track's own: props.txt
 
 A line each in an added track's `props.txt` (`native_world_objects.cpp` reads it as the race loads), its
@@ -6310,6 +6329,19 @@ mirrored race turns them over.
 
 What must stop a car is a `box` in `ground.txt` as before. To look at a place: `NFS_VIEW_FROM` for the
 eye, `NFS_GROUND_TEST` to put the player's car near it (the game draws the road round the car).
+
+**A clock** (props.txt's `clock`): an object of twelve frames, the hours from 12 on; `propsOf` shows the race's hour's
+(`activeRaceHour`), still.
+
+### The models' pictures packed
+
+A 2048 picture with its smaller levels is 21 MB on the card as RGBA; Raceway #5's came to 550 MB. `tools/compress_textures.cpp`
+(built and run by CMake after `assets/objects` is copied) writes a `.bc7` beside each picture of 512 to 2048 pixels in the build's own folder:
+BC7 (`third_party/bc7enc`), every level, a quarter of the memory, and read in a fraction of the time as nothing has to be
+unpacked or averaged. `readPacked` (`thrashmodels.cpp`) takes it where the card has `GL_ARB_texture_compression_bptc` and the file holds the
+hash of the `.png` beside it; anywhere else the `.png` is read as before, so nothing depends on it and none are in git. Left whole: `neon`, `neon_lit`,
+`lights`, `blink` (thin bright lines and soft light, which blocks show in). Measured on Raceway #5's: 39 to 48 dB off the picture, 35 to 37 for
+port_terminal_lit and the pines' needles. `NFS_TEXTURE_BC7=0` reads the pictures whole, to compare.
 
 ### Water
 

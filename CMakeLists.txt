@@ -348,6 +348,18 @@ if(NOT ANDROID)
             "$<TARGET_FILE_DIR:nfs3hp>/assets/objects"
         COMMENT "Copying the world's objects beside nfs3hp"
         VERBATIM)
+    # Their pictures packed for the graphics card, a quarter of the memory (only those that changed).
+    add_executable(compress_textures tools/compress_textures.cpp third_party/bc7enc/bc7enc.c)
+    target_include_directories(compress_textures PRIVATE "${NFS_ROOT_DIR}/include")
+    target_link_libraries(compress_textures PRIVATE ${SDL3_LIB_TARGET})
+    if(NOT MSVC)
+        target_compile_options(compress_textures PRIVATE -O3)
+    endif()
+    add_dependencies(nfs3hp compress_textures)
+    add_custom_command(TARGET nfs3hp POST_BUILD
+        COMMAND compress_textures "$<TARGET_FILE_DIR:nfs3hp>/assets/objects"
+        COMMENT "Packing the objects' pictures"
+        VERBATIM)
     set_property(TARGET nfs3hp APPEND PROPERTY LINK_DEPENDS "${NFS_ROOT_DIR}/assets/collision/cutouts.txt")
     add_custom_command(TARGET nfs3hp POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory

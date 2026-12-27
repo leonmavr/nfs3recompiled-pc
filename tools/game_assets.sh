@@ -154,7 +154,7 @@ missing_assets() {
         [ -f "${t}props.txt" ] || continue   # a track's own things: their models are in git
         while read -r model; do
             [ -f "assets/objects/$model.nfm" ] || echo "assets/objects/$model.nfm, named in ${t}props.txt"
-        done < <(awk '$1 == "object" || $1 == "glow" {print $2} $1 == "break" {print $2; print $2 "_fall"}' "${t}props.txt" | sort -u)
+        done < <(awk '$1 == "object" || $1 == "clock" || $1 == "glow" {print $2} $1 == "break" {print $2; print $2 "_fall"}' "${t}props.txt" | sort -u)
     done
 }
 

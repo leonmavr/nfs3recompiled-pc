@@ -313,8 +313,7 @@ class Land:
             rd.W[k] = np.minimum(w, blur(w, 1.2))
             for ap in rd.spec.get("aprons", []):             # ground beside the road to cut a corner over
                 if SIDES.index(ap["side"]) == k:
-                    d = np.maximum(np.maximum(ap["from"] - np.arange(n), np.arange(n) - ap["to"]), 0)
-                    rd.W[k] = np.maximum(rd.W[k], ap["wide"] - d * ap["taper"])
+                    rd.W[k] = np.maximum(rd.W[k], np.interp(np.arange(n), ap["at"], ap["wide"], left=0, right=0))
             for nr in rd.spec.get("narrow", []):
                 if SIDES.index(nr["side"]) == k:
                     rd.W[k][nr["from"]:nr["to"] + 1] = nr["wide"]
@@ -697,6 +696,10 @@ class City(mexican.Mexican):
                             if r1 - r0 == 1:
                                 meta.append((s, -1, Itself(PAVED), i, i + 1, i + 2))
                                 count += 1
+                    if r1 - r0 == 1 and s in rd.lanes.zone and s not in mine and meta[-1][0] == s and meta[-1][2] != SCENERY:
+                        data += data[-len(polygon((0, 0, 0, 0), 0)):]      # (the search takes no hint of a slice's last quad: port_city_lanes.py)
+                        meta.append(meta[-1])
+                        count += 1
                     if r1 - r0 == 1:
                         per_slice.append(count)
                 levels.append(bytes(data))
@@ -836,8 +839,8 @@ class City(mexican.Mexican):
         text = [x for x in (out / "ground.txt").read_text().splitlines() if not x.startswith("island ")]
         text += ["island " + " ".join(f"{v:.1f}" for p in ring for v in (p[0], p[2])) for ring in self.islands()]
         (out / "ground.txt").write_text("\n".join(text) + "\n")
-        lines = ["sea 0"] + rd.lanes.text(self.before_lanes()) + [
-            f"width {s} {k} {rd.out[k][s] + self.land.edge[k][s]:.2f}" for k in (0, 1) for s in np.nonzero(rd.lanes.open[k])[0]] + ["case " + " ".join(f"{v:.3f}" for v in case) for case in self.cases]
+        lines = ["sea 0"] + rd.lanes.text(self.before_lanes()) + self.road_cells() + [
+            f"width {s} {k} {rd.out[k][s] + self.land.edge[k][s]:.2f}" for k in (0, 1) for s in np.nonzero(rd.lanes.open[k])[0]] + ["case " + " ".join(f"{v:.3f}" for v in case) for case in self.cases] + ["box " + " ".join(f"{v:.3f}" for v in block) for block in self.blocks]
         for a, z, sp in rd.jumps2:
             sg = 1 if sp["side"] == "right" else -1
             level = min(rd.second(a)[1], rd.second(z)[1])
@@ -851,6 +854,21 @@ class City(mexican.Mexican):
             lines.append("lake 0 " + " ".join(f"{v:.1f}" for p in ring for v in (p[0], p[2])))
         with open(out / "ground.txt", "a") as f:
             f.write("\n".join(lines) + "\n")
+
+    def road_cells(self):
+        """Where lanes go off, the road's own quads by their places too (ground.txt's cells): the game's search does not get from a
+        lane's quad, which is some other slice's, to the road's beside it, and a corner of a car it finds no ground under is in a wall."""
+        out, zone = [], self.road.lanes.zone
+        for p in self.parts:
+            many = {}
+            for m in p["meta"]:
+                s, c, surf = m[:3]
+                i = many[s] = many.get(s, -1) + 1
+                if s not in zone or c < 0 or surf == SCENERY:
+                    continue
+                q = port_city_lanes.order([tuple(p["v"][k][[0, 2, 1]]) for k in (m[3], m[5] - 1, m[5], m[4])])
+                out.append(f"cell {s} {i} " + " ".join(f"{v:.3f}" for x in q for v in (x[0], x[2])))
+        return out
 
     def before_lanes(self):
         """How many polygons each slice has that are not a lane's."""

@@ -172,7 +172,7 @@ def open_behind(track, k, s):
 
 def shortcut(track, k, s):
     """Whether the ground beside the road is there to be driven over (raceway_5.json's aprons)."""
-    return any((ap["side"] == "right") == bool(k) and ap["from"] - 3 <= s <= ap["to"] + 3 for ap in track.spec.get("aprons", []))
+    return any((ap["side"] == "right") == bool(k) and np.interp(s, ap["at"], ap["wide"], left=0, right=0) >= 6 for ap in track.spec.get("aprons", []))
 
 
 def edges(track, say):
@@ -226,12 +226,9 @@ def edges(track, say):
                         p.turned(q, ((.12, 0), (.12, .72), (.15, .76), (.15, .84), (.06, .95), (0, .96)), "dark", 8)
         for run in runs(yards):
             many["blocks"] += chain(track, [land.nodes[k][q][1] + sg * rd.flat[q] * .46 for q in (*run, (run[-1] + 1) % rd.n)], rng)
-    ras = track.raster
-    for a, b, o in rd.lanes.borders():                         # a lane's: a fence where no house stands
-        q = (a + b) / 2
-        if not any(ras.top[int((q[2] + o[2] * d - ras.z0) / props.RASTER + .5), int((q[0] + o[0] * d - ras.x0) / props.RASTER + .5)] > -90 for d in (1.5, 4.0, 7.0)):
-            fence(track, a + o * .16, b + o * .16)
-            many["steel"] += 1
+    for a, b, o in rd.lanes.borders():                         # a lane's: a fence all along, before the houses too, where a car is stopped
+        fence(track, a + o * .16, b + o * .16)
+        many["steel"] += 1
     say(f"[CITY] {many['steel']} bays of steel fence, {many['wood']} of wood, {many['blocks']} barriers")
 
 
@@ -667,7 +664,7 @@ def pier_bridge(track, a, z):
             props.spark(B["lights"], q + o * .2 + UP * 1.22, .55, (255, 40, 30), .55)
     mid = (a + z) // 2
     rng = np.random.default_rng(4)
-    for d, off, kind in ((-7, 1.5, "fishing"), (26, -7, "yacht"), (-30, 9, "sail")):      # (masts of 7.6 m pass under it)
+    for d, off, kind in ((-20, -36, "fishing"), (-34, 34, "sail")):      # (the yacht that passes under it: port_city_extras.py)
         q = rd.pos[mid] + rd.flat[mid] * d + unit(rd.fwd[mid]) * off
         props.boat(track, q[[0, 2]], rd.flat[mid][[0, 2]] * (1 if d < 0 else -1), kind, rng)
 
@@ -737,14 +734,17 @@ def rocks(track, folder, lines, say):
         shade = np.clip(n @ props.SUN * .75 + .32, .18, 1)
         q = lambda i, j: i * (U + 1) + j
         t = [x for i in range(V) for j in range(U) for x in ((q(i, j), q(i, j + 1), q(i + 1, j + 1)), (q(i, j), q(i + 1, j + 1), q(i + 1, j)))]
-        write_model(folder / f"boulder_{k}.nfm", np.concatenate([v, n[..., :1], n[..., 2:], shade[..., None]], -1).reshape(-1, 6), t, ("rock_hill.png", "rock_hill.png"), land=1)
+        for name, picture, dim in (("boulder", "rock_hill.png", 1.0), ("stone", "cast.png", .80)):      # the hill's, and grey ones for the parks
+            write_model(folder / f"{name}_{k}.nfm", np.concatenate([v, n[..., :1], n[..., 2:], shade[..., None] * dim], -1).reshape(-1, 6), t, (picture, picture), land=1)
         names.append(f"boulder_{k}")
     rd, land, many = track.road, track.land, 0
     rng = np.random.default_rng(66)
     for ap in track.spec.get("aprons", []):
         k = 1 if ap["side"] == "right" else 0
         sg = 1 if k else -1
-        for s in range(ap["from"] - 3, ap["to"] + 4):
+        for s in range(ap["at"][0], ap["at"][-1] + 1):
+            if not shortcut(track, k, s):
+                continue
             for d, size in ((rng.uniform(.4, .8), rng.uniform(.8, 1.5)), (rng.uniform(3, 6), rng.uniform(1.2, 2.6))):
                 q = land.nodes[k][s][1] + sg * rd.flat[s] * (d + size) + unit(rd.fwd[s]) * rng.uniform(-2, 2)
                 y = float(track.coast.ground(q[0], q[2])[0])

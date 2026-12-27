@@ -91,6 +91,12 @@ extern PFNGLVERTEXATTRIBDIVISORPROC     glVertexAttribDivisor;
 /* Idempotent; must be called with a current GL context.  No-op on GLES. */
 void loadGlFunctions();
 
+/* Pictures packed as BC7 (GL_ARB_texture_compression_bptc): how a level is given to the card, or nullptr where it does
+ * not know them (every GLES, old cards).  Set by loadGlFunctions, before any model is read (src/lib/thrashmodels.cpp). */
+constexpr unsigned kPackedFormat = 0x8E8C;   // GL_COMPRESSED_RGBA_BPTC_UNORM
+using PackedLevel = void (APIENTRY*)(unsigned target, int level, int x, int y, int width, int height, unsigned format, int size, const void* data);
+extern PackedLevel s_packedLevel;
+
 }
 
 #endif /* !LIB_GLFUNCS_H_ */

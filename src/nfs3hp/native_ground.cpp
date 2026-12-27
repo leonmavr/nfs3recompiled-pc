@@ -26,7 +26,8 @@
  *                               the road there (Raceway #5, tools/port_city_lanes.py), and islands say where a car may not go
  *     width <node> <side> <m>   how far the road's edge is there: the nodes themselves have it far out, as what the game
  *                               keeps a car within (groundRoadWall: the opponents' road goes on as it is)
- *     cell <node> <n> <x z> x4  a lane's quad: the n-th polygon of that node's slice, its corners (groundLane)
+ *     cell <node> <n> <x z> x4  a lane's quad, or the road's where lanes go off it: the n-th polygon of that node's slice, its
+ *                               corners (groundLane)
  *     pit <level> <a> <b> <half> <deep> <speed>     a canyon jumped from node a to node b (either way): the
  *                               lips' height, how far to each side, how deep, and the speed that clears it, m/s
  *     stream <level> <x> <z> ...    shallow water over the road: slippery
@@ -669,6 +670,14 @@ float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node)
 
 bool groundKeeps(win32::WinApplication* app, float x, float z);   // below
 
+/* Whether a place is where lanes go off the road (ground.txt's cells): what stops a car there is the edges alone (groundEdge).
+ * The game's search for the ground under a corner goes from slice to slice, and where a lane's quads belong to others than the
+ * road's beside them it finds none -- which counts as a wall: nobody sees it, and it is there one way and not the other. */
+bool laneNear(float x, float z)
+{
+    return !s_cells.empty() && s_cellsAt.count(cellKey(int(std::floor((s_flipped ? -x : x) / kCellGrid)), int(std::floor(z / kCellGrid)))) != 0;
+}
+
 /* sub_430350 (eax: a car, edx: the polygon a corner of it is over): whether that
  * is a wall, by its surface alone. */
 bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
@@ -676,6 +685,12 @@ bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
     known(app);
     if (!s_surfaceWalls)
         return false;
+    if (laneNear(app->getMemory<float>(cpu.eax + kCarCentre), app->getMemory<float>(cpu.eax + kCarCentre + 8)))
+    {
+        cpu.eax = 0;
+        cpu.esp += 4;   // ret
+        return true;
+    }
     const x86::reg32 polygon = cpu.edx;
     const x86::reg32 record = app->getMemory<x86::reg32>(polygon + 0x18);   // as sub_4207e0 has it
     bool wall = app->getMemory<x86::reg32>(polygon + 0x14) == 0 || record == 0 || app->getMemory<x86::reg32>(polygon + 0x6c) != 0;
@@ -684,6 +699,8 @@ bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
         const x86::reg8 surface = app->getMemory<x86::reg8>(record + 1) & 0x3f;
         wall = surface == 0 || surface == 0xe;
     }
+    if (wall && !s_cells.empty() && app->getMemory<x86::reg32>(polygon + 0x6c) != 0)
+        wall = false;   // nothing found under the corner: past the edge, which groundHold sees to (the second roads there are 70 m off their nodes)
     if (wall && record)
     {
         /* A tunnel's ceiling lies over its road: seen from above a corner is over both, and
@@ -698,6 +715,13 @@ bool groundWall(win32::WinApplication* app, x86::CPU& cpu)
         }
         if (low > app->getMemory<float>(cpu.eax + kCarCentre + 4) + kLidOver && high - low < kLidFlat)
             wall = false;
+    }
+    if (SDL_getenv("NFS_WALL_TRACE") && wall && cpu.eax == app->getMemory<x86::reg32>(kPlayerCar))
+    {
+        const auto w = [&](x86::reg32 o) { return app->getMemory<x86::reg32>(polygon + o); };
+        const auto f = [&](x86::reg32 o) { return double(x86::sreg32(w(o))) / 65536.0; };
+        SDL_Log("[WALL] poly %x: 10 %x 14 %x rec %x 6c %x 70 %x surf %x; (%.1f %.1f)(%.1f %.1f)(%.1f %.1f)(%.1f %.1f) car %.1f %.1f", unsigned(polygon), unsigned(w(0x10)), unsigned(w(0x14)), unsigned(record), unsigned(w(0x6c)), unsigned(w(0x70)),
+                record ? unsigned(app->getMemory<x86::reg8>(record + 1)) : 0u, f(0x28), f(0x30), f(0x34), f(0x3c), f(0x40), f(0x48), f(0x4c), f(0x54), double(app->getMemory<float>(cpu.eax + kCarCentre)), double(app->getMemory<float>(cpu.eax + kCarCentre + 8)));
     }
     cpu.eax = wall ? 1 : 0;
     cpu.esp += 4;   // ret
@@ -927,6 +951,8 @@ bool groundHold(win32::WinApplication* app, x86::reg32 car, float corner_[3], fl
     }
     if (!moved)
         return false;
+    if (SDL_getenv("NFS_WALL_TRACE") && car == app->getMemory<x86::reg32>(kPlayerCar))
+        SDL_Log("[HOLD] corner %.2f %.2f normal %.2f %.2f node %u", double(corner_[0]), double(corner_[2]), double(normal[0]), double(normal[2]), unsigned(app->getMemory<x86::reg32>(car + 0x1c)));
     const x86::reg32 node = app->getMemory<x86::reg32>(kNodes) + app->getMemory<x86::reg32>(car + 0x1c) * kNodeSize;
     const x86::reg32 kinds = app->getMemory<x86::reg8>(node + 0xe);
     const float across = normal[0] * float(x86::sreg8(app->getMemory<x86::reg8>(node + 0x18))) + normal[2] * float(x86::sreg8(app->getMemory<x86::reg8>(node + 0x1a)));

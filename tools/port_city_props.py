@@ -136,6 +136,10 @@ def plan(track):
                 m = np.array(q[3][0]) * (1 - u - v) + np.array(q[3][1]) * u + np.array(q[3][2]) * v
                 ras.taken[int((m[1] - ras.z0) / RASTER + .5), int((m[0] - ras.x0) / RASTER + .5)] = True
     landmarks.keep_clear(track, ras)
+    extras.keep_clear(track, ras)
+    # A block of the grid beside a bend: no houses lined up along the street there, its own low ones (raceway_5.json's "block").
+    block = rd.spec.get("block", {})
+    in_block = lambda q, r: r[0] < q[0] < r[2] and r[1] < q[1] < r[3]
 
     def fits(at, u, wide, deep, clear, dry=6.0):
         o = np.array([u[1], -u[0]])
@@ -176,8 +180,16 @@ def plan(track):
         new[a:z + 1] = True
     file = base.ROOT / "tools" / "tracks" / fresh["houses"] if fresh else None
     known = json.loads(file.read_text()) if file else []
+    neon = rd.spec.get("neon", [0, n])                       # bars and neon signs: only by the water
     for x, z, ux, uz, wide, deep, y, storeys, style, seed, bar_, kind, s in known:
         at, u = np.array([x, z]), np.array([ux, uz])
+        if block and s < 0:
+            if in_block(at, block["rect"]):
+                continue
+            if in_block(at, block["low"]):
+                storeys = min(storeys, block["storeys"])
+        if not neon[0] <= s <= neon[1]:
+            bar_ = -1
         ring = House(at, u, wide, deep, 0, 0, 1, "", 0).corners()
         if s >= 0 and new[s] or (gap_of(np.array(ring + [(ring[i] + ring[i - 1]) / 2 for i in range(4)] + [at])) < .6).any() or not ras.free(House(at, u, wide, deep, 0, 0, 1, "", 0).corners(-.9)):
             continue
@@ -196,7 +208,8 @@ def plan(track):
     # Along the streets: each side's line, how far back the houses stand from it, and what they are.
     lines = []
     for k, sg in ((0, -1), (1, 1)):
-        lines.append(([land.nodes[k][s][1] for s in range(n)], [int(land.kind[k][s]) if not rd.gap[s] and not rd.lanes.mouth[k][s] and (new[s] or not known) else DECK for s in range(n)], sg, [rd.flat[s] * sg for s in range(n)]))
+        bare = [block and (block["side"] == "right") == bool(k) and block["from"] <= s <= block["to"] for s in range(n)]
+        lines.append(([land.nodes[k][s][1] for s in range(n)], [int(land.kind[k][s]) if not rd.gap[s] and not rd.lanes.mouth[k][s] and not bare[s] and (new[s] or not known) else DECK for s in range(n)], sg, [rd.flat[s] * sg for s in range(n)]))
     for b, m, side in rd.splits:
         if rd.style[b]["between"] != "houses":
             continue
@@ -256,7 +269,7 @@ def plan(track):
                     # Its floor by the pavement's higher end.
                     y = max(p[1], q[1]) + .04
                     h = build(mid, way, wide - .1, deep, front=y, storeys=int(rng.integers(3, 7)) if kind == BARS else None, style=("dock_loft", "condo_coral", "condo_sand", "harbor_condo")[int(rng.integers(4))] if kind == BARS else None)
-                    if kind == BARS:
+                    if kind == BARS and neon[0] <= s <= neon[1]:
                         h.bar = int(rng.integers(4))
                     h.kind = kind
                     if pts2 is lines[0][0] or pts2 is lines[1][0] or not known:
@@ -266,6 +279,12 @@ def plan(track):
                 if done:
                     break
             s = max(s + 1, e - 1 if done else s + 1)
+    for x, z, wide, deep, storeys, style in block.get("houses", []):
+        at, u = np.array([x, z], float), np.array([math.cos(-.035), math.sin(-.035)]) * (1 if (x + z) % 2 else -1)
+        if fits(at, u, wide, deep, 2.0) is not None:
+            build(at, u, wide, deep, storeys=storeys, style=style)
+        else:
+            print("[CITY] no room for the block's house at", x, z)
     # The rest of the city.
     city = rd.spec["coast"]["city"]
     pitch = 46 / rd.scale
@@ -653,7 +672,7 @@ def neon_uv(at, flip=False):
     return ((x0, y + h - e), (x1, y + h - e), (x1, y + e), (x0, y + e))
 
 
-def sign(day, glow, paint, c, along, wide, tall, at, both=False, thick=.16, cut=False):
+def sign(day, glow, paint, c, along, wide, tall, at, both=False, thick=.16, cut=False, bright=1.0):
     """A neon sign: its middle, the way it reads, its size, its place on the sheet; seen from the front, or from both sides; cut:
     of a shape of its own, no box behind it."""
     along = unit(along)
@@ -663,7 +682,7 @@ def sign(day, glow, paint, c, along, wide, tall, at, both=False, thick=.16, cut=
         o = n * sg * thick
         p = [c + o - a * wide / 2 - UP * tall / 2, c + o + a * wide / 2 - UP * tall / 2, c + o + a * wide / 2 + UP * tall / 2, c + o - a * wide / 2 + UP * tall / 2]
         day.quad(p, neon_uv(at), .95)
-        glow.quad([q + n * sg * .05 for q in p], neon_uv(at), 1.0)
+        glow.quad([q + n * sg * .05 for q in p], neon_uv(at), bright)
     if not cut:
         paint.box(c - UP * tall / 2, along, n, (wide / 2, thick * .9), "black", 0, tall)
 
@@ -673,6 +692,9 @@ def sushi(B, c, o, tall):
     f = c + UP * (tall / 2 + 1.35) + o * .75
     sign(B["neon"], B["neon_lit"], B["dark_paint"], f, o, 4.4, 2.2, art.SPECIAL_AT["sushi"], True, .07, cut=True)
     B["dark_paint"].beam(f - UP * .2 - o * 2.6, f - UP * .2 - o * 1.2, .10, "black")
+
+
+HOTEL_BRIGHT = .50                         # of the other signs' light: they are big, white and blue, and were too bright at night
 
 
 def hotel_of(track):
@@ -691,7 +713,7 @@ def hotel(track, say):
     wide = min(24.0, h.wide * 1.0)
     p = B["paint"]
     c = up3(h.at, top) + o * (h.deep / 2 - 1.2) + UP * (1.6 + wide / 8)
-    sign(B["neon"], B["neon_lit"], p, c, x, wide, wide / 4, art.SPECIAL_AT["hotel"], False, .16, cut=True)
+    sign(B["neon"], B["neon_lit"], p, c, x, wide, wide / 4, art.SPECIAL_AT["hotel"], False, .16, cut=True, bright=HOTEL_BRIGHT)
     for e in np.linspace(-.27, .27, 5):                        # the frame that carries it (tucked behind plaque)
         q = c + x * wide * e - o * .12
         p.beam(q - UP * (wide / 8 + 1.7), q + UP * wide / 16, .14, "dark")
@@ -701,7 +723,7 @@ def hotel(track, say):
     tall = min(11.0, top - base - 1.0)
     for e in (-1, 1):
         q = up3(h.at, base) + o * (h.deep / 2 + .35 + tall * .3125 / 2) + x * e * (h.wide / 2 - .5) + UP * (1.0 + tall / 2)
-        sign(B["neon"], B["neon_lit"], p, q, o, tall * .3125, tall, art.SPECIAL_AT["hotel_tall"], True, .07, cut=True)
+        sign(B["neon"], B["neon_lit"], p, q, o, tall * .3125, tall, art.SPECIAL_AT["hotel_tall"], True, .07, cut=True, bright=HOTEL_BRIGHT)
     pool(B["pools"], rd, s, side_of(rd, h, s) * (rd.wall[s] - 1), 13, art.CYAN, .42, 1.2)
     say(f"[CITY] the Hotel Oceanic: {h.storeys} storeys, {h.style}, bar {h.bar}, {h.wide:.0f} m wide, by node {s}, side {side_of(rd, h, s)}")
 
@@ -727,6 +749,7 @@ def houses(track, folder, say):
     B = track.bins
     count = {"signs": 0, "bars": 0}
     fronts = {id(h): s for h, s in track.fronts}
+    neon = rd.spec.get("neon", [0, rd.n])
     track.hotel = hotel_of(track)
     for h in track.houses:
         s = fronts.get(id(h))
@@ -760,7 +783,7 @@ def houses(track, folder, say):
             top = y0 + storeys * 16 / per(h.style)
             roof(day, q, top - .7)
         on_roof(B["paint"], B["lights"], parts[-1][0], top - .7, r)
-        if s is None or h.bar is not None or getattr(h, "kind", 0) not in (STREET, AVENUE):
+        if s is None or not neon[0] <= s <= neon[1] or h.bar is not None or getattr(h, "kind", 0) not in (STREET, AVENUE):
             continue
         front = up3(h.at, y) + o * h.deep / 2
         if r.random() < .40 and h.storeys >= 4:                # a tall sign out from its corner
@@ -1043,6 +1066,27 @@ def trees(track, folder, lines, say):
                 p = rd.pos[s] + rd.flat[s] * (1 if side else -1) * (d + rng.uniform(-.8, 1.6))
                 if ras.free([(p[0] + i, p[2] + j) for i, j in ((-1.6, -1.6), (1.6, -1.6), (1.6, 1.6), (-1.6, 1.6))]) and rng.random() < (.55 if d < a2 + 4 or d > b2 - 13 else .30):
                     put(("oak_wide", "aleppo", "oak", "palm")[int(rng.integers(4))], p[0], p[2], room=6.0)
+    # On the ground between the lanes and the road.
+    rng3 = np.random.default_rng(83)
+    for ring in rd.lanes.islands_:
+        g = extras.Polygon(ring).buffer(-2.2)
+        if g.area < 90:
+            continue
+        x0, z0, x1, z1 = g.bounds
+        for x in np.arange(x0, x1, 6.5):
+            for z in np.arange(z0, z1, 6.5):
+                q = np.array([x, z]) + rng3.uniform(-2, 2, 2)
+                if g.contains(extras.Point(*q)) and free(q[0], q[1], 1.6) and rng3.random() < .75:
+                    put(("oak_wide", "aleppo", "oak", "young", "fan", "fan")[int(rng3.integers(6))], q[0], q[1], room=4.5)
+    # Where no house may stand for the view: woods on the cliff and at its foot.
+    for ring in extras.spec(track).get("groves", []):
+        g = extras.Polygon(ring)
+        x0, z0, x1, z1 = g.bounds
+        for x in np.arange(x0, x1, 8.0):
+            for z in np.arange(z0, z1, 8.0):
+                q = np.array([x, z]) + rng3.uniform(-3, 3, 2)
+                if g.contains(extras.Point(*q)) and coast.dry(*q)[0] > 5 and track.gap_of(q)[0] > 6 and rng3.random() < .72:
+                    put(("pine", "aleppo", "aleppo", "oak", "young", "oak_wide")[int(rng3.integers(6))], q[0], q[1], far=1100, room=5.0)
     # Rows by the avenues, the park and the quays.
     for k, sg in ((0, -1), (1, 1)):
         run = 0.0
@@ -1491,7 +1535,8 @@ def port(track, folder, lines, say):
             if rng.random() < .12:
                 continue
             at = np.array(rd.place((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))) + rng.uniform(-.5, .5, 2)
-            if coast.dry(*at)[0] > -4 or track.gap_of(at)[0] < 9:
+            way_of = getattr(track, "yacht_line", None)        # (none in the yacht's way)
+            if coast.dry(*at)[0] > -4 or track.gap_of(at)[0] < 9 or way_of is not None and way_of.distance(extras.Point(*at)) < 15:
                 continue
             boat(track, at, way(a + rng.uniform(-4, 4)), kinds[int(rng.integers(len(kinds)))], rng)
             m += 1
@@ -1748,6 +1793,7 @@ def suspension(track, a, z):
         for e, q in ((a - 5, line[0]), (z + 5, line[-1])):     # where they go into the ground
             g = float(coast.ground(q[0], q[2])[0])
             p.box(up3(q[[0, 2]], 0), x, f, (2.4, 4.0), "stone", g - 4, max(q[1] + 1.2, g + 1.5))
+            track.blocks.append((q[0], g, q[2], x[0], x[2], f[0], f[2], 2.4, 4.0, max(q[1] + 1.2, g + 1.5) - g))
     # What carries the ends of its deck.
     for s in (a, z):
         l, r = deck_edges(track, s)
@@ -1884,6 +1930,7 @@ def places(track, folder, lines, say):
     trench(track, folder, lines)
     details.villas(track, folder, lines, say)
     landmarks.build(track, folder, lines, say)
+    extras.build(track, folder, lines, say)
 
 
 def hall(track, folder, lines, say):
@@ -1981,6 +2028,7 @@ def trench(track, folder, lines):
 # All of it
 # ---------------------------------------------------------------------------
 import port_city_details as details  # noqa: E402
+import port_city_extras as extras  # noqa: E402
 import port_city_landmarks as landmarks  # noqa: E402  (it is made of what is above)
 
 
@@ -2004,6 +2052,7 @@ def build(track, folder, say=print):
     day.save(folder / "villa.png", compress_level=6)
     glow.save(folder / "villa_lit.png", compress_level=6)
     B = track.bins = {}
+    track.blocks = []                                          # what stops a car as a box: ground.txt's "box"
     for h in PAINTED:
         B[h] = Bin(f"{h}.png", 170)
     for h in art.HOUSES:
@@ -2015,6 +2064,7 @@ def build(track, folder, say=print):
     B["stonework"], B["ironwork"], B["plaster"], B["plaza"] = (Bin(f"{q}.png", 170, 1) for q in ("cast", "iron", "plaster", "cobbles"))
     B["villa"], B["rooftile"], B["freight"], B["steel_case"] = Bin("villa.png", 170), Bin("rooftile.png", 170), Bin("freight_sign.png", 170), Bin("steel_crate.png", 150)
     B["turf"] = Bin("ground_hill.png", 170, 1)
+    B["road_signs"], B["road_signs_lit"] = Bin("road_signs.png", 170), Bin("road_signs_lit.png", 170, 2)
     B["fence_steel"], B["fence_wood"], B["arrows"] = Bin("fence_steel.png", 90), Bin("fence_wood.png", 90), Bin("blink.png", 90, 3, details.BLINK)
     B["lights"], B["pools"] = Bin("lights.png", 200, 2), Bin("lights.png", 110, 2)
     lines += track.coast.write(folder, {"hill": ("rock_hill.png", "ground_hill.png"), "city": ("concrete.png", "ground_city.png")}, None, say)
@@ -2036,7 +2086,7 @@ def build(track, folder, say=print):
     trees(track, folder, lines, say)
     far = {"paint": (2600, .62), "dark_paint": (420, 1), "containers": (1800, .7), "shed": (1500, .8), "boards": (420, 1), "neon": (700, 1), "bars": (700, 1),
            "neon_lit": (1100, .7), "bars_lit": (1000, .7), "villa_lit": (1400, .6), "stonework": (2200, .62), "plaza": (600, 1), "turf": (900, .9), "plaster": (1500, .8), "villa": (900, .9), "rooftile": (1500, .8),
-           "freight": (900, .9), "steel_case": (700, .9), "fence_steel": (330, 1), "fence_wood": (330, 1), "arrows": (600, .8),
+           "freight": (900, .9), "road_signs": (1000, .8), "road_signs_lit": (1000, .7), "steel_case": (700, .9), "fence_steel": (330, 1), "fence_wood": (330, 1), "arrows": (600, .8),
            "lights": (2200, .5), "pools": (420, .9)}
     total = {}
     for name, b in B.items():

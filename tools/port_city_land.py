@@ -253,6 +253,10 @@ class Coast:
             n, shade = self.light(h, cell)
             px, py = self.rd.pixel(X, Z)
             wild = self.wild(px, py)
+            if name == "land":                                 # a steep slope in the city is rock and grass, not concrete
+                gz, gx = np.gradient(ndimage.gaussian_filter(h, 1.0), cell)
+                steep = ndimage.gaussian_filter((np.hypot(gx, gz) > .42).astype(float), 1.2) > .45
+                wild = np.where(steep & (h > 14) & (self.road_gap(X.ravel(), Z.ravel()).reshape(X.shape) > 26), 1.0, wild)
             keep = keep[:-1, :-1] & keep[1:, 1:]
             for j0 in range(0, keep.shape[0], CHUNK):
                 for i0 in range(0, keep.shape[1], CHUNK):

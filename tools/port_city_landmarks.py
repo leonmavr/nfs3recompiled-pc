@@ -8,6 +8,7 @@ import math
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
+import port_city_extras as extras
 import port_city_props as props
 from build_canyon_track import ROOT, UP, unit
 from port_city_details import dress
@@ -36,7 +37,7 @@ def keep_clear(track, ras):
         rect(x - 12, z + 6, x + 12, z + 18)
     if "lighthouse" in lm:
         x, z = lm["lighthouse"]["at"]
-        rect(x - 60, z - 60, x + 100, z + 60)
+        rect(x - 60, z - 60, x + 80, z + 60)
 
 
 def read(name):
@@ -181,7 +182,7 @@ def casino(track, folder, lines, say):
     patch((sx, sz), 7.0, (40, 226, 255), .30)
     # Palms in a row behind it and round the square's far corner: nothing stands between the road and the casino.
     rng = np.random.default_rng(15)
-    for z, xs in [(z1 - 2.6, (163.5, 171.5, 179.5))] + [(z, (163.5,)) for z in np.arange(z0 + 3.4, z1 - 9, 7.9)]:
+    for z, xs in [(z1 - 2.6, (163.5, 171.5, 179.5))] + [(z, (163.5,)) for z in np.arange(z0 + 11.3, z1 - 9, 7.9)]:
         for x in xs:
             q = np.array([x, y, z])
             st.turned(q, ((1.15, -.1), (1.15, .34), (.95, .34), (.93, .24)), "stone", 16)
@@ -225,10 +226,8 @@ def church(track, folder, lines, say):
             h = min(float(coast.ground(q[0], q[2])[0]) for q in (q0, q1))
             st.box((q0 + q1) / 2 + UP * h, (1, 0, 0), (0, 0, 1), (abs(q1[0] - q0[0]) / 2 + .02, .20), "stone", -.5, .85)
         lines.append(f"object {folder.name}/young {x + sx * 9.5:.1f} {float(coast.ground(x + sx * 9.5, z - 8)[0]) - .1:.2f} {z - 8:.1f} {rng.integers(360)} 1.15 900 1")
-        g = np.array([x + sx * 2.1, float(coast.ground(x + sx * 2.1, z - 8.0)[0]), z - 8.0])
-        p.tube([g - UP * .2, g + UP * 2.5], [.07, .045], "dark", 8)
-        p.box(g + UP * 2.5, (1, 0, 0), (0, 0, 1), (.13, .13), "lamp", 0, .34, "dark")
-        props.spark(B["lights"], g + UP * 2.7, 1.2, (255, 206, 140), 1.0)
+        g = x + sx * 2.1, float(coast.ground(x + sx * 2.1, z - 8.0)[0]), z - 8.0
+        extras.put_lantern(track, folder, lines, *g)
     say(f"[CITY] the church, {y - float(coast.ground(x, z - 10)[0]):.2f} m over the ground before it")
 
 
@@ -255,7 +254,9 @@ def lighthouse(track, folder, lines, say):
     props.spark(B["lights"], np.array([x, y + 22.06 * k, z]), 5.0, (255, 244, 224), .9)
     s = 60
     q = track.land.nodes[0][s][1]
-    m = slabs(track, [(x + 9.0, z), (x + 30, z - 3), (x + 62, z - 6), (q[0] - 1.6, q[2] - 1.0)], 2.6)
+    e = q[0] - 1.6, q[2] - 1.0
+    way = lambda t, a: (x + 8.0 + (e[0] - x - 8.0) * t, z + (e[1] - z) * t + a)
+    m = slabs(track, [way(0, 0), way(.33, -1.5), way(.7, -1.0), e], 2.6)
     p = B["dark_paint"]
     for i in range(6, len(m) - 4, 14):                        # posts with small lamps beside the path
         f = unit(m[i + 1] - m[i])
