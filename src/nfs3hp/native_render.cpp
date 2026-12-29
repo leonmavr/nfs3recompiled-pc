@@ -16335,6 +16335,15 @@ bool sky(win32::WinApplication* app, x86::CPU& cpu)
 
 bool viewSky(win32::WinApplication* app, x86::CPU& cpu)
 {
+    /* The height the sky stands at ([0x55d164], read by its parts alone), this view's: up with the eye on a track with a sea
+     * (skyLift).  One that is not what was last written here is a new race's. */
+    static float s_made = 0.0f, s_given = 0.0f;
+    const float base = app->getMemory<float>(0x55d164);
+    if (base != s_given)
+        s_made = base;
+    s_given = s_made + skyLift(app, cpu.eax);
+    if (base != s_given)
+        app->getMemory<float>(0x55d164) = s_given;
     if (nativeOriginalRunning() || !singlePrecision(cpu) || !renderNativeOn(0x47a880))
         return false;
     if (nativeChecking())

@@ -233,6 +233,12 @@ void worldObjects(const WorldObject* objects, int count, double seconds)
         s_directRenderer->setWorldObjects(reinterpret_cast<const ThrashRenderer::WorldObject*>(objects), count, seconds);
 }
 
+void occluders(const float* quads, int count)
+{
+    if (s_directRenderer)
+        s_directRenderer->setOccluders(quads, count);
+}
+
 void mists(int count, const float (*mists)[8])
 {
     if (s_directRenderer)

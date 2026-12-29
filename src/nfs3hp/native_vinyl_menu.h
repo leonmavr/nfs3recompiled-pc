@@ -17,6 +17,8 @@ namespace fe
  * and disabled on cop cars. */
 void vinylMenuCarFrame(Guest& guest, x86::reg32 menu, const std::string& carFolder, bool isCop);
 bool vinylMenuIsOpen();
+/* Whether the car is the editor's to place: open, or the car on its way back. */
+bool vinylMenuHasCar();
 /* Whether the editor hides this item of the screen (drawItems): the buttons,
  * lists and car name; the pictures, the title and the car stay. */
 bool vinylMenuHidesItem(Guest& guest, x86::reg32 item);

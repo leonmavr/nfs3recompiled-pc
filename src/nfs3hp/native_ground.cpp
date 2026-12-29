@@ -64,6 +64,8 @@
  * helped up to the speed that clears it on the run up (the opponents' own driving wants
  * it too: groundJumpSpeed, native_ai_brain.cpp).
  *
+ * A "leap" is one that is not on the road's nodes at all (Raceway #5's unfinished bridge): it names its lips' places.
+ *
  * The canyon's wall is steep ground, and the wheels' springs and dampers took hold of it
  * beside the lip: a car lost a third of its speed as it left the ramp.  So from the one lip to
  * the other its velocity is the one it came with, and gravity's (Flight).
@@ -121,6 +123,10 @@ struct Pit
     float level, half, deep, speed;
     x86::reg32 from, to;   // the lips' nodes
     float aside = 0.0f;    // m: on a split's second road, how far that is to the right of the nodes'
+    // A bridge's gap ("leap"), away from the road: its lips' own places, how steep its ramps are, the nodes a car that fell is put back at.
+    bool free = false;
+    float lip[4] = {}, rise = 0.0f;
+    x86::sreg32 again[2] = {};
 };
 
 /* A car that has fallen into one. */
@@ -178,6 +184,7 @@ struct Box
 {
     float at[3], a[2], b[2], halfA, halfB, high;
     bool known;   // to the opponents ("case")
+    mutable x86::reg32 node = 0, of = 0;   // boxNode's, of a road of so many nodes (0: not looked for yet)
 };
 std::vector<Box> s_boxes;
 /* A lane's quads, which no search along the road finds: whose they are, which one of that slice's, where. */
@@ -289,6 +296,16 @@ void read(const std::string& folder)
         }
         else if (what == "pit" && n.size() >= 6)
             s_pits.push_back({ n[0], n[3], n[4], n[5], x86::reg32(n[1]), x86::reg32(n[2]), n.size() > 6 ? n[6] : 0.0f });
+        else if (what == "leap" && n.size() >= 11)
+        {
+            Pit pit{ n[0], n[5], n[6], n[7], 0, 0 };
+            pit.free = true;
+            std::copy(n.begin() + 1, n.begin() + 5, pit.lip);
+            pit.rise = n[8];
+            pit.again[0] = x86::sreg32(n[9]);
+            pit.again[1] = x86::sreg32(n[10]);
+            s_pits.push_back(pit);
+        }
         else if (what == "sea" && !n.empty())
         {
             s_sea = true;
@@ -372,7 +389,9 @@ Leap leapOf(win32::WinApplication* app, const Pit& pit, float x, float z)
 {
     const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes);
     const auto fixed = [&](x86::reg32 node, x86::reg32 o) { return float(x86::sreg32(app->getMemory<x86::reg32>(nodes + node * kNodeSize + o))) / 65536.0f; };
-    const float ax = fixed(pit.from, 0), az = fixed(pit.from, 8), dx = fixed(pit.to, 0) - ax, dz = fixed(pit.to, 8) - az;
+    const float mirror = s_flipped ? -1.0f : 1.0f;
+    const float ax = pit.free ? mirror * pit.lip[0] : fixed(pit.from, 0), az = pit.free ? pit.lip[1] : fixed(pit.from, 8);
+    const float dx = (pit.free ? mirror * pit.lip[2] : fixed(pit.to, 0)) - ax, dz = (pit.free ? pit.lip[3] : fixed(pit.to, 8)) - az;
     Leap leap{};
     leap.length = SDL_max(std::hypot(dx, dz), 0.1f);
     leap.way[0] = dx / leap.length;
@@ -430,7 +449,8 @@ bool pitStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sre
                     const auto high = [&](x86::reg32 node) { return float(x86::sreg32(app->getMemory<x86::reg32>(nodes + (node + count) % count * kNodeSize + 4))) / 65536.0f; };
                     const float step = leap.length / float(SDL_max(1, x86::sreg32(pit.to) - x86::sreg32(pit.from)));
                     // A split's second road is not the nodes': there it is how steeply the car itself came up.
-                    const float rise = pit.aside != 0.0f ? (value(kCarCentre + 4) - flight.from[1]) / SDL_max(gone - flight.from[0], 1.0f)
+                    const float rise = pit.free ? pit.rise
+                                     : pit.aside != 0.0f ? (value(kCarCentre + 4) - flight.from[1]) / SDL_max(gone - flight.from[0], 1.0f)
                                                          : (speed > 0.0f ? high(pit.from) - high(pit.from - 1) : high(pit.to) - high(pit.to + 1)) / step;
                     flight.v[1] = SDL_max(flight.v[1], SDL_clamp(rise, 0.0f, 0.3f) * std::fabs(speed));
                 }
@@ -517,7 +537,8 @@ bool pitStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sre
         const x86::sreg32 nodes = x86::sreg32(count);
         const float step = leap.length / float(SDL_max(1, x86::sreg32(pit.to) - x86::sreg32(pit.from)));
         const x86::sreg32 back = x86::sreg32(kPitBack / step);
-        const x86::sreg32 node = ((fall.way > 0 ? x86::sreg32(pit.from) - back : x86::sreg32(pit.to) + back) % nodes + nodes) % nodes;
+        const x86::sreg32 node = pit.free ? pit.again[fall.way > 0 ? 0 : 1] % nodes
+                                          : ((fall.way > 0 ? x86::sreg32(pit.from) - back : x86::sreg32(pit.to) + back) % nodes + nodes) % nodes;
         const x86::reg32 kept[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi };
         if (!placeOnRoad(app, cpu, car, node, fall.way))
             return false;
@@ -659,7 +680,7 @@ float groundJumpSpeed(win32::WinApplication* app, x86::sreg32 node)
     const bool backwards = app->getMemory<x86::reg32>(0x6fd4c0) != 0;
     for (const Pit& pit : s_pits)
     {
-        if (pit.aside != 0.0f)   // a short cut's: the opponents' road goes round it
+        if (pit.aside != 0.0f || pit.free)   // a short cut's: the opponents' road goes round it
             continue;
         const x86::sreg32 left = ((backwards ? node - x86::sreg32(pit.to) : x86::sreg32(pit.from) - node) % count + count) % count;
         if (left <= 28 || left >= count - 8)
@@ -966,6 +987,8 @@ bool groundHold(win32::WinApplication* app, x86::reg32 car, float corner_[3], fl
 x86::reg32 boxNode(win32::WinApplication* app, const Box& box)
 {
     const x86::reg32 nodes = app->getMemory<x86::reg32>(kNodes), count = app->getMemory<x86::reg32>(kNodeCount);
+    if (count && box.of == count)
+        return box.node;
     const float x = (s_flipped ? -1.0f : 1.0f) * box.at[0];
     x86::reg32 nearest = 0;
     float best = 1e18f;
@@ -979,6 +1002,8 @@ x86::reg32 boxNode(win32::WinApplication* app, const Box& box)
             nearest = k;
         }
     }
+    box.node = nearest;
+    box.of = count;
     return nearest;
 }
 
@@ -1086,25 +1111,25 @@ bool lakeStep(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car)
         /* Test only: "node across x z speed", more of them after a ';': every 3 s of the
          * clock from the 9th (the race is on) the player's car is put that far to the right of
          * the node, at that speed towards (x, z), each in turn; a sixth number: how many
-         * degrees its nose is turned from the way it goes, for a slide. */
+         * degrees its nose is turned from the way it goes, for a slide; a seventh: its height (a bridge). */
         static unsigned turn = 0;
         static x86::sreg32 next = 0;
         const x86::sreg32 now = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
         unsigned node = 0;
-        float across = 0.0f, x = 0.0f, z = 0.0f, speed = 0.0f, turned = 0.0f;
+        float across = 0.0f, x = 0.0f, z = 0.0f, speed = 0.0f, turned = 0.0f, high = 0.0f;
         if (now < 64)
             next = 9 * 64;
         const char* one = test;
         for (unsigned k = 0, count = 1 + unsigned(std::count(test, test + SDL_strlen(test), ';')); k < turn % count; ++k)
             one = SDL_strchr(one, ';') + 1;
-        if (now >= next && next && SDL_sscanf(one, "%u %f %f %f %f %f", &node, &across, &x, &z, &speed, &turned) >= 5)
+        if (now >= next && next && SDL_sscanf(one, "%u %f %f %f %f %f %f", &node, &across, &x, &z, &speed, &turned, &high) >= 5)
         {
             next = now + x86::sreg32((SDL_getenv("NFS_GROUND_TEST_SECONDS") ? SDL_atof(SDL_getenv("NFS_GROUND_TEST_SECONDS")) : 3.0) * 64.0);
             ++turn;
             const x86::reg32 record = app->getMemory<x86::reg32>(kNodes) + node * kNodeSize;
             const auto fixed = [&](x86::reg32 k) { return float(x86::sreg32(app->getMemory<x86::reg32>(record + k))) / 65536.0f; };
             const auto side = [&](x86::reg32 k) { return float(x86::sreg8(app->getMemory<x86::reg8>(record + 0x18 + k))) / 128.0f; };
-            const float from[3] = { fixed(0) + side(0) * across, fixed(4) + 0.6f, fixed(8) + side(2) * across };
+            const float from[3] = { fixed(0) + side(0) * across, high != 0.0f ? high : fixed(4) + 0.6f, fixed(8) + side(2) * across };
             const float length = SDL_max(std::hypot(x - from[0], z - from[2]), 0.1f), fx = (x - from[0]) / length, fz = (z - from[2]) / length;
             const float set[] = { from[0], from[1], from[2], fx * speed, 0.0f, fz * speed };
             for (x86::reg32 k = 0; k < 6; ++k)

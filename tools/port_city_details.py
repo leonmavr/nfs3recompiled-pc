@@ -226,7 +226,10 @@ def edges(track, say):
                         p.turned(q, ((.12, 0), (.12, .72), (.15, .76), (.15, .84), (.06, .95), (0, .96)), "dark", 8)
         for run in runs(yards):
             many["blocks"] += chain(track, [land.nodes[k][q][1] + sg * rd.flat[q] * .46 for q in (*run, (run[-1] + 1) % rd.n)], rng)
-    for a, b, o in rd.lanes.borders():                         # a lane's: a fence all along, before the houses too, where a car is stopped
+    for a, b, o, deck in rd.lanes.borders():                         # a lane's: a fence all along, before the houses too, where a car is stopped
+        if deck:                                               # a bridge's: its parapet
+            wall(track, a + o * .2 - UP * .1, b + o * .2 - UP * .1, 1.15)
+            continue
         fence(track, a + o * .16, b + o * .16)
         many["steel"] += 1
     say(f"[CITY] {many['steel']} bays of steel fence, {many['wood']} of wood, {many['blocks']} barriers")
@@ -644,6 +647,50 @@ def island(track, b, c, r, lines, rng, folder):
             lines.append(f"object {folder.name}/palm {q[0]:.1f} {rise(q) - .25:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.6, .8):.2f} 900 1")
         q = at(a + .45, r * .74)
         lines.append(f"object {folder.name}/fan {q[0]:.1f} {rise(q) - .2:.2f} {q[1]:.1f} {rng.integers(360)} {rng.uniform(.5, .7):.2f} 500 1")
+    # The mast in its middle, and its light: on the grass, and on the road all round.
+    props.one_model(folder, "mast", mast)
+    props.one_model(folder, "mast_lit", lambda p, b: mast_light(b), "lights.png", 2)
+    foot_ = up3(np.asarray(c), middle + 1.35)
+    lines.append(f"object {folder.name}/mast {foot_[0]:.2f} {foot_[1]:.2f} {foot_[2]:.2f} 0 1 900 1")
+    lines.append(f"glow {folder.name}/mast_lit {foot_[0]:.2f} {foot_[1]:.2f} {foot_[2]:.2f} 0 1 1500 .7")
+    u, v, w, h = props.art_cell(MAST_LIGHT)
+    wide = r + 24
+    rows = [.02, r * .34, r * .66, r - 1.9, r - .15, r + .25, r + .27, r + 7, r + 15, wide]
+    over = [1.40, 1.25, .85, .42, .38, .33, 0, 0, 0, 0]
+    level = [1, .8, .35, 0, 0, 0, 0, 0, 0, 0]
+    ground = lambda i, k: (lambda q: up3(q, (high(q) if rows[k] > r + .26 else foot[i] * (1 - level[k]) + middle * level[k]) + over[k] + .08))(at(ring[i], rows[k]))
+    spot = lambda i, k: (u + w * (.5 + .5 * math.cos(ring[i]) * rows[k] / wide), v + h * (.5 + .5 * math.sin(ring[i]) * rows[k] / wide))
+    for i in range(48):
+        for k in range(len(rows) - 1):
+            if k != 5:                                       # (the kerb's own side)
+                B["pools"].quad([ground(i, k), ground(i + 1, k), ground(i + 1, k + 1), ground(i, k + 1)], [spot(i, k), spot(i + 1, k), spot(i + 1, k + 1), spot(i, k + 1)], .42 if k < 5 else 1.0, up3(np.asarray(c), middle))
+
+
+MAST, MAST_ARMS, MAST_LIGHT = 13.0, 6, (255, 206, 140)       # m high; its heads, all round; their light
+
+
+def mast_arms():
+    return [np.array([math.cos(a), 0, math.sin(a)]) for a in 2 * math.pi * np.arange(MAST_ARMS) / MAST_ARMS]
+
+
+def mast(p, b):
+    """A tall lamp for the middle of a roundabout: a round post, a ring on top, a flat round head at the end of each arm."""
+    p.turned((0, 0, 0), ((.62, -.4), (.62, .22), (.50, .30), (.24, .30), (.24, 1.5), (.19, 1.6)), "stone", 16)
+    p.tube([(0, 1.4, 0), (0, MAST * .5, 0), (0, MAST, 0)], [.19, .15, .10], "dark", 14)
+    p.turned((0, MAST - .5, 0), ((.10, 0), (.24, .08), (.24, .42), (.10, .56), (.03, 1.1), (0, 1.2)), "dark", 14)
+    for d in mast_arms():
+        a = np.linspace(0, math.pi / 2, 6)
+        p.tube([d * (.2 + 1.5 * math.sin(q)) + UP * (MAST - .5 + .55 * (1 - math.cos(q))) for q in a], np.linspace(.055, .045, 6), "dark", 8)
+        p.turned(d * 1.95 + UP * (MAST - .08), ((.30, 0), (.36, .04), (.34, .12), (.16, .20), (0, .22)), "dark", 14)
+        p.turned(d * 1.95 + UP * (MAST - .08), ((0, -.01), (.30, 0)), "lamp", 14)
+
+
+def mast_light(b):
+    u, v, w, h = props.art_cell(MAST_LIGHT)
+    for d in mast_arms():
+        c = d * 1.95 + UP * (MAST - .12)
+        b.quad([c + (-.7, 0, -.7), c + (.7, 0, -.7), c + (.7, 0, .7), c + (-.7, 0, .7)], ((u, v), (u + w, v), (u + w, v + h), (u, v + h)), 1.3)
+        props.spark(b, c - UP * .05, .95, MAST_LIGHT, .8)
 
 
 # ---------------------------------------------------------------------------
@@ -942,7 +989,11 @@ def villas(track, folder, lines, say):
     """The big houses on the hill, one of three kinds after another."""
     rd, coast, ras = track.road, track.coast, track.raster
     n = 0
-    for px, py in track.spec["villas"]:
+    for place in track.spec["villas"]:
+        if place is None:                                      # something else stands there; the next ones stay as they are
+            n += 1
+            continue
+        px, py = place
         s = rd.slice_at((px, py))
         best = None
         for sg in (-1, 1):

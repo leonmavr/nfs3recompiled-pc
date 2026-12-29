@@ -6,9 +6,10 @@ import math
 
 import numpy as np
 from PIL import Image
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
 from shapely import constrained_delaunay_triangles
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
 
 import port_city_props as props
 from build_canyon_track import ROOT, UP, PER_BLOCK, unit
@@ -46,6 +47,14 @@ def fill(ras, g):
         for i in range(int((x0 - ras.x0) / n), int((x1 - ras.x0) / n) + 2):
             if g.contains(Point(ras.x0 + i * n, ras.z0 + j * n)):
                 ras.taken[j, i] = True
+
+
+def round_way(line, step=1.5):
+    """An open line through places, its bends soft."""
+    p = np.array(line, float)
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    t = np.linspace(0, s[-1], max(2, round(s[-1] / step)))
+    return p if len(p) < 3 else PchipInterpolator(s, p)(t)
 
 
 def round_line(ring, soft=0.0, step=2.0):
@@ -148,6 +157,10 @@ def park(track, folder, lines, pk, rng):
     land = g.buffer(-KERB_WIDE)
     if pond:
         land = land.difference(water)
+    ways = [Point(w["round"][:2]).buffer(w["round"][2], 16) if "round" in w else LineString(round_way(w["line"])).buffer(w["wide"] / 2, cap_style="flat") for w in pk.get("paths", [])]
+    paved = unary_union(ways) if ways else None
+    if ways:
+        land = land.difference(paved)
     n_of = lambda q: unit(np.array([high(q - (1, 0)) - high(q + (1, 0)), 2.0, high(q - (0, 1)) - high(q + (0, 1))]))
     x0, z0, x1, z1 = land.bounds
     seen = {}
@@ -169,12 +182,25 @@ def park(track, folder, lines, pk, rng):
                         c = c[::-1]
                     c.append(c[2])
                     B["turf"].quad([v[0] for v in c], [v[1] for v in c], [v[2] for v in c], c[0][0])
+    if ways:                                                  # its paths: paved, level with the grass
+        for i in range(int((x1 - x0) / 2.5) + 2):
+            for j in range(int((z1 - z0) / 2.5) + 2):
+                piece = paved.intersection(g).intersection(box(x0 - 1 + i * 2.5, z0 - 1 + j * 2.5, x0 + 1.5 + i * 2.5, z0 + 1.5 + j * 2.5))
+                for q in pieces(piece, .01):
+                    for tri in constrained_delaunay_triangles(q).geoms:
+                        c = [np.array(v) for v in tri.exterior.coords[:3]]
+                        if (c[1] - c[0])[0] * (c[2] - c[0])[1] - (c[1] - c[0])[1] * (c[2] - c[0])[0] > 0:
+                            c = c[::-1]
+                        c.append(c[2])
+                        B["plaza"].quad([np.array([v[0], high(v) + .03, v[1]]) for v in c], [(v[0] / 4, v[1] / 4) for v in c], 1.0)
     kerb(st, ring, lambda q: high(q) + KERB_OVER, lambda q: low(q) - .5)
     if pond:
         basin(track, folder, lines, pond, shore, level, rng)
     many = 0
     for kind, x, z, size in pk.get("plants", []):
         q = np.array([x, z], float)
+        if ways and paved.distance(Point(x, z)) < .8:
+            continue
         lines.append(f"object {folder.name}/{kind} {x:.1f} {high(q) - .12:.2f} {z:.1f} {rng.integers(360)} {size:.2f} 900 1")
         many += 1
     for x, z, size in pk.get("rocks", []):

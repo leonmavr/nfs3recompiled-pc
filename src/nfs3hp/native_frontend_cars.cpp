@@ -4,6 +4,7 @@
 #include "native_car_classes.h"
 #include "native_car_rev.h"
 #include "native_car_stats.h"
+#include "native_car_view.h"
 #include "native_vinyl_menu.h"
 #include "native_vinyls.h"
 #include <winapi/glide2x.h>
@@ -445,6 +446,7 @@ x86::reg32 onCar1Enter(Guest& guest, x86::reg32 menu)
     if (Item hidden = fe::findItem(guest, menu, kHideThis))
         hidden.setHidden(true);
     placeColourOnItsRow(guest, menu, kCar1);
+    fe::carViewEnter(guest, fe::findItem(guest, menu, kCar1.model).address());   // port: the camera as it was
     return 0;
 }
 
@@ -459,6 +461,7 @@ x86::reg32 onCar2Enter(Guest& guest, x86::reg32 menu)
     if (Item colour = fe::findItem(guest, menu, kColourButton))
         colour.setOnClick(kCar2.colourClicked);
     fitShowcase(guest, menu, kCar2);
+    fe::carViewEnter(guest, fe::findItem(guest, menu, kCar2.model).address());   // port: the camera as it was
     return 0;
 }
 
@@ -517,6 +520,7 @@ x86::reg32 onCarFrame(Guest& guest, x86::reg32 menu, const CarScreen& screen)
     const std::string folder = carFolderOfPlace(guest.app(), int(carPlace));
     revChosenCar(guest, screen, carPlace, folder);
     fe::vinylMenuCarFrame(guest, menu, folder, isCop);
+    fe::carViewFrame(guest, menu, fe::findItem(guest, menu, screen.model).address());   // port: the camera, by drag and wheel
     if (!fe::vinylMenuIsOpen())
         carStatsShown(guest.app(), carPlace);   // port: its stats under the turning car
     guest.call(0x426870);

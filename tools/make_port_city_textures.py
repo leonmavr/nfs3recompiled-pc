@@ -56,18 +56,58 @@ def line(d, wide, soft):
 # ---------------------------------------------------------------------------
 # The streets
 # ---------------------------------------------------------------------------
-def asphalt(side, metres, seed=0, tone=(78, 78, 80)):
-    q = repeated("asphalt_pit_lane", side, metres, 2.4)
-    q = q / q.mean((0, 1))
-    worn = 1 + .06 * noise(side, metres, (1.4, 9.0), 71 + seed) + .06 * noise(side, metres, .9, 72 + seed)
-    stain = step(noise(side, metres, 1.7, 73 + seed) + .5 * noise(side, metres, .3, 74 + seed), 1.1, 2.4)
-    return rgb(*tone) * np.clip(1 + (q - 1) * 1.15, .3, 2.0) * (worn * (1 - .22 * stain))[..., None]
+def even(p, side, metres, over):
+    """A photograph's light and dark without what is wider than `over` metres: its grain alone, mean 1.  Its broad blotches, the same on
+    the asphalt, the pavements and the grass, were the first thing one saw."""
+    p = p @ LUMA if p.ndim == 3 else p
+    return p / (blur(p, (over / metres[1] * side, over / metres[0] * side)) + 1e-3)
 
 
-def cracks(side, metres, seed, many=.10):
-    """Thin dark lines where two fields of noise are level."""
-    n = np.abs(noise(side, metres, 2.2, 90 + seed, 1.2))
-    return step(-n, -.030, -.004) * step(noise(side, metres, 3.0, 95 + seed), 1.0 - many * 6, 1.6)
+def asphalt(side, metres, seed=0, tone=(112, 110, 104)):
+    """Hometown's kind (its picture 127): one even grey, fine stones in it, some lighter, some darker."""
+    q = even(repeated("asphalt_pit_lane", side, metres, 2.4), side, metres, .10)
+    stones = noise(side, metres, .035, 71 + seed, .5)
+    a = np.clip(1 + (q - 1) * 1.15, .45, 1.8) * (1 + .055 * stones + .10 * step(stones, 1.9, 2.8) - .10 * step(-stones, 1.9, 2.8))
+    a = a * (1 + .012 * noise(side, metres, 2.5, 72 + seed))
+    return rgb(*tone) * a[..., None]
+
+
+@lru_cache(None)
+def crack_lines(side, metres, seed, many, wide=.013):
+    """Cracks as they grow: crooked, thinner towards their ends, some with a branch.  many: how many starts on 100 square metres."""
+    ppm = min(side / min(metres), 3072 / max(metres))
+    W, H = (int(round(m * ppm)) for m in metres)
+    im = Image.new("L", (W, H))
+    d, rng = ImageDraw.Draw(im), np.random.default_rng(900 + seed)
+
+    def grow(x, y, way, long, w):
+        turn, gone = way, 0.0
+        while gone < long:
+            leg = rng.uniform(.03, .12)
+            turn = way + (turn - way) * .7 + rng.normal(0, .42)
+            u, v = x + math.cos(turn) * leg, y + math.sin(turn) * leg
+            px = max(1, int(round(w * (1 - .75 * gone / long) * rng.uniform(.6, 1.3) * ppm)))
+            for i in (-W, 0, W):
+                for j in (-H, 0, H):
+                    d.line([(x * ppm + i, y * ppm + j), (u * ppm + i, v * ppm + j)], fill=int(255 * (1 - .45 * gone / long)), width=px)
+            x, y, gone = u, v, gone + leg
+            if rng.random() < .05 and long > .8:
+                grow(x, y, turn + rng.choice([-1, 1]) * rng.uniform(.6, 1.2), (long - gone) * .6, w * .7)
+    for _ in range(max(1, round(many * metres[0] * metres[1] / 100))):
+        grow(rng.uniform(0, metres[0]), rng.uniform(0, metres[1]), rng.uniform(0, 2 * math.pi), rng.uniform(.7, 3.4), wide)
+    return np.asarray(im.resize((side, side), Image.Resampling.LANCZOS), np.float32) / 255
+
+
+def cracked(a, side, metres, seed, many, deep=.72, wide=.013):
+    """Cracks in it: dark in the crack, a shadow on the side towards the sun, a lit edge on the other, rougher and a little darker about it."""
+    m = crack_lines(side, metres, seed, many, wide)
+    px = lambda w: (w / metres[1] * side, w / metres[0] * side)
+    s = blur(m, px(.012))
+    k = [max(1, int(round(q))) for q in px(.016)]
+    edge = np.roll(s, (k[0], k[1]), (0, 1)) - np.roll(s, (-k[0], -k[1]), (0, 1))
+    near = np.clip(blur(m, px(.055)) * 4.5, 0, 1)
+    rough = noise(side, metres, .06, 960 + seed, .8)
+    return a * (np.clip(1 - .55 * edge, .6, 1.4) * (1 - .10 * near + .07 * near * rough) * (1 - deep * np.clip(m, 0, 1)))[..., None]
 
 
 def street(seed, zebra=False, manhole=False):
@@ -76,16 +116,16 @@ def street(seed, zebra=False, manhole=False):
         x, y = grid(side, ROAD)
         a = asphalt(side, ROAD, seed)
         rng = np.random.default_rng(seed + 5)
-        for _ in range(3):                                    # where it was dug up and filled again
+        for _ in range(0 if zebra else 3):                    # where it was dug up and filled again
             w, h = rng.uniform(.7, 2.2), rng.uniform(1.2, 3.6)
             cx, cy = rng.uniform(1.4, 5.0), rng.uniform(2.5, 9.5)
             d = np.maximum(np.abs(x - cx) - w / 2, np.abs(y - cy) - h / 2)
-            a = mix(a, a * rng.uniform(.70, .86), step(-d, -.03, .03))
-            a = mix(a, a * .55, line(d, .035, .02) * .8)
-        for r in (1.75, 3.6):                                 # the wheels' way, darker and smoother
-            a = a * (1 - .13 * np.exp(-((x - r) / .34) ** 2))[..., None]
-        a = mix(a, a * .45, cracks(side, ROAD, seed) * .75)
-        a = mix(a, a * .62, step(-x, -.42, -.10) * (.7 + .2 * noise(side, ROAD, 1.0, 81 + seed)))          # the gutter's dirt
+            a = mix(a, a * rng.uniform(.74, .88), step(-d, -.015, .015))
+            a = mix(a, a * .52, line(d + .006 * noise(side, ROAD, .6, seed + 6, 1.4), .040, .018) * .85)      # tar along its edge
+        for r in (1.75, 3.6):                                 # the wheels' way, a little darker
+            a = a * (1 - .05 * np.exp(-((x - r) / .34) ** 2))[..., None]
+        a = cracked(a, side, ROAD, seed, 5)
+        a = mix(a, a * .72, step(-x, -.34, -.06))              # the gutter
         if manhole:
             d = np.hypot(x - 4.6, y - 5.0)
             iron = rgb(74, 72, 70) * (1 + .35 * np.sign(np.sin(x * 46) * np.sin(y * 46)))[..., None]
@@ -103,49 +143,44 @@ def street(seed, zebra=False, manhole=False):
     return make
 
 
-@lru_cache(None)
-def atlantica(side):
-    """The light and dark of Atlantica's concrete, over 12 m."""
-    f = ROOT / "gamedata" / "texturepack"
-    try:
-        import build_canyon_track as base
-        P = base.Pictures(2)
-        _, w, h, raw = P.entries[41]
-        file = f / f"{w}_{base.fnv(raw):08x}.png"
-        im = Image.open(file).convert("RGB") if file.exists() else Image.fromarray(P.rgba(41)).convert("RGB")
-        p = np.asarray(im.resize((side // 2, side // 2), Image.Resampling.LANCZOS), np.float32)
-        p = np.tile(p, (2, 2, 1)) @ LUMA
-        return p / p.mean()
-    except (OSError, IndexError):
-        return np.ones((side, side), np.float32)
+def crossing(side):
+    """A crossing's paint alone, 4.4 m of its length by 3.6 m: four worn bars."""
+    m = (4.4, 3.6)
+    x, y = grid(side, m)
+    bar = step(-np.abs((x % 1.1) - .55), -.29, -.27) * step(-np.abs(y - 1.8), -1.72, -1.70)
+    wear = 1 - .55 * step(noise(side, m, .16, 85, .8), 1.0, 2.0) - .25 * step(noise(side, m, .03, 86, .5), 1.0, 2.0)
+    c = rgb(214, 212, 204) * (1 + .05 * noise(side, m, .05, 87, .6))[..., None]
+    return picture(c, bar * np.clip(wear, 0, 1) * .94)
 
 
-def concrete(side, metres, tone=(158, 152, 142), seed=0, slab=(3.0, 3.0), joint=.035):
-    """Cast slabs: each its own grey, dark joints between them, stains and rust."""
+def concrete(side, metres, tone=(158, 152, 142), seed=0, slab=(3.0, 3.0), joint=.035, split=7):
+    """Cast slabs: each its own grey, dark joints between them, small patches where they are worn, cracks (split: how many)."""
     x, y = grid(side, metres)
-    p = repeated("concrete_wall_008", side, metres, 6.0)
-    grey = 1 + (p / p.mean((0, 1)) - 1) * 1.1
-    fine = repeated("asphalt_pit_lane", side, metres, 3.0) @ LUMA
-    grey = grey * (1 + .22 * (fine / fine.mean() - 1))[..., None] * (1 + (atlantica(side) - 1) * .45)[..., None]
+    p = even(repeated("concrete_wall_008", side, metres, 6.0), side, metres, .10)
+    pores = noise(side, metres, .05, 209 + seed, .6)
+    grey = np.clip(1 + (p - 1) * .8, .6, 1.4) * (1 + .035 * pores - .16 * step(pores, 2.3, 3.2))
     nx, ny = max(1, round(metres[0] / slab[0])), max(1, round(metres[1] / slab[1]))
     i, j = np.minimum((x / metres[0] * nx).astype(int), nx - 1), np.minimum((y / metres[1] * ny).astype(int), ny - 1)
     rng = np.random.default_rng(300 + seed)
-    own = rng.normal(1, .055, (ny, nx))[j, i]
+    own = np.clip(rng.normal(1, .04, (ny, nx)), .92, 1.08)[j, i]
     u, v = (x / metres[0] * nx) % 1 * metres[0] / nx, (y / metres[1] * ny) % 1 * metres[1] / ny
     edge = np.minimum(np.minimum(u, metres[0] / nx - u), np.minimum(v, metres[1] / ny - v))
-    stain = step(noise(side, metres, 2.0, 210 + seed) + .5 * noise(side, metres, .35, 211 + seed), .3, 2.2)
-    out = rgb(*tone) * grey * (own * (1 - .24 * stain) * (1 + .05 * noise(side, metres, 4.0, 212 + seed)))[..., None]
-    out = mix(out, out * rgb(.92, .78, .62), step(noise(side, metres, 1.4, 213 + seed), 1.3, 2.6) * .5)
-    out = mix(out, out * .36, step(-edge, -joint, -joint * .3) * .85)
+    small = noise(side, metres, .30, 210 + seed, 1.0)          # patches of a hand or two, no clouds
+    grey = grey * (1 + .018 * small - .09 * step(small, 1.0, 1.7) + .05 * step(-small, 1.1, 1.9))
+    out = rgb(*tone) * (grey * own * (1 + .015 * noise(side, metres, 4.0, 212 + seed)))[..., None]
+    if split:
+        out = cracked(out, side, metres, 40 + seed, split)
+    chip = edge - .022 * step(noise(side, metres, .16, 214 + seed, .9), 1.0, 2.2)      # its edges chipped here and there
+    out = mix(out, out * .36, step(-chip, -joint, -joint * .3) * .85)
     return mix(out, out * 1.10, step(-np.abs(edge - joint * 2.2), -joint, 0) * .5)
 
 
 def pavement(side):
     """A pavement four paving stones wide, its kerb on the right."""
     x, y = grid(side, WALK)
-    a = concrete(side, WALK, (158, 152, 143), 3, (.925, .8), .016)
+    a = concrete(side, WALK, (158, 152, 143), 3, (.925, .8), .016, 16)
     kerb = step(x, WALK[0] - .34, WALK[0] - .32)
-    stone = concrete(side, WALK, (188, 184, 176), 5, (3.7, 1.0), .018)
+    stone = concrete(side, WALK, (188, 184, 176), 5, (3.7, 1.0), .018, 0)
     a = mix(a, stone, kerb)
     a = mix(a, a * .5, line(x - (WALK[0] - .33), .022, .012))
     gum = step(noise(side, WALK, .16, 230, .6), 2.6, 3.0)
@@ -158,12 +193,10 @@ def lane(side):
     x, y = grid(side, m)
     a = concrete(side, m, (150, 147, 140), 14, (6.0, 6.0), .030)
     for r in (2.0, 3.9, 8.1, 10.0):                           # (its middle at 6 m)
-        a = a * (1 - .10 * np.exp(-((x - r) / .42) ** 2))[..., None]
+        a = a * (1 - .06 * np.exp(-((x - r) / .42) ** 2))[..., None]
     broom = .5 + .5 * np.sin(y * 2 * math.pi / .10)            # brushed across
     a = a * (1 + .025 * (broom - .5))[..., None]
-    a = mix(a, a * .45, cracks(side, m, 21) * .7)
-    stain = step(noise(side, m, 1.6, 171) + .5 * noise(side, m, .3, 172), 1.0, 2.4)
-    return picture(mix(a, a * .74, stain))
+    return picture(a)
 
 
 def quay_wall(side, metres=(12.0, 12.0)):
@@ -183,11 +216,15 @@ def planks(side, metres=(12.0, 12.0)):
     return rgb(134, 112, 90) * (p / p.mean((0, 1))) * (own * (1 - .6 * step(-np.minimum(v, 1 - v), -.05, -.015)))[..., None]
 
 
-def grass(side, metres=(TILE, TILE), dry=.45):
-    g, s = repeated("leafy_grass", side, metres, 3.0), repeated("sparse_grass", side, metres, 4.0)
-    g, s = g / g.mean((0, 1)), s / s.mean((0, 1))
-    t = step(noise(side, metres, 3.2, 250) + .4 * noise(side, metres, .5, 251), -.6 + (1 - dry), 1.6)
-    return mix(rgb(92, 104, 56) * g, rgb(150, 134, 88) * s, t) * (1 + .06 * noise(side, metres, 5.0, 252))[..., None]
+def grass(side, metres=(TILE, TILE), dry=.12):
+    """Lush grass: the photograph's blades alone, their own greens, small lighter and darker tufts, a few dry ones (dry: how many)."""
+    g = even(repeated("leafy_grass", side, metres, 2.4), side, metres, .30)
+    s = even(repeated("sparse_grass", side, metres, 3.0), side, metres, .30)
+    blade = noise(side, metres, (.030, .10), 253, .5)
+    tuft, wide = noise(side, metres, .38, 250, 1.0), noise(side, metres, 4.0, 252)
+    c = mix(rgb(62, 90, 38) + 0 * g[..., None], rgb(104, 130, 56), step(tuft + .35 * wide + .5 * blade, -1.7, 1.9))
+    c = mix(c, rgb(150, 146, 78), step(noise(side, metres, .55, 251, .9) + .3 * blade, 2.6 - 6 * dry, 3.6 - 6 * dry) * .55)
+    return c * (np.clip(1 + (g - 1) * .75, .5, 1.6) * np.clip(1 + (s - 1) * .30, .7, 1.4) * (1 + .09 * blade + .03 * wide))[..., None]
 
 
 def cliff(side):
@@ -195,8 +232,9 @@ def cliff(side):
     lum = p @ LUMA
     even = lum / (blur(lum, 190 * side / 1024) + 1)
     face = np.roll(high, -2, 0) - np.roll(high, 2, 0)
-    out = rgb(158, 142, 120) * (p / (lum[..., None] + 1)) ** .8 * (np.clip(even, .1, 1.7) * (1 + np.clip(face * .016, -.24, .26)))[..., None]
-    out *= 140 / out.mean()
+    # Earth brown, darker than the photograph and with half its orange: in the sun that was yellow like a toy (Leo, 2026-12-29).
+    out = rgb(150, 132, 114) * (p / (lum[..., None] + 1)) ** .5 * (np.clip(even, .1, 1.7) * (1 + np.clip(face * .016, -.24, .26)))[..., None]
+    out *= 88 / out.mean()
     ledge = blur(face, 4 * side / 1024) + noise(side, (TILE,) * 2, 1.5, 21)
     line_ = np.percentile(ledge, 93)
     return mix(out, grass(side) * .95, step(ledge, line_, line_ + 1.6) * .75)
@@ -211,32 +249,34 @@ def fringe(side):
     return picture(grass(side, size), a)
 
 
-def verge(side):
-    """The hill road's edge, 4 m: broken asphalt, then gravel and dirt with tufts in it, then dry grass."""
-    m = (4.0, 12.0)
+@lru_cache(None)
+def roadside(side):
+    """The hill road's edge, 8 m by 12 m, the lane on its left: whole asphalt, dirt blown on it, grass in its cracks and tufts on it, more
+    and more of them, gravel between them, then grass alone.  One picture, so nothing begins or ends where its two halves meet."""
+    m = (8.0, 12.0)
     x, y = grid(side, m)
-    ragged = .34 * noise(side, m, 1.5, 260) + .16 * noise(side, m, .35, 261, 1.0) + .07 * noise(side, m, .10, 262, .7)
-    e = 4.0 - x + ragged                                      # metres out from the road's side
-    g = repeated("sandy_gravel_02", side, m, 2.0)
-    dirt = rgb(138, 122, 98) * np.clip(g / g.mean((0, 1)), .35, 1.9)
-    green = grass(side, m, .7)
-    a = asphalt(side, m, 3, (78, 76, 73))
-    a = mix(a, dirt * .82, step(noise(side, m, .8, 263) + .8 * noise(side, m, .16, 264, .8), .5, 2.6) * step(e, -.2, .7))      # dust on it
-    out = mix(a, dirt, step(e, .55, .85))
-    tufts = step(noise(side, m, .30, 265, 1.0) + .9 * (e - 1.6), .2, 1.0)
-    return picture(mix(out, green, tufts))
+    ragged = .42 * noise(side, m, 1.5, 260) + .22 * noise(side, m, .35, 261, 1.0) + .10 * noise(side, m, .10, 262, .7)
+    e = x - 4.0 + ragged                                      # metres out from the shoulder's end
+    g = even(repeated("sandy_gravel_02", side, m, 2.0), side, m, .5)
+    dirt = rgb(126, 114, 88) * np.clip(g, .5, 1.6)[..., None]
+    green = grass(side, m)
+    a = cracked(asphalt(side, m, 8), side, m, 31, 9)
+    a = mix(a, dirt * .92, step(.55 * noise(side, m, (.9, 2.4), 266) + .5 * noise(side, m, .18, 267, .9) + 1.1 * (e + 1.3), .1, 2.4) * .8)
+    out = mix(a, dirt, step(e, .15, .75))
+    low = noise(side, m, .26, 265, 1.0) + .45 * noise(side, m, .07, 268, .7)
+    tufts = step(low + 1.25 * (e - .35), .35, 1.05)             # single tufts out on the asphalt, closing up to a lawn
+    shade = np.roll(tufts, (int(.03 * side / 12), int(.03 * side / 8) + 1), (0, 1)) * (1 - tufts)
+    return mix(out * (1 - .35 * shade)[..., None], green, tufts)
+
+
+def verge(side):
+    """The outer 4 m of it, its road on the right."""
+    return picture(roadside(side * 2)[:, :side - 1:-1]).resize((side, side), Image.Resampling.LANCZOS)
 
 
 def shoulder_hill(side):
-    """The hill road's shoulder, 4 m, the lane on its left: worn asphalt, more and more dirt on it."""
-    m = (4.0, 12.0)
-    x, y = grid(side, m)
-    g = repeated("sandy_gravel_02", side, m, 2.0)
-    dirt = rgb(138, 122, 98) * np.clip(g / g.mean((0, 1)), .35, 1.9)
-    a = asphalt(side, m, 8, (79, 77, 74))
-    a = mix(a, a * .45, cracks(side, m, 31, .14) * .7)
-    blown = step(noise(side, m, (.9, 2.4), 266) + .7 * noise(side, m, .22, 267, .9) + 1.25 * (x - 2.6), .2, 2.2)
-    return picture(mix(a, dirt * .88, blown * .85))
+    """The inner 4 m, the hill road's shoulder: the lane on its left."""
+    return picture(roadside(side * 2)[:, :side]).resize((side, side), Image.Resampling.LANCZOS)
 
 
 def rail(side):
@@ -266,6 +306,40 @@ def hazard(side):
     return picture(out * (1 + .07 * noise(side, (4.0, 1.0), .5, 240))[..., None])
 
 
+def puddle(side):
+    """Shallow water along a sewer's floor, soft at both sides (across: x; goes on along y): dark, a little green, paler threads in it."""
+    y, x = np.meshgrid(np.arange(side) / side * 2 * np.pi, np.arange(side) / side, indexing="ij")
+    wave = .035 * np.sin(y + 1.0) + .02 * np.sin(2 * y + 4 + 6 * x)
+    near = np.minimum(x + wave, 1 - x + .03 * np.sin(y + 3.1) + .02 * np.sin(3 * y))
+    alpha = np.clip((near - .05) / .13, 0, 1)
+    alpha = alpha * alpha * (3 - 2 * alpha)
+    thread = sum(np.sin(x * 2 * np.pi * k + p + 1.2 * np.sin(y * m + p)) for k, m, p in ((5, 1, .3), (9, 2, 2.2), (14, 1, 4.1))) / 3
+    glint = np.clip((thread - .35) / .5, 0, 1)[..., None]
+    out = np.array([44, 58, 54]) * (1 - glint * .5) + np.array([150, 166, 156]) * glint * .5
+    return Image.fromarray(np.dstack([out, alpha * 205]).clip(0, 255).astype(np.uint8), "RGBA")
+
+
+def works(side):
+    """The board before the unfinished bridge's gap: orange, its words on it, black and yellow above and below."""
+    im = Image.new("RGB", (side, side), (238, 122, 22))
+    d, S = ImageDraw.Draw(im), side
+    for y0 in (0, S * .86):                                    # hazard stripes
+        d.rectangle([0, y0, S, y0 + S * .14], fill=(24, 24, 26))
+        for k in range(-1, 12):
+            x = k * S / 11
+            d.polygon([(x, y0 + S * .14), (x + S / 22, y0 + S * .14), (x + S / 22 + S * .05, y0), (x + S * .05, y0)], fill=(240, 186, 30))
+    for text, y in (("UNDER", .33), ("CONSTRUCTION", .655)):
+        size = 10
+        while ImageFont.truetype(BOLD, size + 4).getlength(text) < S * .90 and size < S * .27:
+            size += 4
+        glyph = Image.new("L", (S, round(size * 1.3)), 0)
+        ImageDraw.Draw(glyph).text((S / 2, glyph.height / 2), text, font=ImageFont.truetype(BOLD, size), fill=255, anchor="mm")
+        tall = glyph.crop(glyph.getbbox())
+        tall = tall.resize((tall.width, round(S * .25)), Image.Resampling.LANCZOS)      # (the board is four times as wide as high)
+        im.paste((22, 22, 24), (S // 2 - tall.width // 2, round(S * y - tall.height / 2)), tall)
+    return im.convert("RGBA")
+
+
 def start_board(side):
     """The start's gantry: white letters on the harbour's blue."""
     w, h = 1024, 200
@@ -284,14 +358,16 @@ def track_pictures():
     """What the game's own part of the track is painted with: name, maker, side in the pack, side in the game's file."""
     out = {f"street_{k}": (street(k * 11), 1024, 64) for k in range(3)}
     out["street_iron"] = (street(47, manhole=True), 1024, 64)
+    out["crossing"] = (crossing, 512, 64)
     out["street_zebra"] = (street(58, zebra=True), 1024, 64)
-    out |= {"road_bare": (lambda s: picture(asphalt(s, ROAD, 7)), 1024, 64), "road_hill": (lambda s: picture(asphalt(s, ROAD, 9, (80, 78, 75))), 1024, 64),
+    out |= {"road_bare": (lambda s: picture(cracked(asphalt(s, ROAD, 7), s, ROAD, 7, 4)), 1024, 64), "road_hill": (lambda s: picture(asphalt(s, ROAD, 9)), 1024, 64),
             "shoulder_bare": (lambda s: picture(asphalt(s, (4.0, 12.0), 8)), 512, 64), "shoulder_hill": (shoulder_hill, 1024, 64), "pavement": (pavement, 1024, 64), "verge": (verge, 1024, 64),
             "paving": (lambda s: picture(concrete(s, (12.0, 12.0))), 1024, 64), "quay_wall": (lambda s: picture(quay_wall(s)), 1024, 64),
             "lane": (lane, 1024, 64),
             "planks": (lambda s: picture(planks(s)), 1024, 64), "concrete": (lambda s: picture(concrete(s, (6.0, 6.0), (170, 165, 156), 4, (6.0, 3.0))), 1024, 64),
             "rock_hill": (lambda s: picture(cliff(s)), 2048, 128), "ground_hill": (lambda s: picture(grass(s)), 2048, 128), "fringe_hill": (fringe, 1024, 128),
             "rail": (rail, 512, 64), "void": (void, 32, 32), "hazard": (hazard, 256, 32), "jump": (jump_board, 512, 64), "start": (start_board, 1024, 64),
+            "works": (works, 2048, 128), "puddle": (puddle, 512, 64),
             "beam": (lambda s: picture(np.zeros((s, s, 3), np.float32) + rgb(58, 60, 64)), 32, 32)}
     return out
 
@@ -1007,7 +1083,7 @@ def flat(name):
 def ground_city(side=1024):
     """Between the buildings: old concrete and asphalt."""
     a = concrete(side, (TILE, TILE), (138, 132, 122), 21, (4.0, 4.0), .04)
-    b = asphalt(side, (TILE, TILE), 23, (84, 84, 85))
+    b = asphalt(side, (TILE, TILE), 23, (106, 104, 99))
     return picture(mix(a, b, step(noise(side, (TILE, TILE), 5.0, 270), -.2, .5) * .85)).convert("RGB")
 
 

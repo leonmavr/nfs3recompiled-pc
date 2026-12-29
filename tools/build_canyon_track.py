@@ -1644,7 +1644,7 @@ class Canyon:
         out = np.zeros((len(eyes), self.count), np.float32)
         ptr = lambda a: a.ctypes.data_as(ctypes.c_void_p)
         holes = np.zeros(len(eyes), np.float32)
-        E = np.array([self.road.pos[s] + self.road.right[s] * a + self.road.normal[s] * h for s, a, h in eyes], np.float32)
+        E = np.array([a if isinstance(a, np.ndarray) else self.road.pos[s] + self.road.right[s] * a + self.road.normal[s] * h for s, a, h in eyes], np.float32)      # (a place of its own: off the road)
         lib.look(ptr(T), ptr(first), ptr(both), self.count, ptr(np.ascontiguousarray(centre)), ptr(E), len(eyes), size, ptr(out), ptr(holes), ptr(backs))
         self.backs = backs
         return out, holes
@@ -1736,9 +1736,15 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
 
     # -- writing ----------------------------------------------------------
 
+    square_ways = False      # whether every quad's way along the road is made square to its own normal (Raceway #5: its second roads are not level with the first)
+
     def as_road(self, s, surf, normal):
         """Whether a quad is told to the game as leaning as the road does, or as itself."""
         return surf not in (SNOW_GROUND, SCENERY)
+
+    def lean(self, s, surf, normal, tall):
+        """The normal the game is told of a quad that is told as leaning as itself; tall: from its lowest corner to its highest."""
+        return normal
 
     def write_frd(self):
         rd = self.road
@@ -1773,7 +1779,11 @@ f"popping where one list becomes the next: worst {100 * self.pops.max():.3f}% of
                 nrm = -nrm if nrm[1] < 0 else nrm
                 if self.as_road(s, surf, nrm):
                     nrm = rd.normal[s]
-                fwd = unit(rd.fwd[s] - nrm * (rd.fwd[s] @ nrm)) if col < 0 else rd.fwd[s]      # (a lane's own: port_city_lanes.py)
+                elif getattr(surf, "lean", None) is not None:      # (port_city_lanes.py)
+                    nrm = surf.lean
+                else:
+                    nrm = self.lean(s, surf, nrm, float(np.ptp(v[[i0, i1, i2], 1])))
+                fwd = unit(rd.fwd[s] - nrm * (rd.fwd[s] @ nrm)) if col < 0 or self.square_ways else rd.fwd[s]      # (a lane's own: port_city_lanes.py)
                 key = tuple(bt.clamp_i16(x) for x in (*nrm, *fwd))
                 if key not in index:
                     index[key] = len(vectors)

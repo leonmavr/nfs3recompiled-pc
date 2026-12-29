@@ -28,6 +28,8 @@ groups (the best one-dimensional k-means, found exactly by dynamic programming),
 with at least --min cars (4) in each.  A group is as big as the cars say it is:
 a gap in the field is a boundary, an even field is cut where it hurts least.
 
+A car in FIXED has its sub-class by hand, after the cut.
+
 The result, gamedata/subclasses.txt, is a car and its sub-class a line; a car
 not in it (an added car, one that is new) is just its class's base letter.
 """
@@ -39,10 +41,11 @@ import car_perf
 
 # A class's sub-classes, the base letter first and the best last.
 SUBCLASSES = {"A": ["A", "AA", "AAA"], "B": ["B", "BB"], "C": ["C", "CC"]}
+# Sub-classes set by hand, after the cut: what Leo decided (2026-12-27).  The cut says the same today.
+FIXED = {"dvgr": "A", "lgt1": "A"}
 FILE = "subclasses.txt"
 MIN_CARS = 4
 CLIP = 0.10             # the share of the field at each end whose score is held to the next one's
-BALANCE = 4.0           # how much an uneven cut costs against spread inside the groups
 CURVE_TOP = 125          # m/s: the curve is sampled 0..this, a 450 km/h car's
 
 
@@ -73,16 +76,10 @@ def scores(cars):
     return dict(zip(names, (float(s) for s in score))), share
 
 
-def spread_of(values):
-    mean = sum(values) / len(values)
-    return sum((v - mean) ** 2 for v in values)
-
-
 def cut(values, groups, smallest):
     """The cut of the sorted `values` into `groups` runs of at least `smallest`
-    that has the least spread inside the runs, and sizes not far from equal
-    (BALANCE of the cost): the sizes, low to high.  Exact (dynamic programming
-    over the cut places).  A few extreme cars (a 525 km/h one) would otherwise
+    that has the least spread inside the runs, however uneven: the sizes, low
+    to high.  Exact (dynamic programming over the cut places).  A few extreme cars (a 525 km/h one) would otherwise
     make a class of their own; the spread is taken with the scores held to
     the middle of the field (CLIP), so that they are only the top of it."""
     n = len(values)
@@ -96,14 +93,9 @@ def cut(values, groups, smallest):
         prefix.append(prefix[-1] + v)
         square.append(square[-1] + v * v)
 
-    whole = max(spread_of(values), 1e-9)
-    even = n / groups
-
-    def spread(i, j):   # cars i..j-1: the spread inside, and how far from an even share
-        count = j - i
+    def spread(i, j):   # inside cars i..j-1
         total = prefix[j] - prefix[i]
-        inside = (square[j] - square[i]) - total * total / count
-        return inside / whole + BALANCE * ((count - even) / n) ** 2 * groups
+        return (square[j] - square[i]) - total * total / (j - i)
 
     inf = float("inf")
     best = [[inf] * (n + 1) for _ in range(groups + 1)]
@@ -143,6 +135,9 @@ def classify(cars, smallest=MIN_CARS):
             for car in members[at:at + size]:
                 result[car.key] = name
             at += size
+    for key, name in FIXED.items():     # after the cut, so that no other car moves for it
+        if key in result:
+            result[key] = name
     return result, score, share
 
 

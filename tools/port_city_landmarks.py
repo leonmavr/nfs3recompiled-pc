@@ -8,6 +8,7 @@ import math
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter
 
+import port_city_details as details
 import port_city_extras as extras
 import port_city_props as props
 from build_canyon_track import ROOT, UP, unit
@@ -35,6 +36,12 @@ def keep_clear(track, ras):
         x, z = lm["church"]["at"]
         rect(x - 34, z - 20, x + 34, z + 8)
         rect(x - 12, z + 6, x + 12, z + 18)
+    if "radio_tower" in lm:
+        x, z = lm["radio_tower"]["at"]
+        rect(x - 11, z - 34, x + 11, z + 10)                   # and the look at it from the road
+        ras.take([(x - 95, z - 58), (x + 8, z - 34), (x + 8, z), (x - 11, z + 4)])      # and coming up the road
+    for r in lm.get("factory", {}).get("yard", []):
+        rect(*r)
     if "lighthouse" in lm:
         x, z = lm["lighthouse"]["at"]
         rect(x - 60, z - 60, x + 80, z + 60)
@@ -280,8 +287,53 @@ def lighthouse(track, folder, lines, say):
     say(f"[CITY] the lighthouse on its headland, its lantern {y + 22 * k:.0f} m over the sea, {n} boulders")
 
 
+def radio_tower(track, folder, lines, say):
+    """The radio tower with its restaurant (assets/objects/radio_tower) over the road, a path of setts from its door, lanterns by it."""
+    lm, coast = spec(track)["radio_tower"], track.coast
+    (x, z), k, yaw = lm["at"], lm.get("scale", 1), math.radians(lm["yaw"])
+    f, r = np.array([-math.sin(yaw), math.cos(yaw)]), np.array([math.cos(yaw), math.sin(yaw)])      # out of its door, and along its front
+    ground = lambda q: float(coast.ground(q[0], q[1])[0])
+    c = np.array([x, z], float)
+    y = max(ground(c + r * a + f * b) for a in (-4, 0, 4) for b in (-4, 0, 4)) + .04
+    lines.append(f"object radio_tower/radio_tower {x} {y:.2f} {z} {lm['yaw']} {k} 2600 .7")
+    lines.append(f"glow radio_tower/radio_tower_lit {x} {y:.2f} {z} {lm['yaw']} {k} 2600 .45")
+    slabs(track, [c + f * 4.0 * k, c + f * 9.0, c + f * lm["path"]], 2.6)
+    for a, b in ((-2.3, 7.5), (2.3, 7.5), (-2.3, lm["path"] - 2.5), (2.3, lm["path"] - 2.5)):
+        q = c + r * a + f * b
+        extras.put_lantern(track, folder, lines, q[0], ground(q), q[1])
+    say(f"[CITY] the radio tower, {30 * k:.0f} m high at {x}, {z}, its foot {y:.0f} m over the sea")
+
+
+def factory(track, folder, lines, say):
+    """The brick factory (assets/objects/factory) in a yard of its own by the street: setts to its door,
+    containers and cases; now and then its chimney throws fire (a torch with a time, native_particles.cpp)."""
+    lm, coast = spec(track)["factory"], track.coast
+    (x, z), k, yaw = lm["at"], lm.get("scale", 1), math.radians(lm["yaw"])
+    ground = lambda a, b: float(coast.ground(a, b)[0])
+    place = lambda a, b: np.array([x + (a * math.cos(yaw) - b * math.sin(yaw)) * k, z + (a * math.sin(yaw) + b * math.cos(yaw)) * k])
+    y = max(ground(*place(a, b)) for a in (-6.4, 0, 6.4, 12.4) for b in (-5.6, 0, 5.6)) + .04
+    lines.append(f"object factory/factory {x} {y:.2f} {z} {lm['yaw']} {k} 2600 .7")
+    lines.append(f"glow factory/factory_lit {x} {y:.2f} {z} {lm['yaw']} {k} 2600 .5")
+    top = place(.75, 1.35)
+    lines.append(f"torch {top[0]:.2f} {y + 35.9 * k:.2f} {top[1]:.2f} {lm['fire'][0]} {lm['fire'][1]}")
+    # (The fence along the pavement is the street's own: details.edges, wherever no house stands behind it.)
+    gate = place(0, 0)[1]
+    s = min(range(track.road.n), key=lambda q: math.hypot(*(track.land.nodes[0][q][1] - [x, 0, z])[[0, 2]]))
+    edge = float(track.land.nodes[0][s][1][0] - .5)
+    slabs(track, [place(0, 5.4), np.array([edge - .6, gate])], 7.0)
+    for q in (-7.0, 7.0):
+        extras.put_lantern(track, folder, lines, edge - .6, ground(edge - .6, gate + q), gate + q)
+    rng = np.random.default_rng(31)
+    for a, b, ux, uz, deep, high in lm.get("stacks", []):
+        props.stack(track, np.array([a, b], float), np.array([ux, uz], float), 1, deep, rng, high)
+    for a, b, many in lm.get("cases", []):
+        for h in range(many):
+            details.case(track.bins["steel_case"], np.array([a, ground(a, b) + .02 + h * (details.CASE + .04), b]), np.array([1.0, 0, 0]), np.array([0, 0, 1.0]))
+    say(f"[CITY] the factory, {36 * k:.0f} m high at {x}, {z}, its foot {y:.1f} m over the sea")
+
+
 def build(track, folder, lines, say):
     lm = spec(track)
-    for name, make in (("casino", casino), ("church", church), ("lighthouse", lighthouse)):
+    for name, make in (("casino", casino), ("church", church), ("lighthouse", lighthouse), ("radio_tower", radio_tower), ("factory", factory)):
         if name in lm:
             make(track, folder, lines, say)

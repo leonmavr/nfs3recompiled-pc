@@ -1340,6 +1340,11 @@ bool vinylMenuIsOpen()
     return vinylsEnabled() && s_open && !currentVinylCarIsCop();
 }
 
+bool vinylMenuHasCar()
+{
+    return s_screen.model != 0;
+}
+
 bool vinylMenuHidesItem(Guest& guest, x86::reg32 item)
 {
     if (!vinylMenuIsOpen())

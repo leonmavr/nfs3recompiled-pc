@@ -1426,7 +1426,7 @@ class Desert(Canyon):
                     far.append(rd.pos[s] + rd.flat[s] * sg * b2)
             lines.append("island " + flat(near + far[::-1]))
         for a, z, g in rd.gaps:
-            lines.append(f"pit {min(rd.pos[a, 1], rd.pos[z, 1]):.2f} {a} {z} {rd.wall[a] + 30:.1f} {g['deep']} {g.get('clears', Own.clears)}")
+            lines.append(f"pit {min(rd.pos[a, 1], rd.pos[z, 1]):.2f} {a} {z} {rd.wall[a] + g.get('beside', 30):.1f} {g['deep']} {g.get('clears', Own.clears)}")
         for level, ring in self.wet:
             lines.append(f"stream {level:.2f} " + flat(ring))
         lines += ["box " + " ".join(f"{v:.3f}" for v in box) for box in self.beyond(out)]

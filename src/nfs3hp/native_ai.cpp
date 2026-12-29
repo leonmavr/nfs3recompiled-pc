@@ -2724,6 +2724,7 @@ static void weigh(win32::WinApplication* app, x86::reg32 car, int i)
 
 bool copBackupStep(win32::WinApplication* app, x86::CPU& cpu);   // native_backup.cpp
 bool careerHeld(x86::reg32 car);                                 // native_career_race.cpp
+bool backupPutOnRoad(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 car, x86::sreg32 node);   // native_backup.cpp
 
 bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
 {
@@ -2827,6 +2828,117 @@ bool aiDrive(win32::WinApplication* app, x86::CPU& cpu)
         }
     }
     return false;
+}
+
+/* Each step of the race: an opponent that has come to a stand is put back on the road, whatever holds it there.
+ *
+ * The rescues above are asked for in the car's own driving (aiDrive), and the game answers them in sub_4070c0.  It has
+ * neither for a car that has done its laps ([+0x2c4] 3): sub_409c00 keeps that in its state 4, where the reset's six
+ * seconds never run out, and sub_408600 drives it without sub_4070c0 -- so the reverse a crash had put it in ([+0x7d4] 1)
+ * never ended, its aim stayed 0, and putBack's request was never read.  The opponents are done long before a player who
+ * takes his time, go on round the track, and the one he then ran into stood there for good (Raceway #5, 2026-12-27).
+ *
+ * So the place is watched from outside: kStoodWithin metres for kStoodSeconds, or a request to be put back that nobody
+ * has read for kAskedSeconds, and it is put at a node with no car by it, further on each time it is needed again. */
+constexpr float kStoodWithin = 8.0f, kStoodSeconds = 10.0f, kAskedSeconds = 1.0f, kReverseSeconds = 1.5f, kRoomAtNode = 7.0f;
+constexpr x86::reg32 kCarLaps = 0x2c4;   // 3 its laps done, 4 arrested
+constexpr x86::sreg32 kFirstRescue = 0x480;
+
+void aiRescueStep(win32::WinApplication* app, x86::CPU& cpu)
+{
+    struct Stand { float x = 0.0f, z = 0.0f; x86::sreg32 since = -1, asked = -1, reverse = 0; int times = 0; };
+    static Stand s_stand[kMaxCars];
+    static x86::sreg32 s_last = 0;
+    const x86::sreg32 tick = x86::sreg32(app->getMemory<x86::reg32>(kRaceClock));
+    if (tick == s_last)
+        return;
+    if (tick < s_last || tick - s_last > kTicksPerSecond)
+        for (Stand& stand : s_stand)
+            stand = Stand();
+    s_last = tick;
+    const x86::sreg32 count = x86::sreg32(app->getMemory<x86::reg32>(0x5dd940));
+    if (!aiTuned() || networkRace(app) || tick < kFirstRescue || count < 8)
+        return;
+    const auto value = [&](x86::reg32 at) { return float(app->getMemory<float>(at)); };
+    for (int i = 0; i < SDL_min(carsInRace(app), kMaxCars); ++i)
+    {
+        const x86::reg32 car = kCars + kCarSize * x86::reg32(i);
+        Stand& stand = s_stand[i];
+        const x86::reg32 state = app->getMemory<x86::reg32>(car + 0x6e0);
+        // Not the cops and the traffic, nor who is held: out of a career race, or stopped by the cops.
+        if (!(app->getMemory<x86::reg8>(car + 0x200) & 8) || playersCar(app, car) || careerHeld(car)
+            || tick < x86::sreg32(app->getMemory<x86::reg32>(car + 0x65c)) || app->getMemory<x86::reg32>(car + kCarLaps) == 4
+            || state == 5 || state == 6)
+        {
+            stand = Stand();
+            continue;
+        }
+        const float x = value(car + 0x98), z = value(car + 0xa0);
+        const float dx = x - stand.x, dz = z - stand.z;
+        if (stand.since < 0 || dx * dx + dz * dz > kStoodWithin * kStoodWithin)
+        {
+            if (stand.since >= 0 && tick - stand.since < 2 * kTicksPerSecond)
+                stand.times = 0;   // on its way
+            stand.x = x;
+            stand.z = z;
+            stand.since = tick;
+        }
+        // Only of a car whose laps are done: the game reads the others' itself.  One that got away by itself takes it back.
+        const bool done = app->getMemory<x86::reg32>(car + kCarLaps) == 3;
+        const float speed = std::hypot(value(car + 0xa4), value(car + 0xac));
+        if (done && speed > kRecoveredSpeed && app->getMemory<x86::reg32>(car + 0x7d8) > 1000)
+            driveForward(app, car);
+        // Nor does anything end its reverse: the time it was given, or kReverseSeconds of one with none.
+        if (!done || app->getMemory<x86::reg32>(car + 0x7d4) != 1)
+            stand.reverse = tick;
+        else if (const x86::sreg32 until = x86::sreg32(app->getMemory<x86::reg32>(car + 0x7d0));
+                 tick >= (until >= stand.reverse ? until : stand.reverse + x86::sreg32(kReverseSeconds * kTicksPerSecond)))
+        {
+            app->getMemory<x86::reg32>(car + 0x7d4) = 0;
+            app->getMemory<x86::reg32>(car + 0x7d0) = 0;
+            app->getMemory<x86::reg8>(car + 0x620) = x86::reg8(app->getMemory<x86::reg8>(car + 0x620) & ~0x40);
+        }
+        const bool asked = done && app->getMemory<x86::reg32>(car + 0x7d8) > 1000;
+        if (!asked)
+            stand.asked = -1;
+        else if (stand.asked < 0)
+            stand.asked = tick;
+        const bool unread = asked && float(tick - stand.asked) >= kAskedSeconds * kTicksPerSecond;
+        if (!unread && float(tick - stand.since) < kStoodSeconds * kTicksPerSecond)
+            continue;
+        const x86::sreg32 way = app->getMemory<x86::reg32>(0x6fd4c0) != 0 ? -1 : 1;
+        const x86::sreg32 from = x86::sreg32(app->getMemory<x86::reg32>(car + 0x1c));
+        const auto clear = [&](x86::sreg32 node) {
+            const float nx = nodeAt(app, x86::reg32(node), 0), nz = nodeAt(app, x86::reg32(node), 2);
+            for (int k = 0; k < carsInRace(app); ++k)
+            {
+                const x86::reg32 other = kCars + kCarSize * x86::reg32(k);
+                const float ox = value(other + 0x98) - nx, oz = value(other + 0xa0) - nz;
+                if (k != i && ox * ox + oz * oz < kRoomAtNode * kRoomAtNode)
+                    return false;
+            }
+            return true;
+        };
+        x86::sreg32 node = 0;
+        for (int k = 0; k < 12; ++k)
+        {
+            node = ((from + way * 4 * (stand.times + k)) % count + count) % count;
+            if (clear(node))
+                break;
+        }
+        if (aiTracing())
+            SDL_Log("[AI] car %d stood %.1f s at node %d%s%s: put on the road at node %d", i, double(tick - stand.since) / kTicksPerSecond,
+                    int(from), done ? ", its laps done" : "", unread ? ", nobody read its request" : "", int(node));
+        const x86::reg32 kept[] = { cpu.eax, cpu.ebx, cpu.ecx, cpu.edx, cpu.esi, cpu.edi, cpu.ebp };
+        if (!backupPutOnRoad(app, cpu, car, node))
+            return;
+        cpu.eax = kept[0], cpu.ebx = kept[1], cpu.ecx = kept[2], cpu.edx = kept[3], cpu.esi = kept[4], cpu.edi = kept[5], cpu.ebp = kept[6];
+        driveForward(app, car);
+        const int times = SDL_min(stand.times + 1, 16);
+        stand = Stand();
+        stand.reverse = tick;
+        stand.times = times;
+    }
 }
 
 int aiLearnedHazards(win32::WinApplication* app, BrainHazard* out, int maxCount)

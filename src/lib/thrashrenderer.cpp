@@ -1169,9 +1169,20 @@ static const char g_modelVertexShader[] =
 "    v_color = vec4(min(a_instColor.rgb * mix(shade, 1.0, v_lamp), vec3(1.0)), 1.0);"
 /* A track's land has the baked light of the road beside it: from the desert's violet shade to its warm sun
  * (tools/build_desert_track.py, SHADE and SUNLIT). */
-"    if (u_land) v_color.rgb = a_instColor.rgb * mix(vec3(0.541, 0.518, 0.549), vec3(1.0, 0.965, 0.886), a_shade);"
+"    if (u_land) v_color.rgb = a_instColor.rgb * mix(vec3(0.541, 0.518, 0.549), vec3(1.0, 0.965, 0.886), shade);"
 "    v_fog = u_fogged != 0 ? fogFactor(1.0 / max(z, 1.0)) : 0.0;"
 "}";
+
+/* NFS_LEAN=0: the shaders without what saves the GPU work at (as good as) the same picture -- to compare. */
+static bool leanSetting()
+{
+    static const bool on = [] {
+        const char* value = SDL_getenv("NFS_LEAN");
+        return !(value && (SDL_strcmp(value, "0") == 0 || SDL_strcasecmp(value, "off") == 0));
+    }();
+    return on;
+}
+static const char* leanDefine() { return leanSetting() ? "#define NFS_LEAN 1\n" : ""; }
 
 static const char g_modelFragmentShader[] =
 "in vec2 v_uv;"
@@ -1214,7 +1225,26 @@ NFS_MIST_GLSL
 "    vec4 textureColor;"
 /* A track's land past its road (props.txt's): its u and v are its normal's x and z, its corners metres.  Rock from the
  * sides where it is steep, ground from above, the one coming through the other by the rock's own light and dark. */
-"    if (u_land) {"
+/* Where it meets the city's concrete (tools/port_city_land.py: green 31 in its shade, red how near the grass is, u_texture
+ * the grass): grass creeps over the concrete, ragged, with soil along its edge. */
+"    if (u_land && v_tint.g > 1.4) {"
+"        vec3 q = v_local / 12.0, qx = dFdx(q), qy = dFdy(q);"
+"        vec3 w = q * 0.23 + 0.11 * q.zxy, wx = qx * 0.23 + 0.11 * qx.zxy, wy = qy * 0.23 + 0.11 * qy.zxy;"
+"        float off = smoothstep(90.0, 320.0, v_view.z);"
+"        const vec3 third = vec3(1.0 / 3.0);"
+"        vec3 evenGrass = textureLod(u_texture, vec2(0.5), 12.0).rgb, evenGround = textureLod(u_ground, vec2(0.5), 12.0).rgb;"
+"        float broadGrass = dot(texture(u_texture, q.xz * 0.137 + 0.3).rgb - evenGrass, third);"
+"        float broadGround = dot(texture(u_ground, q.xz * 0.137 + 0.3).rgb - evenGround, third);"
+"        vec3 grass = mix(textureGrad(u_texture, q.xz, qx.xz, qy.xz).rgb, textureGrad(u_texture, w.xz + 0.2, wx.xz, wy.xz).rgb, off * 0.7);"
+"        vec3 ground = mix(textureGrad(u_ground, q.xz, qx.xz, qy.xz).rgb, textureGrad(u_ground, w.xz + 0.2, wx.xz, wy.xz).rgb, off * 0.7);"
+"        float near = clamp(v_tint.r - 0.5, 0.0, 1.0);"
+"        float ragged = broadGrass * 2.0 + dot(texture(u_texture, q.zx * 0.61 + 0.17).rgb - evenGrass, third) * 1.6"
+"                     + dot(grass - evenGrass, third) * 1.2 - dot(ground - evenGround, third) * 0.8;"
+"        near += clamp(ragged, -0.45, 0.45) * 4.0 * near * (1.0 - near);"
+"        float turf = smoothstep(0.44, 0.60, near), soil = smoothstep(0.12, 0.50, near) * 0.85;"
+"        vec3 dirt = vec3(0.36, 0.29, 0.20) * (0.55 + 0.45 * dot(ground, third) / max(dot(evenGround, third), 0.05));"
+"        textureColor = vec4(mix(mix(ground * (1.0 + broadGround * 0.8), dirt, soil), grass * (1.0 + broadGrass * 0.8), turf), 1.0);"
+"    } else if (u_land) {"
 "        vec3 q = v_local / 12.0, qx = dFdx(q), qy = dFdy(q);"
 "        vec3 n = vec3(v_uv.x, sqrt(max(0.0, 1.0 - dot(v_uv, v_uv))), v_uv.y);"
 "        vec3 a = abs(n);"
@@ -1259,26 +1289,32 @@ NFS_MIST_GLSL
 "        return;"
 "    }"
 /* The walls are painted, the glass is not: what is bluer than red keeps its own colour. */
-"    textureColor.rgb *= mix(v_tint, vec3(dot(v_tint, vec3(0.3333))), clamp((textureColor.b - textureColor.r - 0.024) / 0.055, 0.0, 1.0));"
+"    if (!u_land) textureColor.rgb *= mix(v_tint, vec3(dot(v_tint, vec3(0.3333))), clamp((textureColor.b - textureColor.r - 0.024) / 0.055, 0.0, 1.0));"
 "    vec4 color = vec4(mix(v_color.rgb, vec3(1.0), v_lamp) * textureColor.rgb, textureColor.a);"
+"\n#ifdef NFS_OPAQUE\n"          /* its picture has no holes: no discard, so the GPU's early depth test and its blocks' work whole */
+"    color.a = 1.0;"
+"\n#else\n"
 "    if (color.a <= u_alphaRef) discard;"
+"\n#endif\n"
 "    float oow = gl_FragCoord.w;"
 "    if (u_headlight > 0.0 && u_fogged != 0) {"
 "        float z = 1.0 / max(oow, 1e-6);"
 "        vec3 P = vec3((gl_FragCoord.xy - u_projCentre) * z / u_projScale, z);"
 "        vec3 L = u_headOrigin - P;"
 "        float dist = length(L);"
+"        vec3 n = cross(dFdx(P), dFdy(P));"
 "        vec3 toLight = L / max(dist, 1e-3);"
 "        const float kConeOuter = 0.45, kConeInner = 0.95, kLevelShare = 0.08;"
 "        float cone = smoothstep(kConeOuter, kConeInner, dot(-toLight, u_headDir));"
 "        cone *= cone;"
 "        float reach = 1.0 / (1.0 + dist * dist / 400.0) * (1.0 - smoothstep(45.0, 70.0, dist));"
-"        vec3 n = cross(dFdx(P), dFdy(P));"
+"        if (cone * reach > 0.0) {"
 "        vec3 nn = dot(n, n) > 0.0 ? normalize(n) : -toLight;"
 "        float facing = abs(dot(nn, toLight));"
 "        float level = smoothstep(0.6, 0.9, abs(dot(nn, u_headUp)));"
 "        float lit = u_headlight * cone * reach * (0.3 + 0.7 * facing) * mix(1.0, kLevelShare, level);"
 "        color.rgb += textureColor.rgb * vec3(1.0, 0.96, 0.86) * lit;"
+"        }"
 "    }"
 "    if (u_surface > 0.0 && u_fogged != 0 && textureColor.a > 0.99 && !u_land) {"
 "        float fine = textureGrad(u_detailTexture, v_uv * 2.0 + vec2(0.21, 0.53), gx * 2.0, gy * 2.0).r;"
@@ -1869,6 +1905,8 @@ ThrashRenderer::~ThrashRenderer()
             glDeleteVertexArrays(1, &m_modelVertexArray);
         if (m_modelProgram)
             glDeleteProgram(m_modelProgram);
+        if (m_modelProgramOpaque)
+            glDeleteProgram(m_modelProgramOpaque);
         releaseBackdropResources();
         releaseWaterResources();
         glDeleteFramebuffers(1, &framebuffer);
@@ -2286,7 +2324,8 @@ void ThrashRenderer::compileShaders(int depthBits, const char* renderer)
     fogW(w);
     glUniform1fv(m_locations.fogW, 64, w);
     glUseProgram(0);
-    compileModelShaders();
+    compileModelShaders(false);
+    compileModelShaders(true);
     initBackdropProgram();
     linkSeaProgram(compileShader(GL_VERTEX_SHADER, "", seaVertexShader()), compileShader(GL_FRAGMENT_SHADER, "", seaFragmentShader()));
 }
@@ -2669,71 +2708,73 @@ void ThrashRenderer::drawBackdropPass(const ThrashDraw& draw, const BackdropPass
     glUseProgram(m_program);
 }
 
-void ThrashRenderer::compileModelShaders()
+void ThrashRenderer::compileModelShaders(bool opaque)
 {
     const GLuint vertex = compileShader(GL_VERTEX_SHADER, "", g_modelVertexShader);
-    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, m_depth16 ? "#define NFS_DEPTH16 1\n" : "",
-                                          g_modelFragmentShader);
-    m_modelProgram = glCreateProgram();
-    glAttachShader(m_modelProgram, vertex);
-    glAttachShader(m_modelProgram, fragment);
-    glLinkProgram(m_modelProgram);
+    const GLuint fragment = compileShader(GL_FRAGMENT_SHADER, std::string(m_depth16 ? "#define NFS_DEPTH16 1\n" : "")
+                                          + (opaque ? "#define NFS_OPAQUE 1\n" : ""), g_modelFragmentShader);
+    unsigned int& program = opaque ? m_modelProgramOpaque : m_modelProgram;
+    ModelLocations& at = opaque ? m_modelLocationsOpaque : m_modelLocations;
+    program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
     GLint status = 0;
-    glGetProgramiv(m_modelProgram, GL_LINK_STATUS, &status);
+    glGetProgramiv(program, GL_LINK_STATUS, &status);
     glDeleteShader(vertex);
     glDeleteShader(fragment);
     if (!status)
     {
         GLchar log[2048];
         GLsizei length = 0;
-        glGetProgramInfoLog(m_modelProgram, sizeof log, &length, log);
+        glGetProgramInfoLog(program, sizeof log, &length, log);
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "[GFX] instanced model program: %s", log);
-        glDeleteProgram(m_modelProgram);
-        m_modelProgram = 0;
+        glDeleteProgram(program);
+        program = 0;
         return;
     }
-    m_modelLocations.frameSize = glGetUniformLocation(m_modelProgram, "u_frameSize");
-    m_modelLocations.viewProj = glGetUniformLocation(m_modelProgram, "u_viewProj");
-    m_modelLocations.fogW = glGetUniformLocation(m_modelProgram, "u_fogW");
-    m_modelLocations.fogTable = glGetUniformLocation(m_modelProgram, "u_fogTable");
-    m_modelLocations.fogColor = glGetUniformLocation(m_modelProgram, "u_fogColor");
-    m_modelLocations.fogged = glGetUniformLocation(m_modelProgram, "u_fogged");
-    m_modelLocations.alphaRef = glGetUniformLocation(m_modelProgram, "u_alphaRef");
-    m_modelLocations.gamma = glGetUniformLocation(m_modelProgram, "u_gamma");
-    m_modelLocations.screen = glGetUniformLocation(m_modelProgram, "u_screen");
-    m_modelLocations.texture = glGetUniformLocation(m_modelProgram, "u_texture");
-    m_modelLocations.detailTexture = glGetUniformLocation(m_modelProgram, "u_detailTexture");
-    m_modelLocations.surface = glGetUniformLocation(m_modelProgram, "u_surface");
-    m_modelLocations.sky = glGetUniformLocation(m_modelProgram, "u_sky");
-    m_modelLocations.haze = glGetUniformLocation(m_modelProgram, "u_haze");
-    m_modelLocations.headlight = glGetUniformLocation(m_modelProgram, "u_headlight");
-    m_modelLocations.headOrigin = glGetUniformLocation(m_modelProgram, "u_headOrigin");
-    m_modelLocations.headDir = glGetUniformLocation(m_modelProgram, "u_headDir");
-    m_modelLocations.headUp = glGetUniformLocation(m_modelProgram, "u_headUp");
-    m_modelLocations.projScale = glGetUniformLocation(m_modelProgram, "u_projScale");
-    m_modelLocations.projCentre = glGetUniformLocation(m_modelProgram, "u_projCentre");
-    m_modelLocations.level = glGetUniformLocation(m_modelProgram, "u_level");
-    m_modelLocations.heightFog = glGetUniformLocation(m_modelProgram, "u_heightFog");
-    m_modelLocations.nightLift = glGetUniformLocation(m_modelProgram, "u_nightLift");
-    m_modelLocations.land = glGetUniformLocation(m_modelProgram, "u_land");
-    m_modelLocations.glow = glGetUniformLocation(m_modelProgram, "u_glow");
-    m_modelLocations.flow = glGetUniformLocation(m_modelProgram, "u_flow");
-    m_modelLocations.ground = glGetUniformLocation(m_modelProgram, "u_ground");
-    m_modelLocations.mistCount = glGetUniformLocation(m_modelProgram, "u_mistCount");
-    m_modelLocations.mists = glGetUniformLocation(m_modelProgram, "u_mists");
-    m_modelLocations.mistTurns = glGetUniformLocation(m_modelProgram, "u_mistTurns");
-    m_modelLocations.eye = glGetUniformLocation(m_modelProgram, "u_eye");
-    m_modelLocations.axes[0] = glGetUniformLocation(m_modelProgram, "u_axes[0]");
-    m_modelLocations.axes[1] = glGetUniformLocation(m_modelProgram, "u_axes[1]");
-    m_modelLocations.axes[2] = glGetUniformLocation(m_modelProgram, "u_axes[2]");
-    glUseProgram(m_modelProgram);
-    glUniform1i(m_modelLocations.texture, 0);
-    glUniform1i(m_modelLocations.detailTexture, 1);
-    glUniform1i(m_modelLocations.sky, 3);
-    glUniform1i(m_modelLocations.ground, 2);
+    at.frameSize = glGetUniformLocation(program, "u_frameSize");
+    at.viewProj = glGetUniformLocation(program, "u_viewProj");
+    at.fogW = glGetUniformLocation(program, "u_fogW");
+    at.fogTable = glGetUniformLocation(program, "u_fogTable");
+    at.fogColor = glGetUniformLocation(program, "u_fogColor");
+    at.fogged = glGetUniformLocation(program, "u_fogged");
+    at.alphaRef = glGetUniformLocation(program, "u_alphaRef");
+    at.gamma = glGetUniformLocation(program, "u_gamma");
+    at.screen = glGetUniformLocation(program, "u_screen");
+    at.texture = glGetUniformLocation(program, "u_texture");
+    at.detailTexture = glGetUniformLocation(program, "u_detailTexture");
+    at.surface = glGetUniformLocation(program, "u_surface");
+    at.sky = glGetUniformLocation(program, "u_sky");
+    at.haze = glGetUniformLocation(program, "u_haze");
+    at.headlight = glGetUniformLocation(program, "u_headlight");
+    at.headOrigin = glGetUniformLocation(program, "u_headOrigin");
+    at.headDir = glGetUniformLocation(program, "u_headDir");
+    at.headUp = glGetUniformLocation(program, "u_headUp");
+    at.projScale = glGetUniformLocation(program, "u_projScale");
+    at.projCentre = glGetUniformLocation(program, "u_projCentre");
+    at.level = glGetUniformLocation(program, "u_level");
+    at.heightFog = glGetUniformLocation(program, "u_heightFog");
+    at.nightLift = glGetUniformLocation(program, "u_nightLift");
+    at.land = glGetUniformLocation(program, "u_land");
+    at.glow = glGetUniformLocation(program, "u_glow");
+    at.flow = glGetUniformLocation(program, "u_flow");
+    at.ground = glGetUniformLocation(program, "u_ground");
+    at.mistCount = glGetUniformLocation(program, "u_mistCount");
+    at.mists = glGetUniformLocation(program, "u_mists");
+    at.mistTurns = glGetUniformLocation(program, "u_mistTurns");
+    at.eye = glGetUniformLocation(program, "u_eye");
+    at.axes[0] = glGetUniformLocation(program, "u_axes[0]");
+    at.axes[1] = glGetUniformLocation(program, "u_axes[1]");
+    at.axes[2] = glGetUniformLocation(program, "u_axes[2]");
+    glUseProgram(program);
+    glUniform1i(at.texture, 0);
+    glUniform1i(at.detailTexture, 1);
+    glUniform1i(at.sky, 3);
+    glUniform1i(at.ground, 2);
     float w[64];
     fogW(w);
-    glUniform1fv(m_modelLocations.fogW, 64, w);
+    glUniform1fv(at.fogW, 64, w);
     glUseProgram(0);
 }
 
@@ -3365,6 +3406,39 @@ static const char g_postVertexShader[] =
 "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);"
 "}";
 
+/* The composite's: what is one for the whole picture -- the eye's gain (exposureGain) and how much of the sun is seen
+ * (glareSeen's sixteen reads) -- worked out at the triangle's corners, not at each pixel again. */
+static const char g_compositeVertexShader[] =
+"out vec2 v_uv;"
+"flat out vec2 v_once;"
+"uniform sampler2D u_depth;"
+"uniform sampler2D u_adapt;"
+"uniform vec4 u_exposure;"
+"uniform float u_stops;"
+"uniform float u_glare;"
+"uniform vec2 u_glareAt;"
+"uniform vec2 u_size;"
+"void main()"
+"{"
+"    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));"
+"    v_uv = p;"
+"    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);"
+"    v_once = vec2(1.0, 0.0);"
+"    if (u_exposure.x > 0.0) {"
+"        vec4 a = textureLod(u_adapt, vec2(0.5), 0.0);"
+"        float stops = ((a.b + a.a / 255.0) - (a.r + a.g / 255.0)) * u_stops;"
+"        float d = sign(stops) * max(abs(stops) - u_exposure.y, 0.0) * u_exposure.x;"
+"        v_once.x = exp2(clamp(d, -u_exposure.w, u_exposure.z));"
+"    }"
+"    if (u_glare > 0.0)"
+"        for (int i = 0; i < 16; ++i) {"
+"            float a = float(i) * 2.39996;"
+"            float r = (0.2 + 0.8 * fract(float(i) * 0.618)) * 0.025 * u_size.y;"
+"            vec2 at = clamp(u_glareAt + vec2(cos(a), sin(a)) * r, vec2(1.0), u_size - 1.0);"
+"            v_once.y += step(0.996, textureLod(u_depth, at / u_size, 0.0).r) / 16.0;"
+"        }"
+"}";
+
 static const char g_brightShader[] =
 "in vec2 v_uv;"
 "layout (location=0) out vec4 o_color;"
@@ -3555,9 +3629,20 @@ static const char g_easuShader[] =
  *   e f g h
  *   i j k l
  *     n o     f the texel at fp */
+"    vec3 f = easuLoad(fp), g = easuLoad(fp + vec2(1.0, 0.0)), j = easuLoad(fp + vec2(0.0, 1.0)), k = easuLoad(fp + vec2(1.0, 1.0));"
+"    vec3 lo4 = min(min(f, g), min(j, k));"
+"    vec3 hi4 = max(max(f, g), max(j, k));"
+"\n#ifdef NFS_LEAN\n"
+/* What comes out lies between the four nearest: where those are the same but for two steps of 255, they mixed is as good. */
+"    vec3 apart = hi4 - lo4;"
+"    if (max(apart.r, max(apart.g, apart.b)) < 2.5 / 255.0) {"
+"        o_color = vec4(mix(mix(f, g, pp.x), mix(j, k, pp.x), pp.y), 1.0);"
+"        return;"
+"    }"
+"\n#endif\n"
 "    vec3 b = easuLoad(fp + vec2(0.0, -1.0)), c = easuLoad(fp + vec2(1.0, -1.0));"
-"    vec3 e = easuLoad(fp + vec2(-1.0, 0.0)), f = easuLoad(fp), g = easuLoad(fp + vec2(1.0, 0.0)), h = easuLoad(fp + vec2(2.0, 0.0));"
-"    vec3 i = easuLoad(fp + vec2(-1.0, 1.0)), j = easuLoad(fp + vec2(0.0, 1.0)), k = easuLoad(fp + vec2(1.0, 1.0)), l = easuLoad(fp + vec2(2.0, 1.0));"
+"    vec3 e = easuLoad(fp + vec2(-1.0, 0.0)), h = easuLoad(fp + vec2(2.0, 0.0));"
+"    vec3 i = easuLoad(fp + vec2(-1.0, 1.0)), l = easuLoad(fp + vec2(2.0, 1.0));"
 "    vec3 n = easuLoad(fp + vec2(0.0, 2.0)), o = easuLoad(fp + vec2(1.0, 2.0));"
 "    float bL = easuLuma(b), cL = easuLuma(c), eL = easuLuma(e), fL = easuLuma(f), gL = easuLuma(g), hL = easuLuma(h);"
 "    float iL = easuLuma(i), jL = easuLuma(j), kL = easuLuma(k), lL = easuLuma(l), nL = easuLuma(n), oL = easuLuma(o);"
@@ -3590,8 +3675,6 @@ static const char g_easuShader[] =
 "    easuTap(sum, weight, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);"
 "    easuTap(sum, weight, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);"
 "    easuTap(sum, weight, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);"
-"    vec3 lo4 = min(min(f, g), min(j, k));"
-"    vec3 hi4 = max(max(f, g), max(j, k));"
 "    vec3 up = abs(weight) > 1e-5 ? sum / weight : f;"
 "    o_color = vec4(min(hi4, max(lo4, up)), texture(u_source, v_uv).a);"
 "}";
@@ -3914,6 +3997,9 @@ static const char g_lightPostShader[] =
 
 static const char g_compositeShader[] =
 "in vec2 v_uv;"
+"\n#ifdef NFS_LEAN\n"
+"flat in vec2 v_once;"           // the exposure's gain, how much of the sun is seen: the whole picture's, worked out at its corners
+"\n#endif\n"
 "layout (location=0) out vec4 o_color;"
 "uniform sampler2D u_source;"
 "uniform sampler2D u_bright;"
@@ -4050,6 +4136,9 @@ static const char g_compositeShader[] =
 /* Auto-exposure (above): the eye's brightness against the usual, in stops. */
 "float exposureGain()"
 "{"
+"\n#ifdef NFS_LEAN\n"
+"    return v_once.x;"
+"\n#endif\n"
 "    vec4 a = texture(u_adapt, vec2(0.5));"
 "    float stops = ((a.b + a.a / 255.0) - (a.r + a.g / 255.0)) * u_stops;"
 "    float d = sign(stops) * max(abs(stops) - u_exposure.y, 0.0) * u_exposure.x;"
@@ -4068,6 +4157,9 @@ NFS_SUN_SHADOW_GLSL
 "float aoUp(vec2 uv, float srcAlpha)"
 "{"
 "    if (srcAlpha < 0.5) return 0.0;"
+"\n#ifdef NFS_LEAN\n"
+"    if (textureLod(u_aoBlurred, uv, 0.0).r <= 0.0) return 0.0;"   /* the same four texels at once: nothing in any */
+"\n#endif\n"
 "    float d = texture(u_depth, uv).r;"
 "    if (d >= 0.9999) return 0.0;"
 "    float z = 1.0 / max(1.0 - d, 1e-5);"
@@ -4210,8 +4302,12 @@ NFS_SUN_SHADOW_GLSL
 "    float fringe = u_fringe * aggr * min(u_blur, 4.0) * 0.25;"
 "    vec3 sum = vec3(0.0);"
 "    vec3 n = vec3(0.0);"
-"    for (int i = 0; i < 8; ++i) {"
-"        float t = (float(i) + jitter) / 8.0;"
+"    int many = 8;"
+"\n#ifdef NFS_LEAN\n"
+"    many = clamp(int(longPx * 0.5) + 3, 3, 8);"   /* a short streak: two pixels a sample at most, each read being two of them wide */
+"\n#endif\n"
+"    for (int i = 0; i < many; ++i) {"
+"        float t = (float(i) + jitter) / float(many);"
 "        vec2 at = uv - (warp + trail * t) / u_size;"
 "        vec4 s = texture(u_source, at);"
 "        if (s.a < BLUR_SHARP) continue;"
@@ -4259,6 +4355,9 @@ NFS_SUN_SHADOW_GLSL
  * picture, and the blacks raised a little. */
 "float glareSeen()"
 "{"
+"\n#ifdef NFS_LEAN\n"
+"    return v_once.y;"
+"\n#endif\n"
 "    float seen = 0.0, n = 0.0;"
 "    for (int i = 0; i < 16; ++i) {"
 "        float a = float(i) * 2.39996;"
@@ -4983,9 +5082,9 @@ static const char g_particleShader[] =
 "}";
 
 static GLuint postProgram(GLuint (*compile)(GLenum, const std::string&, const char*), const char* fragmentBody,
-                          const std::string& defines = std::string())
+                          const std::string& defines = std::string(), const char* vertexBody = g_postVertexShader)
 {
-    const GLuint vertex = compile(GL_VERTEX_SHADER, "", g_postVertexShader);
+    const GLuint vertex = compile(GL_VERTEX_SHADER, "", vertexBody);
     const GLuint fragment = compile(GL_FRAGMENT_SHADER, defines, fragmentBody);
     const GLuint program = glCreateProgram();
     glAttachShader(program, vertex);
@@ -5530,10 +5629,11 @@ void ThrashRenderer::initPost()
             glGenVertexArrays(1, &m_particleArray);
             glGenBuffers(1, &m_particleBuffer);
         }
-        m_compositeProgram = postProgram(compileShader, g_compositeShader, snowShaderConstants());
+        m_compositeProgram = postProgram(compileShader, g_compositeShader, snowShaderConstants() + leanDefine(),
+                                         leanSetting() ? g_compositeVertexShader : g_postVertexShader);
         if (m_fsrOn)
         {
-            m_easuProgram = postProgram(compileShader, g_easuShader);
+            m_easuProgram = postProgram(compileShader, g_easuShader, leanDefine());
             GLint linked = 0;
             glGetProgramiv(m_easuProgram, GL_LINK_STATUS, &linked);
             if (!linked)
@@ -7194,6 +7294,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glUniform1f(glGetUniformLocation(m_lightPostProgram, "u_bloom"), bloomVal);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+    gputimer::mark("lamps' halos");
     if (lensPassOn || lightPostOn)
     {
         compositeTarget();
@@ -7216,6 +7317,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glActiveTexture(GL_TEXTURE0);
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    gputimer::mark("composite");
     if (postSmall && fsr)
     {
         // Up to the frame by FSR's upscaling (NFS_FSR, g_easuShader).
@@ -7241,7 +7343,7 @@ void ThrashRenderer::postProcess(const ThrashDraw& draw)
         glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
         glViewport(0, 0, frameW, frameH);
     }
-    gputimer::mark("composite");
+    gputimer::mark("upscale");
     if (lights)
     {
         // The layer emptied for the next frame's lamps.
@@ -7721,7 +7823,11 @@ void ThrashRenderer::drawPending(const ThrashDraw& draw)
         while (nextModelGroup < draw.modelGroups.size() && draw.modelGroups[nextModelGroup].afterBatch == atBatch)
         {
             const ModelDrawGroup& group = draw.modelGroups[nextModelGroup++];
+            if (group.instanceCount > 30)
+                gputimer::mark(m_hudBegun ? "HUD" : "world");
             drawModelGroup(draw, group, targetW, targetH, sx, sy, headlight, haze);
+            if (group.instanceCount > 30)
+                gputimer::mark(m_hudBegun ? "mirror's things" : "the track's things");
             previous = nullptr;
             scissor = false;
             fogTable = -1;
@@ -8332,64 +8438,78 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
     if (group.fogged)
         m_sceneDrawn = true;
 
-    glUseProgram(m_modelProgram);
     glBindVertexArray(m_modelVertexArray);
 
-    glUniform2f(m_modelLocations.frameSize, float(draw.width), float(draw.height));
-    glUniform4f(m_modelLocations.viewProj, group.scaleX, group.scaleY, group.centreX, group.centreY);
-    glUniform3f(m_modelLocations.fogColor, draw.fogColor[0], draw.fogColor[1], draw.fogColor[2]);
-    glUniform1i(m_modelLocations.fogged, group.fogged ? 1 : 0);
-    if (group.fogTable >= 0 && std::size_t(group.fogTable) < draw.fogTables.size())
-        glUniform1fv(m_modelLocations.fogTable, 64, draw.fogTables[std::size_t(group.fogTable)].data());
-    glUniform1f(m_modelLocations.alphaRef, 0.5f);
-    glUniform1f(m_modelLocations.gamma, group.gamma);
-    glUniform2f(m_modelLocations.screen, float(targetW), float(targetH));
-    glUniform1f(m_modelLocations.surface, m_detailTexture && !without(kPerfGrain) ? m_surfaceStrength : 0.0f);
-    const float hazeHere = m_skyTaken && m_skyW == targetW && m_skyH == targetH && !without(kPerfHaze) ? haze : 0.0f;
-    glUniform1f(m_modelLocations.haze, hazeHere);
-    const float headHere = !without(kPerfHeadlights) ? headlight : 0.0f;
-    glUniform1f(m_modelLocations.headlight, headHere);
-    if (headHere > 0.0f)
-    {
-        glUniform3f(m_modelLocations.headOrigin, draw.head[1], draw.head[2], draw.head[3]);
-        glUniform3f(m_modelLocations.headDir, draw.head[4], draw.head[5], draw.head[6]);
-        glUniform3f(m_modelLocations.headUp, draw.head[11], draw.head[12], draw.head[13]);
-        glUniform2f(m_modelLocations.projScale, draw.head[7] * sx, draw.head[8] * sy);
-        glUniform2f(m_modelLocations.projCentre, draw.head[9] * sx, draw.head[10] * sy);
-    }
-    if (!m_hudBegun && draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && draw.sun[4] != 0.0f
-        && draw.sun[5] != 0.0f && !without(kPerfHaze))
-    {
-        glUniform3f(m_modelLocations.level, draw.level[0], draw.level[1], draw.level[2]);
-        glUniform2f(m_modelLocations.heightFog, m_heightFog, m_heightFogScale);
-        glUniform2f(m_modelLocations.projScale, draw.sun[4] * sx, draw.sun[5] * sy);
-        glUniform2f(m_modelLocations.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
-    }
-    else
-    {
-        glUniform2f(m_modelLocations.heightFog, 0.0f, 1.0f);
-    }
-    const int mists = draw.race && !m_hudBegun && !without(kPerfHaze) ? draw.mistCount : 0;
-    glUniform1i(m_modelLocations.mistCount, mists);
-    if (mists > 0)
-    {
-        glUniform4fv(m_modelLocations.mists, mists * 2, &draw.mists[0][0]);
-        float turns[kMists][4] = {};
-        for (int i = 0; i < mists; ++i)
+    // One of the two programs taken up, with the group's own state.
+    const auto take = [&](unsigned int program, const ModelLocations& at) {
+        glUseProgram(program);
+        glUniform2f(at.frameSize, float(draw.width), float(draw.height));
+        glUniform4f(at.viewProj, group.scaleX, group.scaleY, group.centreX, group.centreY);
+        glUniform3f(at.fogColor, draw.fogColor[0], draw.fogColor[1], draw.fogColor[2]);
+        glUniform1i(at.fogged, group.fogged ? 1 : 0);
+        if (group.fogTable >= 0 && std::size_t(group.fogTable) < draw.fogTables.size())
+            glUniform1fv(at.fogTable, 64, draw.fogTables[std::size_t(group.fogTable)].data());
+        glUniform1f(at.alphaRef, 0.5f);
+        glUniform1f(at.gamma, group.gamma);
+        glUniform2f(at.screen, float(targetW), float(targetH));
+        glUniform1f(at.surface, m_detailTexture && !without(kPerfGrain) ? m_surfaceStrength : 0.0f);
+        const float hazeHere = m_skyTaken && m_skyW == targetW && m_skyH == targetH && !without(kPerfHaze) ? haze : 0.0f;
+        glUniform1f(at.haze, hazeHere);
+        const float headHere = !without(kPerfHeadlights) ? headlight : 0.0f;
+        glUniform1f(at.headlight, headHere);
+        if (headHere > 0.0f)
         {
-            turns[i][0] = std::cos(draw.mists[i][4]);
-            turns[i][1] = std::sin(draw.mists[i][4]);
+            glUniform3f(at.headOrigin, draw.head[1], draw.head[2], draw.head[3]);
+            glUniform3f(at.headDir, draw.head[4], draw.head[5], draw.head[6]);
+            glUniform3f(at.headUp, draw.head[11], draw.head[12], draw.head[13]);
+            glUniform2f(at.projScale, draw.head[7] * sx, draw.head[8] * sy);
+            glUniform2f(at.projCentre, draw.head[9] * sx, draw.head[10] * sy);
         }
-        glUniform4fv(m_modelLocations.mistTurns, mists, &turns[0][0]);
-        glUniform3f(m_modelLocations.eye, draw.waterView[0], draw.waterView[1], draw.waterView[2]);
-        for (int k = 0; k < 3; ++k)
-            glUniform3f(m_modelLocations.axes[k], draw.waterView[3 + 3 * k], draw.waterView[4 + 3 * k], draw.waterView[5 + 3 * k]);
-    }
-    glUniform1i(m_modelLocations.land, 0);
-    glUniform1i(m_modelLocations.glow, glow ? 1 : 0);
-    glUniform1f(m_modelLocations.flow, -1.0f);
+        if (!m_hudBegun && draw.race && m_heightFog > 0.0f && draw.level[3] > 0.5f && draw.sun[4] != 0.0f
+            && draw.sun[5] != 0.0f && !without(kPerfHaze))
+        {
+            glUniform3f(at.level, draw.level[0], draw.level[1], draw.level[2]);
+            glUniform2f(at.heightFog, m_heightFog, m_heightFogScale);
+            glUniform2f(at.projScale, draw.sun[4] * sx, draw.sun[5] * sy);
+            glUniform2f(at.projCentre, draw.sun[6] * sx, draw.sun[7] * sy);
+        }
+        else
+        {
+            glUniform2f(at.heightFog, 0.0f, 1.0f);
+        }
+        const int mists = draw.race && !m_hudBegun && !without(kPerfHaze) ? draw.mistCount : 0;
+        glUniform1i(at.mistCount, mists);
+        if (mists > 0)
+        {
+            glUniform4fv(at.mists, mists * 2, &draw.mists[0][0]);
+            float turns[kMists][4] = {};
+            for (int i = 0; i < mists; ++i)
+            {
+                turns[i][0] = std::cos(draw.mists[i][4]);
+                turns[i][1] = std::sin(draw.mists[i][4]);
+            }
+            glUniform4fv(at.mistTurns, mists, &turns[0][0]);
+            glUniform3f(at.eye, draw.waterView[0], draw.waterView[1], draw.waterView[2]);
+            for (int k = 0; k < 3; ++k)
+                glUniform3f(at.axes[k], draw.waterView[3 + 3 * k], draw.waterView[4 + 3 * k], draw.waterView[5 + 3 * k]);
+        }
+        glUniform1i(at.land, 0);
+        glUniform1i(at.glow, glow ? 1 : 0);
+        glUniform1f(at.flow, -1.0f);
+        glUniform1f(at.nightLift, draw.night && m_hudBegun ? m_nightLift * draw.nightLiftScale : 0.0f);
+    };
+    const bool twoPrograms = leanSetting() && m_modelProgramOpaque && !glow;
+    const ModelLocations* now = nullptr;
+    const auto programFor = [&](bool opaque) {
+        const ModelLocations* want = opaque && twoPrograms ? &m_modelLocationsOpaque : &m_modelLocations;
+        if (now == want)
+            return false;
+        now = want;
+        take(want == &m_modelLocations ? m_modelProgram : m_modelProgramOpaque, *want);
+        want == &m_modelLocations ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
+        return true;
+    };
     bool lastLand = false, lastFlow = false;
-    glUniform1f(m_modelLocations.nightLift, draw.night && m_hudBegun ? m_nightLift * draw.nightLiftScale : 0.0f);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -8419,14 +8539,25 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
     }
 
     const std::size_t cnt = m_glModelSortScratch.size();
+    // What is opaque first and the nearest of it first, so that what it hides is not shaded: a city is walls behind walls.
+    m_glModelNearest.assign(m_glModelMeshes.size(), 1e9f);
+    for (const QueuedModelInstance& inst : m_glModelSortScratch)
+        if (inst.model >= 0 && std::size_t(inst.model) < m_glModelNearest.size())
+            m_glModelNearest[std::size_t(inst.model)] = std::min(m_glModelNearest[std::size_t(inst.model)], inst.nearest);
+    const auto nearest = [this](const QueuedModelInstance& inst) {
+        return inst.model >= 0 && std::size_t(inst.model) < m_glModelNearest.size() ? m_glModelNearest[std::size_t(inst.model)] : 1e9f;
+    };
     std::sort(m_glModelSortScratch.begin(), m_glModelSortScratch.end(),
-              [](const QueuedModelInstance& a, const QueuedModelInstance& b) {
+              [&nearest](const QueuedModelInstance& a, const QueuedModelInstance& b) {
                   // A track's land last and the nearest first: it is behind the rest, and dear to shade.
                   if (a.land != b.land) return b.land;
                   if (a.land && a.gpu.foot[2] != b.gpu.foot[2]) return a.gpu.foot[2] < b.gpu.foot[2];
+                  if (a.cutout != b.cutout) return b.cutout;
+                  if (!a.cutout && !a.glow && a.model != b.model && nearest(a) != nearest(b)) return nearest(a) < nearest(b);
                   if (a.model != b.model) return a.model < b.model;
                   if (a.texture != b.texture) return a.texture < b.texture;
-                  return a.near < b.near;
+                  if (a.near != b.near) return a.near < b.near;
+                  return a.thin < b.thin;
               });
     m_glModelInstScratch.resize(cnt);
     for (std::size_t i = 0; i < cnt; ++i)
@@ -8447,12 +8578,13 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
         while (j < cnt
                && m_glModelSortScratch[j].model == first.model
                && m_glModelSortScratch[j].texture == first.texture
-               && m_glModelSortScratch[j].near == first.near)
+               && m_glModelSortScratch[j].near == first.near && m_glModelSortScratch[j].thin == first.thin)
             ++j;
         if (first.model >= 0 && std::size_t(first.model) < m_glModelMeshes.size())
         {
             const GpuModelMesh& mesh = m_glModelMeshes[std::size_t(first.model)];
-            const int idxCount = first.near ? mesh.totalIndices : mesh.farIndices;
+            const int idxFrom = first.thin ? mesh.thinEnds[first.thin - 1] : 0;
+            const int idxCount = first.thin ? mesh.thinEnds[first.thin] - idxFrom : first.near ? mesh.totalIndices : mesh.farIndices;
             if (mesh.vbo && mesh.ebo && idxCount > 0)
             {
                 if (first.model != lastModel)
@@ -8464,19 +8596,21 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                     glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (const void*)(5 * sizeof(float)));
                     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo);
                 }
+                if (programFor(!first.cutout && !first.glow))
+                    lastLand = false;
                 if (first.land != lastLand)
                 {
                     lastLand = first.land;
-                    glUniform1i(m_modelLocations.land, lastLand ? 1 : 0);
+                    glUniform1i(now->land, lastLand ? 1 : 0);
                     glBindSampler(0, m_samplers[lastLand ? 3 : 0]);   // a land's pictures run on
                 }
                 // Falling water (a track's fountain): seen through, not added, and its picture runs on.
                 if (const bool flow = first.flow >= 0.0f; flow || lastFlow)
                 {
                     lastFlow = flow;
-                    glUniform1i(m_modelLocations.glow, flow ? 0 : 1);
-                    glUniform1f(m_modelLocations.flow, first.flow);
-                    glUniform1f(m_modelLocations.alphaRef, flow ? 0.02f : 0.5f);
+                    glUniform1i(now->glow, flow ? 0 : 1);
+                    glUniform1f(now->flow, first.flow);
+                    glUniform1f(now->alphaRef, flow ? 0.02f : 0.5f);
                     glBindSampler(0, m_samplers[flow ? 3 : 0]);
                     glBlendFuncSeparate(GL_SRC_ALPHA, flow ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ZERO, GL_ONE);
                 }
@@ -8505,7 +8639,8 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
                                       (const void*)(base + offsetof(GpuModelInstance, axisZ)));
                 glVertexAttribPointer(7, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(GpuModelInstance),
                                       (const void*)(base + offsetof(GpuModelInstance, color)));
-                glDrawElementsInstanced(GL_TRIANGLES, idxCount, GL_UNSIGNED_INT, nullptr, GLsizei(j - i));
+                glDrawElementsInstanced(GL_TRIANGLES, idxCount, GL_UNSIGNED_INT,
+                                        reinterpret_cast<const void*>(std::uintptr_t(idxFrom) * sizeof(std::uint32_t)), GLsizei(j - i));
             }
         }
         i = j;
@@ -8517,7 +8652,8 @@ void ThrashRenderer::drawModelGroup(const ThrashDraw& draw, const ModelDrawGroup
         glBindTexture(GL_TEXTURE_2D, m_reflectionValid && m_reflectionW == targetW && m_reflectionH == targetH ? m_reflection : 0);
         glActiveTexture(GL_TEXTURE0);
     }
-    if (lastLand || lastFlow)
+    glEnable(GL_BLEND);
+    if (lastLand || lastFlow || cnt)
         glBindSampler(0, m_samplers[0]);
     if (glow)
     {

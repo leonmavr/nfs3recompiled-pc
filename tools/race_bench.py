@@ -61,7 +61,18 @@ LOAD_TIMEOUT = 120.0               # s to reach the race and drive it, over --se
 
 POST_OFF = {"NFS_HAZE": "0", "NFS_HEIGHT_FOG": "0", "NFS_GRADE": "0", "NFS_BLOOM": "0",
             "NFS_SUN_GLARE": "0", "NFS_SHARPEN": "0", "NFS_MOTION_BLUR": "0"}
+# A preset's own race, over the defaults: Raceway #5 has nothing at its start; the car is put at places of it in turn, PLACE_SECONDS
+# at each from the clock's 9th second on (NFS_GROUND_TEST: node, across, x and z it is sent towards, m/s).
+PLACE_SECONDS = 4
+CITY = ["440 2 -1314 640 25", "1395 2 1012 700 25", "1590 0 606 500 20", "1845 0 40 350 20", "700 0 -900 1700 20", "1040 0 150 1915 15"]
+PRESET_RACES = {
+    "city": {"track": "trk016", "seconds": 9.0 + PLACE_SECONDS * len(CITY),
+             "set": ["NFS_GROUND_TEST=" + ";".join(CITY), "NFS_GROUND_TEST_SECONDS=%d" % PLACE_SECONDS]},
+}
 PRESETS = {
+    # Raceway #5, and what leaving out the unseen and thinning the far saves there (src/lib/modelview.h).
+    # and the shaders' savings at the same picture (NFS_LEAN).
+    "city": [("now", {}), ("not-lean", {"NFS_LEAN": "0"}), ("all-drawn", {"NFS_LEAN": "0", "NFS_MODELS_CULL": "0", "NFS_MODELS_THIN": "0"})],
     "now": [("now", {})],
     # Where a frame's time goes now that the cars are light: the clock's pacing,
     # the GPU kept a frame behind or two, and the post-processing passes.
@@ -135,6 +146,37 @@ def cpu_jiffies(stat_path):
     name = text[text.find("(") + 1:close]
     fields = text[close + 2:].split()
     return name, int(fields[11]) + int(fields[12])
+
+
+OTHERS_WAIT = 600      # s to wait for other copies of the game to end
+
+
+def other_games():
+    """The other copies of the game that run now: they share the GPU, and no time taken beside them means anything."""
+    out = []
+    for stat in glob.glob("/proc/[0-9]*/stat"):
+        got = cpu_jiffies(stat)
+        if got and got[0] == "nfs3hp":
+            out.append(int(stat.split("/")[2]))
+    return sorted(out)
+
+
+def wait_alone():
+    """Waits for them to end; False where they have not in OTHERS_WAIT."""
+    began, told = time.time(), 0.0
+    while True:
+        others = other_games()
+        if not others:
+            return True
+        if time.time() - began > OTHERS_WAIT:
+            print("    other copies of the game still run (%s): these times are not the game's own" % ", ".join(map(str, others)))
+            return False
+        if time.time() - told > 60:
+            told = time.time()
+            print("    waiting: %d other cop%s of the game run%s beside this one, on the same GPU (%s)"
+                  % (len(others), "y" if len(others) == 1 else "ies", "s" if len(others) == 1 else "", ", ".join(map(str, others))),
+                  flush=True)
+        time.sleep(2)
 
 
 class Sampler(threading.Thread):
@@ -220,6 +262,8 @@ class Sampler(threading.Thread):
                 got = cpu_jiffies(stat)
                 if got:
                     procs["%s/%s" % (got[0], stat.split("/")[2])] = got[1]
+            beside = sum(key.startswith("nfs3hp/") and key != "nfs3hp/%s" % self.pid for key in procs)
+            sample["games_beside"] = beside
             if self.last_processes is not None:
                 for key, jiffies in procs.items():
                     if key in self.last_processes:
@@ -250,7 +294,7 @@ class Sampler(threading.Thread):
             chunk = [s for s in self.samples if end - k < s["t"] <= end - k + 1]
             row = {}
             for key in ("gpu_mhz", "cpu_mhz", "cpu_mhz_max", "temp_c", "watts", "cpu_busy_pct", "compositor_pct",
-                        "game_pct"):
+                        "game_pct", "games_beside"):
                 values = [s[key] for s in chunk if s.get(key) is not None]
                 if values:
                     row[key] = round(sum(values) / len(values), 1)
@@ -391,6 +435,7 @@ def run(name, switches, args, out_dir):
     log_path = out_dir / ("race-bench-%s.log" % name)
     shown = " ".join("%s=%s" % kv for kv in switches.items()) or "(as set)"
     print("[%s] %s" % (name, shown), flush=True)
+    wait_alone()
     started = time.time()
     sampler = Sampler()
     with open(log_path, "w") as log:
@@ -420,7 +465,7 @@ def run(name, switches, args, out_dir):
         heaviest = sorted(sampler.processes.items(), key=lambda kv: -kv[1])[:12]
         result["processes_pct"] = {k: round(100.0 * v / CLOCK_TICKS / seconds_run, 1) for k, v in heaviest}
         result["cores"] = os.cpu_count()
-        for key in ("gpu_mhz", "cpu_mhz", "temp_c", "watts", "cpu_busy_pct", "compositor_pct", "game_pct"):
+        for key in ("gpu_mhz", "cpu_mhz", "temp_c", "watts", "cpu_busy_pct", "compositor_pct", "game_pct", "games_beside"):
             values = [row[key] for row in result["by_second"] if key in row]
             if values:
                 result["machine_" + key] = {"median": median(values), "least": min(values), "most": max(values)}
@@ -434,6 +479,10 @@ def run(name, switches, args, out_dir):
         result["profile"] = shown_path(raw)
         result["profile_report"] = profile_report(raw, args.binary)
     if "fps" in result:
+        beside = [row.get("games_beside", 0) for row in result["by_second"]]
+        if any(beside):
+            print("    NOT ALONE: other copies of the game ran beside it for %d of %d s; its times are not its own"
+                  % (sum(1 for n in beside if n), len(beside)))
         print("    %.1f fps (%.1f ms; worst second %d frames)  game thread %.1f ms  GPU %.1f ms"
               % (result["fps"], result["ms_a_frame"], result["fps_worst_second"], result["game_thread_cpu_ms"],
                  result["gpu_ms"].get("all") or 0.0), flush=True)
@@ -482,6 +531,9 @@ def bench(args, log=print):
             tail = (built.stdout + built.stderr).strip().splitlines()[-40:]
             raise BenchError("the build failed:\n" + "\n".join(tail))
     variants = list(PRESETS[args.preset]) if args.preset else []
+    race = PRESET_RACES.get(args.preset or "", {})
+    args.track, args.seconds = race.get("track", args.track), race.get("seconds", args.seconds)
+    args.set = race.get("set", []) + args.set
     variants += [(name, dict(switches)) for name, switches in args.variants]
     if not variants:
         variants = PRESETS["now"]

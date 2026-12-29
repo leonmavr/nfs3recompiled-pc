@@ -2,10 +2,15 @@
  *
  *     g++ -O2 -std=c++20 -Isrc/nfs3hp tools/height_map.cpp src/nfs3hp/native_height_map.cpp -o height_map
  *     ./height_map gamedata/tracks/trk013/tr07 map.bmp [width] [--nodes [every]] [--clear] [--road pixels] [--step metres]
+ *         [--props props.txt objects-folder] [--within metres]
  *
  * (--nodes writes the road's node numbers along it, every 25th unless told otherwise.  --clear: only the
  * land and the road, the rest see-through in the .bmp's fourth byte, and no heights written: a loading
  * screen's, tools/make_loading_screen.py.  --road, --step: the road's width, and the metres between two lines.)
+ *
+ * --props: the land that stands in props.txt as models (Raceway #3's valleys, past the .frd's own strip) is
+ * ground too.  --within: only the land this near the road.  The last line printed is the world at the
+ * picture's top left and the metres a pixel, for whoever draws on it.
  *
  * It reads tr07.frd (each block's most detailed polygons: the ground) and tr07.col
  * (the road's middle).  In a race the same data is in the game's memory: a
@@ -132,6 +137,51 @@ void readRoad(const Bytes& file, std::vector<Point>& road)
     }
 }
 
+/* The lands among props.txt's objects (tools/track_model.py: "NFM2", kind 1), put where they stand. */
+void readLands(const std::string& props, const std::string& objects, std::vector<Point>& ground)
+{
+    std::ifstream in(props);
+    if (!in)
+        throw std::runtime_error("cannot read " + props);
+    constexpr std::size_t kNames = 96, kCorner = 24;
+    for (std::string line; std::getline(in, line);)
+    {
+        char name[96];
+        Point at;
+        float turn = 0.0f, size = 1.0f;
+        if (std::sscanf(line.c_str(), "object %95s %f %f %f %f %f", name, &at.x, &at.y, &at.z, &turn, &size) != 6)
+            continue;
+        std::ifstream there(objects + "/" + name + ".nfm");
+        if (!there)
+            continue;                            // a .mesh, or a model of the shared ones: no land
+        const Bytes file = readFile(objects + "/" + name + ".nfm");
+        Reader r{ file };
+        if (std::memcmp(r.take(4), "NFM2", 4) != 0 || r.get<std::uint32_t>() != 1)
+            continue;
+        const auto corners = r.get<std::uint32_t>(), triangles = r.get<std::uint32_t>();
+        r.take(4 + 3 * 4 + kNames);
+        const float c = std::cos(turn * 3.14159265f / 180.0f) * size, s = std::sin(turn * 3.14159265f / 180.0f) * size;
+        std::vector<Point> v(corners);
+        for (Point& p : v)
+        {
+            Point q;
+            std::memcpy(&q, r.take(kCorner), sizeof q);
+            p = { at.x + q.x * c + q.z * s, at.y + q.y * size, at.z - q.x * s + q.z * c };
+        }
+        for (std::uint32_t k = 0; k < triangles * 3; ++k)
+            ground.push_back(v.at(r.get<std::uint32_t>()));
+    }
+}
+
+/* How far a place is from the road, by every few of its nodes. */
+float fromRoad(const std::vector<Point>& road, float x, float z)
+{
+    float least = 1e30f;
+    for (std::size_t k = 0; k < road.size(); k += 3)
+        least = std::min(least, (road[k].x - x) * (road[k].x - x) + (road[k].z - z) * (road[k].z - z));
+    return std::sqrt(least);
+}
+
 using nfs3hp::heightmap::Picture;
 
 void put(Picture& p, float x, float y, std::uint32_t colour)
@@ -220,7 +270,8 @@ void writeBmp(const std::string& path, const nfs3hp::heightmap::Picture& p)
 
 int main(int argc, char** argv)
 {
-    int width = 0, every = 0, road = 0, step = 0;
+    int width = 0, every = 0, road = 0, step = 0, within = 0;
+    std::string props, objects;
     bool clear = false;
     bool known = argc >= 3;
     for (int k = 3; k < argc; ++k)
@@ -234,6 +285,10 @@ int main(int argc, char** argv)
             road = std::atoi(argv[++k]);
         else if (std::strcmp(argv[k], "--step") == 0 && more)
             step = std::atoi(argv[++k]);
+        else if (std::strcmp(argv[k], "--within") == 0 && more)
+            within = std::atoi(argv[++k]);
+        else if (std::strcmp(argv[k], "--props") == 0 && k + 2 < argc)
+            props = argv[++k], objects = argv[++k];
         else if (width == 0 && std::atoi(argv[k]) > 0)
             width = std::atoi(argv[k]);
         else
@@ -241,7 +296,7 @@ int main(int argc, char** argv)
     }
     if (!known)
     {
-        std::fprintf(stderr, "height_map <track, without .frd> <picture.bmp> [width] [--nodes [every]] [--clear] [--road pixels] [--step metres]\n");
+        std::fprintf(stderr, "height_map <track, without .frd> <picture.bmp> [width] [--nodes [every]] [--clear] [--road pixels] [--step metres] [--props props.txt objects-folder] [--within metres]\n");
         return 2;
     }
     try
@@ -258,7 +313,22 @@ int main(int argc, char** argv)
             style.step = float(step);
         readGround(readFile(std::string(argv[1]) + ".frd"), track.ground);
         readRoad(readFile(std::string(argv[1]) + ".col"), track.road);
+        if (!props.empty())
+            readLands(props, objects, track.ground);
+        if (within > 0)                          // what is far off leaves the picture's size and tints alone
+        {
+            std::vector<Point> near;
+            for (std::size_t t = 0; t + 2 < track.ground.size(); t += 3)
+                if (fromRoad(track.road, track.ground[t].x, track.ground[t].z) < float(within) + 30.0f)
+                    near.insert(near.end(), track.ground.begin() + std::ptrdiff_t(t), track.ground.begin() + std::ptrdiff_t(t) + 3);
+            track.ground.swap(near);
+        }
         auto picture = nfs3hp::heightmap::draw(track, style);
+        for (int y = 0; within > 0 && y < picture.height; ++y)
+            for (int x = 0; x < picture.width; ++x)
+                if (fromRoad(track.road, picture.originX + (float(x) + 0.5f) * picture.metresPerPixel,
+                             picture.originZ - (float(y) + 0.5f) * picture.metresPerPixel) > float(within))
+                    picture.pixels[std::size_t(y) * std::size_t(picture.width) + std::size_t(x)] = style.paper;
         for (const auto& label : picture.labels)     // the thick lines' heights
             if (!clear)
                 number(picture, label.x, label.y, label.angle, label.metres, 2, 0xfff4f6f8u, 0xff15181du);
@@ -267,6 +337,7 @@ int main(int argc, char** argv)
         writeBmp(argv[2], picture);
         std::printf("%s: %d x %d, %zu triangles, the road %.0f to %.0f m, %zu labels\n", argv[2], picture.width, picture.height,
                     track.ground.size() / 3, picture.lowest, picture.highest, picture.labels.size());
+        std::printf("%.4f %.4f %.6f\n", picture.originX, picture.originZ, picture.metresPerPixel);
     }
     catch (const std::exception& e)
     {

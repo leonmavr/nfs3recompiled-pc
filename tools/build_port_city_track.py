@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.interpolate import LinearNDInterpolator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_canyon_track as base  # noqa: E402
@@ -31,16 +32,19 @@ import make_port_city_textures as art  # noqa: E402
 import port_city_land  # noqa: E402
 import port_city_lanes  # noqa: E402
 import port_city_props  # noqa: E402
+import port_city_bridge  # noqa: E402
+import port_city_sewer  # noqa: E402
 from build_canyon_track import INSET, NODES, PER_BLOCK, ROW_AT, ROWS, TEXPACK_DIR, UP, WHOLE, Blocks, Thing, blur, polygon, unit  # noqa: E402
 from build_desert_track import DIRT, PAVED, SCENERY, Own, smooth  # noqa: E402
 
-KINDS = ("street", "avenue", "bars", "park", "quay", "yard", "shed", "hill", "bridge")
-STREET, AVENUE, BARS, PARK, QUAY, YARD, SHED, HILL, DECK = range(len(KINDS))
-WALK = (3.7, 3.7, 3.7, 3.7, 4.6, 7.0, 8.0, 2.8, 1.0)         # pavement, driven on, past the parking lane: by kind
+KINDS = ("street", "avenue", "bars", "park", "quay", "yard", "shed", "hill", "bridge", "sewer", "cut")
+STREET, AVENUE, BARS, PARK, QUAY, YARD, SHED, HILL, DECK, SEWER, CUT = range(len(KINDS))
+WALK = (3.7, 3.7, 3.7, 3.7, 4.6, 7.0, 8.0, 2.8, 1.0, 5.2, 2.4)         # pavement, driven on, past the parking lane: by kind
 SIDES = ("left", "right")
 desert.SHADE[:], desert.SUNLIT[:] = (138, 126, 118), (232, 246, 255)      # B G R: the shade has the sky's blue, the sun is warm
 base.Tuning.grade_smooth = 7.0
 Own.haze = {"": (178, 200, 214, 60, 62), "w": (166, 176, 184, 72, 70)}
+BANK_HIGH = 1.4                   # m: the sewer's sloped sides, over its floor where they end (WALK: how wide they are)
 SEA_BED = -2.6                    # what a car falls to in the dock: the sea is drawn over it
 
 
@@ -87,6 +91,7 @@ class Road(mexican.Road):
             up = np.where(s < t0, np.clip((s - cl["from"]) / (t0 - cl["from"]), 0, 1) ** cl["power"][0],
                           np.where(s > t1, np.clip((cl["to"] - s) / (cl["to"] - t1), 0, 1) ** cl["power"][1], 1.0))
             self.pos[:, 1] += cl["high"] * up
+        port_city_sewer.heights(self)
         self.gaps = []
         for g in spec["gaps"]:
             a = self.slice_at(g["at"]) - g["slices"] // 2
@@ -159,6 +164,8 @@ class Road(mexican.Road):
         thin = self.thin = np.ones(n)                        # how wide it is, of what it is elsewhere
         for wd in spec.get("widths", []):
             thin = self.thin = np.minimum(thin, np.interp(np.arange(n), wd["at"], wd["wide"], left=1, right=1))
+        port_city_sewer.where(self)
+        thin = self.thin = np.minimum(thin, self.sewer_thin)
         self.half = self.half * thin
         self.wall = self.half + r["shoulder"] * thin
         self.in_tunnel, self.med = np.zeros(n, bool), np.zeros(n, bool)
@@ -191,6 +198,9 @@ class Road(mexican.Road):
         """The road from slice `from` to slice `to` led another way: through these places of the world (x, z), at even steps."""
         a, z = led["from"], led["to"]
         P = self.pos
+        if "corners" in led:
+            self.pos[a:z + 1] = port_city_sewer.lead(P, a, z, led["corners"])
+            return
         ends = [P[a - 2], P[a - 1], P[a]], [P[z], P[z + 1], P[z + 2]]
         p = np.array([q[[0, 2]] for q in ends[0]] + [list(q) for q in led["line"]] + [q[[0, 2]] for q in ends[1]], float)
         t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1) ** .5)])
@@ -297,12 +307,14 @@ class Land:
         self.lakes, self.lake = [], None
         self.kind = [np.full(n, STREET), np.full(n, STREET)]
         for st in rd.spec["stretches"]:
-            a, z = rd.slice_at(st["from"]), rd.slice_at(st["to"])
+            a, z = (q if isinstance(q, int) else rd.slice_at(q) for q in (st["from"], st["to"]))
             i = np.arange(a, z if z > a else z + n) % n
             for k, side in enumerate(SIDES):
                 if side in st:
                     self.kind[k][i] = KINDS.index(st[side])
         for k in (0, 1):
+            self.kind[k][rd.sunk > .8] = CUT
+            self.kind[k][rd.covered] = SEWER
             self.kind[k][rd.on_bridge] = DECK
             self.kind[k] = np.where((rd.raise_ > .3) & (rd.split_side != k), DECK, self.kind[k])      # the overpass's own side
         self.raised, self.reach = [np.zeros(n), np.zeros(n)], np.zeros((2, n))
@@ -333,7 +345,7 @@ class Land:
                 e = rd.ends(k, s)
                 p = self.nodes[k][s]
                 p[0] = e
-                p[1] = e + sg * rd.flat[s] * W[s] + UP * (up[s] + self.kerb[k][s])
+                p[1] = e + sg * rd.flat[s] * W[s] + UP * (up[s] + self.kerb[k][s] + BANK_HIGH * rd.bank_up[s])
                 p[2:] = p[1] + sg * rd.flat[s] * .3 - UP * 1.5
                 if rd.gap[s] or rd.gap2[s] and rd.split_side[s] == k:
                     p[:, 1] = rd.floor(s, 1) if rd.split_side[s] == k and rd.off[s] > 0 else rd.floor(s, 0)
@@ -346,6 +358,9 @@ class Land:
     def kerb_line(self, k, s):
         """The kerb stone's upper edge."""
         p, sg = self.nodes[k][s][0], 1 if k else -1
+        if self.road.bank_up[s] > 0:                          # the sewer's sloped side: straight up from its foot
+            q = self.nodes[k][s][1]
+            return p + (q - p) * (KERB_WIDE + .28 * self.road.bank_up[s] * self.road.W[k][s]) / self.road.W[k][s]
         return p + sg * self.road.flat[s] * KERB_WIDE + UP * self.kerb[k][s]
 
     def ground(self, side, s, d):
@@ -366,7 +381,7 @@ Road.floor = floor
 
 
 # m: how high the pavements lie over the road, how wide the kerb stone's slope is, and whose pavements have one.
-KERB, KERB_WIDE, KERBED = .13, .22, (STREET, AVENUE, BARS, PARK, QUAY)
+KERB, KERB_WIDE, KERBED = .13, .22, (STREET, AVENUE, BARS, PARK, QUAY, CUT)
 KERB_QUAD = 9                    # (land_quad: the one between the road and the pavement)
 NOSE = 3.0                       # m: where two roads part, what lies between them is paving to drive over until it is so wide
 BESIDE, ROOM = 1.6, 9.0          # m: the strip along an overpass that stops a car; the least room between it and a roundabout's island
@@ -387,11 +402,13 @@ def itself(make):
 
 class City(mexican.Mexican):
     line_lift = .035
+    square_ways = True
 
     def __init__(self, spec):
         self.spec = spec
         rd = self.road = Road(spec)
         self.land = Land(rd)
+        port_city_sewer.outline(rd, self.land)
         rd.lanes.build(self.land)
         self.pictures = base.Pictures(bt.resolve_base_slot(spec["base"]))
         self.own = desert.OwnPictures(self.pictures)
@@ -406,11 +423,23 @@ class City(mexican.Mexican):
     def as_road(self, s, surf, normal):
         return not isinstance(surf, Itself) and super().as_road(s, surf, normal)
 
+    def lean(self, s, surf, normal, tall):
+        """Ground ahead of a car whose normal is under .87 is a wall to it (0x5efdd8, sub_4a1610): no kerb is told as steep as that,
+        nor a strip of no width."""
+        if surf != PAVED or normal[1] >= .885 or tall >= .8:
+            return normal
+        if normal[1] < .8 or tall < .25:
+            return self.road.normal[s]
+        return unit(normal * [1, 0, 1]) * math.sqrt(1 - .885 ** 2) + UP * .885
+
     def climate(self, s):
         return "hill"
 
     def drops(self):
         return [self.coast]
+
+    def more_eyes(self):
+        return super().more_eyes() + port_city_bridge.eyes(self)
 
     def islands_stop(self, b):
         return True
@@ -430,11 +459,14 @@ class City(mexican.Mexican):
         # Three to a slice line would be steps: a little soft along the road.
         soft = [np.clip(blur(q, .8), 0, 1) for q in out]
         self.road_sun = .34 + .62 * (.5 * soft[0] + .25 * soft[1] + .25 * soft[2])
+        dark = port_city_sewer.dark(rd)
+        self.road_sun = self.road_sun * (1 - dark) + .10 * dark
         self.shade = np.zeros((2, n, NODES))
         for k in (0, 1):
             self.shade[k][:, 0] = .34 + .62 * (.6 * soft[0] + .4 * soft[1 + k])
             self.shade[k][:, 1] = .32 + .64 * soft[1 + k]
             self.shade[k][:, 2:] = .4
+            self.shade[k][:, :2] = self.shade[k][:, :2] * (1 - dark)[:, None] + .10 * dark[:, None]
         self.second_sun = .34 + .62 * np.clip(blur(port_city_props.sunlit(self.houses, np.array([rd.second(s) for s in range(n)]) + UP * .5), .8), 0, 1)
 
     # -- the street ------------------------------------------------------------
@@ -442,6 +474,8 @@ class City(mexican.Mexican):
     def picture_of(self, s):
         """The asphalt's picture over the pair of slices s is in."""
         rd, q = self.road, s // 2
+        if rd.covered[s]:
+            return "lane"
         if rd.on_bridge[s] or rd.raise_[s] > .3:
             return "road_bare"
         if rd.wild[s] > .5:
@@ -459,7 +493,7 @@ class City(mexican.Mexican):
             self._zebras = set()
             last = -99
             for s in range(rd.n):                            # on the straight before a corner
-                if bend[(s + 4) % rd.n] and not bend[s] and s - last > 24 and rd.wild[s] < .1 and rd.off[s] == 0 and not rd.on_bridge[s]:
+                if bend[(s + 4) % rd.n] and not bend[s] and s - last > 24 and rd.wild[s] < .1 and rd.off[s] == 0 and not rd.on_bridge[s] and rd.sunk[s] < .5:
                     self._zebras.add(s // 2)
                     last = s
         return self._zebras
@@ -496,6 +530,8 @@ class City(mexican.Mexican):
             if kind in (YARD, SHED):
                 wide = 1.0 if kind == SHED else .5
                 pic, u0, u1, surf = "paving", wide, 0, PAVED
+            elif kind == SEWER:
+                pic, u0, u1, surf = "concrete", .85, 0, PAVED
             elif kind == HILL:
                 pic, u0, u1, surf = "verge", 1 - INSET, .12, DIRT
             elif kind == DECK:
@@ -505,7 +541,7 @@ class City(mexican.Mexican):
             if rd.lanes.mouth[side][s] and rd.lanes.mouth[side][e] and kind != DECK:      # a lane goes over it: no pavement, more of the lane
                 pic, u0, u1, surf = "lane", .04, .30, PAVED
             if k == KERB_QUAD:                               # the slope up to it: the kerb stone's own picture
-                u0, u1 = (1 - INSET / 4, .918) if pic == "pavement" else (.02, .04) if pic == "lane" else (u0, u0 - .02 if u0 > .5 else u0 + .02)
+                u0, u1 = (1.0, .85) if kind == SEWER else (1 - INSET / 4, .918) if pic == "pavement" else (.02, .04) if pic == "lane" else (u0, u0 - .02 if u0 > .5 else u0 + .02)
             # u0 by the road, u1 outside: near left, far left, far right, near right.
             a, b = (u1, u0) if side == 0 else (u0, u1)
             return own[pic], (a, near, a, far, b, far, b, near), surf
@@ -524,7 +560,9 @@ class City(mexican.Mexican):
                 pic = "void" if second and rd.dock[s] else "quay_wall" if gone[0] != gone[1] else "road_bare"
                 return own[pic], uv, DIRT
             if k in (0, 3):
-                if rd.wild[s] > .5 and rd.off[s] == 0 and not rd.on_bridge[s]:      # its lane on the picture's left
+                if rd.covered[s]:
+                    return own["paving"], uv, PAVED
+                if rd.wild[s] > .5 and rd.off[s] == 0 and not rd.on_bridge[s] and self.land.kind[k // 2][s] == HILL:      # its lane on the picture's left
                     a, z = INSET / 4, 1 - INSET / 4
                     a, z = (z, a) if k == 0 else (a, z)
                     return own["shoulder_hill"], (a, near, a, far, z, far, z, near), PAVED
@@ -556,7 +594,7 @@ class City(mexican.Mexican):
                 cols.append(nodes[k])
                 if i < 3:
                     quad = self.land_quad(side, between[i])
-                    quads.append((len(cols) - 1, itself(quad) if between[i] == 0 else quad))
+                    quads.append((len(cols) - 1, itself(quad) if between[i] == 0 or rd.bank_up[(b * PER_BLOCK):(b + 1) * PER_BLOCK].any() else quad))
 
         side_land(0)
         if not rd.split[b]:
@@ -671,8 +709,10 @@ class City(mexican.Mexican):
                     p, xt = port_city_lanes.order(corners, own)
                     u0, t0 = (math.floor(min(q[k] for q in xt) / 12 + (.5 if k == 0 else 0)) for k in (0, 1))
                     uv = [(q[0] / 12 + .5 - u0, q[1] / 12 - t0) for q in xt]
-                    mine.setdefault(s, []).append((len(v), "lane" if kind in ("lane", "flare") else "paving", uv))
-                    light = .34 + .62 * port_city_props.sunlit(self.houses, np.array(p) + UP * .5)
+                    mine.setdefault(s, []).append((len(v), None if kind == "void" else ln.lean(corners), "void" if kind == "void" else "lane" if kind in ("lane", "flare") else "paving", uv))
+                    # (its shade is soft: quads and triangles of all sizes meet here, and a hard one showed their edges)
+                    light = .34 + .62 * np.mean([port_city_props.sunlit(self.houses, np.array(p) + UP * .5 + [r * math.cos(q), 0, r * math.sin(q)])
+                                                 for r, m in ((0, 1), (4, 5), (8, 8)) for q in np.arange(m) * 2 * math.pi / m], 0)
                     v, colour = np.vstack([v, p]), np.vstack([colour, SHADE + (SUNLIT - SHADE) * light[:, None]])
             levels, meta, per_slice = [], [], []
             for pairs in ([(0, 4), (4, 8)], [(0, 2), (2, 4), (4, 6), (6, 8)], [(r, r + 1) for r in range(8)]):
@@ -691,10 +731,12 @@ class City(mexican.Mexican):
                             meta.append((s, c, surf, z + c, z + c + 1, a + c + 1))
                             count += 1
                     for x in range(s, s + r1 - r0):
-                        for i, pic, uv in mine.get(x, ()):
-                            data += polygon((i, i + 1, i + 2, i + 3), blocks(self.own[pic], tuple(q for c in uv for q in c)))
+                        for i, lean, pic, uv in mine.get(x, ()):
+                            data += polygon((i, i + 1, i + 2, i + 3), blocks(self.own[pic], tuple(q for c in uv for q in c), 4 if pic == "void" else 0))
                             if r1 - r0 == 1:
-                                meta.append((s, -1, Itself(PAVED), i, i + 1, i + 2))
+                                surf = Itself(PAVED)
+                                surf.lean = lean
+                                meta.append((s, -1, surf, i, i + 1, i + 2))
                                 count += 1
                     if r1 - r0 == 1 and s in rd.lanes.zone and s not in mine and meta[-1][0] == s and meta[-1][2] != SCENERY:
                         data += data[-len(polygon((0, 0, 0, 0), 0)):]      # (the search takes no hint of a slice's last quad: port_city_lanes.py)
@@ -719,6 +761,10 @@ class City(mexican.Mexican):
                     i = [add(q, g) for q in (rd.pos[s] + rd.right[s] * a0 + up[0], rd.pos[s] + rd.right[s] * (a0 + .5) + up[0],
                                              rd.pos[e] + rd.right[e] * a1 + up[1], rd.pos[e] + rd.right[e] * (a1 + .5) + up[1])]
                     lanes += polygon((i[2], i[3], i[1], i[0]), blocks.raw(tb))
+                for quad, uv in self.crossing(s):
+                    g = float(self.road_sun[s] + self.road_sun[e]) / 2
+                    i = [add(q, g) for q in quad]
+                    lanes += polygon(i, blocks(self.own["crossing"], uv, 4))
                 for side, sg in ((0, -1), (1, 1)):
                     if not (self.railed(side, s) and self.railed(side, e)):
                         continue
@@ -730,11 +776,39 @@ class City(mexican.Mexican):
             self.parts.append(dict(v=v, c=colour, levels=levels, meta=meta, lanes=bytes(lanes), rails=bytes(rails), edges=b"",
                                    width=width, main=9 * width, per_slice=per_slice))
 
+    def crossing(self, s):
+        """The paint of a crossing on slice s (raceway_5.json, "crossings"), square to its own road: its quads, far left, far right, near
+        right, near left, and their picture's corners."""
+        rd, out = self.road, []
+        for c in self.spec.get("crossings", []):
+            if c["node"] != s:
+                continue
+            two = c.get("second", False)
+            near = range(s - 4, s + 6)
+            mid = np.array([rd.second(i) if two else rd.pos[i] for i in near])
+            lie = [mid[k] + rd.right[i] * x for k, i in enumerate(near) for x in np.arange(-16, 16.1, 2)]
+            many = len(lie) // len(mid)
+            P = np.array(lie).reshape(len(mid), many, 3)
+            P = np.concatenate([P[:-1] * (1 - t) + P[1:] * t for t in (0, .25, .5, .75)]).reshape(-1, 3)
+            high = LinearNDInterpolator(P[:, [0, 2]], P[:, 1])
+            f = unit((mid[5] - mid[4]) * [1, 0, 1])
+            r, o = np.array([f[2], 0, -f[0]]), (mid[4] + mid[5]) / 2
+            n = int(c.get("wide", rd.half[s] + 3.4) / 1.1)      # bars on each side of the middle
+            at = lambda x, y: (lambda q: q * [1, 0, 1] + UP * (float(high(q[0], q[2])) + .05))(o + r * x * 1.1 + f * y)
+            for k in range(-n, n, 2):
+                u = (k % 4) / 4
+                for y0, y1, v0, v1 in ((-1.8, 0, 1, .5), (0, 1.8, .5, 0)):
+                    out.append(([at(k, y1), at(k + 2, y1), at(k + 2, y0), at(k, y0)], (u, v1, u + .5, v1, u + .5, v0, u, v0)))
+        return out
+
     def painted(self, s, e, two):
         """The lines on the road from slice s to e: each one's left edge at both, its picture, whether it is the second road's."""
         rd = self.road
         hs, he, sg = rd.half[s], rd.half[e], 1 if rd.split_side[s] else -1
         edge, middle = base.LANE_EDGE, base.LANE_MIDDLE
+        if rd.covered[s] or rd.covered[e]:                     # a sewer's floor
+            return []
+        across = {c.get("second", False) for c in self.spec.get("crossings", []) if c["node"] == s}
         lines = [(-.25, -.25, middle, False)]
         if not (two and sg < 0):
             lines.append((-hs, -he, edge, False))
@@ -749,7 +823,7 @@ class City(mexican.Mexican):
                 for o0, o1, w, t in ((hs, he, -1, False), (os_ - fs, oe - fe, 1, True)):
                     d = .5 if w * sg < 0 else 0
                     lines.append((sg * o0 - d, sg * o1 - d, edge, t))
-        return lines
+        return [q for q in lines if q[3] not in across]        # no lines through a crossing
 
     def railed(self, side, s):
         """Where a steel rail stands: on the hill, over ground that falls away."""
@@ -778,6 +852,8 @@ class City(mexican.Mexican):
                     self.sign(put, a - k, self.own["jump"], side=side, big=1.4)
         self.lip_boards(put)
         self.gantry(put)
+        port_city_sewer.streams(self, put)
+        port_city_bridge.boards(self, put)
 
     def suspended(self, s):
         return any(name == "suspension" and a <= s <= z for name, a, z in self.road.bridges)
@@ -828,19 +904,24 @@ class City(mexican.Mexican):
             made = np.concatenate([np.clip(np.round(p["c"]), 0, 255)[::3] for p in self.parts[:40:4]]).mean(0)
         else:                                                # --props: as the last build's
             made = [float(v) for v in (out / "props.txt").read_text().splitlines()[1].split()[1:]]
-        lines = [f"# {spec['name']}: tools/build_port_city_track.py's", "made " + " ".join(f"{v:.2f}" for v in made)]
+        lines = [f"# {spec['name']}: tools/build_port_city_track.py's", "made " + " ".join(f"{v:.2f}" for v in made), "air 800 .62 450 .8"]
         more, self.cases = port_city_props.build(self, folder)
+        port_city_props.occluders(self, out, print)
         (out / "props.txt").write_text("\n".join(lines + more) + "\n")
         return []
 
     def write(self, out, name, label):
         desert.Desert.write(self, out, name, label)
         rd = self.road
+        high = np.frombuffer((out / "simhts.dat").read_bytes(), "<f4").copy()      # the ceiling over each slice
+        high[rd.covered] = port_city_sewer.HIGH
+        (out / "simhts.dat").write_bytes(high.tobytes())
         text = [x for x in (out / "ground.txt").read_text().splitlines() if not x.startswith("island ")]
         text += ["island " + " ".join(f"{v:.1f}" for p in ring for v in (p[0], p[2])) for ring in self.islands()]
         (out / "ground.txt").write_text("\n".join(text) + "\n")
         lines = ["sea 0"] + rd.lanes.text(self.before_lanes()) + self.road_cells() + [
             f"width {s} {k} {rd.out[k][s] + self.land.edge[k][s]:.2f}" for k in (0, 1) for s in np.nonzero(rd.lanes.open[k])[0]] + ["case " + " ".join(f"{v:.3f}" for v in case) for case in self.cases] + ["box " + " ".join(f"{v:.3f}" for v in block) for block in self.blocks]
+        lines += port_city_bridge.leaps(self)
         for a, z, sp in rd.jumps2:
             sg = 1 if sp["side"] == "right" else -1
             level = min(rd.second(a)[1], rd.second(z)[1])
@@ -884,7 +965,7 @@ class City(mexican.Mexican):
             out[k] = data[k]
         for k in (0, 1):                                     # a lane goes off: the game keeps a car within these; ground.txt's islands stop it
             for s in np.nonzero(rd.lanes.open[k])[0]:
-                struct.pack_into("<i", out, at0 + 36 * int(s) + (0x20 if k else 0x1c), 130 << 16)
+                struct.pack_into("<i", out, at0 + 36 * int(s) + (0x20 if k else 0x1c), rd.lanes.far(int(s)) << 16)
         return bytes(out)
 
     def islands(self):

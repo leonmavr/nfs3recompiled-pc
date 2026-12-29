@@ -276,7 +276,7 @@ rivals = BB
 skill = 0.45
 prize = 10800
 fee = 0
-band = 163.6
+band = 160.9
 opponents = 3
 
 [event c2_boss1]

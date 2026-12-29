@@ -260,6 +260,8 @@ set(NFS_DEBUG_TOOLS_DIR "${CMAKE_CURRENT_BINARY_DIR}/debug_tools/$<CONFIG>")
 file(GENERATE OUTPUT "${NFS_DEBUG_TOOLS_DIR}/nfs_debug_tools.h" CONTENT
 "/* Made by CMakeLists.txt: whether this build has the tools for working on the port. */
 #define NFS_FEEDBACK $<IF:$<OR:$<CONFIG:Debug>,$<BOOL:${NFS_DEBUG_TOOLS}>>,1,0>
+/* Where the notes go: the project's own folder. */
+#define NFS_FEEDBACK_FOLDER \"${NFS_ROOT_DIR}\"
 ")
 target_include_directories(nfs3hp PRIVATE "${NFS_DEBUG_TOOLS_DIR}")
 

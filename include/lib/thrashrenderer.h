@@ -345,6 +345,8 @@ public:
         float light[3] = { 1.0f, 1.0f, 1.0f };
     };
     void setWorldObjects(const WorldObject* objects, int count, double seconds);
+    /* What hides them: quads of the world, four corners each (x y z), a little inside of what is drawn.  Kept until the next. */
+    void setOccluders(const float* quads, int count);
     void modelViewBegun();
     void setModelView(const float matrix[9], const float move[3], float scaleX, float scaleY, float centreX,
                       float centreY, float depthScale, float depthOffset);
@@ -515,6 +517,9 @@ private:
         bool                glow = false; // light, added over the world once it is drawn (runGlows)
         float               flow = -1.0f; // falling water, drawn then too: how far its picture has run, 0 to 1
         bool                near;
+        std::uint8_t        thin = 0;     // 1, 2: from the thinner meshes
+        bool                cutout = false;
+        float               nearest = 0.0f;   // m ahead: its nearest place
         GpuModelInstance    gpu;
     };
 
@@ -535,6 +540,7 @@ private:
         unsigned int    ebo = 0;
         int             farIndices = 0;
         int             totalIndices = 0;
+        int             thinEnds[3] = {};   // the thinner meshes' indices: from, to, to (modelview.h)
     };
 
     struct ModelSet;
@@ -547,7 +553,7 @@ private:
                         double screenHeight, x86::reg32 rgb, const float* positions = nullptr, float fogMost = 0.0f);
     void ensureModelGpuMesh(int model);
     void flushModels();
-    void compileModelShaders();
+    void compileModelShaders(bool opaque);
     void initBackdropProgram();
     void ensureBackdropTextures(int trackId);
     void releaseBackdropResources();
@@ -627,17 +633,18 @@ private:
     unsigned int            m_vertexBuffer;
     unsigned int            m_vertexArray;
     unsigned int            m_program;
-    unsigned int            m_modelProgram = 0;
+    unsigned int            m_modelProgram = 0, m_modelProgramOpaque = 0;   // the second for pictures without holes
     unsigned int            m_modelVertexArray = 0;
     unsigned int            m_modelInstanceBuffer = 0;
-    struct
+    struct ModelLocations
     {
         int frameSize, viewProj, fogW, fogTable, fogColor, fogged, alphaRef, gamma, screen, texture,
             detailTexture, surface, sky, haze, headlight, headOrigin, headDir, headUp, projScale,
             projCentre, level, heightFog, nightLift, land, glow, flow, ground, mistCount, mists, mistTurns, eye, axes[3];
-    } m_modelLocations{};
+    } m_modelLocations{}, m_modelLocationsOpaque{};
     std::vector<GpuModelMesh>        m_glModelMeshes;
     std::vector<QueuedModelInstance> m_glModelSortScratch;
+    std::vector<float>          m_glModelNearest;      // each model's nearest instance in the group drawn now
     std::vector<GpuModelInstance>    m_glModelInstScratch;
     unsigned int            m_samplers[4];  // [wrapS + 2 * wrapT]
     std::vector<unsigned int> m_glTextures;

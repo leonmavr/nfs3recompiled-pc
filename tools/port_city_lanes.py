@@ -19,6 +19,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 
 from build_canyon_track import PER_BLOCK, UP, unit
+import port_city_bridge
 from build_desert_track import DIRT, PAVED, smooth  # noqa: F401
 
 NARROW = .8                      # of the road's width
@@ -42,13 +43,20 @@ class Lane:
             a, z = spec["road"]
             q = rd.before[a:z + 1]
         else:
-            p = np.array(spec["line"], float)
+            p = rounded(spec["corners"]) if "corners" in spec else np.array(spec["line"], float)
             t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1) ** .5)])
-            q = CubicSpline(t, p)(np.linspace(0, t[-1], 400))
+            q = p if "corners" in spec else CubicSpline(t, p)(np.linspace(0, t[-1], 400))
             q = np.stack([q[:, 0], 0 * q[:, 0], q[:, 1]], 1)
         s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(q[:, [0, 2]], axis=0), axis=1))])
-        n = max(4, round(s[-1] / STEP))
-        self.at = np.linspace(0, s[-1], n + 1)
+        self.gap = None
+        if "deck" in spec:                                   # a bridge: rungs at both lips of its gap
+            lips = [float(s[np.hypot(q[:, 0] - x, q[:, 2] - z).argmin()]) for x, z in spec["deck"]["gap"]]
+            cut = [0.0, *lips, s[-1]]
+            parts = [np.linspace(a, b, max(2, round((b - a) / STEP)) + 1) for a, b in zip(cut, cut[1:])]
+            self.at = np.concatenate([parts[0], parts[1][1:], parts[2][1:]])
+            self.gap = len(parts[0]) - 1, len(parts[0]) + len(parts[1]) - 2
+        else:
+            self.at = np.linspace(0, s[-1], max(4, round(s[-1] / STEP)) + 1)
         self.mid = np.stack([np.interp(self.at, s, q[:, k]) for k in (0, 2)], 1)
         f = np.gradient(self.mid, axis=0)
         self.f = f / np.linalg.norm(f, axis=1)[:, None]
@@ -65,17 +73,39 @@ class Lane:
         return self.mid[i] + self.r[i] * self.cols[j]
 
 
+def rounded(corners, step=.5):
+    """A line through corners (x, z, radius), each rounded by an arc of its radius."""
+    c = np.array(corners, float)
+    out = [c[0, :2]]
+    for a, b, d in zip(c, c[1:], c[2:]):
+        u, v = unit(a[:2] - b[:2]), unit(d[:2] - b[:2])
+        half = math.acos(float(np.clip(u @ v, -1, 1))) / 2
+        long = b[2] / math.tan(half)
+        room = min(np.hypot(*(a - b)[:2]), np.hypot(*(d - b)[:2]))
+        assert long < room, ("no room for the round of a corner", tuple(b), long, room)
+        mid = b[:2] + unit(u + v) * b[2] / math.sin(half)
+        p, q = b[:2] + u * long - mid, b[:2] + v * long - mid
+        a0, a1 = math.atan2(p[1], p[0]), math.atan2(q[1], q[0])
+        turn = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        out += [mid + b[2] * np.array([math.cos(a0 + turn * t), math.sin(a0 + turn * t)]) for t in np.linspace(0, 1, 24)]
+    out.append(c[-1, :2])
+    p = np.array(out)
+    s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+    t = np.linspace(0, s[-1], round(s[-1] / step) + 1)
+    return np.stack([np.interp(t, s, p[:, k]) for k in (0, 1)], 1)
+
+
 def spec_wall(rd):
     r = rd.spec["road"]
     return float(r["half"] + r["shoulder"]) - .2
 
 
-class Lanes:
-    """All of them: where they are (from the road alone), then what they are made of (once the pavements are known)."""
+class Group:
+    """Lanes near one another: where they are (from the road alone), then what they are made of (once the pavements are known)."""
 
-    def __init__(self, rd):
-        self.rd = rd
-        self.lanes = [Lane(rd, sp) for sp in rd.spec.get("lanes", [])]
+    def __init__(self, rd, specs, opens, far):
+        self.rd, self.far = rd, far                          # far: how far out the nodes' walls are put, m
+        self.lanes = [Lane(rd, sp) for sp in specs]
         self.cells, self.islands_ = [], []
         self.open = np.zeros((2, rd.n), bool)                # where a side's own wall is off
         self.mouth = np.zeros((2, rd.n), bool)               # and where a lane goes over its pavement
@@ -86,7 +116,7 @@ class Lanes:
                     e = rd.ends(k, s) + sg * rd.flat[s] * 4.6
                     if far.contains(Point(e[0], e[2])):
                         self.mouth[k][s] = True
-        for a, z, side in rd.spec.get("open", []):
+        for a, z, side in opens:
             self.open[("left", "right").index(side)][a:z + 1] = True
         on = np.nonzero(self.open.any(0))[0]
         self.zone = range(int(on[0]) - 3, int(on[-1]) + 4) if len(on) else range(0)      # where the road's own quads are cells too
@@ -128,9 +158,13 @@ class Lanes:
                     out = [q for q in (i - 1, i + 1) if 0 <= q < len(inside) and not inside[q]]
                     high.append(edge(p)[1] if inside[i] and out else self.under(p, a, z))      # (a bend leans: its edge is not as high as its middle)
             ln.y = PchipInterpolator(known, high)(ln.at)
+            ln.land = np.ones(len(ln.at), bool)                # whether it lies on the ground there
+            if ln.gap:
+                port_city_bridge.profile(ln, inside, [edge(p) for p in ln.mid])
             line = LineString(ln.mid)
+            ln.free = np.array([min(edge(np.array(ln.grid(i, j)))[0] for j in (0, 3, 6)) > SOFT + .5 for i in range(len(ln.mid))])      # as high as it is by itself, no part of it led to the road
 
-            def y_at(q, up):
+            def y_at(q, up, ln=ln, line=line):                 # (its own ones: it is asked again after the last lane)
                 d, e = edge(q)
                 t = float(np.clip(line.project(Point(*q)), 0, ln.at[-1]))
                 own = float(np.interp(t, ln.at, ln.y)) + up * float(smooth(np.clip((d - 1.5) / 5, 0, 1)))
@@ -142,7 +176,23 @@ class Lanes:
                 m = np.array([np.interp(t, ln.at, ln.mid[:, k]) for k in (0, 1)])
                 r = np.array([np.interp(t, ln.at, ln.r[:, k]) for k in (0, 1)])
                 return float((np.asarray(q) - m) @ r), t
+            def lean(corners, y_at=y_at):
+                """How a quad is told to the game as leaning: the way the lane does there.  A kerb's own slope, or a splinter's where two
+                roads meet, is under the .87 (0x5efdd8) at which the game makes a wall of the ground ahead of a car (sub_4a1610)."""
+                p = np.array([(a, y, b) for a, b, y in corners[:3]])
+                own = np.cross(p[1] - p[0], p[2] - p[0])
+                own = own / max(np.linalg.norm(own), 1e-9) * (1 if own[1] >= 0 else -1)
+                c = p.mean(0)[[0, 2]]
+                gx, gz = ((y_at(c + d, 0.0) - y_at(c - d, 0.0)) / 2 for d in (np.array([1.0, 0]), np.array([0, 1.0])))
+                n = np.array([-gx, 1, -gz]) / np.sqrt(1 + gx * gx + gz * gz)
+                return own if own @ n > .9976 else n
+            ln.lean = lean
+            ln.high = lambda q, c, y_at=y_at, ln=ln: y_at(np.asarray(q, float), float(np.interp(c, ln.cols, ln.up)))      # its ground at a place, c metres across
+            ln.tops = np.array([[y_at(np.array(ln.grid(i, j)), 0.0) for j in (0, 6)] for i in range(len(ln.mid))])      # its two edges as they are
             mine = []
+            falls = np.zeros(len(ln.mid), bool)
+            if ln.gap:
+                falls[ln.gap[0]:ln.gap[1]] = True             # its gap: what lies under it, the sea's bed
             under = done.buffer(-LAP)                          # a little under what is there already: no seam a wheel could fall into
             for i in range(len(ln.mid) - 1):
                 for j in range(6):
@@ -153,6 +203,9 @@ class Lanes:
                     left = cell.difference(under)
                     kind = "lane" if j in (2, 3) else "kerb" if j in (1, 4) else "walk"
                     ups = {0: ln.up[j], 1: ln.up[j], 2: ln.up[j + 1], 3: ln.up[j + 1]}
+                    if falls[i]:
+                        mine.append((ln, i, "void", [(*q, port_city_bridge.SEA_BED) for q in ring], [(ln.cols[j + a], ln.at[i + b]) for a, b in ((0, 0), (0, 1), (1, 1), (1, 0))]))
+                        continue
                     if abs(left.area - cell.area) < .02:
                         mine.append((ln, i, kind, [(*q, y_at(q, ups[k])) for k, q in enumerate(ring)], [(ln.cols[j + a], ln.at[i + b]) for a, b in ((0, 0), (0, 1), (1, 1), (1, 0))]))
                         continue
@@ -241,9 +294,10 @@ class Lanes:
 
     def borders(self):
         """Where a lane's own ground ends, in pieces: from, to, outwards (x, y, z)."""
+        gaps = [Polygon([ln.grid(i, j) for i, j in ((ln.gap[0], 0), (ln.gap[1], 0), (ln.gap[1], 6), (ln.gap[0], 6))]).buffer(.4) for ln in self.lanes if ln.gap]
         out, line = [], self.road.exterior if hasattr(self.road, "exterior") else unary_union([g.exterior for g in self.road.geoms])
         rings = [r for g in pieces(self.whole) for r in (g.exterior, *g.interiors)]
-        V = np.array([(p[0], p[1], p[2]) for c in self.cells for p in c[3]])
+        V = np.array([(p[0], p[1], p[2]) for c in self.cells if c[2] != "void" for p in c[3]])
         near = cKDTree(V[:, :2])
         high = lambda q: float(V[near.query(q)[1], 2])
         for ring in rings:
@@ -253,22 +307,24 @@ class Lanes:
                 for i in range(m):
                     p, q = a + (b - a) * i / m, a + (b - a) * (i + 1) / m
                     mid = (p + q) / 2
-                    if line.distance(Point(*mid)) < .25 or near.query(mid)[0] > 6:
+                    if line.distance(Point(*mid)) < .25 or near.query(mid)[0] > 6 or any(g.contains(Point(*mid)) for g in gaps):
                         continue
                     d = unit(np.array([q[1] - p[1], p[0] - q[0]]))
                     if self.whole.contains(Point(*(mid + d * .3))):
                         d = -d
-                    out.append((np.array([p[0], high(p), p[1]]), np.array([q[0], high(q), q[1]]), np.array([d[0], 0, d[1]])))
+                    out.append((np.array([p[0], high(p), p[1]]), np.array([q[0], high(q), q[1]]), np.array([d[0], 0, d[1]]), bool(self.lanes[0].gap)))
         return out
 
     # -- for the others ---------------------------------------------------------
 
-    def points(self):
-        """Every lane's middle, for whoever must keep off it: x, y, z, half its width."""
+    def points(self, ground=False):
+        """Every lane's middle, for whoever must keep off it: x, y, z, half its width; ground: only where it lies on the land."""
         out = []
         for ln in self.lanes:
             y = getattr(ln, "y", None)
             for i in range(len(ln.mid) - 1):
+                if ground and not (ln.land[i] and ln.land[i + 1]):
+                    continue
                 for t in (0, .5):
                     q = ln.mid[i] * (1 - t) + ln.mid[i + 1] * t
                     out.append((q[0], 0.0 if y is None else float(y[i] * (1 - t) + y[i + 1] * t), q[1], float(ln.cols[-1])))
@@ -291,6 +347,50 @@ class Lanes:
                 out.append(f"cell {s} {count_before[s] + i} " + " ".join(f"{v:.3f}" for p in q for v in (p[0], p[2])))
         out += ["island " + " ".join(f"{v:.2f}" for p in ring for v in p) for ring in self.islands_]
         return out
+
+
+class Lanes:
+    """The groups together."""
+
+    def __init__(self, rd):
+        self.rd, sp, opens = rd, rd.spec.get("lanes", []), rd.spec.get("open", [])
+        decks = [q for q in sp if "deck" in q]
+        mine = lambda o: next((k for k, q in enumerate(decks) if o[1] >= q["nodes"][0][1] - 40 and o[0] <= q["nodes"][-1][1] + 40), -1)
+        self.groups = [Group(rd, [q for q in sp if "deck" not in q], [o for o in opens if mine(o) < 0], 130)]
+        self.groups += [Group(rd, [q], [o for o in opens if mine(o) == k], 330) for k, q in enumerate(decks)]
+        self.lanes = [ln for g in self.groups for ln in g.lanes]
+        self.decks = [ln for ln in self.lanes if ln.gap]
+        self.open = np.logical_or.reduce([g.open for g in self.groups])
+        self.mouth = np.logical_or.reduce([g.mouth for g in self.groups])
+        self.zone = {s for g in self.groups for s in g.zone}
+
+    def build(self, land):
+        for g in self.groups:
+            g.build(land)
+        self.cells = [c for g in self.groups for c in g.cells]
+        self.islands_ = [q for g in self.groups if not any(ln.gap for ln in g.lanes) for q in g.islands_]      # (what lies between a bridge and the road is city)
+        self.per = {}
+        for g in self.groups:
+            assert not set(self.per) & set(g.per)
+            self.per |= g.per
+
+    def far(self, s):
+        return next(g.far for g in self.groups if g.open[:, s].any())
+
+    def on(self, x, z, more=0.0):
+        return any(g.on(x, z, more) for g in self.groups)
+
+    def edge_free(self, q):
+        return all(g.edge_free(q) for g in self.groups)
+
+    def borders(self):
+        return [b for g in self.groups for b in g.borders()]
+
+    def points(self, ground=False):
+        return [p for g in self.groups for p in g.points(ground)]
+
+    def text(self, count_before):
+        return [t for g in self.groups for t in g.text(count_before)]
 
 
 def order(q, more=None):

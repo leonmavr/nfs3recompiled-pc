@@ -50,14 +50,20 @@
  *                                                             a thing of wood: a car that drives into its box goes on with
  *                                                             `keep` of its speed, and it falls to pieces (<name>_fall)
  *     glow <name> <x> <y> <z> <yaw> <scale> <far> <fog>       light alone (windows lit, what they throw about them), from
- *                                                             dusk to dawn; the hour does not dim it
+ *                                                             dusk to dawn; the hour does not dim it ("burn": by day too)
  *                                                             Either may have two more: <clip> <start>, how it moves:
  *                                                             assets/objects/<clip>.move, keyframes in its own places ("seconds
  *                                                             <n>", then a line each: where its x, its y and its z go, and how far
  *                                                             it is moved), over and over, from `start` (0 to 1) of it on
  *     clock <name> <x> <y> <z> <yaw> <scale> <far> <fog>      a clock's hands, an object of twelve frames: each hour's, from 12
  *                                                             on; the race's hour is shown (Raceway #5's tower)
- *     torch <x> <y> <z> <size>                                a flame (native_particles.cpp)
+ *     torch <x> <y> <z> <size> [every]                        a flame (native_particles.cpp); with `every`, a burst of fire about so many
+ *                                                             seconds apart, and nothing between (a factory's chimney)
+ *
+ * occluders.bin beside it: walls and ground that hide what is behind them, quads of 12 floats (ThrashRenderer::setOccluders).
+ *
+ *     air <metres> <most> <metres wet> <most wet>             the track's own fog, for the game's: how far off it has taken
+ *                                                             all but 1/e of the most it ever takes, dry and in the rain (trackAir)
  *     mist <x> <z> <long> <wide> <yaw> <y> <thick> <thin>     a valley's mist (ThrashRenderer::setMists)
  */
 namespace nfs3hp
@@ -66,7 +72,7 @@ namespace nfs3hp
 void throwHayBurst(const float at[3], const float velocity[3]);   // native_particles.cpp
 void crashSoftJolt(win32::WinApplication* app, x86::reg32 car, float speed, float side);   // native_crash.cpp
 void throwShards(const float at[3], const float velocity[3], float wide, float high, bool board);   // native_particles.cpp
-void worldTorches(const float (*torches)[4], int count);   // the same
+void worldTorches(const float (*torches)[5], int count);   // the same
 void timberSound(float strength);   // native_mixer.cpp
 bool worldFlipped(win32::WinApplication* app);   // native_ground.cpp
 
@@ -195,6 +201,7 @@ struct Prop
     float halfX, halfZ, high, keep;
     double hitAt;   // seconds; under 0: it stands
     bool glow = false;
+    bool burns = false;   // a glow that is on by day too
     bool clock = false;   // a clock's hands: its frames are the hours
     float c = 1.0f, s = 0.0f;   // its yaw's
     int clip = -1;              // how it moves (s_clips), and from where in it
@@ -209,9 +216,12 @@ struct Clip
 };
 std::vector<Clip> s_clips;
 std::string s_propFolder;
+std::vector<float> s_occluders;             // occluders.bin: quads of the world, four corners each
+int s_occludersGiven = 0;                   // to the renderer: 0 not yet, else which way round the world was (1, -1)
 std::vector<Prop> s_props;
-std::vector<std::array<float, 4>> s_torches;
+std::vector<std::array<float, 5>> s_torches;
 std::vector<std::array<float, 8>> s_mists;
+float s_air[4] = {};                        // props.txt's air; 0 metres: the game's fog
 float s_made[3] = {};
 double s_propSeconds = 0.0;
 constexpr float kFallSeconds = 2.6f, kStandsAfter = 40.0f, kStandsAway = 260.0f;   // a wreck is whole again once nobody is near
@@ -265,9 +275,21 @@ std::array<float, 12> clipAt(const Clip& clip, double seconds, float start)
 void readProps(const std::string& folder)
 {
     s_propFolder = folder;
+    s_occluders.clear();
+    s_occludersGiven = 0;
+    {
+        std::size_t size = 0;
+        if (void* data = SDL_LoadFile((win32::File::dataDirectory() + folder + "/occluders.bin").c_str(), &size))
+        {
+            s_occluders.resize(size / 48 * 12);
+            std::memcpy(s_occluders.data(), data, s_occluders.size() * sizeof(float));
+            SDL_free(data);
+        }
+    }
     s_props.clear();
     s_torches.clear();
     s_mists.clear();
+    std::fill(std::begin(s_air), std::end(s_air), 0.0f);
     std::fill(std::begin(s_made), std::end(s_made), 0.0f);
     std::size_t length = 0;
     char* const text = static_cast<char*>(SDL_LoadFile((win32::File::dataDirectory() + folder + "/props.txt").c_str(), &length));
@@ -292,16 +314,18 @@ void readProps(const std::string& folder)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0 });
             s_props.back().clock = kind == "clock";
         }
-        else if (kind == "glow" && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
-            s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0, true });
+        else if ((kind == "glow" || kind == "burn") && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6]) == 8)
+            s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], n[5], n[6], false, 0, 0, 0, 1, -1.0, true, kind == "burn" });
         else if (kind == "break"
                  && SDL_sscanf(rest, "%47s %f %f %f %f %f %f %f %f %f", name, &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7], &n[8]) == 10)
             s_props.push_back({ name, { n[0], n[1], n[2] }, n[3], n[4], 480.0f, 1.0f, true, n[5], n[6], n[7], n[8], -1.0 });
-        else if (kind == "torch" && SDL_sscanf(rest, "%f %f %f %f", &n[0], &n[1], &n[2], &n[3]) == 4)
-            s_torches.push_back({ n[0], n[1], n[2], n[3] });
+        else if (kind == "torch" && SDL_sscanf(rest, "%f %f %f %f %f", &n[0], &n[1], &n[2], &n[3], &n[4]) >= 4)
+            s_torches.push_back({ n[0], n[1], n[2], n[3], n[4] });
         else if (kind == "mist"
                  && SDL_sscanf(rest, "%f %f %f %f %f %f %f %f", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &n[6], &n[7]) == 8)
             s_mists.push_back({ n[0], n[1], n[2], n[3], n[4] * 3.14159265f / 180.0f, n[5], n[6], n[7] });
+        else if (kind == "air" && SDL_sscanf(rest, "%f %f %f %f", &n[0], &n[1], &n[2], &n[3]) == 4)
+            std::copy(n, n + 4, s_air);
         else if (kind == "made" && SDL_sscanf(rest, "%f %f %f", &n[0], &n[1], &n[2]) == 3)
             std::copy(n, n + 3, s_made);
         char clip[64] = {};
@@ -319,6 +343,37 @@ void readProps(const std::string& folder)
     }
     SDL_Log("[OBJECTS] %s/props.txt: %zu things, %zu torches, %zu mists", folder.c_str(), s_props.size(), s_torches.size(), s_mists.size());
 }
+
+}  // namespace
+
+/* The fog of a track that has its own (props.txt's `air`), as the renderer's 64 bytes: how much of what is there the air takes at
+ * each of Glide's distances, metres here.  Even with distance, and never the whole: a city seen from a hill fades, it is not
+ * covered.  The game's closes within a few hundred metres, to hide where its tracks end; an added track's land goes on. */
+bool trackAir(win32::WinApplication* app, x86::reg8 (&table)[64])
+{
+    if (!app || !tracks::importedChosen() || s_propFolder.empty()
+        || s_propFolder != tracks::raceFolder(app->getMemory<x86::reg32>(kTrack)))
+        return false;
+    float air[4];
+    std::copy(s_air, s_air + 4, air);
+    static const char* const other = SDL_getenv("NFS_AIR");     // to try: metres most, metres most wet; 0 the game's
+    if (other && SDL_sscanf(other, "%f %f %f %f", &air[0], &air[1], &air[2], &air[3]) == 2)
+        std::copy(air, air + 2, air + 2);
+    const bool wet = app->getMemory<x86::reg32>(0x6fd4cc) != 0;     // rain or snow
+    const float metres = air[wet ? 2 : 0], most = std::clamp(air[wet ? 3 : 1], 0.0f, 1.0f);
+    if (!(metres > 0.0f))
+        return false;
+    constexpr float kClear = 50.0f;     // m: none this near, where it would not show and the shader is saved it
+    for (int i = 0; i < 64; ++i)
+    {
+        const float w = std::ldexp(1.0f, 3 + (i >> 2)) / float(8 - (i & 3));
+        table[i] = x86::reg8(std::lround(255.0f * most * (1.0f - std::exp(-std::max(w - kClear, 0.0f) / metres))));
+    }
+    return true;
+}
+
+namespace
+{
 
 /* What the hour makes of the road's baked light: its mean now over its mean as made, red, green, blue. */
 void hourLight(win32::WinApplication* app, float light[3])
@@ -414,16 +469,24 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
     s_propSeconds = seconds;
     const bool flipped = !(s_props.empty() && s_torches.empty() && s_mists.empty()) && worldFlipped(app);
     const float way = flipped ? -1.0f : 1.0f;
-    std::vector<std::array<float, 4>> torches = s_torches;
+    if (s_occludersGiven != int(way))
+    {
+        std::vector<float> quads = s_occluders;
+        for (std::size_t i = 0; flipped && i < quads.size(); i += 3)
+            quads[i] = -quads[i];
+        win32::glide2x::occluders(quads.data(), int(quads.size() / 12));
+        s_occludersGiven = int(way);
+    }
+    std::vector<std::array<float, 5>> torches = s_torches;
     std::vector<std::array<float, 8>> mists = s_mists;
-    for (std::array<float, 4>& t : torches)
+    for (std::array<float, 5>& t : torches)
         t[0] *= way;
     for (std::array<float, 8>& m : mists)
     {
         m[0] *= way;
         m[4] *= way;
     }
-    worldTorches(torches.empty() ? nullptr : reinterpret_cast<const float (*)[4]>(torches.data()), int(torches.size()));
+    worldTorches(torches.empty() ? nullptr : reinterpret_cast<const float (*)[5]>(torches.data()), int(torches.size()));
     static const float s_none[1][8] = {};
     win32::glide2x::mists(int(mists.size()), mists.empty() ? s_none : reinterpret_cast<const float (*)[8]>(mists.data()));
     if (s_props.empty())
@@ -438,7 +501,7 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
     out.reserve(s_props.size() + 64);
     for (Prop& p : s_props)
     {
-        if (p.glow && lamps <= 0.0f)
+        if (p.glow && !p.burns && lamps <= 0.0f)
             continue;
         const float at[3] = { p.at[0] * way, p.at[1], p.at[2] };
         // Its own x and z in the world: turned from x towards z by its yaw, and the world's x the other way round if it is.
@@ -482,7 +545,7 @@ void propsOf(win32::WinApplication* app, bool newTick, std::vector<win32::glide2
         {
             o.at[k] = at[k];
             o.up[k] = k == 1 ? 1.0f : 0.0f;
-            o.light[k] = p.glow ? lamps : light[k];
+            o.light[k] = p.burns ? 1.0f : p.glow ? lamps : light[k];
         }
         o.nose[0] = px[0], o.nose[2] = px[1];
         o.across[0] = pz[0], o.across[2] = pz[1];

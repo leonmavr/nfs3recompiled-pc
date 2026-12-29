@@ -218,7 +218,7 @@ const char kSeaFragment[] =
 "uniform sampler2D u_reflection;"
 "uniform sampler2D u_flow;"
 "uniform vec4 u_feet[8];"        /* the waterfalls' feet near by: x, z of the two ends */
-"uniform int u_footCount;"
+"uniform int u_footCount;"       /* -1: nothing stands on the horizon, the haze goes on up into the sky */
 "vec3 horizonAt(vec2 way)"
 "{"
 "    float c = dot(normalize(way + vec2(1e-5)), normalize(u_lightDir.xz + vec2(1e-5)));"
@@ -231,7 +231,12 @@ const char kSeaFragment[] =
 "    vec2 px = (v_ndc * 0.5 + 0.5) * u_frameSize;"
 "    vec3 inView = vec3((px - u_viewProj.zw) / u_viewProj.xy, 1.0);"
 "    vec3 look = normalize(vec3(dot(inView, u_camRow0), dot(inView, u_camRow1), dot(inView, u_camRow2)));"
-"    if (look.y > -1e-4) discard;"
+"    if (look.y > -1e-4) {"
+"        if (u_footCount >= 0 || look.y > 0.3) discard;"
+"        float haze = exp(-max(look.y, 0.0) / 0.055) * smoothstep(0.3, 0.15, look.y) * u_strength;"
+"        o_color = vec4(horizonAt(look.xz) * haze, haze);"
+"        return;"
+"    }"
 "    float t = min((u_eye.y - u_height) / -look.y, kFar);"
 "    vec3 P = u_eye + look * t;"
 "    vec2 at = P.xz;"
@@ -298,8 +303,9 @@ const char kSeaFragment[] =
 "        float foam = smoothstep(out1 * 0.34 + 0.16, out1 * 0.34 + 0.52, bubbles) * smoothstep(2.4, 0.4, out1);"
 "        color = mix(color, u_foam * (0.62 + 0.45 * bubbles), clamp(foam, 0.0, 0.88));"
 "    }"
-/* Far off the air takes it into the horizon. */
-"    color = mix(color, horizonAt(look.xz), 0.75 * smoothstep(250.0, kFar, t));"
+/* Far off the air takes it into the horizon, wholly where it meets the sky: no line between the two. */
+"    float air = 0.75 * smoothstep(250.0, kFar, t);"
+"    color = mix(color, horizonAt(look.xz), mix(1.0, air, smoothstep(0.0, 0.07, -look.y)));"
 "    o_color = vec4(color, 1.0) * u_strength;"
 "}";
 

@@ -97,7 +97,8 @@ Press the backtick (`` ` ``) while driving: the race stops with no pause menu
 and a bar opens at the bottom to type in. Press it again to save and drive on.
 The track, the nearest node, the car's position and orientation (against the
 track's direction, its slope and lean) and the text are added to
-`/tmp/nfs3_feedback.log`; `NFS_FEEDBACK_LOG=/path/to/file` picks another file.
+`nfs3_feedback.log` in this folder; `NFS_FEEDBACK_LOG=/path/to/file` picks
+another file. `tools/feedback_notes.py` lists the notes not dealt with yet.
 `-DNFS_DEBUG_TOOLS=OFF` takes the tools out again.
 
 ### Packing the game data
@@ -137,6 +138,8 @@ it; TECHNICAL.md has the details.
 | `detail_lrgt.py` | The Murcielago R-GT: new paint and wheels, its own body |
 | `detail_scig.py` | The Scighera: side vents cut open and new wheels, its own body |
 | `detail_lgt1.py` | The Elise GT1: a new body from a reference model, fitted to the game's car |
+| `detail_rx7r.py` | The RX-7 Bathurst: a new body from a reference model, lamps under see-through covers |
+| `detail_a90q.py`, `add_a90q.py` | The Audi 90 quattro IMSA GTO: its body from a reference model; the car made of it, with its figures |
 | `make_mac2.py` | Makes the Mustang Mach-2, an added car of our own, from code |
 | `car_report.py` | Report sheets (PNG + CSV) comparing every car |
 
@@ -154,6 +157,7 @@ it; TECHNICAL.md has the details.
 | `make_pines.py`, `make_arch_bridge.py` | Raceway #3's three pines and its bridge's span, models and cards (`model_mesh.py` writes them) |
 | `make_snow_lodges.py` | Glacier Village's houses: CC0 timber-frame houses put under snow with their windows lit (Blender) |
 | `height_map.cpp` | A track's sculpted height map with iso-height lines, from its files (`src/nfs3hp/native_height_map.cpp`, a draft) |
+| `track_map.py` | A track's coloured map from above: land, road, water, houses, node numbers (`track_map.cpp` draws it). `just track-map trk015`; `just track-height trk015` for the height map |
 | `edit_track.py` | A live 3D track editor in the browser for those specs |
 | `port_track.py` | Port a Need for Speed: High Stakes track (`--list`, `--reset` to undo) |
 | `import_track.py` | Add an NFS3 add-on track as a track of its own |

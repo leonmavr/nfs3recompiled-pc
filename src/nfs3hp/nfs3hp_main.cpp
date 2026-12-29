@@ -32,6 +32,7 @@
 #include "native_car_stats.h"
 #include "native_career.h"
 #include "native_vinyl_menu.h"
+#include "native_car_view.h"
 #include <unordered_map>
 #include <vector>
 #ifdef __ANDROID__
@@ -2191,7 +2192,9 @@ void queueMouse(float x, float y, int buttons)
  * a run with no hand on the mouse walks the menus exactly the way a finger does
  * on a phone -- through queueScreenTouch, the same path.  "ms@x,y" taps pixel
  * x,y of the game's picture that many milliseconds after startup, and
- * "ms@key:Name" presses a key by its SDL name.  Steps are separated by ';' and
+ * "ms@key:Name" presses a key by its SDL name.  With the mouse,
+ * "ms@drag:x,y,x2,y2" drags from one place to another and "ms@wheel:x,y,n"
+ * turns the wheel n notches (down for less than 0) over a place.  Steps are separated by ';' and
  * run in order.  Each run is logged as [TOUCHSCRIPT]. */
 struct ScriptStep
 {
@@ -2199,12 +2202,17 @@ struct ScriptStep
     bool        key;
     float       x, y;
     SDL_Keycode code;
+    char        mouse;     // 'd' a drag to x2, y2, 'w' `notches` of the wheel; 0 neither
+    float       x2, y2;
+    int         notches;
 };
 std::vector<ScriptStep> s_script;
 size_t s_scriptNext = 0;
 int s_scriptLift = 0;  // frames until the tap or key in progress lifts
 float s_scriptX = 0, s_scriptY = 0;
 SDL_Keycode s_scriptKey = SDLK_UNKNOWN;  // the key held, if it is a key
+ScriptStep s_scriptMouse = {};           // the drag or wheel in progress, its places in the window's pixels
+int s_scriptMouseFrame = 0;
 
 void loadTouchScript()
 {
@@ -2233,6 +2241,10 @@ void loadTouchScript()
             if (s.code == SDLK_UNKNOWN)
                 continue;
         }
+        else if (SDL_sscanf(what.c_str(), "drag:%f,%f,%f,%f", &s.x, &s.y, &s.x2, &s.y2) == 4)
+            s.mouse = 'd';
+        else if (SDL_sscanf(what.c_str(), "wheel:%f,%f,%d", &s.x, &s.y, &s.notches) == 3)
+            s.mouse = 'w';
         else if (SDL_sscanf(what.c_str(), "%f,%f", &s.x, &s.y) != 2)
             continue;
         s_script.push_back(s);
@@ -2252,6 +2264,39 @@ void pushScriptKey(SDL_Keycode code, bool down)
     SDL_PushEvent(&event);
 }
 
+/* A frame of the drag or the wheel in progress: the pointer there, a few frames
+ * for the menu to see it, then the button held along the way, or a notch every
+ * fourth frame. */
+void scriptMouseFrame()
+{
+    constexpr int kSettle = 6, kDragFrames = 40, kNotchFrames = 4;
+    const ScriptStep& s = s_scriptMouse;
+    const int frame = s_scriptMouseFrame++ - kSettle;
+    if (s.mouse == 'd')
+    {
+        const float t = SDL_clamp(float(frame) / float(kDragFrames), 0.0f, 1.0f);
+        const bool held = frame >= 0 && frame <= kDragFrames;
+        queueMouse(s.x + (s.x2 - s.x) * t, s.y + (s.y2 - s.y) * t, held ? 1 : 0);
+        if (frame > kDragFrames)
+            s_scriptMouse.mouse = 0;
+        return;
+    }
+    queueMouse(s.x, s.y, 0);
+    if (frame < 0 || frame % kNotchFrames != 0)
+        return;
+    if (frame / kNotchFrames >= SDL_abs(s.notches))
+    {
+        s_scriptMouse.mouse = 0;
+        return;
+    }
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.timestamp = SDL_GetTicksNS();
+    event.wheel.y = s.notches < 0 ? -1.0f : 1.0f;
+    SDL_PushEvent(&event);
+}
+
 /* A key is held for a few frames like a tap: a race reads its keys once a frame
  * rather than from messages, and a press let go in the same frame never
  * registered there. */
@@ -2264,6 +2309,11 @@ void scriptTick()
         else
             queueScreenTouch(kTouchUp, s_scriptX, s_scriptY);
         s_scriptKey = SDLK_UNKNOWN;
+    }
+    if (s_scriptMouse.mouse != 0)
+    {
+        scriptMouseFrame();
+        return;
     }
     if (s_scriptLift > 0 || s_scriptNext >= s_script.size() || SDL_GetTicks() < s_script[s_scriptNext].at)
         return;
@@ -2281,6 +2331,17 @@ void scriptTick()
         return;
     s_scriptX = float(rectX) + step.x * float(rectW) / float(pictureW);
     s_scriptY = float(rectY) + step.y * float(rectH) / float(pictureH);
+    if (step.mouse != 0)
+    {
+        SDL_Log("[TOUCHSCRIPT] %s at %.0f,%.0f of %dx%d", step.mouse == 'd' ? "drag" : "wheel", step.x, step.y, pictureW, pictureH);
+        s_scriptMouse = step;
+        s_scriptMouse.x = s_scriptX;
+        s_scriptMouse.y = s_scriptY;
+        s_scriptMouse.x2 = float(rectX) + step.x2 * float(rectW) / float(pictureW);
+        s_scriptMouse.y2 = float(rectY) + step.y2 * float(rectH) / float(pictureH);
+        s_scriptMouseFrame = 0;
+        return;
+    }
     SDL_Log("[TOUCHSCRIPT] tap %.0f,%.0f of %dx%d", step.x, step.y, pictureW, pictureH);
     queueScreenTouch(kTouchDown, s_scriptX, s_scriptY);
     s_scriptLift = 3;
@@ -2347,6 +2408,8 @@ bool SDLCALL desktopMouseWatch(void*, SDL_Event* event)
         }
         // A droplist open on a menu scrolls with it (native_droplist.cpp).
         nfs3hp::dropListWheel(event->wheel.y);
+        // Over the car screens' car, the camera (native_car_view.cpp).
+        nfs3hp::carViewWheel(event->wheel.y);
         return true;
     case SDL_EVENT_MOUSE_MOTION:
         if (event->motion.which == SDL_TOUCH_MOUSEID)

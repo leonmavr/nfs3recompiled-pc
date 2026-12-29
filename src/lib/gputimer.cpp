@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr int kFrames = 6;        // frames of queries in flight, read the oldest
-constexpr int kMarks = 24;        // marks a frame, at most
+constexpr int kMarks = 48;        // marks a frame, at most
 constexpr Uint64 kReportNs = SDL_NS_PER_SECOND;
 
 PFNGLGENQUERIESPROC s_genQueries = nullptr;

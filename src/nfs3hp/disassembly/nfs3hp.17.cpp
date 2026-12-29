@@ -5,6 +5,8 @@
 
 namespace nfs3hp
 {
+// Port (tools/apply_car_view.py): defined in native_car_view.cpp.
+void carViewReflection(win32::WinApplication* app, x86::reg32 item, x86::reg32 place, x86::reg32 upright);
 // Port (tools/apply_added_track_map.py): defined in native_track_imports.cpp.
 x86::reg32 trackMapNumber(x86::reg32 track);
 x86::reg32 loadingTrackMap(x86::reg32 track);
@@ -8117,6 +8119,7 @@ L_0x004670ca:
     app->getMemory<float>(cpu.ebp + x86::reg32(46) /* 0x2e */) = float(fpu36);
     }
     // 0046712a  e8e1520300             -call 0x49c410
+    carViewReflection(app, app->getMemory<x86::reg32>(cpu.ebp + 0x7a), cpu.ebp + 0x2a, cpu.ebp - 0x1e); /* port: on the floor (tools/apply_car_view.py) */
     cpu.esp -= 4;
     sub_49c410(app, cpu.sync());
     cpu.reload();

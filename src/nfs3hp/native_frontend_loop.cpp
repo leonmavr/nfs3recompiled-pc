@@ -3,6 +3,7 @@
 #include "native_career.h"
 #include "native_vinyls.h"
 #include "native_vinyl_menu.h"
+#include "native_car_view.h"
 #include <iterator>
 
 /* The menu loop and what it moves through: the screen shown, its items drawn
@@ -1534,7 +1535,10 @@ x86::reg32 menuLoop(Guest& guest, x86::reg32 name, x86::reg32 history)
                     }
                     setSelected(guest, guest.dword(kCurrentMenu),
                                 underMouse == x86::reg32(-1) ? kNoItem : std::int32_t(std::int16_t(underMouse)));
-                    const std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
+                    std::uint16_t key = std::uint16_t(guest.call(kReadKey, fe::args({ 1 })));
+                    // Port: a notch of the wheel over the car screens' car is the camera's, not the rows'.
+                    if ((key == kKeyUp || key == kKeyDown) && fe::carViewWheelKey(guest, guest.dword(kCurrentMenu)))
+                        key = 0;
                     if (key != 0)
                     {
                         bool openedVinyl = false;

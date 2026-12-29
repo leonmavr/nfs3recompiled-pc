@@ -28,7 +28,7 @@
  * bottom; the same key, or Escape, closes it and the race goes on.  Return
  * starts a new line.  Where the car stands goes into the log as the bar opens,
  * what was typed as it closes: NFS_FEEDBACK_LOG, or nfs3_feedback.log in the
- * system's temporary folder (/tmp).
+ * project's folder (the system's temporary one, if that is gone).
  *
  * The race loop (sub_4c4e40) draws a frame only when its clock has ticked, so
  * a bar over a race whose clock stands would never be drawn.  The game's
@@ -258,7 +258,9 @@ std::string logPath()
     if (wanted && *wanted)
         return wanted;
     std::error_code error;
-    const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
+    std::filesystem::path folder = NFS_FEEDBACK_FOLDER;
+    if (!std::filesystem::is_directory(folder, error))
+        folder = std::filesystem::temp_directory_path(error);
     return error ? std::string(kLogFile) : (folder / kLogFile).string();
 }
 

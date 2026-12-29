@@ -40,6 +40,7 @@
     "95gs": {"engine": "Mitsubishi 4G63T 2.0 turbo inline 4", "family": "i4_turbo"},
     "a110": {"engine": "Renault-Gordini 1.6 inline 4", "family": "i4_classic", "set": {"pipe": 1.3, "rasp": 0.5, "intakehz": 820, "body": 185}},
     "a166": {"engine": "Alfa Romeo 3.0 24V 'Busso' V6", "family": "v6", "set": {"ring": 0.52, "rasp": 0.46, "intake": 0.58, "intakehz": 560, "pulse": 56}},
+    "a90q": {"engine": "Audi 2.2 20V turbo inline 5 (90 quattro IMSA GTO)", "family": "i5_turbo", "set": {"pulse": 50, "rough": 0.28, "lope": 0.12, "spread": 1.5, "pipe": 1.3, "ring": 0.55, "muffler": 5600, "rasp": 0.72, "hiss": 0.34, "body": 165, "boom": 0.4, "intake": 0.4, "intakehz": 640, "valves": 0.2, "gears": 0.3, "turbo": 0.6, "turbohz": 5200, "pops": 0.6, "offlevel": 0.62, "thump": 0.5, "crack": 0.5, "dump": 0.75}},
     "adb9": {"engine": "Aston Martin 5.9 V12", "family": "v12_gt", "set": {"muffler": 3000, "rasp": 0.46, "boom": 0.45, "pops": 0.25}},
     "ae86": {"engine": "Toyota 4A-GE 1.6 inline 4", "family": "i4_road", "set": {"pulse": 56, "muffler": 3000, "rasp": 0.42, "intake": 0.62, "intakehz": 780, "valves": 0.26, "body": 170}},
     "al8c": {"engine": "Alfa Romeo 4.7 V8, cross-plane", "family": "v8_modern", "set": {"muffler": 3500, "rasp": 0.6, "ring": 0.52, "pulse": 56, "pops": 0.45, "intake": 0.45, "intakehz": 480}},

@@ -946,6 +946,11 @@ if __name__ == '__main__':
     from tools.apply_droplist import apply as apply_droplist
     apply_droplist(Path(__file__).resolve().parent)
 
+    # The car screens' camera: the car's reflection where the floor has it at
+    # any height, native_car_view.cpp (carViewReflection).
+    from tools.apply_car_view import apply as apply_car_view
+    apply_car_view(Path(__file__).resolve().parent)
+
     # An automatic race (its steps, in the race loop) and the player's
     # collisions off (sub_430c80's top): native_autorace.cpp.
     from tools.apply_autorace import apply as apply_autorace

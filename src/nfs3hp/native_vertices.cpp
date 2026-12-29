@@ -6951,8 +6951,27 @@ bool lightGlow(win32::WinApplication* app, x86::CPU& cpu)
     return true;
 }
 
+/* Port: the headlights' beams in the air (headlightBeamNative), drawn or not
+ * (NFS_HEADLIGHT_BEAMS, off by default).  The game hangs a cone of quads, 6
+ * units long, before each lit lamp whatever the weather: from behind the car
+ * they are two pale solid shapes over the bonnet, not light.  The light on the
+ * road (sub_491bc0) and on what stands by it (noteHeadlight) is not theirs. */
+static bool headlightBeamsOn()
+{
+    static const bool on = [] {
+        const char* value = SDL_getenv("NFS_HEADLIGHT_BEAMS");
+        return value && (SDL_strcasecmp(value, "on") == 0 || SDL_atoi(value) != 0);
+    }();
+    return on;
+}
+
 bool headlightBeam(win32::WinApplication* app, x86::CPU& cpu)
 {
+    if (!originalRunning() && !headlightBeamsOn())
+    {
+        cpu.esp += 4 + 0x28;  // its return address and arguments; nothing drawn
+        return true;
+    }
     if (originalRunning() || !drawingPrecision(cpu) || !polygonNativesOn())
         return false;
     if (targetedCheck() && !win32::glide2x::tracingTriangles())

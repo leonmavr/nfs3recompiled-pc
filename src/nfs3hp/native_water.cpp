@@ -95,6 +95,20 @@ bool seaTrack(win32::WinApplication* app)
     return track == kAtlantica || track == kAquatica;
 }
 
+/* A track's sky is painted at the height of its road (the .hrz's base of the shaded area, a place in the world): from Raceway
+ * #5's hills, 250 m up, the pale of the horizon lay nine degrees under the true one, behind the sea, and the sea met the blue
+ * further up in a hard line.  A track added with a sea of its own has it go up with the eye. */
+float skyLift(win32::WinApplication* app, x86::reg32 view)
+{
+    float level = 0.0f;
+    if (!app || !view || !tracks::importedChosen() || !trackSea(app, level))
+        return 0.0f;
+    float up = 0.0f;
+    for (x86::reg32 k = 0; k < 3; ++k)
+        up -= app->getMemory<float>(view + kViewMove + 4 * k) * app->getMemory<float>(view + kViewMatrix + 4 * (3 + k));
+    return std::max(up, 0.0f);
+}
+
 int streamWakes(win32::WinApplication* app, float out[8][8]);   // native_ground.cpp
 
 void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
@@ -138,6 +152,8 @@ void drawWaterOfView(win32::WinApplication* app, x86::reg32 view)
     copy(light.horizonOpp, pass.horizonOpp);
     if (!added)
         addFeet(kSharedFeet, pass);
+    else
+        pass.footCount = -1;    // no backdrop on its horizon: the sea's haze goes on up into the sky
     if (atlantica)
         addFeet(kAtlanticaFeet, pass);
     win32::glide2x::drawSea(pass);

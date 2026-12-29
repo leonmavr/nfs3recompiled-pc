@@ -20,6 +20,7 @@ from track_model import write_model
 CELL, COARSE = 8.0, 48.0
 ROUND, OUT = 430.0, 2700.0
 CHUNK = 24
+MEET = 22.0                      # m the hill's grass creeps over the city's concrete
 BELOW = .30                      # m the land stays under what is driven on
 QUAY = 5.0                       # the port's level over the sea
 
@@ -44,18 +45,18 @@ class Coast:
         rows = []
         for s in range(rd.n):
             if not rd.on_bridge[s] and not rd.gap[s] and rd.raise_[s] < .05:
-                rows.append((*rd.pos[s], rd.wall[s] + rd.strip_most(s), 7.5))
+                rows.append((rd.pos[s][0], rd.pos[s][1] + rd.sunk[s], rd.pos[s][2], rd.wall[s] + rd.strip_most(s), 7.5))
             if rd.off[s] > 4 and not rd.gap2[s] and not (rd.gap[s] and not rd.dock[s]):
                 p = rd.second(s)
                 rows.append((p[0], p[1] - rd.lift2[s], p[2], rd.wall[s] * rd.slant[s] + 4.0, 1.2 if rd.dock[s] and rd.off[s] > 40 else 7.5))
-        rows += [(x, y, z, w, 7.5) for x, y, z, w in rd.lanes.points()]
+        rows += [(x, y, z, w, 7.5) for x, y, z, w in rd.lanes.points(ground=True)]
         self.on = np.array(rows)
         # ... between two slices as well, for a height that does not go in steps.
         self.tree = cKDTree(self.on[:, [0, 2]])
         self.X, self.Z = np.meshgrid(self.x0 + CELL * np.arange(nx), self.z0 + CELL * np.arange(nz))
         self.cell = CELL
         self.f = self.shore(self.X, self.Z)
-        self.h = self.height(self.X, self.Z, self.f)
+        self.h = self.height(self.X, self.Z, self.shore(self.X, self.Z, False) if rd.holes else self.f)
         self.under(track.land)
 
     def under(self, land):
@@ -64,7 +65,7 @@ class Coast:
         rd, p = self.rd, []
         for s in range(rd.n):
             e = (s + 1) % rd.n
-            if rd.on_bridge[s] or rd.on_bridge[e] or rd.gap[s] or rd.gap[e]:
+            if rd.on_bridge[s] or rd.on_bridge[e] or rd.gap[s] or rd.gap[e] or rd.sunk[s] > .4 and rd.sunk[e] > .4:
                 continue
             lines = []
             if max(rd.raise_[s], rd.raise_[e]) < .05:
@@ -82,6 +83,8 @@ class Coast:
                         q0, q1 = a0 + (a1 - a0) * u, b0 + (b1 - b0) * u
                         p += [q0 + (q1 - q0) * t for t in (0, .33, .67)]
         for cell in rd.lanes.cells:
+            if cell[2] == "void":
+                continue
             q = [np.array([a, y, b]) for a, b, y in cell[3]]
             p += [q[0] * (1 - u - v) + q[1] * u + q[2] * v for u in (0, .33, .67, 1) for v in (0, .33, .67, 1) if u + v <= 1] if len(q) == 3 else \
                  [(q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[3] * (1 - u) + q[2] * u) * v for u in (0, .33, .67, 1) for v in (0, .33, .67, 1)]
@@ -105,7 +108,7 @@ class Coast:
 
     # -- where the water is ------------------------------------------------
 
-    def shore(self, X, Z):
+    def shore(self, X, Z, holes=True):
         """How far on land a place is; under 0 on the water, or in a sunken street."""
         x, z = X.ravel(), Z.ravel()
         f = np.full(x.shape, -1e9)
@@ -117,6 +120,9 @@ class Coast:
         f = np.maximum(f, self.on[i, 3] + self.on[i, 4] - d)           # a quay round every road
         for ring in self.trenches() + self.channels():
             f = np.minimum(f, -inside(x, z, ring))
+        if holes:                                              # the open sewer, and where the road goes down to it
+            for ring, _ in self.rd.holes:
+                f = np.minimum(f, -inside(x, z, ring))
         return f.reshape(X.shape)
 
     def channels(self):
@@ -257,26 +263,50 @@ class Coast:
                 gz, gx = np.gradient(ndimage.gaussian_filter(h, 1.0), cell)
                 steep = ndimage.gaussian_filter((np.hypot(gx, gz) > .42).astype(float), 1.2) > .45
                 wild = np.where(steep & (h > 14) & (self.road_gap(X.ravel(), Z.ravel()).reshape(X.shape) > 26), 1.0, wild)
+                for ring in self.rd.spec.get("extras", {}).get("groves", []):      # under a wood, grass
+                    ring = [self.rd.pixel(*p) for p in ring]
+                    wild = np.where(inside(np.ravel(px), np.ravel(py), ring).reshape(wild.shape) > -.5, 1.0, wild)
             keep = keep[:-1, :-1] & keep[1:, 1:]
+            # The concrete and the grass do not end at a line: a strip of the city's cells is drawn with both (the renderer's
+            # land shader), 1 at the hill and 0 MEET metres off; beside it neither has its steep picture, for both sides to match.
+            grassy = wild[:-1, :-1] > .5
+            near, flat = np.zeros(X.shape), np.ones(X.shape)
+            if name == "land" and grassy.any() and not grassy.all():
+                corner = lambda c: np.pad(c, ((0, 1), (0, 1))) | np.pad(c, ((1, 0), (0, 1))) | np.pad(c, ((0, 1), (1, 0))) | np.pad(c, ((1, 0), (1, 0)))
+                to_hill = ndimage.distance_transform_edt(~corner(grassy)) * cell
+                near = np.clip(1 - to_hill / MEET, 0, 1)
+                to_city = ndimage.distance_transform_edt(~corner(~grassy)) * cell
+                flat = np.where(corner(grassy), smooth(to_city / 8), smooth((to_hill - MEET) / 18))
+            if name == "land":                                 # ... and from a road's grass verge
+                rd = self.rd
+                on = [s for s in range(rd.n) if rd.wild[s] > .5 and not rd.on_bridge[s] and not rd.gap[s] and rd.raise_[s] < .05]
+                if on:
+                    d, i = cKDTree(rd.pos[on][:, [0, 2]]).query(np.stack([X.ravel(), Z.ravel()], 1), distance_upper_bound=90)
+                    wide = np.append([rd.wall[s] + rd.strip_most(s) for s in on], 0.0)
+                    near = np.maximum(near, np.clip(1 - (d - wide[i] - 5).reshape(X.shape) / MEET, 0, 1))
+            meets = ~grassy & (np.maximum.reduce([near[:-1, :-1], near[1:, :-1], near[:-1, 1:], near[1:, 1:]]) > 0)
             for j0 in range(0, keep.shape[0], CHUNK):
                 for i0 in range(0, keep.shape[1], CHUNK):
                     sl = np.s_[j0:j0 + CHUNK + 1, i0:i0 + CHUNK + 1]
-                    here = wild[sl][:-1, :-1]
-                    for kind, part in (("hill", here > .5), ("city", here <= .5)):
+                    here, both = grassy[sl][:CHUNK, :CHUNK], meets[sl][:CHUNK, :CHUNK]
+                    for kind, part in (("hill", here), ("city", ~here & ~both), ("meet", both)):
                         want = part & keep[j0:j0 + CHUNK, i0:i0 + CHUNK]
                         if not want.any() or f[sl].max() <= 0:
                             continue
                         P, t, edges = self.cut(X[sl], Z[sl], h[sl], f[sl], want)
                         if not len(t):
                             continue
-                        self.walls += [(a, b, kind) for a, b in edges]
+                        self.walls += [(a, b, "city" if kind == "meet" else kind) for a, b in edges]
                         used, t = np.unique(t, return_inverse=True)
                         i, j = (P[:, 0] - X[0, 0]) / cell, (P[:, 2] - Z[0, 0]) / cell
                         look = lambda a: ndimage.map_coordinates(a, [j, i], order=1, mode="nearest")
-                        nn = np.stack([look(n[..., 0]), look(n[..., 2])], 1)
+                        nn = np.stack([look(n[..., 0]), look(n[..., 2])], 1) * look(flat)[:, None]
+                        lit = look(shade)
+                        if kind == "meet":                     # under 0: how near the grass is, in the red; green 31 says so
+                            lit = -(np.round(np.clip(look(near), 0, 1) * 31) * 1024 + 31 * 32 + np.clip(lit, 0, 1) / 2)
                         p = P[used]
                         foot = np.round((p.min(0) + p.max(0)) / 24) * 12.0
-                        v = np.concatenate([p - foot, nn[used], look(shade)[used][:, None]], 1)
+                        v = np.concatenate([p - foot, nn[used], lit[used][:, None]], 1)
                         file = f"{name}_{kind}_{len(lines)}"
                         write_model(folder / f"{file}.nfm", v, t.reshape(-1, 3), pictures[kind], land=1)
                         lines.append(f"object {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 {drawn}")

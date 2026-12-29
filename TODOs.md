@@ -298,6 +298,15 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
   reflections from environment.
 
 ### Scenery and world
+- [ ] Raceway #5 near node 938 (9 m left of the road, by the path to the radio
+  tower): turning the car there, a grass texture took the upper half of the
+  screen (Leo's note of 2026-12-27 19:35:30, 23 km/h, car rx7r; postponed by
+  Leo). Not seen again so far: tried at that place in the cockpit and bumper
+  views and both outside views, turned 18 to 36 ways, with the later track and
+  fog, and another car. Not tried: the RX-7 and the build of that evening.
+  - A lead, not proven to be the cause: with the car across the road, its back
+    to the hill, the outside view's mirror shows only blue instead of the
+    grass, as if its eye were under the hill's models.
 - [ ] The scenic backdrops (the mountains, hills and fields round each track)
   are a horizon ring of small pictures (64x64 or 128x128) that turns with the
   camera and never comes nearer: flat, pixelated, a stepped skyline, no
@@ -379,10 +388,10 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 - [ ] Less blocky car models: the Corvette, the Countach, the Diablo SV, the Charger Daytona
   and the Viper GTS-R Concept are done; the Murcielago R-GT has new paint and wheels, its body left as it was;
   the Scighera has open side vents and new wheels, the rest left as it was;
-  the Elise GT1 has a new body from a reference model
+  the Elise GT1 and the RX-7 Bathurst have a new body from a reference model
   (`tools/detail_corv.py`, `tools/detail_cout.py`, `tools/detail_diab.py`, `tools/detail_dcdy.py`,
-  `tools/detail_dvgr.py`, `tools/detail_lrgt.py`, `tools/detail_scig.py`, `tools/detail_lgt1.py`;
-  TECHNICAL.md, "The Corvette in detail" and the seven after it);
+  `tools/detail_dvgr.py`, `tools/detail_lrgt.py`, `tools/detail_scig.py`, `tools/detail_lgt1.py`, `tools/detail_rx7r.py`, `tools/detail_a90q.py`;
+  TECHNICAL.md, "The Corvette in detail" and the eight after it);
   the Corvette is the reference for the rest: smoothing and wheels carry
   over, lamps, slots and letters are measured per car.
 - [ ] Vinyls on a car with an HD texture: their mask and panel shading are still 256.
@@ -424,6 +433,7 @@ low-cost solutions. We want the game to be playable on low-end CPUs too.
 
 ## Tracks and track tools
 - [ ] Raceway #5: models of people on the pavements outside the shops (the figures in the windows are good; asked for later, 2026-12-26).
+- [ ] Raceway #5: a more detailed crane model (asked for later, 2026-12-26).
 - [ ] High Stakes-only tracks (Park, UK, GT1-3): the road loads now, the race
   then faults in the collision code because the `.col` is another place's.
   Found and fixed on 2026-11-18, in this order, with `tools/port_track.py` and a

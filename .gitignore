@@ -79,3 +79,6 @@ build-bench/
 
 # Scratch pictures set aside to be deleted.
 /_to_delete/
+
+# Installers downloaded here.
+/*.deb

@@ -43,6 +43,7 @@ VIEW = (0, 60, 640, 386)          # where the game's own screens have their pict
 MAP = (236, 72, 626, 376)         # and the map in it, as on theirs: to the right
 FINE = 3                          # the map is drawn this many times larger, then made smaller
 FADE = 4                          # pixels, the land's edges'
+WITHIN = 200                      # metres from the road: the land shown, the valleys of props.txt with it
 MARK = b"nfs3-loading"            # at the file's end: made here, so it may be made again
 BACK, SIDE, UP = 14.0, 0.0, 2.2   # metres from the start line's middle: behind it, right of it, over it
 # Tracks whose start line is elsewhere, or not in the road's middle: {name: (back, side, up)}.
@@ -102,19 +103,113 @@ def start_view(folder, name, args, work):
     return Image.open(picture).convert("RGB")
 
 
+def bridges_tunnels(folder, road):
+    """The road's stretches on a bridge and under a roof, [(first node, last)] each: the menu map's rules
+    (raisedOrCovered, src/nfs3hp/native_track_map.cpp)."""
+    n, at = len(road), np.array(road)
+    along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.roll(at, -1, 0) - at, axis=1))])
+    apart = np.abs(along[:n, None] - along[None, :n])
+    apart = np.minimum(apart, along[n] - apart)
+    flat = np.hypot(at[:, None, 0] - at[None, :, 0], at[:, None, 2] - at[None, :, 2])
+    bridge = ((at[:, None, 1] - at[None, :, 1] >= 4) & (flat <= 11) & (apart > 120)).any(1)
+    lines = [line.split() for f in ("props.txt", "buildings.txt") if (folder / f).exists()
+             for line in (folder / f).read_text().splitlines()]
+    for w in lines:
+        if len(w) > 4 and w[0] == "object" and "bridge" in w[1]:
+            x, y, z = map(float, w[2:5])
+            bridge |= (np.hypot(at[:, 0] - x, at[:, 2] - z) < 30) & (at[:, 1] > y + 4)
+    tunnel = np.zeros(n, bool)
+    ceilings = (folder / "simhts.dat").read_bytes() if (folder / "simhts.dat").exists() else b""
+    if len(ceilings) >= 4 * n:
+        tunnel |= np.frombuffer(ceilings, "<f4", n) < 9
+    for w in lines:
+        if len(w) == 3 and w[0] == "covered":
+            tunnel[int(w[1]):int(w[2]) + 1] = True
+
+    def runs(on):
+        if on.all() or not on.any():
+            return []
+        off = int(np.argmin(on))                  # begun where there is none: a stretch may go over node 0
+        edge = np.flatnonzero(np.diff(np.concatenate([[0], np.roll(on, -off).astype(int), [0]])))
+        return [(int(a) + off, int(b) - 1 + off) for a, b in edge.reshape(-1, 2)]
+
+    return runs(bridge & ~tunnel), runs(tunnel)
+
+
+def draw_marks(size, place, road, bridges, tunnels):
+    """Over the land: bridges yellow decks on their piers, tunnels a round roof with the road dashed under it."""
+    layer = Image.new("RGBA", size)
+    pen = ImageDraw.Draw(layer)
+
+    def points(first, last):
+        line = [place(road[k % len(road)]) for k in range(first, last + 1)]
+        middle, least = np.mean(line, 0), 7 * FINE
+        length = sum(math.dist(a, b) for a, b in zip(line, line[1:]))
+        if length < least:                        # too short to be seen: drawn longer
+            way = np.subtract(line[-1], line[0]) / max(math.dist(line[0], line[-1]), 1e-3)
+            line = [tuple(middle - way * least / 2), tuple(middle + way * least / 2)]
+        return line
+
+    def across(line, k):
+        a, b = line[max(k - 2, 0)], line[min(k + 2, len(line) - 1)]
+        length = max(math.dist(a, b), 1e-3)
+        return -(b[1] - a[1]) / length, (b[0] - a[0]) / length
+
+    def band(line, half, colour, move=0.0):
+        """A strip along the line with square ends, `move` pixels to the light's side (the upper left)."""
+        sides = [(x + move * -0.7, y + move * -0.7, *across(line, k)) for k, (x, y) in enumerate(line)]
+        pen.polygon([(x + u * half, y + v * half) for x, y, u, v in sides]
+                    + [(x - u * half, y - v * half) for x, y, u, v in reversed(sides)], colour)
+
+    def every(line, step):
+        gone, due = 0.0, step / 2
+        for k in range(1, len(line)):
+            gone += math.dist(line[k - 1], line[k])
+            if gone >= due:
+                due += step
+                yield k
+
+    for first, last in bridges:
+        line = points(first, last)
+        for k in every(line, 4.5 * FINE):
+            (x, y), (u, v) = line[k], across(line, k)
+            reach = 5.2 * FINE
+            pen.line([(x - u * reach, y - v * reach), (x + u * reach, y + v * reach)], (20, 22, 26, 255), round(1.6 * FINE))
+        band(line, 4.0 * FINE, (20, 22, 26, 255))
+        band(line, 3.3 * FINE, (255, 205, 60, 255))
+        band(line, 1.7 * FINE, (255, 90, 31, 255))
+    for first, last in tunnels:
+        line = points(first, last)
+        band(line, 5.0 * FINE, (20, 22, 26, 255))
+        for k in range(12):                       # round: lighter towards the light
+            t = k / 11
+            band(line, (4.3 - 3.4 * t) * FINE, (*(int(92 + 128 * t),) * 3, 255), 1.3 * FINE * t)
+        dash = list(every(line, 1.4 * FINE))
+        for a, b in zip(dash[::2], dash[1::2]):
+            band(line[a:b + 1], 0.75 * FINE, (255, 90, 31, 255))
+        for k in (0, len(line) - 1):              # its mouths
+            (x, y), (u, v) = line[k], across(line, k)
+            pen.line([(x - u * 5 * FINE, y - v * 5 * FINE), (x + u * 5 * FINE, y + v * 5 * FINE)], (20, 22, 26, 255), round(1.7 * FINE))
+    return layer
+
+
 def height_map(folder, work):
-    """The land and the road, RGBA, as large as it fits in MAP."""
+    """The land, the road, its bridges and tunnels, RGBA, as large as it fits in MAP."""
     tool = work.parent / "height_map"
     if not tool.exists():
         subprocess.run([os.environ.get("CXX", "g++"), "-O2", "-std=c++20", f"-I{ROOT / 'src/nfs3hp'}",
                         str(ROOT / "tools/height_map.cpp"), str(ROOT / "src/nfs3hp/native_height_map.cpp"),
                         "-o", str(tool)], check=True)
     stem = next(folder.glob("tr0?.frd")).with_suffix("")
-    bmp = work / "map.bmp"
+    bmp, world = work / "map.bmp", None
+
+    lands = ["--props", str(folder / "props.txt"), str(ROOT / "assets/objects")] if (folder / "props.txt").exists() else []
 
     def draw(width):
-        subprocess.run([str(tool), str(stem), str(bmp), str(width), "--clear", "--road", str(3 * FINE),
-                        "--step", "20"], check=True, stdout=subprocess.DEVNULL)
+        nonlocal world
+        said = subprocess.run([str(tool), str(stem), str(bmp), str(width), "--clear", "--road", str(3 * FINE),
+                               "--step", "20", "--within", str(WITHIN), *lands], check=True, stdout=subprocess.PIPE, text=True)
+        world = [float(v) for v in said.stdout.split()[-3:]]      # its top left's x and z, metres a pixel
         raw = bmp.read_bytes()
         w, h = struct.unpack_from("<2i", raw, 18)
         return Image.frombytes("RGBA", (w, abs(h)), raw[54:], "raw", "BGRA")
@@ -124,8 +219,15 @@ def height_map(folder, work):
     box = picture.getbbox()
     scale = min(room[0] / (box[2] - box[0]), room[1] / (box[3] - box[1]))
     picture = draw(int(room[0] * scale))
-    picture = picture.crop(picture.getbbox())
-    return fade(picture.resize((max(1, picture.width // FINE), max(1, picture.height // FINE)), Image.LANCZOS))
+    box = picture.getbbox()
+    picture = picture.crop(box)
+    road = road_nodes(stem.with_suffix(".col"))
+    marks = draw_marks(picture.size, lambda p: ((p[0] - world[0]) / world[2] - box[0], (world[1] - p[2]) / world[2] - box[1]),
+                       road, *bridges_tunnels(folder, road))
+    small = max(1, picture.width // FINE), max(1, picture.height // FINE)
+    relief = fade(picture.resize(small, Image.LANCZOS))
+    relief.alpha_composite(marks.resize(small, Image.LANCZOS))
+    return relief
 
 
 def fade(relief):

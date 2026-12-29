@@ -527,12 +527,16 @@ bool autoRaceNow(win32::WinApplication* app, bool afterRace)
  * NFS_AUTORACE_THROTTLE -- and the race ends once the opponents are done or
  * the time limit runs out. */
 void careerRaceStep(win32::WinApplication* app, x86::CPU& cpu);   // native_career_race.cpp
+void aiRescueStep(win32::WinApplication* app, x86::CPU& cpu);     // native_ai.cpp
 void carLampNames(win32::WinApplication* app);                    // native_vertices.cpp
 
 void autoRaceStep(win32::WinApplication* app, x86::CPU& cpu)
 {
     carLampNames(app);
     careerRaceStep(app, cpu);
+    if (cpu.terminate)
+        return;
+    aiRescueStep(app, cpu);
     if (cpu.terminate)
         return;
     AutoRace& a = autoRace();

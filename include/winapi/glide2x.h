@@ -140,6 +140,8 @@ void waterWakes(int count, const float (*wakes)[8]);
 /* Port: a track's valleys of mist (props.txt, native_world_objects.cpp), 4 at most: x, z of its middle, half its length
  * and width, the way it lies (radians), its ground's height, how thick (a metre there), metres it thins by e over upwards. */
 void mists(int count, const float (*mists)[8]);
+/* What hides a track's things (ThrashRenderer::setOccluders). */
+void occluders(const float* quads, int count);
 
 /* The 3D trees' camera (ThrashRenderer::setModelCameraSource): a function the
  * renderer calls at the first tree card of each view, which reads that view's

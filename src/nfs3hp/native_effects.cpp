@@ -266,6 +266,12 @@ bool groundEdge(win32::WinApplication* app, x86::reg32 car, const float at[3], f
 bool wallContact(win32::WinApplication* app, x86::CPU& cpu)
 {
     const x86::reg32 car = cpu.eax;
+    if (car && SDL_getenv("NFS_WALL_TRACE") && car == app->getMemory<x86::reg32>(0x5efa48))
+    {
+        const auto g = [&](x86::reg32 a) { return double(app->getMemory<float>(a)); };
+        SDL_Log("[TOUCH] from %x wall %d corner %.2f %.2f %.2f normal %.2f %.2f %.2f point %.2f %.2f %.2f v %.1f %.1f %.1f", unsigned(app->getMemory<x86::reg32>(cpu.esp)), int(car == s_wallCar),
+                g(cpu.edx), g(cpu.edx + 4), g(cpu.edx + 8), g(cpu.ebx), g(cpu.ebx + 4), g(cpu.ebx + 8), g(cpu.ecx), g(cpu.ecx + 4), g(cpu.ecx + 8), g(car + kCarVelocity), g(car + kCarVelocity + 4), g(car + kCarVelocity + 8));
+    }
     if (!car || car != s_wallCar)
         return false;
     auto f = [&](x86::reg32 a) { return float(app->getMemory<float>(a)); };

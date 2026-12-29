@@ -90,7 +90,7 @@ bool pack(Job& job, bool force)
     const std::filesystem::path part = to.string() + ".part";
     {
         std::ofstream out(part, std::ios::binary);
-        const std::uint32_t wide = std::uint32_t(side);
+        const std::uint32_t wide = std::uint32_t(side) | (modelpicture::opaque(whole) ? modelpicture::kOpaque : 0u);
         out.write(modelpicture::kMagic, 4);
         out.write(reinterpret_cast<const char*>(&wide), 4);
         out.write(reinterpret_cast<const char*>(&hash), 8);

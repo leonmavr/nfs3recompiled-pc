@@ -5,6 +5,7 @@
 #include <lib/glthread.h>
 #include <lib/modelfin.h>
 #include "modelpicture.h"
+#include "modelview.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -74,6 +75,10 @@ constexpr double kNearestZ = 1.0;         // m: nearer is clipped (1/w past 1 ha
 constexpr double kDepthSlack = 16.0;      // Glide's depth (of 65536): a card's corner off the formula by more
 constexpr unsigned kDepthTrial = 300;     // corners held to the formula before it is given up for the cards' own
 constexpr float kNearPixels = 110.0f;     // a tree this tall on the screen gets its near-only triangles
+constexpr float kThinPixels = 60.0f, kFaintPixels = 24.0f;     // ... and under these a model is drawn from fewer (modelview.h)
+constexpr float kThinShare = 0.32f, kFaintShare = 0.12f;       // of a tree's leaves
+constexpr std::size_t kSolidLeast = 1500;                      // triangles a solid model has at least to be thinned
+constexpr double kSeenPixels = 0.8;                            // a model's reach on the screen: under this it is not drawn
 using modelpicture::kAlphaRef;            // the leaves cut out where their alpha is below
 constexpr double kRowFront = 0.45;        // a kept card's rows this far out in front of it (of the patch's half length)
 constexpr double kTreeFar = 460.0;        // m: individual 3D tree cards farther than this fall back to 2D
@@ -128,6 +133,10 @@ struct ModelMesh
     std::string pictures[2];
     bool gpuUploaded = false;
     bool hasNearLod = false;
+    int thinCount[2] = {};         // triangles of them
+    bool thinned = false;          // has the meshes for kThinPixels and under
+    bool cutout = false;           // its picture is not opaque all over
+    float low[3] = {}, high[3] = {};   // its box, in its own places
     int farTriangleCount = 0;
 };
 }  // namespace
@@ -171,6 +180,9 @@ struct ThrashRenderer::ModelSet
     std::unordered_map<std::string, int> byName; // the world's objects' models (objects.txt)
     std::vector<WorldObject> objects;            // this frame's (setWorldObjects)
     std::vector<int> objectModel;                // each one's model, -1 not known (yet)
+    modelview::Occluders occluders;              // what hides them (setOccluders)
+    unsigned tracedHidden = 0, tracedSmall = 0;
+    Uint64 tracedCull[2] = {};                   // ns: what hides drawn, the things gone through
     /* A track's own models, read away from the game's thread once they are asked for by name (readTrackModels). */
     std::unordered_set<std::string> asked;
     std::future<std::vector<std::pair<std::string, ModelMesh>>> reading;
@@ -348,6 +360,7 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPacked(const std::s
     std::uint32_t wide = 0;
     std::uint64_t hash = 0;
     std::memcpy(&wide, bytes + 4, 4);
+    wide &= ~modelpicture::kOpaque;
     std::memcpy(&hash, bytes + 8, 8);
     const File own(path);
     if (!own.data || modelpicture::fileHash(own.data, own.size) != hash || wide < 4 || wide > std::uint32_t(kMostSide) || (wide & (wide - 1)) != 0)
@@ -364,6 +377,20 @@ std::shared_ptr<std::vector<std::vector<unsigned char>>> readPacked(const std::s
     }
     side = int(wide);
     return levels;
+}
+
+/* Whether nothing of a picture just read is seen through. */
+bool pictureOpaque(const std::string& path, const std::vector<std::vector<unsigned char>>& levels, int side)
+{
+    if (levels[0].size() == std::size_t(side) * std::size_t(side) * 4)
+        return modelpicture::opaque(levels[0]);
+    std::uint32_t head[2] = {};
+    if (SDL_IOStream* file = SDL_IOFromFile((path.substr(0, path.size() - 4) + ".bc7").c_str(), "rb"))
+    {
+        SDL_ReadIO(file, head, sizeof head);
+        SDL_CloseIO(file);
+    }
+    return (head[1] & modelpicture::kOpaque) != 0;
 }
 
 /* The picture with its smaller levels (modelpicture.h): RGBA, or packed as it is on the graphics card -- a byte a pixel then,
@@ -444,6 +471,16 @@ bool readModelFile(const std::string& path, ModelMesh& model)
     for (std::uint32_t index : model.triangles)
         if (index >= corners)
             return false;
+    std::fill(std::begin(model.low), std::end(model.low), 1e9f);
+    std::fill(std::begin(model.high), std::end(model.high), -1e9f);
+    for (std::size_t v = 0; v < corners; ++v)
+        for (std::size_t k = 0; k < 3; ++k)
+        {
+            model.low[k] = std::min(model.low[k], model.vertices[v * 6 + k]);
+            model.high[k] = std::max(model.high[k], model.vertices[v * 6 + k]);
+        }
+    model.thinned = !model.land && !model.glow && (std::any_of(model.lod.begin(), model.lod.end(), [](std::uint8_t n) { return n != 0; }) || triangles >= kSolidLeast)
+                    && frames == 0 && model.tall > 0.1;
     for (std::uint8_t isNear : model.lod)
         isNear ? void(model.hasNearLod = true) : void(++model.farTriangleCount);
     return corners > 0 && triangles > 0;
@@ -490,6 +527,7 @@ void ThrashRenderer::readTrackModels()
         std::vector<std::pair<std::string, ModelMesh>> found, out;
         std::map<std::string, std::future<Picture>> asked;      /* each picture once, all of them at the same time */
         std::map<std::string, Picture> pictures;
+        std::map<std::string, bool> solid;
         std::size_t triangles = 0;
         for (const std::string& name : names)
         {
@@ -515,7 +553,11 @@ void ThrashRenderer::readTrackModels()
             found.emplace_back(name, std::move(model));
         }
         for (auto& [picture, read] : asked)
+        {
             pictures[picture] = read.get();
+            if (const Picture& p = pictures[picture]; p.first)
+                solid[picture] = pictureOpaque(picture, *p.first, p.second);
+        }
         for (auto& [name, model] : found)
         {
             std::tie(model.levels, model.side) = pictures[model.pictures[0]];
@@ -526,6 +568,7 @@ void ThrashRenderer::readTrackModels()
                 SDL_Log("[MODEL] %s has no picture: left out", name.c_str());
                 continue;
             }
+            model.cutout = !solid[model.pictures[0]];
             triangles += model.lod.size();
             out.emplace_back(name, std::move(model));
         }
@@ -681,6 +724,13 @@ void ThrashRenderer::setModelView(const float matrix[9], const float move[3], fl
         ++set.tracedViews;
 }
 
+void ThrashRenderer::setOccluders(const float* quads, int count)
+{
+    if (!m_models)
+        modelFor(std::string());
+    m_models->occluders.set(quads, std::size_t(std::max(0, count)));
+}
+
 void ThrashRenderer::setModelCameraSource(ModelCameraSource source)
 {
     s_cameraSource = source;
@@ -730,6 +780,11 @@ void ThrashRenderer::modelFrameDone()
                     double(set.tracedViews) / set.tracedFrames, double(set.tracedCards) / set.tracedFrames,
                     double(set.tracedBlind) / set.tracedFrames, set.trees.known(),
                     set.depthFromCards ? "the cards'" : "the view's", set.depthMissed, set.depthChecked);
+            SDL_Log("[MODEL] a frame: %.0f things hidden by others, %.0f too small to be seen; %.2f ms to draw what hides, %.2f for all the things",
+                    double(set.tracedHidden) / set.tracedFrames, double(set.tracedSmall) / set.tracedFrames,
+                    double(set.tracedCull[0]) * 1e-6 / set.tracedFrames, double(set.tracedCull[1]) * 1e-6 / set.tracedFrames);
+            set.tracedCull[0] = set.tracedCull[1] = 0;
+            set.tracedHidden = set.tracedSmall = 0;
             set.tracedTrees = set.tracedTriangles = set.tracedFrames = 0;
             set.tracedViews = set.tracedCards = set.tracedBlind = 0;
             set.tracedNs = now;
@@ -1223,6 +1278,19 @@ void ThrashRenderer::drawWorldExtras()
         }
         ++it;
     }
+    /* What of the screen the view has: its clip rectangle (the mirror's middle is the screen's, its picture a small piece of it). */
+    modelview::View view{};
+    std::copy(std::begin(set.matrix), std::end(set.matrix), view.matrix);
+    std::copy(std::begin(set.move), std::end(set.move), view.move);
+    view.scaleX = set.scaleX, view.scaleY = set.scaleY, view.centreX = set.centreX, view.centreY = set.centreY;
+    const bool clipped = m_clipMaxX > m_clipMinX && m_clipMaxY > m_clipMinY;
+    view.left = clipped ? double(m_clipMinX) : 0.0, view.top = clipped ? double(m_clipMinY) : 0.0;
+    view.right = clipped ? double(m_clipMaxX) : 2.0 * set.centreX, view.bottom = clipped ? double(m_clipMaxY) : 2.0 * set.centreY;
+    static const bool s_cull = settingOn("NFS_MODELS_CULL");
+    const Uint64 cullBegan = set.trace ? SDL_GetTicksNS() : 0;
+    if (s_cull)
+        set.occluders.begin(view);
+    const Uint64 cullDrawn = set.trace ? SDL_GetTicksNS() : 0;
     for (std::size_t i = 0; i < set.objects.size(); ++i)
     {
         const WorldObject& o = set.objects[i];
@@ -1239,15 +1307,28 @@ void ThrashRenderer::drawWorldExtras()
         if (o.own)
         {
             const double reach = m.radius * double(o.scale);
-            const double wide = std::fabs(set.centreX / set.scaleX), side = std::sqrt(1.0 + wide * wide);
-            if (foot[2] < -reach || foot[2] - reach > double(o.far) || std::fabs(foot[0]) > wide * std::max(0.0, foot[2]) + reach * side)
+            if (foot[2] < -reach || foot[2] - reach > double(o.far) || view.outside(foot, reach))
                 continue;
+            if (s_cull && foot[2] > reach && reach * std::fabs(set.scaleY) < kSeenPixels * foot[2])
+            {
+                ++set.tracedSmall;
+                continue;
+            }
+            /* The last of its way it grows out of the ground: no fog hides where it begins (props.txt's air). */
+            constexpr double kGrowFrom = 600.0, kGrowTo = 1200.0, kGrowOver = 0.18;
+            const double grown = o.far < kGrowFrom || o.far > kGrowTo ? 1.0
+                               : std::clamp((double(o.far) - foot[2]) / (kGrowOver * double(o.far)), 0.05, 1.0);
             double axes[3][3];
             const float* const from[3] = { o.nose, o.up, o.across };
             for (int a = 0; a < 3; ++a)
             {
-                const double w[3] = { double(from[a][0] * o.scale), double(from[a][1] * o.scale), double(from[a][2] * o.scale) };
+                const double w[3] = { double(from[a][0] * o.scale) * grown, double(from[a][1] * o.scale) * grown, double(from[a][2] * o.scale) * grown };
                 intoView(set.matrix, set.move, w, axes[a], false);
+            }
+            if (s_cull && set.occluders.hidden(m.low, m.high, foot, axes[0], axes[1], axes[2]))
+            {
+                ++set.tracedHidden;
+                continue;
             }
             const float* positions = nullptr;
             if (!m.frames.empty() && o.phase < -1.0f)
@@ -1263,7 +1344,7 @@ void ThrashRenderer::drawWorldExtras()
             x86::reg32 light = 0;
             for (int k = 0; k < 3; ++k)
                 light |= x86::reg32(std::clamp(o.light[k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k);
-            drawModelBasis(model, foot, axes[0], axes[1], axes[2], m.tall * double(o.scale), light, positions, o.fogMost);
+            drawModelBasis(model, foot, axes[0], axes[1], axes[2], m.tall * double(o.scale) * grown, light, positions, o.fogMost);
             continue;
         }
         if (foot[2] < -10.0 || foot[2] > kObjectFar)
@@ -1311,6 +1392,11 @@ void ThrashRenderer::drawWorldExtras()
         }
         // The mesh is made in metres (x, z over its reach, y over its height): 1.5 and 1.6 at scale 1 (objects.txt).
         drawModel(model, foot, up, right, 1.5 * o.scale, 1.6 * o.scale, 0xffffffu, positions);
+    }
+    if (set.trace)
+    {
+        set.tracedCull[0] += cullDrawn - cullBegan;
+        set.tracedCull[1] += SDL_GetTicksNS() - cullDrawn;
     }
 }
 
@@ -1386,7 +1472,25 @@ void ThrashRenderer::ensureModelGpuMesh(int model)
             indices->push_back(m.triangles[k * 3 + 2]);
         }
     const int totalIndices = int(indices->size());
-    glthread::post(m_renderer, [this, model, verts, indices, farIndices, totalIndices]() {
+    // The thinner meshes after them.
+    int thin[3] = { totalIndices, totalIndices, totalIndices };
+    if (m.thinned)
+    {
+        const std::vector<std::uint32_t> far(indices->begin(), indices->begin() + farIndices);
+        std::vector<std::uint32_t> more;
+        for (int k = 0; k < 2; ++k)
+        {
+            if (m.hasNearLod)
+                modelview::thinTree(*verts, far, float(m.tall), k ? kFaintShare : kThinShare, more);
+            else
+                modelview::thinSolid(*verts, far, float(m.tall) / ((k ? kFaintPixels : kThinPixels) * 1.25f), more);
+            thin[k + 1] = totalIndices + int(more.size());
+            m.thinCount[k] = (thin[k + 1] - thin[k]) / 3;
+        }
+        indices->insert(indices->end(), more.begin(), more.end());
+    }
+    const std::array<int, 3> ends{ thin[0], thin[1], thin[2] };
+    glthread::post(m_renderer, [this, model, verts, indices, farIndices, totalIndices, ends]() {
         if (std::size_t(model) >= m_glModelMeshes.size())
             m_glModelMeshes.resize(std::size_t(model) + 1);
         GpuModelMesh& mesh = m_glModelMeshes[std::size_t(model)];
@@ -1403,6 +1507,7 @@ void ThrashRenderer::ensureModelGpuMesh(int model)
                      GL_STATIC_DRAW);
         mesh.farIndices = farIndices;
         mesh.totalIndices = totalIndices;
+        std::copy(ends.begin(), ends.end(), mesh.thinEnds);
     });
 }
 
@@ -1437,7 +1542,8 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
     // How tall it stands on the screen, for its near-only triangles.
     const double middle = std::max(kNearestZ, foot[2] + 0.5 * Y[2]);
     // The mirror's view (the frame's second) a small picture: its trees always the far ones.
-    const bool near = set.view <= 1 && float(screenHeight * std::fabs(set.scaleY) / middle) >= kNearPixels;
+    const float pixels = float(screenHeight * std::fabs(set.scaleY) / middle);
+    const bool near = set.view <= 1 && pixels >= kNearPixels;
 
     // GPU-instanced fast path for static meshes (animated objects and NFS_MODELS_GPU=0 use CPU path below).
     if (m_modelsGpu && positions == nullptr && set.treeDepth[1] > 1.0)
@@ -1487,7 +1593,11 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         inst.land = m.land;
         inst.glow = m.glow;
         inst.flow = m.flow ? float(std::fmod(std::max(0.0, set.seconds) / std::max(0.05, m.period), 1.0)) : -1.0f;
+        static const bool s_thin = settingOn("NFS_MODELS_THIN");
         inst.near = near && m.hasNearLod;
+        inst.thin = !s_thin || !m.thinned || pixels >= kThinPixels ? 0 : pixels >= kFaintPixels ? 1 : 2;
+        inst.cutout = m.cutout;
+        inst.nearest = float(foot[2] - m.radius * std::sqrt(dot3(Y, Y)));
         inst.gpu.foot[0] = float(foot[0]);
         inst.gpu.foot[1] = float(foot[1]);
         inst.gpu.foot[2] = float(foot[2]);
@@ -1508,7 +1618,7 @@ void ThrashRenderer::drawModelBasis(int model, const double foot[3], const doubl
         if (set.trace)
         {
             ++set.tracedTrees;
-            set.tracedTriangles += unsigned(inst.near ? m.lod.size() : std::size_t(m.farTriangleCount));
+            set.tracedTriangles += unsigned(inst.near ? m.lod.size() : inst.thin ? std::size_t(m.thinCount[inst.thin - 1]) : std::size_t(m.farTriangleCount));
         }
         return;
     }

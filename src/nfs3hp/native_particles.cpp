@@ -2585,9 +2585,10 @@ bool deeper(const EffectParticle& a, const EffectParticle& b)
     return a.depth > b.depth;   // back to front
 }
 
-/* The track's torches (props.txt): x, y, z and size each. */
-std::vector<std::array<float, 4>> s_torches;
+/* The track's torches (props.txt): x, y, z, size, and the seconds between two bursts (0: it burns all the time) each. */
+std::vector<std::array<float, 5>> s_torches;
 constexpr float kTorchFar = 420.0f;   // past this it is a pixel or two
+constexpr float kBurstFar = 900.0f, kBurstSeconds = 2.1f;
 
 /* The frame's particles moved on and made: once a frame, before any view of it
  * is turned into the picture. */
@@ -2971,8 +2972,66 @@ void projectParticles(win32::WinApplication* app, x86::reg32 view, bool isMain)
      * so nothing is kept, and far ones have fewer. */
     for (std::size_t n = 0; n < s_torches.size(); ++n)
     {
-        const std::array<float, 4>& torch = s_torches[n];
+        const std::array<float, 5>& torch = s_torches[n];
         const float dx = torch[0] - eye[0], dz = torch[2] - eye[2], away = std::sqrt(dx * dx + dz * dz);
+        if (torch[4] > 0.0f)
+        {
+            /* A burst: licks thrown up one after the other, thinner and darker as they rise, and their light. When it comes is the
+             * clock's alone too, up to a third of the time between two sooner or later. */
+            const float now = float(clock) / 64.0f, turnOf = std::floor(now / torch[4]);
+            const float odd = std::sin(turnOf * 12.99f + float(n) * 4.1f) * 43758.5f, late = (odd - std::floor(odd)) * 0.6f * torch[4];
+            const float t = now - turnOf * torch[4] - late;
+            if (away > kBurstFar || t < 0.0f || t > kBurstSeconds)
+                continue;
+            constexpr int kPuffs = 16;
+            for (int k = -1; k < kPuffs; ++k)     // -1: the light
+            {
+                const float age = t - 0.08f * float(SDL_max(k, 0)), life = 0.85f, up = age / life;
+                const float whole = smoothStep(0.0f, 0.12f, t) * (1.0f - smoothStep(0.7f, kBurstSeconds, t));
+                if (k >= 0 && (up <= 0.0f || up >= 1.0f))
+                    continue;
+                const float turn = float(k) * 2.4f + turnOf;
+                const float rise = k < 0 ? 0.5f : 1.75f * up, out = k < 0 ? 0.0f : 0.12f * (1.0f - up) + 0.16f * up * up;
+                const float at[3] = { torch[0] + torch[3] * out * std::cos(turn), torch[1] + torch[3] * rise, torch[2] + torch[3] * out * std::sin(turn) };
+                EffectParticle e{};
+                float z = 0.0f;
+                if (!project(at, e.x, e.y, z) || z < 1.5f)
+                    continue;
+                e.depth = z;
+                const float wide = (0.36f + 0.10f * std::sin(turn * 1.7f)) * (1.0f - 0.45f * up), shape = turn * 0.159f;
+                const float shown = 1.0f - smoothStep(0.8f * kBurstFar, kBurstFar, away);
+                e.size = SDL_min(SDL_max(1.0f, scale * torch[3] * (k < 0 ? 1.3f : wide) / z), 300.0f);
+                e.seed = shape - std::floor(shape);
+                e.tx = e.ty = -1.0f;
+                if (k < 0)
+                {
+                    e.r = 1.0f, e.g = 0.45f, e.b = 0.12f;
+                    e.a = 0.14f * whole * shown;
+                    e.type = float(EffectParticle::Glow);
+                    e.turn = 1.0f;
+                    s_sparks.push_back(e);
+                    continue;
+                }
+                /* Its body covers the sky (added to a bright blue one fire is white), yellow at the foot, red higher up, soot
+                 * at the end; a little light over it. */
+                const float body = SDL_min(1.0f, up / 0.08f) * (1.0f - smoothStep(0.6f, 1.0f, up)) * shown, soot = smoothStep(0.55f, 0.9f, up);
+                e.r = 1.0f - 0.86f * soot;
+                e.g = (0.62f - 0.50f * up) * (1.0f - soot) + 0.12f * soot;
+                e.b = 0.04f + 0.08f * soot;
+                e.a = 0.92f * body;
+                e.type = float(EffectParticle::Smoke);
+                e.turn = 1.35f;                       // taller than wide
+                e.size *= 1.25f;
+                s_sparks.push_back(e);
+                e.r = 1.0f, e.g = 0.40f, e.b = 0.0f;
+                e.a = 0.10f * body * (1.0f - soot);
+                e.type = float(EffectParticle::Flame);
+                e.turn = 0.0f;
+                e.size *= 0.7f;
+                s_sparks.push_back(e);
+            }
+            continue;
+        }
         if (away > kTorchFar)
             continue;
         const float seconds = float(clock) / 64.0f, own = float(n) * 0.618f, shown = 1.0f - smoothStep(0.8f * kTorchFar, kTorchFar, away);
@@ -3439,11 +3498,11 @@ void throwHayBurst(const float at[3], const float velocity[3])
 }
 
 /* The torches that burn beside this race's road (native_world_objects.cpp). */
-void worldTorches(const float (*torches)[4], int count)
+void worldTorches(const float (*torches)[5], int count)
 {
     s_torches.resize(std::size_t(SDL_max(count, 0)));
     for (std::size_t k = 0; k < s_torches.size(); ++k)
-        std::copy(torches[k], torches[k] + 4, s_torches[k].begin());
+        std::copy(torches[k], torches[k] + 5, s_torches[k].begin());
 }
 
 /* A sign smashed (native_objects.cpp): flat pieces of it turning in the air --

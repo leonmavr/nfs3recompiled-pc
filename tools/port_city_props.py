@@ -115,6 +115,8 @@ def plan(track):
     pts, half = [], []
     for s in range(n):
         e = (s + 1) % n
+        if rd.covered[s] and rd.covered[e]:                   # the sewer: the city goes on over it
+            continue
         for t in (0, .5):
             pts.append(rd.pos[s] * (1 - t) + rd.pos[e] * t)
             half.append(rd.wall[s] + rd.strip_most(s))
@@ -135,6 +137,8 @@ def plan(track):
             for u, v in ((i / 4, j / 4) for i in range(5) for j in range(5 - i)):
                 m = np.array(q[3][0]) * (1 - u - v) + np.array(q[3][1]) * u + np.array(q[3][2]) * v
                 ras.taken[int((m[1] - ras.z0) / RASTER + .5), int((m[0] - ras.x0) / RASTER + .5)] = True
+    for ring, _ in rd.holes:
+        extras.fill(ras, extras.Polygon(ring).buffer(3.0))
     landmarks.keep_clear(track, ras)
     extras.keep_clear(track, ras)
     # A block of the grid beside a bend: no houses lined up along the street there, its own low ones (raceway_5.json's "block").
@@ -223,6 +227,8 @@ def plan(track):
                 kinds[s] = STREET if b2 - a2 > 22 and (new[s] or not known) else DECK
             lines.append((pts2, kinds, -sg if far else sg, [rd.flat[s] * sg * (-1 if far else 1) for s in range(n)]))
     for ln in rd.lanes.lanes:                                 # both sides of a lane, where it is one
+        if ln.gap:
+            continue
         for j, sg in ((0, -1), (6, 1)):
             pts2, kinds, outs = [np.zeros(3)] * n, [DECK] * n, [np.array([1.0, 0, 0])] * n
             for i in range(len(ln.mid)):
@@ -372,7 +378,8 @@ def lumps(houses):
 class Bin:
     """Quads in the world's own places, by picture; written as one model for every so many metres."""
 
-    def __init__(self, picture, size=170.0, land=0, seconds=0.0):
+    def __init__(self, picture, size=170.0, land=0, seconds=0.0, burns=False):
+        self.burns = burns                                    # light that is on by day too
         self.picture, self.size, self.land, self.seconds, self.parts = picture, size, land, seconds, {}
 
     def quad(self, p, uv, shade, key=None):
@@ -393,7 +400,7 @@ class Bin:
             v[:, :3] -= foot
             file = f"{name}_{len(lines)}"
             write_model(folder / f"{file}.nfm", v, t, (self.picture,) * (2 if self.land == 1 else 1), land=self.land, seconds=self.seconds)
-            lines.append(f"{'glow' if self.land == 2 else 'object'} {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 {far} {fog}")
+            lines.append(f"{'burn' if self.burns else 'glow' if self.land == 2 else 'object'} {folder.name}/{file} {foot[0]:.1f} {foot[1]:.1f} {foot[2]:.1f} 0 1 {far} {fog}")
             count += len(t)
         return lines, count
 
@@ -736,6 +743,36 @@ def walled(track, a, b):
     return bool(ras.top[min(max(j, 0), ras.nz - 1), min(max(i, 0), ras.nx - 1)] > -90)
 
 
+def occluders(track, out, say):
+    """What hides the city from a street: the houses' walls and roofs and the ground, a little inside of what is drawn
+    (native_world_objects.cpp's occluders.bin; src/lib/modelview.h)."""
+    quads = []
+    for h in track.houses:
+        for q, y0, y1 in walls_of(h):
+            c = q.corners(-INSIDE)
+            P = lambda k, y: (c[k % 4][0], y, c[k % 4][1])
+            quads += [[P(k, y0), P(k + 1, y0), P(k + 1, y1), P(k, y1)] for k in range(4)]
+            quads.append([P(k, y1) for k in range(4)])
+    n = len(quads)
+    for _, tris in track.coast.lumps():
+        quads += [[t[0], t[1], t[2], t[2]] for t in tris if t[:, 1].min() > 0]
+    np.array(quads, "<f4").tofile(out / "occluders.bin")
+    say(f"[CITY] what hides: {n} pieces of houses, {len(quads) - n} of ground")
+
+
+INSIDE = .30                               # m a house's hiding walls stand in from its own
+
+
+def walls_of(h):
+    """A house's one or two bodies: each a House for its corners, its foot and its top (houses() draws them so; the lower one has
+    three storeys at least)."""
+    one, y = 16 / per(h.style), h.y + (4.0 if h.bar is not None else 0)
+    if h.storeys > 16 and min(h.wide, h.deep) >= 24:
+        up = House(h.at, h.u, h.wide - 8, h.deep - 8, 0, 0, 0, h.style, 0)
+        return [(h, h.low, y + 3 * one - 1.0), (up, y, y + h.storeys * one - 1.2)]
+    return [(h, h.low, y + h.storeys * one - 1.2)]
+
+
 def houses(track, folder, say):
     rng = np.random.default_rng(track.spec["seed"] + 3)
     rd = track.road
@@ -945,62 +982,103 @@ def yaw_to(d):
     return math.degrees(math.atan2(d[0], -d[2]))
 
 
+OLD_TOWN, OLD_LAMP, OLD_EVERY, GLOBES = 1, 1.5, 5, (255, 206, 140)      # the district with the globes; of the model's 3 m; slices from one to the next on a side; its light
+
+
 def lamps(track, folder, lines, say):
     rd, land, B = track.road, track.land, track.bins
     one_model(folder, "lamp", lambda p, b: lamp(p, b))
     for i, (_, _, tone, _) in enumerate(DISTRICTS):
         one_model(folder, f"lamp_lit_{i}", lambda p, b: lamp_light(b, tone=tone), "lights.png", 2)
-    count = 0
+    count = old = 0
 
     def put(at, d, s, x, lift=False, strong=.52):
-        nonlocal count
+        nonlocal count, old
         yaw = yaw_to(d)
         i = district(*rd.pixel(at[0], at[2]))
+        if i == OLD_TOWN:                                      # assets/objects/street_lamp: two globes on cast iron, its arms along the road
+            lines.append(f"object street_lamp/street_lamp {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} {OLD_LAMP} 450 1")
+            lines.append(f"glow street_lamp/street_lamp_lit {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} {OLD_LAMP} 900 .7")
+            old += 1
+            pool_at(at, d, s, x if s is None else math.copysign(abs(x) + 1.0, x), lift, .56, GLOBES, 7.5)
+            return
         lines.append(f"object {folder.name}/lamp {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} 1 620 1")
         lines.append(f"glow {folder.name}/lamp_lit_{i} {at[0]:.2f} {at[1]:.2f} {at[2]:.2f} {yaw:.1f} 1 1100 .7")
-        tone = DISTRICTS[i][2]
+        count += 1
+        pool_at(at, d, s, x, lift, strong, DISTRICTS[i][2], 10.5)
+
+    def pool_at(at, d, s, x, lift, strong, tone, r):
+        """A lamp's light on the ground."""
         if s is None:                                          # by a lane: a round patch on its own ground
             u, v, w, h = art_cell(tone)
-            c, f = at + d * 2.6, np.array([-d[2], 0, d[0]])
-            y = lambda q: UP * (x(q) + .07)
-            g = np.linspace(-1, 1, 6)
-            P = [[(lambda q: q * [1, 0, 1] + y(q))(c + d * a * 7.5 + f * b * 10.5) for b in g] for a in g]
-            for m in range(5):
-                for k in range(5):
-                    B["pools"].quad([P[m][k], P[m][k + 1], P[m + 1][k + 1], P[m + 1][k]], [(u + w * (b + 1) / 2, v + h * (a + 1) / 2) for a, b in ((g[m], g[k]), (g[m], g[k + 1]), (g[m + 1], g[k + 1]), (g[m + 1], g[k]))], strong, c)
+            ln, t0, c0 = x                                     # the lane, how far along it, how far across
+            c0 -= math.copysign(2.6, c0)
+            ups = np.linspace(-1, 1, 9)
+            edge = ln.cols[-1] - .02
+            across = np.unique(np.round([q for q in (*np.linspace(c0 - r, c0 + r, 9), *ln.cols) if abs(q) <= edge and abs(q - c0) <= r], 3))
+
+            def P(a, b):                                       # on its ground, over the kerb too: a flat patch was cut off by the slope
+                t = t0 + a * r * 1.25
+                m, side = (np.array([np.interp(t, ln.at, g[:, k]) for k in (0, 1)]) for g in (ln.mid, ln.r))
+                q = m + side * b
+                return np.array([q[0], ln.high(q, b) + .06, q[1]])
+            c = P(0, c0)
+            for a0, a1 in zip(ups, ups[1:]):
+                if t0 + a0 * r * 1.25 < 0 or t0 + a1 * r * 1.25 > ln.at[-1]:
+                    continue
+                for b0, b1 in zip(across, across[1:]):
+                    B["pools"].quad([P(a0, b0), P(a0, b1), P(a1, b1), P(a1, b0)],
+                                    [(u + w * ((b - c0) / r + 1) / 2, v + h * (a + 1) / 2) for a, b in ((a0, b0), (a0, b1), (a1, b1), (a1, b0))], strong * .8, c)
         else:
-            pool(B["pools"], rd, s, x, 10.5, tone, strong, 1.25, lift)
-        count += 1
+            pool(B["pools"], rd, s, x, r, tone, strong, 1.25, lift)
     every = {HILL: 9, DECK: 7}
-    last, side = -99, 0
-    for s in range(3, rd.n - 2):
+    sewer = 9                                                  # build_port_city_track.SEWER
+
+    def stand(s, side):
+        """One by the road on a side; None: that side is over water, try the other; False: not here."""
         k = int(land.kind[side][s])
-        if s - last < every.get(k, 5) or rd.gap[s] or k == SHED or any(a - 3 < s < z + 3 for a, z, _ in rd.gaps):
-            continue
-        if k == HILL and rd.wild[s] > .5 and abs(rd.curve[s]) < 1 / 160 and s - last < 16:
-            continue
         sg = 1 if side else -1
         p = land.nodes[side][s][1] + sg * rd.flat[s] * (.42 if k != DECK else .05)
         second = rd.off[s] > 3 and rd.split_side[s] == side
         if second and rd.dock[s] and rd.off[s] > 20:
-            side = 1 - side
-            continue
+            return None
         if rd.lanes.on(*(p + sg * rd.flat[s] * .5)[[0, 2]], .8):
-            continue
+            return False
         reach = rd.W[side][s] + .4 - 2.9
         x = sg * (rd.wall[s] + (rd.off[s] if second else 0) + reach - 1.0)
         put(p - UP * .1, -sg * rd.flat[s], s, x, second)
-        last, side = s, 1 - side
+        return True
+    last, side = -99, 0
+    west = [-99, -99]                                          # its last ones on the left and on the right
+    for s in range(3, rd.n - 2):
+        if rd.gap[s] or any(a - 3 < s < z + 3 for a, z, _ in rd.gaps):
+            continue
+        if district(*rd.pixel(rd.pos[s][0], rd.pos[s][2])) == OLD_TOWN:      # small ones: on both sides, by turns
+            for q in (0, 1):
+                if s - west[q] >= OLD_EVERY and s - west[1 - q] >= OLD_EVERY // 2 and land.kind[q][s] != SHED and stand(s, q):
+                    west[q] = last = s
+            continue
+        k = int(land.kind[side][s])
+        if s - last < every.get(k, 5) or k in (SHED, sewer):
+            continue
+        if k == HILL and rd.wild[s] > .5 and abs(rd.curve[s]) < 1 / 160 and s - last < 16:
+            continue
+        done = stand(s, side)
+        if done is None:
+            side = 1 - side
+        elif done:
+            last, side = s, 1 - side
     for ln in rd.lanes.lanes:
+        if ln.gap:                                             # not built yet
+            continue
         side = 1
         for t in np.arange(16.0, ln.at[-1] - 8, 27.0):
             m, r = (np.array([np.interp(t, ln.at, a[:, k]) for k in (0, 1)]) for a in (ln.mid, ln.r))
             q = m + r * side * (ln.cols[-1] - .5)
-            y = lambda q: float(np.interp(((np.asarray(q)[[0, 2]] - ln.mid) ** 2).sum(1).argmin() * ln.at[1], ln.at, ln.y))
             if rd.lanes.edge_free(m + r * side * (ln.cols[-1] + .8)) and rd.lanes.on(*q):
-                put(np.array([q[0], y(np.array([q[0], 0, q[1]])) + .12, q[1]]), np.array([-r[0], 0, -r[1]]) * side, None, y)
+                put(np.array([q[0], ln.high(q, ln.cols[-1] - .5) - .03, q[1]]), np.array([-r[0], 0, -r[1]]) * side, None, (ln, float(t), side * (ln.cols[-1] - .5)))
                 side = -side
-    say(f"[CITY] {count} lamps")
+    say(f"[CITY] {count} lamps, {old} with globes on the west side")
 
 
 # ---------------------------------------------------------------------------
@@ -1560,10 +1638,16 @@ def quays(track, folder, lines, say):
         mid = (a + b) / 2
         if coast.dry(mid[0] + n[0] * 3, mid[2] + n[2] * 3)[0] > coast.dry(mid[0] - n[0] * 3, mid[2] - n[2] * 3)[0]:
             n = -n
-        foot = 0.0
+        foot, mouth = 0.0, False
         for g, ring in zip(rd.gaps, trenches):
             if inside(np.array([mid[0]]), np.array([mid[2]]), [tuple(q) for q in ring])[0] > -9:
                 foot, kind = rd.pos[g[0], 1] - g[2]["deep"], "city"
+        for ring, low in rd.holes:
+            if inside(np.array([mid[0]]), np.array([mid[2]]), ring)[0] > -1.5:
+                mouth = mouth or port_city_sewer.at_mouth(rd, a, b)
+                foot, kind = low(mid), "city"
+        if mouth:                                              # the way in: its own wall is over it
+            continue
         parts.setdefault((kind, int(mid[0] // 200), int(mid[2] // 200)), []).append((a, b, n, foot))
         if kind == "city" and mid[1] < 12:
             r = np.array([n[0], 0, n[2]])
@@ -2027,7 +2111,9 @@ def trench(track, folder, lines):
 # ---------------------------------------------------------------------------
 # All of it
 # ---------------------------------------------------------------------------
+import port_city_bridge  # noqa: E402
 import port_city_details as details  # noqa: E402
+import port_city_sewer  # noqa: E402
 import port_city_extras as extras  # noqa: E402
 import port_city_landmarks as landmarks  # noqa: E402  (it is made of what is above)
 
@@ -2038,7 +2124,7 @@ def build(track, folder, say=print):
         old.unlink()
     lines = []
     makers = art.track_pictures()
-    for name, side in (("rock_hill", 2048), ("ground_hill", 2048), ("quay_wall", 1024), ("concrete", 512)):
+    for name, side in (("rock_hill", 2048), ("ground_hill", 2048), ("quay_wall", 1024), ("concrete", 512), ("lane", 1024)):
         makers[name][0](side).convert("RGB").save(folder / f"{name}.png", compress_level=6)
     art.ground_city().save(folder / "ground_city.png", compress_level=6)
     art.palette().save(folder / "palette.png", compress_level=6)
@@ -2065,15 +2151,19 @@ def build(track, folder, say=print):
     B["villa"], B["rooftile"], B["freight"], B["steel_case"] = Bin("villa.png", 170), Bin("rooftile.png", 170), Bin("freight_sign.png", 170), Bin("steel_crate.png", 150)
     B["turf"] = Bin("ground_hill.png", 170, 1)
     B["road_signs"], B["road_signs_lit"] = Bin("road_signs.png", 170), Bin("road_signs_lit.png", 170, 2)
+    B["roadbed"] = Bin("lane.png", 170)
     B["fence_steel"], B["fence_wood"], B["arrows"] = Bin("fence_steel.png", 90), Bin("fence_wood.png", 90), Bin("blink.png", 90, 3, details.BLINK)
+    B["sewer_lights"] = Bin("lights.png", 60, 2, burns=True)
     B["lights"], B["pools"] = Bin("lights.png", 200, 2), Bin("lights.png", 110, 2)
-    lines += track.coast.write(folder, {"hill": ("rock_hill.png", "ground_hill.png"), "city": ("concrete.png", "ground_city.png")}, None, say)
+    lines += track.coast.write(folder, {"hill": ("rock_hill.png", "ground_hill.png"), "city": ("concrete.png", "ground_city.png"), "meet": ("ground_hill.png", "ground_city.png")}, None, say)
     quays(track, folder, lines, say)
     houses(track, folder, say)
     places(track, folder, lines, say)
     port(track, folder, lines, say)
     details.yards(track, say)
     bridges(track, say)
+    port_city_bridge.build(track, folder, lines, say)
+    port_city_sewer.build(track, folder, lines, say)
     details.dock_walls(track)
     details.narrow_walks(track)
     details.edges(track, say)
@@ -2087,7 +2177,7 @@ def build(track, folder, say=print):
     far = {"paint": (2600, .62), "dark_paint": (420, 1), "containers": (1800, .7), "shed": (1500, .8), "boards": (420, 1), "neon": (700, 1), "bars": (700, 1),
            "neon_lit": (1100, .7), "bars_lit": (1000, .7), "villa_lit": (1400, .6), "stonework": (2200, .62), "plaza": (600, 1), "turf": (900, .9), "plaster": (1500, .8), "villa": (900, .9), "rooftile": (1500, .8),
            "freight": (900, .9), "road_signs": (1000, .8), "road_signs_lit": (1000, .7), "steel_case": (700, .9), "fence_steel": (330, 1), "fence_wood": (330, 1), "arrows": (600, .8),
-           "lights": (2200, .5), "pools": (420, .9)}
+           "lights": (2200, .5), "pools": (420, .9), "sewer_lights": (420, .6)}
     total = {}
     for name, b in B.items():
         reach, fog = far.get(name, (2600, .62) if not name.endswith("_lit") else (2200, .5))

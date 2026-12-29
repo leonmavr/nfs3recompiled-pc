@@ -2,7 +2,7 @@
 /* Port: a model's picture as the graphics card has it: its smaller levels (pictureLevels), and the file that holds them
  * packed (BC7, four times smaller; tools/compress_textures.cpp makes it, readPicture in thrashmodels.cpp reads it).
  *
- * <picture>.bc7, beside the .png: "BC7P", the side in pixels (32 bits), the picture's own file's hash (64 bits, fileHash),
+ * <picture>.bc7, beside the .png: "BC7Q", the side in pixels (32 bits; kOpaque with it if nothing of it is seen through), the picture's own file's hash (64 bits, fileHash),
  * then each level from the whole one to 1 x 1: 16 bytes for every 4 x 4 pixels, rows of them.  A file whose hash is not the
  * .png's is of another picture, and is not used. */
 #include <algorithm>
@@ -16,7 +16,9 @@ namespace modelpicture
 {
 using Levels = std::vector<std::vector<unsigned char>>;
 constexpr float kAlphaRef = 0.5f;   // the leaves cut out where their alpha is below
-constexpr char kMagic[4] = { 'B', 'C', '7', 'P' };
+constexpr char kMagic[4] = { 'B', 'C', '7', 'Q' };
+constexpr std::uint32_t kOpaque = 0x80000000u;
+constexpr unsigned char kSolid = 248;   // an alpha from here on is opaque (the tower's 250 keeps the grain off it)
 constexpr std::size_t kHead = 16;
 
 inline std::uint64_t fileHash(const void* data, std::size_t size)
@@ -33,6 +35,14 @@ inline std::uint64_t fileHash(const void* data, std::size_t size)
     for (; size; --size, ++p)
         h = (h ^ *p) * 1099511628211ull;
     return h;
+}
+
+inline bool opaque(const std::vector<unsigned char>& rgba)
+{
+    for (std::size_t i = 3; i < rgba.size(); i += 4)
+        if (rgba[i] < kSolid)
+            return false;
+    return true;
 }
 
 /* How many bytes a level is, packed. */

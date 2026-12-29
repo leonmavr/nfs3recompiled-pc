@@ -14,6 +14,11 @@
 #include <cstring>
 #include <initializer_list>
 
+namespace nfs3hp
+{
+bool trackAir(win32::WinApplication* app, x86::reg8 (&table)[64]);   // native_world_objects.cpp
+}
+
 /* A product rounded to float straight from a fused multiply-add would round
  * once where voodoo2a's code rounds twice. */
 #if defined(__clang__)
@@ -1926,6 +1931,7 @@ x86::reg32 applyState(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 stat
             gl::fogMode(app, cpu, 2);
             x86::reg8 table[64];
             fogTable(app, cpu, float(1.0 / double(x86::sreg32(value))), table);
+            nfs3hp::trackAir(app, table);
             gl::fogTable(app, cpu, table);
             result = 0;  // what voodoo2a gives back here
         }
@@ -2000,7 +2006,8 @@ x86::reg32 applyState(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 stat
         else
         {
             gl::fogMode(app, cpu, 2);
-            gl::fogTable(app, cpu, &app->getMemory<x86::reg8>(value));
+            x86::reg8 air[64];
+            gl::fogTable(app, cpu, nfs3hp::trackAir(app, air) ? air : &app->getMemory<x86::reg8>(value));
         }
         break;
     case thrash::kStateDepthWrite:
